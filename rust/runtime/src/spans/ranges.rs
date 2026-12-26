@@ -62,7 +62,7 @@ pub(crate) fn slice(
     id: u32,
     start: i64,
     length: i64,
-    composed_ends: Option<&[u32]>,
+    enclosing: Option<Range<u32>>,
 ) -> Result<Value> {
     let (Ok(start), Ok(length)) = (u32::try_from(start), u32::try_from(length)) else {
         return Ok(Null);
@@ -86,24 +86,19 @@ pub(crate) fn slice(
         }
         (i, j)
     } else {
-        let max = source.encode_utf16().count() as u32;
+        let max = super::super::text::utf16_count(source) as u32;
         if end > max {
             return Ok(Null);
         }
         if start == 0 && end == max {
             return Ok(Value::Spans(id));
         }
-        let ends =
-            composed_ends.ok_or(Error::Unsupported("Foundation composed character ranges"))?;
-        if ends.len() > source.len()
-            || ends.first() == Some(&0)
-            || ends.last() != Some(&max)
-            || ends.windows(2).any(|p| p[0] >= p[1])
-        {
+        let enclosing =
+            enclosing.ok_or(Error::Unsupported("Foundation composed character ranges"))?;
+        if enclosing.start > start || enclosing.end < end || enclosing.end > max {
             return Err(Error::InvalidReference);
         }
-        if (start != 0 && ends.binary_search(&start).is_err()) || ends.binary_search(&end).is_err()
-        {
+        if enclosing != (start..end) {
             return Ok(Null);
         }
         let (mut units, mut first, mut last) = (0u32, None, None);

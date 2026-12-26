@@ -587,17 +587,41 @@ fn compare(corpus: &str, overrides: &str) {
                 panic!()
             };
             if op == 202 {
-                let ends: Vec<u32> = facts
-                    .next()
-                    .unwrap()
-                    .split(',')
-                    .filter(|s| !s.is_empty())
-                    .map(|i| i.parse().unwrap())
-                    .collect();
                 let (Int(start), Int(length)) = (args[1], args[2]) else {
                     panic!()
                 };
-                match spans::ranges::slice(&constants, &mut arena, id, start, length, Some(&ends)) {
+                let data = facts.next().unwrap();
+                let enclosing = if data == "R" {
+                    let first = facts.next().unwrap().parse().unwrap();
+                    let last = facts.next().unwrap().parse().unwrap();
+                    first..last
+                } else {
+                    let ends: Vec<u32> = data
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(|i| i.parse().unwrap())
+                        .collect();
+                    let first = ends
+                        .iter()
+                        .copied()
+                        .take_while(|&n| i64::from(n) <= start)
+                        .last()
+                        .unwrap_or(0);
+                    let last = ends
+                        .iter()
+                        .copied()
+                        .find(|&n| i64::from(n) >= start.saturating_add(length))
+                        .unwrap_or(0);
+                    first..last
+                };
+                match spans::ranges::slice(
+                    &constants,
+                    &mut arena,
+                    id,
+                    start,
+                    length,
+                    Some(enclosing),
+                ) {
                     Ok(Spans(id)) => spans::rich::as_list(&constants, &mut arena, id),
                     result => result,
                 }
@@ -755,6 +779,7 @@ fn swift_reference() {
     compare(include_str!("json-keys.tsv"), "");
     compare(include_str!("providers.tsv"), "");
     compare(include_str!("span-edges.tsv"), "");
+    compare(include_str!("slice-bounds.tsv"), "");
     compare(include_str!("near-days.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
@@ -1207,6 +1232,24 @@ fn malformed_helper_facts_are_rejected() {
     let text = a.push_text("é🙂").unwrap();
     let target = a.push_text("é").unwrap();
     let replacement = a.push_text("x").unwrap();
+    let list = a.list(&[text]).unwrap();
+    let Spans(span) = spans::rich::parse(&c, &mut a, list).unwrap() else {
+        panic!()
+    };
+    for range in [1..1, 0..0, 0..4] {
+        assert_eq!(
+            spans::ranges::slice(&c, &mut a, span, 0, 1, Some(range)),
+            Err(Error::InvalidReference)
+        );
+    }
+    assert_eq!(
+        spans::ranges::slice(&c, &mut a, span, 0, 2, Some(0..2)),
+        Err(Error::InvalidReference)
+    );
+    assert_eq!(
+        spans::ranges::slice(&c, &mut a, span, 0, 2, Some(0..3)),
+        Ok(Null)
+    );
     for (offset, from, to) in [
         (64801, 0, 2),
         (i64::MIN, 0, 2),
