@@ -172,6 +172,34 @@ fn style_sheet_steps() {
 }
 
 #[test]
+fn long_selectors_count_as_matching_steps() {
+    let shapes = r#"<rect width="1" height="1"/>"#.repeat(1000);
+    let classes: String = (0..12_000).map(|i| format!("c{i} ")).collect();
+    for (selector, attributes) in [
+        (".a".repeat(50_000), format!(r#"class="{classes}a""#)),
+        ("#a".repeat(50_000), r#"id="a""#.to_string()),
+        ("[id]".repeat(30_000), r#"id="a""#.to_string()),
+    ] {
+        let source = format!(
+            r#"<svg viewBox="0 0 9 9"><style>{selector} rect{{fill:red}}</style><g {attributes}>{shapes}</g></svg>"#
+        );
+        let error = compile(&source, &Limits::UNTRUSTED).err().unwrap().message;
+        assert_eq!(error, "style sheets need more than 128000 matching steps");
+    }
+}
+
+#[test]
+fn unsupported_selectors_give_few_warnings() {
+    let selectors: String = (0..200).map(|i| format!("rect:x{i},")).collect();
+    let source =
+        format!(r#"<svg viewBox="0 0 9 9"><style>{selectors}{{fill:red}}</style>{SQUARE}</svg>"#);
+    assert_eq!(
+        compile(&source, &Limits::UNTRUSTED).unwrap().warnings.len(),
+        32
+    );
+}
+
+#[test]
 fn a_drawing_without_a_view_box_is_measured() {
     assert_eq!(
         compile(r#"<svg><path d="M20 0H1000"/></svg>"#, &Limits::APP)

@@ -215,7 +215,7 @@ fn apply_cleaned<'s>(
     warnings: &mut Vec<String>,
 ) {
     let bytes = cleaned.as_bytes();
-    let mut important: Vec<Text<'s>> = Vec::new();
+    let mut important: HashSet<Text<'s>> = HashSet::new();
     let mut start = 0;
     while start < bytes.len() {
         let stop = end_of(bytes, start, bytes.len(), |b| b == b';');
@@ -248,7 +248,7 @@ fn apply_cleaned<'s>(
         for name in expanded(&lower) {
             let name = name.map_or_else(|| lower.clone(), Text::Borrowed);
             if is_important {
-                important.push(name.clone());
+                important.insert(name.clone());
             } else if important.contains(&name) {
                 continue;
             }
@@ -305,6 +305,12 @@ impl Compound {
         (self.ids.len().min(1023) << 20)
             | (middle.min(1023) << 10)
             | usize::from(self.kind.is_some())
+    }
+
+    fn work(&self, node: &Node) -> usize {
+        let compared =
+            self.ids.len() + self.attributes.len() + self.classes.len() * node.classes.len();
+        1 + compared / 8
     }
 
     fn matches(&self, node: &Node, elements: &[Element], root: bool, source: &str) -> bool {
@@ -397,12 +403,18 @@ impl Sheet {
         }
     }
 
+    fn note(&mut self, message: String) {
+        if self.warnings.len() < 32 && !self.warnings.contains(&message) {
+            self.warnings.push(message);
+        }
+    }
+
     pub fn add(&mut self, element: &Element) {
         let kind = text::lowercased(text::trimmed_lines(
             element.attrs.named("type").unwrap_or(""),
         ));
         if !kind.is_empty() && kind != "text/css" {
-            self.warnings.push(format!(
+            self.note(format!(
                 "style sheets of type {} are ignored",
                 text::prefix(&kind, 32)
             ));
@@ -425,8 +437,7 @@ impl Sheet {
             return true;
         }
         if queries.iter().any(|q| *q != "print") {
-            self.warnings
-                .push("media conditions in style sheets are ignored with their rules".into());
+            self.note("media conditions in style sheets are ignored with their rules".into());
         }
         false
     }
@@ -443,7 +454,7 @@ impl Sheet {
             let prelude = part(css, start, end);
             if !(end < to && bytes[end] == b'{') {
                 if text::starts_with(&text::lowercased(&prelude), "@import") {
-                    self.warnings.push("external references are ignored".into());
+                    self.note("external references are ignored".into());
                 }
                 start = end + 1;
                 continue;
@@ -473,10 +484,10 @@ impl Sheet {
                 }
             }
             "@font-face" | "@page" => {}
-            "@keyframes" | "@-webkit-keyframes" => self
-                .warnings
-                .push("SVG animations are ignored; animate with Loom modifiers".into()),
-            _ => self.warnings.push(format!(
+            "@keyframes" | "@-webkit-keyframes" => {
+                self.note("SVG animations are ignored; animate with Loom modifiers".into())
+            }
+            _ => self.note(format!(
                 "{} rules in style sheets are ignored",
                 text::prefix(&name, 32)
             )),
@@ -507,7 +518,7 @@ impl Sheet {
                 }
                 None => {
                     let shown = part(prelude, start, end);
-                    self.warnings.push(format!(
+                    self.note(format!(
                         "the style selector {} is not supported and is ignored",
                         text::prefix(&shown, 48)
                     ));
@@ -550,7 +561,7 @@ impl Sheet {
             let (value, important) =
                 strip_important(text::trimmed_lines(&declaration[colon + 1..]));
             if name == "transform" {
-                self.warnings.push(
+                self.note(
                     "transform in style sheets is ignored; use the transform attribute".into(),
                 );
             }
@@ -558,8 +569,7 @@ impl Sheet {
                 continue;
             }
             if is_paint_property(&name) && !is_paint(value) {
-                self.warnings
-                    .push(format!("unknown paint {}", text::prefix(value, 32)));
+                self.note(format!("unknown paint {}", text::prefix(value, 32)));
                 continue;
             }
             let name: Rc<str> = name.into();
@@ -582,7 +592,7 @@ impl Sheet {
         position: usize,
         depth: usize,
     ) -> Result<Outcome, Error> {
-        self.steps += 1;
+        self.steps += self.rules[rule].compounds[position].work(&walk.path[depth]);
         if self.steps > self.maximum_steps {
             return error(format!(
                 "style sheets need more than {} matching steps",
@@ -778,7 +788,7 @@ fn write(winners: &[(Rc<[Declaration]>, usize)], element: &mut Element) {
     } else {
         String::new()
     };
-    let fixed: Vec<String> = inline_declarations(&inline)
+    let fixed: HashSet<String> = inline_declarations(&inline)
         .filter_map(|declaration| {
             let colon = text::find_char(&declaration, ':')?;
             strip_important(&declaration[colon + 1..])
@@ -794,7 +804,7 @@ fn write(winners: &[(Rc<[Declaration]>, usize)], element: &mut Element) {
                 Text::Shared(declaration.name.clone()),
                 Text::Shared(declaration.value.clone()),
             );
-        } else if !fixed.iter().any(|name| **name == *declaration.name) {
+        } else if !fixed.contains(&*declaration.name) {
             important.extend([&declaration.name, ":", &declaration.value, "!important;"]);
         }
     }

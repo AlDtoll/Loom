@@ -3,6 +3,7 @@ import os
 import random
 import re
 import statistics
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -531,13 +532,39 @@ def decoded(line):
     return f"ok steps={fields[1]} bytes={len(fields[2]) // 2}:{fields[2][:400]} {warnings}"
 
 
+def close(a, b):
+    a, b = a.split(" "), b.split(" ")
+    if a[0] != "ok" or b[0] != "ok" or a[1::2] != b[1::2] or len(a[2]) != len(b[2]):
+        return False
+    a, b = bytes.fromhex(a[2]), bytes.fromhex(b[2])
+    at = 0
+    while at < len(a):
+        if a[at] == b[at]:
+            at += 1
+            continue
+        for start in range(max(at - 3, 0), min(at, len(a) - 4) + 1):
+            x, y = struct.unpack_from("<f", a, start)[0], struct.unpack_from("<f", b, start)[0]
+            if abs(x - y) <= 1e-6 * max(1, abs(x), abs(y)):
+                at = start + 4
+                break
+        else:
+            return False
+    return True
+
+
+def rounded_by_the_mac(text, a, b):
+    if sys.platform != "darwin":
+        return False
+    return close(a, b) or "\0" in text or re.search(r"&#(-?0+|x-?0+);", text) is not None
+
+
 def compare(out, count, seed):
     swift = build_swift(out, True)
     rust = build_rust(out, True)
     env = dict(os.environ, SWIFT_DETERMINISTIC_HASHING="1")
     cases = corpus(count, seed)
     different = []
-    accepted = refused = crashed = drawn = 0
+    accepted = refused = crashed = drawn = rounded = 0
     kinds = {}
     for start in range(0, len(cases), 2000):
         batch = cases[start:start + 2000]
@@ -557,7 +584,9 @@ def compare(out, count, seed):
             elif fields[0] == "error":
                 name = "error " + re.sub(r"\d+", "N", bytes.fromhex(fields[2]).decode(errors="replace"))[:30]
                 kinds[name] = kinds.get(name, 0) + 1
-            if a != b:
+            if a != b and rounded_by_the_mac(text, a, b):
+                rounded += 1
+            elif a != b:
                 different.append((mode, text, decoded(a), decoded(b)))
         if len(different) > 200:
             break
@@ -574,7 +603,7 @@ def compare(out, count, seed):
     written = out / "differences.txt"
     written.write_text("".join(f"mode {m}\n{t!r}\nswift {a}\nrust  {b}\n\n" for m, t, a, b in sorted(different, key=lambda d: len(d[1]))), errors="replace")
     (out / "kinds.txt").write_text("".join(f"{v} {k}\n" for k, v in sorted(kinds.items(), key=lambda i: -i[1])))
-    print(f"seed {seed}: {len(cases)} inputs, {accepted} accepted ({drawn} with drawing), {refused} refused, {crashed} crashed Swift, {len(kinds)} kinds of message, {len(different)} differences, {len(unstable)} more where Swift itself answers differently from run to run")
+    print(f"seed {seed}: {len(cases)} inputs, {accepted} accepted ({drawn} with drawing), {refused} refused, {crashed} crashed Swift, {len(kinds)} kinds of message, {len(different)} differences, {len(unstable)} more where Swift itself answers differently from run to run, {rounded} more where the Mac rounds a transform differently or reads a number up to a zero character")
     return not different
 
 

@@ -1,4 +1,8 @@
+use std::borrow::Borrow;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::rc::Rc;
 
@@ -50,6 +54,30 @@ impl PartialEq for Text<'_> {
 }
 
 impl Eq for Text<'_> {}
+
+impl PartialOrd for Text<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Text<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (**self).cmp(&**other)
+    }
+}
+
+impl Borrow<str> for Text<'_> {
+    fn borrow(&self) -> &str {
+        self
+    }
+}
+
+impl Hash for Text<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
+    }
+}
 
 impl PartialEq<str> for Text<'_> {
     fn eq(&self, other: &str) -> bool {
@@ -150,48 +178,63 @@ names!(
     StopOpacity = "stop-opacity",
 );
 
+const FEW: usize = 32;
+
 #[derive(Clone, Default)]
-pub(crate) struct Others<'a>(Vec<(Text<'a>, Text<'a>)>);
+pub(crate) struct Others<'a> {
+    few: Vec<(Text<'a>, Text<'a>)>,
+    many: BTreeMap<Text<'a>, Text<'a>>,
+}
 
 impl<'a> Others<'a> {
     fn find(&self, key: &str) -> Result<usize, usize> {
-        self.0.binary_search_by(|(k, _)| k.as_ref().cmp(key))
+        self.few.binary_search_by(|(k, _)| k.as_ref().cmp(key))
     }
 
     pub fn get(&self, key: &str) -> Option<&Text<'a>> {
-        self.find(key).ok().map(|at| &self.0[at].1)
+        match self.find(key) {
+            Ok(at) => Some(&self.few[at].1),
+            Err(_) => self.many.get(key),
+        }
     }
 
     pub fn contains_key(&self, key: &str) -> bool {
-        self.find(key).is_ok()
+        self.get(key).is_some()
     }
 
     pub fn insert(&mut self, key: Text<'a>, value: Text<'a>) {
+        if self.few.len() == FEW {
+            self.many.extend(self.few.drain(..));
+        }
+        if !self.many.is_empty() {
+            self.many.insert(key, value);
+            return;
+        }
         match self.find(&key) {
-            Ok(at) => self.0[at].1 = value,
+            Ok(at) => self.few[at].1 = value,
             Err(at) => {
-                if self.0.is_empty() {
-                    self.0.reserve_exact(1);
+                if self.few.is_empty() {
+                    self.few.reserve_exact(1);
                 }
-                self.0.insert(at, (key, value));
+                self.few.insert(at, (key, value));
             }
         }
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &Text<'a>> {
-        self.0.iter().map(|(k, _)| k)
+        self.iter().map(|(k, _)| k)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&Text<'a>, &Text<'a>)> {
-        self.0.iter().map(|(k, v)| (k, v))
+        self.few.iter().map(|(k, v)| (k, v)).chain(&self.many)
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.few.len() + self.many.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.few.is_empty() && self.many.is_empty()
     }
 }
 
