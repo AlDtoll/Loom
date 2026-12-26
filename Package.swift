@@ -8,9 +8,15 @@ let androidSettings: [SwiftSetting] = demoOnAndroid ? [.define("LOOM_ANDROID_DEM
 let onAndroid = ProcessInfo.processInfo.environment["LOOM_ANDROID_HOST"] != nil
 let demoOnAndroid = ProcessInfo.processInfo.environment["LOOM_ANDROID"] != nil
 let hosts: TargetDependencyCondition? = .when(platforms: demoOnAndroid ? [.macOS, .linux, .windows] : [.macOS, .linux, .windows, .android])
+#if os(macOS)
+let portableOnly = ProcessInfo.processInfo.environment["LOOM_PORTABLE"] == "1"
+#else
+let portableOnly = true
+#endif
 let programRust = Context.packageDirectory + "/../../rust/app"
 let rustLibrary = Context.environment["LOOM_RUST_LIBRARY"] ?? (FileManager.default.fileExists(atPath: programRust + "/Cargo.toml") ? programRust + "/build" : Context.packageDirectory + "/rust/target/release")
 let rustLink: [LinkerSetting] = [.unsafeFlags(["-L", rustLibrary]), .linkedLibrary("loom_bridge")] + ["ntdll", "userenv", "ws2_32", "dbghelp"].map { .linkedLibrary($0, .when(platforms: [.windows])) }
+let programLink: [LinkerSetting] = portableOnly ? [] : rustLink + [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", rustLibrary], .when(configuration: .debug))]
 let rendererDependencies: [Target.Dependency] = ["CLoomHost", "LoomCore", "LoomCompiler", "LoomGeometry", .target(name: "LoomCoreAnimation", condition: hosts), .target(name: "LoomNavigation", condition: hosts), .target(name: "LoomUI", condition: hosts), .target(name: "Loom2D", condition: hosts), .target(name: "Loom3D", condition: hosts)]
 
 let package = Package(
@@ -82,7 +88,7 @@ let package = Package(
         .target(name: "LoomWireBytes"),
         .target(name: "LoomSpelling"),
         .systemLibrary(name: "CLoomBridge", path: "rust/bridge/include"),
-        .target(name: "LoomBridge", dependencies: ["CLoomBridge"]),
+        .target(name: "LoomBridge", dependencies: ["CLoomBridge"], linkerSettings: programLink),
         .target(name: "LoomAssetWire", dependencies: ["LoomWireBytes"]),
         .target(name: "LoomAssetClient", dependencies: ["LoomAssetWire", "LoomCore"]),
         .target(name: "LoomServiceSandbox", linkerSettings: [.linkedFramework("Security")]),
@@ -133,11 +139,6 @@ let package = Package(
     ]
 )
 
-#if os(macOS)
-let portableOnly = ProcessInfo.processInfo.environment["LOOM_PORTABLE"] == "1"
-#else
-let portableOnly = true
-#endif
 
 if portableOnly {
     #if os(Linux) || os(Windows)
@@ -195,6 +196,4 @@ if portableOnly {
     for target in package.targets where target.type == .test || target.type == .executable {
         target.linkerSettings = (target.linkerSettings ?? []) + rustLink
     }
-} else {
-    package.targets.first { $0.name == "LoomBridge" }?.linkerSettings = rustLink
 }
