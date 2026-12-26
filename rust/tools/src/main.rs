@@ -70,6 +70,9 @@ fn main() -> ExitCode {
         };
     }
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "diff" => {
+            command_result(args, loom_tools::elements::command(args))
+        }
         [cmd, args @ ..] if cmd == "graph" => {
             command_result(args, loom_tools::runner::graph::command(args))
         }

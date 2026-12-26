@@ -21,6 +21,7 @@ pub mod arguments;
 pub mod budget;
 pub mod catalog;
 pub mod diff;
+pub mod elements;
 pub mod files;
 pub mod mcp;
 pub mod profile;
