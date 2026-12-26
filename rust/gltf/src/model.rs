@@ -304,6 +304,16 @@ impl Mesh {
         self.check_positions(what)
     }
     fn check_positions(&self, what: &str) -> Result<()> {
+        if self
+            .positions
+            .iter()
+            .map(|v| v.abs().to_bits())
+            .max()
+            .unwrap_or(0)
+            <= 1e9f32.to_bits()
+        {
+            return Ok(());
+        }
         for v in &self.positions {
             if !v.is_finite() {
                 return Err(Malformed(format!("{what} positions are not finite")));
@@ -350,10 +360,7 @@ impl Builder<'_, '_> {
         {
             return Err(Malformed(format!("{what} {key} component type is invalid")));
         }
-        Ok(self
-            .store
-            .floats(i, &[shape], &format!("{what} {key}"))?
-            .to_vec())
+        self.store.editable(i, &[shape], &format!("{what} {key}"))
     }
     fn primitive(
         &mut self,
@@ -405,8 +412,7 @@ impl Builder<'_, '_> {
         self.store.draco(p, attrs, pos, ix, mode, what)?;
         let mut positions = self
             .store
-            .floats(pos, &["VEC3"], &format!("{what} POSITION"))?
-            .to_vec();
+            .editable(pos, &["VEC3"], &format!("{what} POSITION"))?;
         let mut normals = self.attribute(attrs, "NORMAL", "VEC3", vc, what)?;
         let material = p.optional("material", self.materials, what)?;
         let (mapping, optional) = material
@@ -602,9 +608,7 @@ fn name(bytes: &mut Vec<u8>, text: &str) {
     bytes.extend(text.as_bytes());
 }
 fn floats(bytes: &mut Vec<u8>, values: &[f32]) {
-    for v in values {
-        bytes.extend(v.to_le_bytes())
-    }
+    bytes.extend(values.iter().flat_map(|v| v.to_le_bytes()))
 }
 fn encode(
     materials: &[Material],
@@ -710,6 +714,8 @@ fn encode(
         if m.colors.len() > remaining {
             return Err(size_error());
         }
+        out.try_reserve(limits.payload_bytes - remaining + m.colors.len() - out.len())
+            .map_err(|_| size_error())?;
         for v in [&m.positions, &m.normals, &m.uvs] {
             floats(&mut out, v)
         }
@@ -734,9 +740,7 @@ fn encode(
                 }
             }
         }
-        for &v in &m.indices {
-            word(&mut out, v)
-        }
+        out.extend(m.indices.iter().flat_map(|v| v.to_le_bytes()));
     }
     for j in &skeleton.joints {
         let n = &scene.nodes[j.node];

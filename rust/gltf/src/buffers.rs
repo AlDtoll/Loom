@@ -179,6 +179,12 @@ struct Decoded {
     data: Vec<u8>,
 }
 const DRACO: &str = "KHR_draco_mesh_compression";
+#[derive(Clone)]
+enum FloatCache {
+    Empty,
+    Packed(usize),
+    Shared(Arc<[f32]>),
+}
 pub struct Store<'a> {
     buffers: Vec<Cow<'a, [u8]>>,
     views: Vec<View>,
@@ -187,7 +193,7 @@ pub struct Store<'a> {
     decoded: HashMap<usize, Decoded>,
     compressed: usize,
     required_draco: bool,
-    cache: Vec<Option<Arc<[f32]>>>,
+    cache: Vec<FloatCache>,
 }
 const MESHOPT: [&str; 2] = ["KHR_meshopt_compression", "EXT_meshopt_compression"];
 fn meshopt<'a, 'b>(v: &'b Object<'a>) -> Option<&'b Object<'a>> {
@@ -329,7 +335,7 @@ impl<'a> Store<'a> {
             .enumerate()
             .map(|(i, a)| accessor(i, a, &views))
             .collect::<Result<_>>()?;
-        let cache = vec![None; accessors.len()];
+        let cache = vec![FloatCache::Empty; accessors.len()];
         Ok(Self {
             buffers,
             views,
@@ -597,9 +603,55 @@ impl Store<'_> {
             .ok_or_else(|| LimitExceeded("accessor data exceeds the read budget".into()))?;
         Ok(())
     }
+    fn packed(&self, view: usize, a: Accessor, what: &str) -> Result<Vec<f32>> {
+        let too_large = || LimitExceeded(format!("{what} accessor is too large"));
+        let n = a.count.checked_mul(a.components).ok_or_else(too_large)?;
+        let bytes = self
+            .view(view)
+            .and_then(|b| b.get(a.offset..))
+            .and_then(|b| b.get(..n.checked_mul(4)?))
+            .ok_or_else(too_large)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(n).map_err(|_| too_large())?;
+        out.extend(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|&b| f32::from_le_bytes(b)),
+        );
+        Ok(out)
+    }
+    pub fn editable(&mut self, i: usize, allowed: &[&str], what: &str) -> Result<Vec<f32>> {
+        let a = self.get(i, allowed, what)?;
+        match &self.cache[i] {
+            FloatCache::Shared(v) => return Ok(v.to_vec()),
+            FloatCache::Packed(view) => return self.packed(*view, a, what),
+            FloatCache::Empty => {}
+        }
+        if let Some(view) = a.view
+            && a.component == 5126
+            && a.sparse.is_none()
+            && self.views[view].stride <= a.components * 4
+            && !self.decoded.contains_key(&i)
+        {
+            self.spend(
+                a.count
+                    .checked_mul(a.components)
+                    .ok_or_else(|| LimitExceeded(format!("{what} accessor is too large")))?,
+            )?;
+            let out = self.packed(view, a, what)?;
+            if out.iter().map(|v| v.abs().to_bits()).max().unwrap_or(0) >= f32::INFINITY.to_bits() {
+                return Err(Malformed(format!("{what} has non-finite values")));
+            }
+            self.cache[i] = FloatCache::Packed(view);
+            return Ok(out);
+        }
+        Ok(self.floats(i, allowed, what)?.to_vec())
+    }
     pub fn floats(&mut self, i: usize, allowed: &[&str], what: &str) -> Result<Arc<[f32]>> {
         let a = self.get(i, allowed, what)?;
-        if let Some(v) = &self.cache[i] {
+        if let FloatCache::Shared(v) = &self.cache[i] {
             return Ok(v.clone());
         }
         if matches!(a.element, "MAT2" | "MAT3") && a.component != 5126 {
@@ -607,12 +659,16 @@ impl Store<'_> {
                 "{what} packed matrices are not supported"
             )));
         }
-        let out = self.read(i, a, what, |n| a.float(n))?;
+        let out = if let FloatCache::Packed(view) = self.cache[i] {
+            self.packed(view, a, what)?
+        } else {
+            self.read(i, a, what, |n| a.float(n))?
+        };
         if out.iter().any(|v| !v.is_finite()) {
             return Err(Malformed(format!("{what} has non-finite values")));
         }
         let data: Arc<[f32]> = out.into();
-        self.cache[i] = Some(data.clone());
+        self.cache[i] = FloatCache::Shared(data.clone());
         Ok(data)
     }
     pub fn uints(&mut self, i: usize, allowed: &[&str], what: &str) -> Result<Vec<u32>> {

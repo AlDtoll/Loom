@@ -208,8 +208,14 @@ pub fn bake(
     cards: &mut [f32],
     indices: &mut [u32],
 ) {
-    for p in positions.as_chunks_mut::<3>().0 {
-        *p = xyz(transform(m, [p[0], p[1], p[2], 1.]))
+    if *m == IDENTITY && m[3][..3].iter().all(|v| v.to_bits() == 0) {
+        for v in positions {
+            *v += 0.0
+        }
+    } else {
+        for p in positions.as_chunks_mut::<3>().0 {
+            *p = xyz(transform(m, [p[0], p[1], p[2], 1.]))
+        }
     }
     let [a, b, c, _] = m.map(xyz);
     let [x, y, z] = [a, b, c].map(|v| v.map(f64::from));

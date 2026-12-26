@@ -1,5 +1,6 @@
 import argparse
 import base64
+import gzip
 import json
 import os
 from pathlib import Path
@@ -14,18 +15,27 @@ parser.add_argument("--iterations",type=int,default=4096)
 parser.add_argument("--seconds",type=int)
 parser.add_argument("--first",type=int,default=0)
 parser.add_argument("--stage",choices=["buffers","scene","static","animated","textures","payload"],default="buffers")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--record",type=Path)
+mode.add_argument("--replay",type=Path)
 args = parser.parse_args()
 out = args.out.resolve()
 pkg = Path(__file__).resolve().parent
 suffix = ".exe" if os.name=="nt" else ""
 swift = out/("swift-reference"+suffix)
 rust = out/"target/release/examples"/("buffers_compare"+suffix)
-subprocess.run(["cargo","build","-j","6","--release","--manifest-path",pkg/"Cargo.toml","--example","buffers_compare","--target-dir",out/"target"],check=True)
+record = gzip.open(args.record,"wb",compresslevel=1) if args.record else None
+if args.replay:
+    rust = out/("rust-reference"+suffix)
+else:
+    subprocess.run(["cargo","build","-j","6","--release","--manifest-path",pkg/"Cargo.toml","--example","buffers_compare","--target-dir",out/"target"],check=True)
 compared = accepted = 0
 
 def compare(rows):
     global compared,accepted
     data = b"\n".join(rows)+b"\n"
+    if record:
+        record.write(f"{args.stage} {len(rows)}\n".encode()+data)
     try:
         reference = subprocess.check_output([swift,args.stage],input=data).splitlines()
         candidate = subprocess.check_output([rust,args.stage],input=data)
@@ -125,6 +135,13 @@ def fixtures():
                         yield base64.b64encode(json.dumps(case).encode())
         return
     if args.stage=="static":
+        for count in (3,300000):
+            data=struct.pack("<9f",-0.0,0,0,1,-0.0,0,-0.0,1,2**-149)*(count//3)
+            primitive=dict(attributes=dict(POSITION=0))
+            value=dict(asset=dict(version="2.0"),buffers=[dict(byteLength=len(data))],bufferViews=[dict(buffer=0,byteLength=len(data))],accessors=[dict(bufferView=0,componentType=5126,count=count,type="VEC3")],meshes=[dict(primitives=[primitive]*(2 if count==3 else 1))],nodes=[dict(mesh=0)],scenes=[dict(nodes=[0])],scene=0)
+            doc=json.dumps(value).encode()
+            doc+=b" "*(-len(doc)%4)
+            yield base64.b64encode(struct.pack("<5I",0x46546c67,2,28+len(doc)+len(data),len(doc),0x4e4f534a)+doc+struct.pack("<2I",len(data),0x004e4942)+data)
         for seed in (1,2,3,5):
             yield seeds[seed]
         glb=base64.b64decode(seeds[5])
@@ -193,32 +210,50 @@ def fixtures():
                             a["sparse"] = dict(count=2,indices=dict(bufferView=0,componentType=5121,byteOffset=index),values=dict(bufferView=0,byteOffset=5))
                         yield base64.b64encode(json.dumps(value).encode())
 
-batch = []
-for row in fixtures():
-    batch.append(row)
-    if len(batch)==64:
+def run():
+    batch = []
+    for row in fixtures():
+        batch.append(row)
+        if len(batch)==64:
+            compare(batch)
+            batch = []
+    if batch:
         compare(batch)
-        batch = []
-if batch:
-    compare(batch)
-start = last = time.monotonic()
-index = args.first
-while args.stage not in ("static","animated","textures"):
-    count = 32
-    if args.seconds is None:
-        count = min(count,args.first+args.iterations-index)
-        if count<=0:
+    start = last = time.monotonic()
+    index = args.first
+    while args.stage not in ("static","animated","textures"):
+        count = 32
+        if args.seconds is None:
+            count = min(count,args.first+args.iterations-index)
+            if count<=0:
+                break
+        elif time.monotonic()-start>=args.seconds:
             break
-    elif time.monotonic()-start>=args.seconds:
-        break
-    rows = subprocess.check_output([swift,str(args.seed),str(index),str(count)]).splitlines()
-    if len(rows)!=count:
-        raise RuntimeError("incomplete generator batch")
-    compare(rows)
-    index += count
-    now = time.monotonic()
-    if now-last>=60:
-        print(f"{now-start:.1f}s next {index}, {compared} comparisons",flush=True)
-        last = now
-print(f"{time.monotonic()-start:.1f}s seed {args.seed} iterations [{args.first}, {index})")
+        rows = subprocess.check_output([swift,str(args.seed),str(index),str(count)]).splitlines()
+        if len(rows)!=count:
+            raise RuntimeError("incomplete generator batch")
+        compare(rows)
+        index += count
+        now = time.monotonic()
+        if now-last>=60:
+            print(f"{now-start:.1f}s next {index}, {compared} comparisons",flush=True)
+            last = now
+    print(f"{time.monotonic()-start:.1f}s seed {args.seed} iterations [{args.first}, {index})")
+
+if args.replay:
+    with gzip.open(args.replay,"rb") as source:
+        while header:=source.readline():
+            args.stage,count=header.decode().split()
+            rows=[source.readline() for _ in range(int(count))]
+            if not rows or not all(row.endswith(b"\n") for row in rows):
+                raise RuntimeError("incomplete replay")
+            compare([row[:-1] for row in rows])
+    if not compared:
+        raise RuntimeError("empty replay")
+elif record:
+    with record:
+        for args.stage in ("textures","animated","static","payload"):
+            run()
+else:
+    run()
 print(f"{compared} comparisons, {accepted} decoded, {compared-accepted} refused, zero differences")
