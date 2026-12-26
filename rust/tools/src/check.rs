@@ -1,8 +1,5 @@
 use crate::{cost::Cost, docs::quote, fixture};
-use loom_compiler::{
-    CompileError, Options, Prelude, Trust, compile_with_performance_checks as compile,
-    libraries::Libraries,
-};
+use loom_compiler::{CompileError, Options, Prelude, Trust, libraries::Libraries};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -448,7 +445,10 @@ impl Environment {
             if previous.as_ref().is_none_or(|(p, _)| p != &screen) {
                 let source = fs::read_to_string(&screen)
                     .map_err(|e| Issue::new(file, "error", e.to_string()))?;
-                match compile(source.strip_prefix('\u{feff}').unwrap_or(&source), &options) {
+                match crate::files::compile_checked(
+                    source.strip_prefix('\u{feff}').unwrap_or(&source),
+                    &options,
+                ) {
                     Ok(c) => *previous = Some((screen.clone(), c.document)),
                     Err(_) if all.contains(screen.as_path()) => {
                         return Err(Issue::new(
@@ -471,7 +471,7 @@ impl Environment {
             return Ok(());
         }
         *previous = None;
-        let compiled = match compile(text, &options) {
+        let compiled = match crate::files::compile_checked(text, &options) {
             Ok(c) => c,
             Err(e)
                 if e.message == "no views" && e.file.is_none() && crate::files::is_module(text) =>

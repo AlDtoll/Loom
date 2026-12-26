@@ -63,7 +63,11 @@ pub fn module_root(file: &Path) -> &Path {
         .unwrap_or(dir)
 }
 
-pub fn module(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
+fn module_file(
+    root: &Path,
+    name: &str,
+    importer: Option<&str>,
+) -> Result<(PathBuf, Vec<u8>), String> {
     if name
         .split_once(':')
         .is_some_and(|(prefix, _)| !prefix.contains('/'))
@@ -85,11 +89,35 @@ pub fn module(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleS
     }
     let data = bytes(&path, 1 << 20, true)
         .map_err(|_| "module must be a regular file of at most 1 MiB")?;
+    Ok((path, data))
+}
+
+pub fn module(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
+    let (path, data) = module_file(root, name, importer)?;
     let text = String::from_utf8(data).map_err(|_| "module must be UTF-8 and at most 1 MiB")?;
     Ok(ModuleSource {
         id: path.to_string_lossy().into_owned(),
         text,
     })
+}
+
+pub fn compile_checked(
+    source: &str,
+    options: &loom_compiler::Options<'_>,
+) -> Result<loom_compiler::Compiled, loom_compiler::CompileError> {
+    let Some(file) = options.source_id.map(Path::new) else {
+        return loom_compiler::compile_with_performance_checks(source, options);
+    };
+    let folder = file.parent().unwrap_or(file);
+    let root = module_root(file);
+    let resource = |name: &str| {
+        let path = profile_path(folder, name).ok()?;
+        String::from_utf8(bytes(&path, loom_svg::Limits::APP.max_source_bytes, true).ok()?).ok()
+    };
+    let binary = |name: &str, importer: Option<&str>| {
+        module_file(root, name, importer).map(|(_, bytes)| bytes)
+    };
+    loom_compiler::compile_with_assets(source, options, &resource, &binary, None, true)
 }
 
 pub fn is_module(source: &str) -> bool {
