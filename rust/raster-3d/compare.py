@@ -57,7 +57,12 @@ def build_reference():
 
     for name in ("LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomWireBytes",
                  "LoomCore", "LoomWorkers", "LoomDeformables", "LoomModelPayload", "Loom3DPhysics"):
-        objects.append(compile_module(name, sorted((sources / name).rglob("*.swift"))))
+        files = sorted((sources / name).rglob("*.swift"))
+        if name == "LoomSIMD":
+            exported = modules / "LoomSIMD.swift"
+            write_changed(exported, "@_exported import LoomPortableSIMD\n")
+            files = [exported if f.name == exported.name else f for f in files]
+        objects.append(compile_module(name, files))
     ui = sources / "LoomUI" / "Portable"
     protocol = (ui / "ImageSource.swift").read_text(encoding="utf-8")
     start = protocol.index("public protocol LoomModelAssetSource:")
