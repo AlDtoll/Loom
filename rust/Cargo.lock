@@ -143,10 +143,12 @@ dependencies = [
 name = "loom-scene-3d"
 version = "0.1.0"
 dependencies = [
+ "loom-compiler",
  "loom-game",
  "loom-model-payload",
  "loom-motion",
  "loom-raster-3d",
+ "loom-runtime",
  "loom-terrain-particles",
 ]
 

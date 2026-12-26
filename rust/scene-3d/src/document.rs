@@ -1,0 +1,556 @@
+use super::*;
+use loom_runtime::layout::style::key;
+use loom_runtime::model::Value;
+use loom_runtime::page::Snapshot as PageSnapshot;
+use loom_runtime::session::{EvaluatedProperty, Instance, Session};
+use loom_runtime::values::Values;
+use loom_terrain_particles::{Mesh, primitives::Primitive};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy)]
+struct Record<'a> {
+    values: Values<'a>,
+    fields: (&'a [loom_runtime::model::StringId], &'a [Value]),
+}
+impl<'a> Record<'a> {
+    fn new(values: Values<'a>, value: Value) -> Self {
+        let fields = match value {
+            Value::Record(id) => values.record(id).ok(),
+            _ => None,
+        };
+        Self {
+            values,
+            fields: fields.unwrap_or((&[], &[])),
+        }
+    }
+    fn get(self, name: &str) -> Option<Value> {
+        self.fields
+            .0
+            .iter()
+            .position(|k| self.values.string(*k) == Ok(name))
+            .and_then(|i| self.fields.1.get(i).copied())
+    }
+    fn text(self, name: &str) -> Option<&'a str> {
+        if let Value::String(id) = self.get(name)? {
+            self.values.string(id).ok()
+        } else {
+            None
+        }
+    }
+    fn list(self, name: &str) -> Option<&'a [Value]> {
+        if let Value::List(range) = self.get(name)? {
+            self.values.list(range).ok()
+        } else {
+            None
+        }
+    }
+    fn number(self, value: Option<Value>, fallback: f32) -> f32 {
+        value
+            .and_then(|v| self.values.double(v))
+            .map_or(fallback, |d| scalar(d, fallback))
+    }
+    fn float(self, name: &str, fallback: f32) -> f32 {
+        self.number(self.get(name), fallback)
+    }
+    fn boolean(self, name: &str, fallback: bool) -> bool {
+        self.get(name)
+            .and_then(|v| self.values.truth(v).ok())
+            .unwrap_or(fallback)
+    }
+    fn vector(self, name: &str, fallback: V) -> V {
+        if let Some(x) = self
+            .get(name)
+            .and_then(|v| self.values.double(v))
+            .filter(|x| x.is_finite())
+        {
+            return [scalar(x, 0.); 3];
+        }
+        self.list(name)
+            .filter(|l| l.len() >= 3)
+            .map_or(fallback, |l| {
+                std::array::from_fn(|i| self.number(Some(l[i]), fallback[i]))
+            })
+    }
+    fn color(self, value: Option<Value>, fallback: u32) -> u32 {
+        let Some(value) = value else { return fallback };
+        let rgb = if let Value::String(id) = value {
+            let Ok(name) = self.values.string(id) else {
+                return fallback;
+            };
+            let name = name.strip_prefix('#').unwrap_or(name);
+            match name {
+                "white" => 0xffffff,
+                "black" => 0,
+                "red" => 0xe5484d,
+                "green" => 0x30a46c,
+                "blue" => 0x0091ff,
+                "yellow" => 0xf5d90a,
+                "orange" => 0xf76808,
+                "gray" | "grey" => 0x8b8d98,
+                _ => match (name.len(), u32::from_str_radix(name, 16)) {
+                    (3, Ok(n)) if name.bytes().all(|c| c.is_ascii_hexdigit()) => {
+                        ((n >> 8) << 16 | (n >> 4 & 15) << 8 | (n & 15)) * 17
+                    }
+                    (6, Ok(n)) => n,
+                    (8, Ok(n)) => return n.swap_bytes(),
+                    _ => return fallback,
+                },
+            }
+        } else {
+            let Some(n) = self
+                .values
+                .integer(value)
+                .filter(|v| (0..=0xffffff).contains(v))
+            else {
+                return fallback;
+            };
+            n as u32
+        };
+        (rgb.swap_bytes() >> 8) | 0xff000000
+    }
+}
+fn property(props: &[EvaluatedProperty], key: u16) -> Value {
+    props
+        .iter()
+        .find(|p| p.key == key)
+        .map_or(Value::Null, |p| p.value)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DocumentError {
+    MissingScene,
+    Unsupported(String),
+    InvalidGeometry,
+}
+#[derive(Clone, Copy)]
+struct Element {
+    key: u64,
+    parent: Option<u64>,
+    shown: bool,
+    node: bool,
+    target: bool,
+}
+pub struct DocumentScene {
+    pub driver: Driver,
+    trust: Trust,
+    stamp: Option<(u64, u64, u64)>,
+    scope: Vec<Element>,
+    next: Vec<Element>,
+    geometry: [Option<Bounds>; 4],
+    updates: Vec<AuthoredNode>,
+}
+impl DocumentScene {
+    pub fn new(trust: Trust) -> Self {
+        Self {
+            driver: Driver::new(trust),
+            trust,
+            stamp: None,
+            scope: vec![],
+            next: vec![],
+            geometry: [None; 4],
+            updates: vec![],
+        }
+    }
+    fn primitive(&mut self, name: &str) -> Result<(u32, Bounds), DocumentError> {
+        let (index, primitive) = match name {
+            "sphere" => (
+                1,
+                Primitive::Sphere {
+                    segments: 24,
+                    rings: 16,
+                },
+            ),
+            "plane" => (2, Primitive::Plane),
+            "cylinder" => (3, Primitive::Cylinder { segments: 24 }),
+            _ => (0, Primitive::Box),
+        };
+        if let Some(b) = self.geometry[index] {
+            return Ok((index as u32, b));
+        }
+        let mut mesh = Mesh::default();
+        primitive
+            .build(&mut mesh)
+            .map_err(|_| DocumentError::InvalidGeometry)?;
+        let b = Bounds {
+            lo: mesh.lo,
+            hi: mesh.hi,
+        };
+        let asset = generated_mesh(mesh, self.trust).map_err(|_| DocumentError::InvalidGeometry)?;
+        self.driver.mesh(index as u32, Some(&asset));
+        self.geometry[index] = Some(b);
+        Ok((index as u32, b))
+    }
+    fn read(&mut self, element: Element, r: Record<'_>) -> Result<AuthoredNode, DocumentError> {
+        let mut item = AuthoredNode {
+            key: element.key,
+            parent: element.parent,
+            node: Node {
+                pose: Pose {
+                    position: r.vector("position", [0.; 3]),
+                    rotation: r.vector("rotation", [0.; 3]),
+                    scale: r.vector("scale", [1.; 3]),
+                },
+                size: r.vector("size", [1.; 3]),
+                visible: r.boolean("visible", true),
+                shape: None,
+            },
+            motion: None,
+            surface: None,
+            light: None,
+        };
+        let color = r.color(r.get("color"), u32::MAX);
+        match r.text("kind").unwrap_or("group") {
+            "group" => (),
+            "mesh" if r.get("geometry").unwrap_or(Value::Null) == Value::Null => {
+                let (mesh, b) = self.primitive(r.text("shape").unwrap_or("box"))?;
+                item.node.shape = Some(b);
+                let mat = Record::new(r.values, r.get("material").unwrap_or(Value::Null));
+                let kind = mat
+                    .text("case")
+                    .or_else(|| r.text("material"))
+                    .unwrap_or("lambert");
+                if !matches!(kind, "unlit" | "lambert" | "pbr") {
+                    return Err(DocumentError::Unsupported(kind.to_owned()));
+                }
+                let has_record = matches!(r.get("material"), Some(Value::Record(_)));
+                item.surface = Some(Surface {
+                    mesh,
+                    material: Material::resolve(kind, "", false, self.trust),
+                    shader: None,
+                    color: r.color(mat.get("_0").or_else(|| mat.get("color")), color),
+                    roughness: if has_record {
+                        (mat.float("roughness", 0.5).clamp(0., 1.) * 255.) as u8
+                    } else {
+                        128
+                    },
+                    metalness: (mat.float("metalness", 0.).clamp(0., 1.) * 255.) as u8,
+                });
+            }
+            "light" => {
+                let kind = match r.text("light") {
+                    Some("ambient") => LightKind::Ambient,
+                    Some("point") => LightKind::Point {
+                        range: r.float("range", 8.).max(0.01),
+                    },
+                    _ => LightKind::Sun {
+                        direction: r.vector("direction", [-0.4, -1., -0.3]),
+                        shadows: r.boolean("shadow", true),
+                    },
+                };
+                item.light = Some(Lamp {
+                    kind,
+                    color,
+                    intensity: r.float(
+                        "intensity",
+                        if kind == LightKind::Ambient { 0.4 } else { 1. },
+                    ),
+                });
+            }
+            kind => return Err(DocumentError::Unsupported(kind.into())),
+        }
+        let velocity = r.vector("move", [0.; 3]);
+        let spin = r.vector("spin", [0.; 3]);
+        if velocity != [0.; 3] || spin != [0.; 3] {
+            let wrap = r
+                .list("wrap")
+                .filter(|l| l.len() == 2)
+                .map_or([0.; 2], |l| {
+                    [r.number(Some(l[0]), 0.), r.number(Some(l[1]), 0.)]
+                });
+            item.motion = Some(Motion {
+                velocity,
+                spin,
+                wrap,
+            });
+        }
+        Ok(item)
+    }
+    fn configure(&mut self, r: Record<'_>, camera: Record<'_>, target: Option<u64>, follow: bool) {
+        let d = &mut self.driver;
+        let kind = camera
+            .text("case")
+            .or_else(|| r.text("camera"))
+            .unwrap_or("perspective");
+        let ortho = kind == "ortho";
+        let mut c = Camera::default();
+        c.target = camera.vector("target", [0.; 3]);
+        c.position = camera.vector("position", if ortho { [10.; 3] } else { c.position });
+        c.fov = camera
+            .number(
+                camera.get("fov").or_else(|| camera.get("_0")),
+                if follow { 45. } else { 50. },
+            )
+            .clamp(1., 170.);
+        if ortho || follow && camera.get("size").is_some() {
+            c.ortho_size = Some(
+                camera
+                    .number(camera.get("size").or_else(|| camera.get("_0")), 10.)
+                    .max(0.01),
+            );
+        }
+        if let Some(l) = camera.list("shift").filter(|l| l.len() == 2) {
+            c.shift = std::array::from_fn(|i| camera.number(Some(l[i]), 0.).clamp(-4., 4.));
+        }
+        d.camera.camera = c;
+        d.follow_instance = follow.then(|| {
+            (
+                target,
+                camera.vector("offset", [0., 7., 7.]),
+                camera.float("smoothing", 0.15).clamp(0., 5.),
+            )
+        });
+        if !follow {
+            d.camera.follow = None;
+        }
+        let rig = &mut d.camera.rig;
+        rig.dead_zone = camera.vector("deadZone", [0.; 3]).map(f32::abs);
+        rig.look_ahead = if camera.list("lookAhead").is_some() {
+            camera.vector("lookAhead", [0.; 3])
+        } else {
+            [camera.float("lookAhead", 0.).clamp(0., 10.); 3]
+        };
+        rig.look_ahead_smoothing = camera.float("lookAheadSmoothing", 0.3).clamp(0., 5.);
+        rig.shake_amplitude = [camera.float("shake", 0.25).clamp(0., 100.); 3];
+        rig.shake_decay = camera.float("shakeDecay", 1.6).clamp(0.01, 20.);
+        d.camera.rigged =
+            follow && (camera.get("deadZone").is_some() || camera.get("lookAhead").is_some());
+        let cfg = &mut d.config;
+        cfg.seed = r.get("seed").and_then(|v| r.values.double(v)).unwrap_or(1.);
+        rig.seed(cfg.effective(60.).seed as u64);
+        cfg.background = r.color(r.get("background"), 0);
+        cfg.fog_color = r.get("fogColor").map(|v| r.color(Some(v), u32::MAX));
+        cfg.fog = r
+            .list("fog")
+            .filter(|l| l.len() == 2)
+            .map(|l| [r.number(Some(l[0]), 10.), r.number(Some(l[1]), 40.)]);
+        cfg.contacts = r.boolean("contactShadows", true);
+        cfg.linear = r.boolean("linear", false);
+        cfg.frost = r.float("frost", 0.);
+        cfg.gust = r.float("gust", 1.);
+        cfg.wetness = r.float("wetness", 0.);
+        cfg.vignette = r.float("vignette", 0.);
+        cfg.idle_fps = r
+            .get("idleFps")
+            .and_then(|v| r.values.double(v))
+            .unwrap_or(0.);
+        cfg.tick_fps = r
+            .get("tickFps")
+            .and_then(|v| r.values.double(v))
+            .unwrap_or(0.);
+        cfg.atmosphere.mist = r.float("mist", 0.).clamp(0., 1.);
+        let cloud = r.get("cloudShadows").unwrap_or(Value::Null);
+        let clouds = Record::new(r.values, cloud);
+        cfg.atmosphere.clouds =
+            if matches!(cloud, Value::Record(_)) || r.boolean("cloudShadows", false) {
+                [
+                    clouds.float("coverage", 0.5),
+                    clouds.float("scale", 12.),
+                    clouds.float("softness", 0.5),
+                    clouds.float("darkness", 0.6),
+                ]
+            } else {
+                [0.; 4]
+            };
+        cfg.atmosphere.velocity = clouds
+            .list("speed")
+            .filter(|v| v.len() >= 2)
+            .map(|v| std::array::from_fn(|i| r.number(Some(v[i]), 0.).clamp(-100., 100.)));
+        let mut wind = [0.; 3];
+        for &field in r.list("fields").unwrap_or(&[]).iter().take(16) {
+            let field = Record::new(r.values, field);
+            if field.text("case") == Some("wind") {
+                wind = add(
+                    wind,
+                    scale(
+                        field.vector("vector", [0.; 3]),
+                        field.float("strength", 1.).clamp(-100., 100.),
+                    ),
+                )
+            }
+        }
+        d.wind = wind.map(|v| v.clamp(-100., 100.));
+        d.paused = r.boolean("paused", false);
+        d.ticking = r.boolean("ticks", true);
+        d.shadows = r.boolean("shadows", true);
+        d.shadow_strength = r.float("shadowStrength", 0.65).clamp(0., 1.);
+        d.shadow_ambient = r.float("shadowAmbient", 1.).clamp(0., 1.);
+        d.budget.budget_ms = TickBudget::new(
+            self.trust,
+            r.get("tickBudget")
+                .and_then(|v| r.values.double(v))
+                .unwrap_or(f64::NAN),
+        )
+        .budget_ms;
+    }
+    pub fn frame(
+        &mut self,
+        page: &PageSnapshot<'_, '_>,
+        root: usize,
+        elapsed: f64,
+        size: [f32; 2],
+        physics: &mut impl Physics,
+        poses: &mut impl ModelPoses,
+    ) -> Result<Frame<'_>, DocumentError> {
+        self.frame_session(
+            page.session,
+            page.session_id,
+            root,
+            elapsed,
+            size,
+            physics,
+            poses,
+        )
+    }
+    pub fn frame_session(
+        &mut self,
+        session: &Session<'_>,
+        session_id: u64,
+        root: usize,
+        elapsed: f64,
+        size: [f32; 2],
+        physics: &mut impl Physics,
+        poses: &mut impl ModelPoses,
+    ) -> Result<Frame<'_>, DocumentError> {
+        let instances = session.instances();
+        let owner = instances.get(root).ok_or(DocumentError::MissingScene)?;
+        let properties =
+            |i: &Instance| i.properties.slice(session.properties()).unwrap_or_default();
+        let fields = property(properties(owner), key::SCENE3D);
+        if fields == Value::Null {
+            return Err(DocumentError::MissingScene);
+        }
+        let stamp = (session_id, owner.identity.0, session.revision());
+        if self.stamp == Some(stamp) {
+            return Ok(self.driver.frame(elapsed, size, &[], physics, poses));
+        }
+        self.updates.clear();
+        let mut changes = Vec::new();
+        let values = session.values();
+        let dirty = session.changed().filter(|_| {
+            self.stamp.is_some_and(|(s, k, r)| {
+                s == stamp.0 && k == stamp.1 && r.checked_add(1) == Some(stamp.2)
+            })
+        });
+        let record = Record::new(values, fields);
+        let camera = Record::new(values, record.get("camera").unwrap_or(Value::Null));
+        let follow = camera.text("case") == Some("follow");
+        let name = if follow {
+            camera
+                .text("_0")
+                .or_else(|| camera.text("id"))
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let target = |props: &[EvaluatedProperty]| {
+            !name.is_empty()
+                && matches!(property(props,48), Value::String(id) if values.string(id)==Ok(name))
+        };
+        let config_changed = dirty.is_none_or(|d| d.contains(&(root as u32)));
+        let mut full = true;
+        if let Some(dirty) = dirty.filter(|_| !config_changed || !follow) {
+            full = false;
+            for &i in dirty {
+                let i = i as usize;
+                let Some(j) = i.checked_sub(root + 1) else {
+                    continue;
+                };
+                let Some(element) = self.scope.get(j).copied() else {
+                    continue;
+                };
+                let Some(instance) = instances.get(i) else {
+                    full = true;
+                    break;
+                };
+                let props = properties(instance);
+                let value = property(props, key::NODE3D);
+                let hidden = values.truth(property(props, key::HIDDEN)).unwrap_or(false);
+                if element.target != target(props)
+                    || element.key != instance.identity.0
+                    || hidden
+                    || !element.shown
+                    || element.node != (value != Value::Null)
+                {
+                    full = true;
+                    break;
+                }
+                if element.node {
+                    let item = self.read(element, Record::new(values, value))?;
+                    self.updates.push(item);
+                }
+            }
+        }
+        if full {
+            self.updates.clear();
+            self.next.clear();
+            let cap = self.trust.limits().nodes;
+            for instance in &instances[root + 1..] {
+                let Some(i) = instance.parent.map(|n| n as usize).filter(|p| *p >= root) else {
+                    break;
+                };
+                let (parent, open) = if i == root {
+                    (None, true)
+                } else {
+                    let e = self
+                        .next
+                        .get(i - root - 1)
+                        .ok_or(DocumentError::MissingScene)?;
+                    (if e.node { Some(e.key) } else { e.parent }, e.shown)
+                };
+                let props = properties(instance);
+                let value = property(props, key::NODE3D);
+                let shown = open
+                    && !values.truth(property(props, key::HIDDEN)).unwrap_or(false)
+                    && self.updates.len() < cap;
+                let element = Element {
+                    key: instance.identity.0,
+                    parent,
+                    shown,
+                    node: shown && value != Value::Null,
+                    target: target(props),
+                };
+                self.next.push(element);
+                if element.node {
+                    let item = self.read(element, Record::new(values, value))?;
+                    self.updates.push(item)
+                }
+            }
+            let next: HashMap<_, _> = self
+                .next
+                .iter()
+                .filter(|e| e.node)
+                .map(|e| (e.key, e.parent))
+                .collect();
+            let same = self
+                .stamp
+                .is_some_and(|(s, k, _)| s == stamp.0 && k == stamp.1);
+            if same {
+                for e in self.scope.iter().filter(|e| e.node) {
+                    if next.get(&e.key).is_some_and(|p| *p != e.parent) {
+                        changes.push(Command::Detach(e.key))
+                    }
+                }
+            }
+            for e in self.scope.iter().rev().filter(|e| e.node) {
+                if !same || !next.contains_key(&e.key) {
+                    changes.push(Command::Forget(e.key))
+                }
+            }
+            std::mem::swap(&mut self.scope, &mut self.next);
+        }
+        if full || config_changed {
+            let key = if follow {
+                self.scope
+                    .iter()
+                    .find(|e| e.node && e.target)
+                    .map(|e| e.key)
+            } else {
+                None
+            };
+            self.configure(record, camera, key, follow && !name.is_empty());
+        }
+        changes.extend(self.updates.iter().map(Command::Sync));
+        self.stamp = Some(stamp);
+        Ok(self.driver.frame(elapsed, size, &changes, physics, poses))
+    }
+}

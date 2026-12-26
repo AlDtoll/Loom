@@ -94,8 +94,21 @@ impl Default for Placed {
         }
     }
 }
+#[derive(Clone, Copy, Debug)]
+pub struct AuthoredNode {
+    pub key: u64,
+    pub parent: Option<u64>,
+    pub node: Node,
+    pub motion: Option<Motion>,
+    pub surface: Option<Surface>,
+    pub light: Option<Lamp>,
+}
+
 #[derive(Clone, Copy)]
 pub enum Command<'a> {
+    Sync(&'a AuthoredNode),
+    Detach(u64),
+    Forget(u64),
     Tag(Id, Option<u32>),
     Model(Id, Option<u32>),
     Surface(Id, Option<Surface>),
@@ -155,6 +168,8 @@ struct Tween {
 }
 #[derive(Default)]
 struct Tables {
+    authored: std::collections::HashMap<u64, Id>,
+    keys: Vec<Option<u64>>,
     tags: Vec<Option<u32>>,
     models: Vec<(Id, u32)>,
     model_changes: Vec<(Id, Bounds)>,
@@ -199,6 +214,9 @@ impl Snapshot<'_> {
             .get(self.data.resolve(id)?)?
             .as_ref()
             .copied()
+    }
+    pub fn authored(&self, key: u64) -> Option<Id> {
+        self.data.authored.get(&key).copied()
     }
     pub fn models(&self) -> &[(Id, u32)] {
         &self.data.models
@@ -425,6 +443,41 @@ impl Tables {
     }
     fn command(&mut self, c: Command, time: f64, limit: usize) -> Option<()> {
         match c {
+            Command::Sync(authored) => {
+                let parent = match authored.parent {
+                    Some(key) => Some(*self.authored.get(&key)?),
+                    None => None,
+                };
+                let id = if let Some(&id) = self.authored.get(&authored.key) {
+                    let i = self.resolve(id)?;
+                    if self.links[i].parent != self.parent(parent)? {
+                        self.command(Command::Parent(id, parent), time, limit)?;
+                    }
+                    self.command(Command::Set(id, authored.node), time, limit)?;
+                    id
+                } else {
+                    self.command(Command::Add(parent, authored.node), time, limit)?;
+                    let id = *self.added.last()?;
+                    let i = id.index as usize;
+                    if self.keys.len() <= i {
+                        self.keys.resize(i + 1, None);
+                    }
+                    self.keys[i] = Some(authored.key);
+                    self.authored.insert(authored.key, id);
+                    id
+                };
+                self.command(Command::Move(id, authored.motion), time, limit)?;
+                self.command(Command::Surface(id, authored.surface), time, limit)?;
+                self.command(Command::Lamp(id, authored.light), time, limit)?;
+            }
+            Command::Detach(key) => {
+                let id = *self.authored.get(&key)?;
+                self.command(Command::Parent(id, None), time, limit)?;
+            }
+            Command::Forget(key) => {
+                let id = *self.authored.get(&key)?;
+                self.command(Command::Remove(id), time, limit)?;
+            }
             Command::Tag(id, tag) => {
                 let i = self.resolve(id)?;
                 if self.tags.len() <= i {
@@ -513,6 +566,9 @@ impl Tables {
                     self.stop_tween(j);
                     self.stop_motion(j);
                     self.removed.push(self.id(j));
+                    if let Some(key) = self.keys.get_mut(j).and_then(Option::take) {
+                        self.authored.remove(&key);
+                    }
                     if let Some(surface) = self.surfaces.get_mut(j) {
                         *surface = None
                     }

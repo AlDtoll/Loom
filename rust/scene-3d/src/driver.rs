@@ -14,6 +14,9 @@ pub struct Driver {
     pub ticking: bool,
     pub wind: V,
     pub shadows: bool,
+    pub shadow_strength: f32,
+    pub shadow_ambient: f32,
+    pub(crate) follow_instance: Option<(Option<u64>, V, f32)>,
     last_tick: f64,
     limit: f64,
 }
@@ -42,6 +45,9 @@ impl Driver {
             ticking: true,
             wind: [0.; 3],
             shadows: true,
+            shadow_strength: 0.65,
+            shadow_ambient: 1.,
+            follow_instance: None,
             last_tick: 0.,
             limit: trust.limits().ticks as f64,
         }
@@ -70,6 +76,17 @@ impl Driver {
             .scene
             .evaluate(self.time, step as f32, commands, physics, poses);
         let c = self.config.effective(60.);
+        if let Some((key, offset, smoothing)) = self.follow_instance {
+            let id = key.and_then(|k| snapshot.authored(k)).unwrap_or(Id {
+                index: u32::MAX,
+                generation: 0,
+            });
+            self.camera.follow = Some(Follow {
+                id,
+                offset,
+                smoothing,
+            });
+        }
         let camera = self.camera.look(&snapshot, step, None);
         let projection = camera.project(size);
         self.phases
@@ -98,6 +115,8 @@ impl Driver {
         picture.detail.wetness = c.wetness;
         let active = snapshot.lighting(&mut view.light, c.linear);
         c.atmosphere.configure(&mut view.light, &self.phases);
+        view.light.strength = self.shadow_strength;
+        view.light.shadow_ambient = self.shadow_ambient;
         view.light.fog = c.fog;
         view.light.fog_color = rgb(c.fog_color.unwrap_or(c.background));
         view.light.projection = (active && self.shadows)
