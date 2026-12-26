@@ -8,6 +8,7 @@ mod container;
 mod flac;
 mod interchange;
 mod movie;
+mod mp3;
 mod pcmfile;
 mod track;
 mod transform;
@@ -239,5 +240,21 @@ impl<'a> Pcm<'a> {
             frames: self.frames.into(),
             samples,
         })
+    }
+}
+
+pub fn decode_file(input: &[u8], limits: Limits) -> Result<Payload, Error> {
+    if !i64::try_from(input.len()).is_ok_and(|n| n <= limits.max_file_bytes) {
+        return Err(Error::LimitExceeded);
+    }
+    match Container::sniff(input) {
+        Some(Container::Wav) => decode_wave(input, limits),
+        Some(Container::Caf) => decode_caf(input, limits),
+        Some(Container::M4a) => decode_movie(input, limits),
+        Some(Container::Aac) => decode_adts(input, limits),
+        None if flac::audio_bytes(input).starts_with(b"fLaC") => decode_flac(input, limits),
+        None if input.starts_with(b"FORM") => decode_interchange(input, limits),
+        None if input.starts_with(b"OggS") => decode_ogg(input, limits),
+        None => mp3::decode_mp3(input, limits),
     }
 }

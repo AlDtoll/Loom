@@ -2,7 +2,7 @@ use crate::{Error, Limits, Payload};
 
 use crate::bits::Bits;
 
-fn metadata(mut input: &[u8]) -> Result<(&[u8; 34], &[u8]), Error> {
+pub(crate) fn audio_bytes(mut input: &[u8]) -> &[u8] {
     if let Some(head) = input.first_chunk::<10>() {
         if &head[..3] == b"ID3" {
             let n = head[6..10]
@@ -13,7 +13,13 @@ fn metadata(mut input: &[u8]) -> Result<(&[u8; 34], &[u8]), Error> {
                 .unwrap_or_default();
         }
     }
-    input = input.strip_prefix(b"fLaC").ok_or(Error::BadMagic)?;
+    input
+}
+
+fn metadata(input: &[u8]) -> Result<(&[u8; 34], &[u8]), Error> {
+    let mut input = audio_bytes(input)
+        .strip_prefix(b"fLaC")
+        .ok_or(Error::BadMagic)?;
     let mut stream = None;
     loop {
         let (head, rest) = input.split_first_chunk::<4>().ok_or(Error::Truncated)?;

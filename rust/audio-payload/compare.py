@@ -65,6 +65,7 @@ while let line = readLine() {
     do {
         let result: LoomAudioPayload
         switch parts[0] {
+        case "s": result = try LoomAudioPayload.decodeFile(data, limits: limits)
         case "p": result = try LoomAudioPayload.decode(data, limits: limits)
         case "w": result = try LoomAudioPayload.decodeWave(data, limits: limits)
         case "o":
@@ -207,6 +208,12 @@ for seed in alac_seeds:
 vorbis_samples = (swift_tests / "VorbisSamples.swift").read_text()
 for value in re.findall(r'static let (?:joint|low) = decode\("""(.*?)"""\)',vorbis_samples,re.S):
     add_aac("o",base64.b64decode(value))
+
+for seed in alac_seeds:
+    add_aac("s",seed)
+sound_samples = (swift_tests / "SoundSamples.swift").read_text()
+for value in re.findall(r'static let \w+ = decode\("""(.*?)"""\)',sound_samples,re.S):
+    add_aac("s",base64.b64decode(value))
 
 generated = subprocess.run([swift_program, "--aac-fixtures"], text=True, capture_output=True, check=True)
 for line in generated.stdout.splitlines():
