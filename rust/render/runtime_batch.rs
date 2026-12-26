@@ -5,22 +5,17 @@ use super::{
 use loom_render::geometry::Affine;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 
-pub(super) fn submit(frame: RuntimeFrame<'_>, effects: bool) -> Result<(), Error> {
+pub(super) fn submit(
+    frame: RuntimeFrame<'_>,
+    effects: bool,
+    solid_clip: Option<super::Frame>,
+) -> Result<(), Error> {
     let display = frame.display;
     let layout = frame.resources.layout();
     let pose = |layer: &DisplayLayer| layout.map_or_else(Pose::default, |l| l.pose(layer.element));
-    if display.ops.len() >= 32
-        && let Some(first) = display.layers.first()
-        && display.layers.iter().all(|layer| {
-            layer.clip == first.clip && layer.opacity == 1. && pose(layer) == Pose::default()
-        })
-        && display
-            .ops
-            .iter()
-            .all(|op| matches!(op,Op::Fill{radius:0.,ellipse:false,color,..} if color[3]==1.))
-    {
+    if let Some(clip) = solid_clip {
         super::solids(
-            Some(first.clip),
+            Some(clip),
             display.ops.iter().map(|op| {
                 let Op::Fill { frame, color, .. } = *op else {
                     unreachable!()

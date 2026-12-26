@@ -124,8 +124,12 @@ pub fn packed([r, g, b, a]: Rgba, opacity: f64) -> u32 {
 
 impl Input<'_> {
     pub fn validate(&self) -> Result<(), Error> {
+        self.validated_solid_clip().map(|_| ())
+    }
+
+    pub fn validated_solid_clip(&self) -> Result<Option<Frame>, Error> {
         let frame = match self {
-            Self::Commands(list) => return list.validate(),
+            Self::Commands(list) => return list.validate().map(|_| None),
             Self::Runtime(frame) => frame,
         };
         let display = frame.display;
@@ -142,6 +146,12 @@ impl Input<'_> {
         {
             return Err(Error::Index);
         }
+        let mut clip = display
+            .layers
+            .first()
+            .filter(|_| display.ops.len() >= 32)
+            .map(|l| l.clip);
+        let layout = frame.resources.layout();
         let mut last = 0;
         for layer in &display.layers {
             if layer.ops < last || layer.ops as usize > display.ops.len() {
@@ -150,9 +160,19 @@ impl Input<'_> {
             if !frame_ok(layer.frame) || !frame_ok(layer.clip) || !layer.opacity.is_finite() {
                 return Err(Error::Geometry);
             }
+            if let Some(first) = clip
+                && (layer.opacity != 1.
+                    || first != layer.clip
+                    || layout.is_some_and(|l| l.pose(layer.element) != Pose::default()))
+            {
+                clip = None;
+            }
             last = layer.ops;
         }
         for &op in &display.ops {
+            if !matches!(op, Op::Fill {radius:0., ellipse:false, color, ..} if color[3] == 1.) {
+                clip = None;
+            }
             let ok = match op {
                 Op::Fill {
                     frame,
@@ -184,7 +204,7 @@ impl Input<'_> {
                 return Err(Error::Geometry);
             }
         }
-        Ok(())
+        Ok(clip)
     }
 }
 

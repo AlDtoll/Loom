@@ -81,14 +81,14 @@ impl Presenter {
         }
         surface.validate()?;
         let list = list.into();
-        list.validate()?;
+        let solid_clip = list.validated_solid_clip()?;
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(surface.effects);
         super::swap(&mut self.stage);
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let compiled = match list {
             Input::Commands(commands) => Batch::new(commands, surface.effects).submit(),
-            Input::Runtime(frame) => runtime_batch::submit(frame, surface.effects),
+            Input::Runtime(frame) => runtime_batch::submit(frame, surface.effects, solid_clip),
         };
         let committed = compiled.map(|()| {
             let next = super::end();

@@ -138,3 +138,45 @@ fn layer_pose_rotates_then_scales_about_the_absolute_center() {
         Err(Error::Geometry)
     );
 }
+
+#[test]
+fn solid_batches_validate_every_layer_and_operation() {
+    let mut display = Display::default();
+    let frame = Frame {
+        width: 10.,
+        height: 12.,
+        ..Default::default()
+    };
+    let layer = DisplayLayer {
+        element: 1,
+        instance: 2,
+        frame,
+        clip: frame,
+        opacity: 1.,
+        ops: 0,
+    };
+    let fill = |color| Op::Fill {
+        frame,
+        color,
+        radius: 0.,
+        ellipse: false,
+    };
+    display
+        .layers
+        .extend([layer, DisplayLayer { ops: 16, ..layer }]);
+    display.ops.resize(32, fill([1.; 4]));
+    let solid = |d: &Display| Input::from(d).validated_solid_clip();
+    assert_eq!(solid(&display), Ok(Some(frame)));
+    display.layers[1].clip.x = 1.;
+    assert_eq!(solid(&display), Ok(None));
+    display.layers[1].clip.x = 0.;
+    display.layers[0].opacity = 0.4;
+    assert_eq!(solid(&display), Ok(None));
+    display.layers[0].opacity = 1.;
+    display.ops[31] = fill([1., 1., 1., 0.75]);
+    assert_eq!(solid(&display), Ok(None));
+    display.ops[31] = fill([1., f64::NAN, 1., 1.]);
+    assert_eq!(solid(&display), Err(Error::Geometry));
+    display.layers[1].ops = 40;
+    assert_eq!(solid(&display), Err(Error::Index));
+}
