@@ -46,7 +46,7 @@ impl Input<'_> {
         depth: usize,
     ) -> Result<Value> {
         let limit = Error::Limit("input value");
-        if depth > 32 {
+        if depth > crate::values::VALUE_DEPTH {
             return Err(limit);
         }
         *left = left.checked_sub(16).ok_or(limit.clone())?;
@@ -60,13 +60,13 @@ impl Input<'_> {
                     return Err(Error::Limit("input string"));
                 }
                 *left = left.checked_sub(v.len()).ok_or(limit)?;
-                arena.string(v.to_owned())?
+                arena.push_text(v)?
             }
             Self::List(items) => {
                 if items.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
                 }
-                let mut values = Vec::new();
+                let mut values = Vec::with_capacity(items.len());
                 for &item in items {
                     values.push(item.import(constants, arena, left, depth + 1)?);
                 }
@@ -76,18 +76,25 @@ impl Input<'_> {
                 if fields.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
                 }
-                let mut keys = Vec::new();
-                let mut values = Vec::new();
+                let mut values = Vec::with_capacity(fields.len());
                 for &(name, item) in fields {
                     if name.len() > crate::values::STRING_BYTES {
                         return Err(limit);
                     }
                     *left = left.checked_sub(name.len()).ok_or(limit.clone())?;
-                    let Value::String(key) = arena.string(name.to_owned())? else {
+                    values.push(item.import(constants, arena, left, depth + 1)?);
+                }
+                if let Some(shape) =
+                    arena.shared_shape(constants, fields.iter().map(|&(name, _)| Ok(name)))?
+                {
+                    return arena.shaped(shape, &values);
+                }
+                let mut keys = Vec::with_capacity(fields.len());
+                for &(name, _) in fields {
+                    let Value::String(key) = arena.push_text(name)? else {
                         return Err(limit);
                     };
                     keys.push(key);
-                    values.push(item.import(constants, arena, left, depth + 1)?);
                 }
                 arena.record(constants, &keys, &values)?
             }
