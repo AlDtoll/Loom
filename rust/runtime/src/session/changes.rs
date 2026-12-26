@@ -79,11 +79,12 @@ impl Turn<'_, '_> {
             }
             prior = self.state.observed();
             self.ids = Identities::resume(self.ids.next(), &self.state.instances, self.values())?;
+            self.prior = None;
             self.windows = self
                 .state
                 .lists
                 .drain()
-                .map(|(id, l)| (id, l.window))
+                .map(|(id, l)| (id, l.window.carried(l.count, l.items)))
                 .collect();
             self.state.watches.clear();
             self.state.instances.clear();

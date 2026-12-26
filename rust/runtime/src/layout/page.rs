@@ -10,7 +10,7 @@ use crate::hashing::{Map, WordHasher};
 use crate::display::{Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
-use crate::session::{EvaluatedProperty, Instance, RowFacts, Session};
+use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, Session};
 use crate::values::{Error, Result, Values};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -58,6 +58,7 @@ fn input<'a>(values: Values<'a>, value: Value) -> Result<Input<'a>> {
 
 pub(super) struct Learned {
     pub facts: RowFacts,
+    edit: Option<Edit>,
     revision: u64,
     version: u64,
 }
@@ -568,9 +569,11 @@ impl PageLayout {
             if known.as_ref().is_some_and(|known| known.revision == revision) {
                 continue;
             }
+            let edit = session.row_edit(id)?;
             let facts = session.row_facts(id)?;
             if let Some(known) = known
                 && known.facts == facts
+                && edit.is_none_or(Edit::is_nothing)
             {
                 known.revision = revision;
                 continue;
@@ -578,7 +581,7 @@ impl PageLayout {
             self.versions += 1;
             self.relearned = true;
             let version = self.versions;
-            self.facts.insert(id, Learned { facts, revision, version });
+            self.facts.insert(id, Learned { facts, edit, revision, version });
         }
         if self.facts.len() > lists.len() {
             self.facts.retain(|id, _| lists.contains(id));
@@ -802,25 +805,19 @@ impl PageLayout {
         }
         let keys = facts.map_or(&[][..], |f| &f.keys);
         let (laid, known) = self.keys.entry(e).or_default();
-        if tree.rows(e).count() != count || (*laid != version && known != keys) {
+        if tree.rows(e).count() != count || *laid != version {
             tree.forget_laid(e);
             tree.mark(e, true, ParentChange::None);
-            let rows = tree.rows_mut(e);
-            let places: Map<u64, usize> =
-                known.iter().enumerate().rev().map(|(at, &key)| (key, at)).collect();
-            let heights = (0..count).map(|at| {
-                let old = keys.get(at).and_then(|key| places.get(key));
-                old.and_then(|&old| rows.heights.get(old).copied()).unwrap_or_else(|| hint(at))
-            });
-            rows.heights = heights.collect();
-            rows.elements = vec![NIL; count];
-            rows.offsets.clear();
-            rows.valid = false;
-            rows.placed = false;
-            rows.full_grid = false;
+            if tree.host(e).is_some_and(|list| tree.style(list).has(flag::GRID)) {
+                self.layout.capture_grid_anchor(e, true);
+            }
+            let tree = &mut self.layout.tree;
+            let edit = learned.and_then(|learned| learned.edit);
+            tree.rows_mut(e).follow(known, keys, count, edit, hint);
             known.clear();
             known.extend_from_slice(keys);
         }
+        let tree = &mut self.layout.tree;
         *laid = version;
         let headers = facts.map_or(&[][..], |f| &f.sections);
         if tree.rows(e).headers != headers {

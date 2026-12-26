@@ -693,10 +693,17 @@ fn changing_text_inside_rows_keeps_row_scope_and_replaces_dynamic_dependencies()
         .unwrap();
     assert_eq!(texts(&page), ["bx", "cx"]);
     assert_eq!(page.instances().as_ptr(), instances);
-    let prior = page.instances()[4].identity;
+    let rows = |page: &Session<'_>| {
+        [2, 4].map(|i| {
+            let row = &page.instances()[i];
+            (row.identity, row.row_key)
+        })
+    };
+    let prior = rows(&page);
     page.step(&[Event::Set(SlotId(3), Input::Int(2))]).unwrap();
     assert!(page.changed().is_none());
-    assert_eq!(page.instances()[2].identity, prior);
+    assert_eq!(rows(&page), prior);
+    assert_eq!(page.lazy_rows(id), Some((3, 0..2)));
 }
 
 #[test]

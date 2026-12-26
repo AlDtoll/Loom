@@ -1,6 +1,10 @@
 use super::box_model::Size;
 use super::style::max;
 use super::tree::{NIL, Point};
+use crate::hashing::Map;
+use crate::session::Edit;
+use std::collections::VecDeque;
+use std::ops::Range;
 
 pub const NONE_ROW: usize = usize::MAX;
 pub const DEFAULT_ROW: f64 = 44.0;
@@ -98,6 +102,24 @@ impl Default for Rows {
     }
 }
 
+struct Waiting(Map<u64, VecDeque<usize>>);
+
+impl Waiting {
+    fn of(known: &[u64], elements: &[u32], among: Range<usize>) -> Self {
+        let mut waiting: Map<u64, VecDeque<usize>> = Map::default();
+        for at in among {
+            if elements.get(at).is_some_and(|&row| row != NIL) {
+                waiting.entry(known[at]).or_default().push_back(at);
+            }
+        }
+        Self(waiting)
+    }
+
+    fn pop(&mut self, key: u64) -> Option<usize> {
+        self.0.get_mut(&key)?.pop_front()
+    }
+}
+
 impl Rows {
     pub fn count(&self) -> usize {
         self.elements.len()
@@ -120,6 +142,71 @@ impl Rows {
         } else {
             Some(self.reflow_through.map_or(last, |r| r.max(last)))
         };
+    }
+
+    pub fn follow(
+        &mut self,
+        known: &[u64],
+        keys: &[u64],
+        count: usize,
+        edit: Option<Edit>,
+        hint: impl Fn(usize) -> f64,
+    ) {
+        let laid = self.offsets.len() == self.heights.len() && self.valid;
+        let steady = laid && self.heights.len() == known.len() && !known.is_empty() && count > 0;
+        let middle = edit
+            .filter(|_| steady && keys.len() == count)
+            .is_some_and(|edit| self.splice(known, keys, edit, &hint));
+        if !middle {
+            let mut waiting = Waiting::of(known, &self.elements, 0..known.len());
+            let heights = (0..count).map(|at| {
+                let old = keys.get(at).and_then(|&key| waiting.pop(key));
+                old.and_then(|old| self.heights.get(old).copied()).unwrap_or_else(|| hint(at))
+            });
+            self.heights = heights.collect();
+            self.offsets.clear();
+            self.valid = false;
+            self.placed = false;
+            self.full_grid = false;
+        }
+        self.elements.clear();
+        self.elements.resize(count, NIL);
+    }
+
+    fn splice(
+        &mut self,
+        known: &[u64],
+        keys: &[u64],
+        edit: Edit,
+        hint: impl Fn(usize) -> f64,
+    ) -> bool {
+        let Edit { start, old_end, new_end } = edit;
+        let kept = |at: usize| {
+            let now = edit.place(at).unwrap_or(at);
+            self.elements[at] == NIL || known[at] == keys[now]
+        };
+        if !(0..start).chain(old_end..known.len()).all(kept) {
+            return false;
+        }
+        let mut waiting = Waiting::of(known, &self.elements, start..old_end);
+        let middle: Vec<f64> = (start..new_end)
+            .map(|at| {
+                let hinted = hint(at);
+                match waiting.pop(keys[at]) {
+                    Some(old) if hinted <= 0.0 => self.heights[old],
+                    _ => hinted,
+                }
+            })
+            .collect();
+        self.heights.splice(start..old_end, middle);
+        let moved = old_end != new_end;
+        if moved {
+            self.offsets.splice(start..old_end, std::iter::repeat_n(0.0, new_end - start));
+        }
+        if new_end > start || old_end > start {
+            self.request_reflow(start, new_end.saturating_sub(1), moved);
+        }
+        true
     }
 
     pub fn clear_reflow(&mut self) {

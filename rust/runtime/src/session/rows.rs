@@ -4,7 +4,7 @@ use super::*;
 pub(super) struct Window {
     pub range: Range<u32>,
     pub retained: Vec<u32>,
-    pub before: Option<u32>,
+    pub before: Option<(u32, Value)>,
 }
 
 impl Window {
@@ -30,9 +30,9 @@ impl Window {
         })
     }
 
-    pub fn carried(&self, count: u32) -> Self {
+    pub fn carried(&self, count: u32, items: Value) -> Self {
         Self {
-            before: Some(count),
+            before: Some((count, items)),
             ..self.clone()
         }
     }
@@ -81,6 +81,7 @@ pub(super) struct List {
     pub(super) count: u32,
     pub(super) window: Window,
     pub(super) instance: u32,
+    pub(super) seen: Option<(Value, u32)>,
     pub(super) items: Value,
 }
 
@@ -227,13 +228,22 @@ impl Turn<'_, '_> {
         items: Value,
         scope: &[Value],
         window: Window,
-        before: u32,
+        before: (u32, Value),
         count: u32,
     ) -> Result<Window> {
         let parent = self.state.instances[list as usize].identity;
         let id = self.state.instances[list as usize].node;
         let mut scope = scope.to_vec();
         let built = window.range.len() + window.retained.len();
+        if built == 0 {
+            return Ok(Window::default());
+        }
+        let edit = Edit::between(
+            self.prior.unwrap_or(self.values()),
+            before,
+            self.values(),
+            (count, items),
+        );
         let mut taken = HashMap::new();
         let mut waits = |turn: &mut Self, taken: &mut HashMap<_, _>, row: u32| -> Result<bool> {
             turn.state.reads.clear();
@@ -241,38 +251,38 @@ impl Turn<'_, '_> {
             turn.state.dependencies.require_rebuild(&turn.state.reads);
             Ok(turn.ids.claims(taken, parent, id, key, turn.values()))
         };
-        let moved = i64::from(count) - i64::from(before);
-        for by in [0, moved] {
-            taken.clear();
-            let mut same = true;
-            for row in window.indices() {
-                let place = u32::try_from(i64::from(row) + by).ok().filter(|&at| at < count);
-                same = match place {
-                    Some(at) => waits(self, &mut taken, at)?,
-                    None => false,
-                };
-                if !same {
-                    break;
-                }
-            }
-            if same {
-                let shifted = |row: u32| (i64::from(row) + by) as u32;
-                return Ok(Window {
-                    range: shifted(window.range.start)..shifted(window.range.end),
-                    retained: window.retained.iter().map(|&row| shifted(row)).collect(),
-                    before: None,
-                });
-            }
-        }
-        taken.clear();
         let mut kept = Vec::with_capacity(built);
-        for row in 0..count {
+        let mut steady = true;
+        for row in window.indices() {
+            let Some(at) = edit.place(row as usize) else { continue };
+            steady = waits(self, &mut taken, at as u32)?;
+            if !steady {
+                break;
+            }
+            kept.push(at as u32);
+        }
+        let among = if steady {
+            edit.start as u32..edit.new_end as u32
+        } else {
+            taken.clear();
+            kept.clear();
+            0..count
+        };
+        for row in among {
             if kept.len() == built {
                 break;
             }
             if waits(self, &mut taken, row)? {
                 kept.push(row);
             }
+        }
+        kept.sort_unstable();
+        if kept.is_empty() {
+            let start = window.range.start.min(count);
+            return Ok(Window {
+                range: start..start,
+                ..Window::default()
+            });
         }
         Ok(Window::of(kept))
     }
@@ -315,6 +325,7 @@ impl Turn<'_, '_> {
                     window: window.clone(),
                     instance: id,
                     items,
+                    seen: None,
                 },
             );
             window
@@ -406,6 +417,7 @@ impl Session<'_> {
             action_steps: 0,
             handler_depth: 0,
             exclusive: None,
+            prior: None,
             target: None,
             doc: &self.document,
             hosts: &self.hosts,
@@ -507,6 +519,7 @@ impl Session<'_> {
             action_steps: 0,
             handler_depth: 0,
             exclusive: None,
+            prior: None,
             target: None,
             doc: &self.document,
             hosts: &self.hosts,
@@ -525,6 +538,7 @@ impl Session<'_> {
             return Err(error);
         }
         self.next_identity = turn.ids.next();
+        next.keep_seen(&self.frame.lists, None, &self.document.constants)?;
         if self.projecting {
             next.animation_ms = self.frame.animation_ms;
             next.effects = std::mem::take(&mut self.frame.effects);

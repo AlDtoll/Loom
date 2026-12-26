@@ -357,7 +357,7 @@ impl PageLayout {
             let state = tree.rows(rows);
             let count = state.count();
             let placed = count > 0
-                && state.offsets_placed
+                && (state.valid || state.offsets_placed)
                 && state.offsets.len() == count
                 && state.heights.len() == count;
             if !placed || self.is_left_out(rows, true) {
@@ -439,16 +439,38 @@ impl PageLayout {
         pins
     }
 
+    fn survivor(&self, pin: &Pin) -> Option<(usize, f64)> {
+        let places = pin.rows.iter().enumerate();
+        let mut places =
+            places.filter_map(|(i, row)| self.row_top(row, pin.scroll).map(|y| (i, y)));
+        if pin.rows.len() == 1 || is_grid(&self.layout.tree, pin.rows.first()?.list) {
+            return places.next();
+        }
+        let places: Vec<_> = places.collect();
+        if places.is_sorted_by(|a, b| a.1 <= b.1) {
+            return places.first().copied();
+        }
+        let mut starts: Vec<f64> = Vec::with_capacity(places.len());
+        let mut first = None;
+        for &(index, y) in places.iter().rev() {
+            let low = starts.partition_point(|&start| y <= start);
+            if low == starts.len() {
+                starts.push(y);
+            } else {
+                starts[low] = y;
+            }
+            if low == starts.len() - 1 {
+                first = Some((index, y));
+            }
+        }
+        first
+    }
+
     pub(super) fn restore(&mut self, pin: &mut Pin) -> bool {
         if pin.edge || !self.layout.tree.is_live(pin.scroll) {
             return false;
         }
-        let found = pin
-            .rows
-            .iter()
-            .enumerate()
-            .find_map(|(i, row)| self.row_top(row, pin.scroll).map(|y| (i, y)));
-        let Some((index, y)) = found else { return false };
+        let Some((index, y)) = self.survivor(pin) else { return false };
         let tree = &mut self.layout.tree;
         let limit = furthest(tree, pin.scroll);
         let across = tree.n(pin.scroll).kind == Kind::HScroll;

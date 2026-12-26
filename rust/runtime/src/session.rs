@@ -2,8 +2,10 @@ mod appearance;
 mod changes;
 mod edits;
 mod locals;
+mod row_edit;
 mod row_facts;
 mod row_inputs;
+pub use row_edit::Edit;
 pub use row_facts::RowFacts;
 mod rows;
 use crate::identity::{Identities, InstanceId};
@@ -202,6 +204,7 @@ struct Turn<'a, 'd> {
     handler_depth: u8,
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
     target: Option<crate::identity::InstanceId>,
+    prior: Option<Values<'a>>,
     doc: &'a Document<'d>,
     hosts: &'a Hosts<'d>,
     trust: Trust,
@@ -847,6 +850,7 @@ impl<'a> Session<'a> {
             action_steps: 0,
             handler_depth: 0,
             exclusive: None,
+            prior: None,
             target: None,
             doc: &document,
             hosts: &hosts,
@@ -988,6 +992,7 @@ impl<'a> Session<'a> {
                 action_steps: 0,
                 handler_depth: 0,
                 exclusive: None,
+                prior: None,
                 target: None,
                 doc: &self.document,
                 hosts: &self.hosts,
@@ -1273,12 +1278,13 @@ impl<'a> Session<'a> {
                 .frame
                 .lists
                 .iter()
-                .map(|(&id, l)| (id, l.window.carried(l.count)))
+                .map(|(&id, l)| (id, l.window.carried(l.count, l.items)))
                 .collect(),
             animation_ms: 0,
             action_steps: 0,
             handler_depth: 0,
             exclusive: None,
+            prior,
             target: None,
             doc: &self.document,
             hosts: &self.hosts,
@@ -1412,6 +1418,8 @@ impl<'a> Session<'a> {
         turn.build(self.document.root, None, &[], 0)?;
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
-        Ok(turn.ids.next())
+        let identity = turn.ids.next();
+        next.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
+        Ok(identity)
     }
 }
