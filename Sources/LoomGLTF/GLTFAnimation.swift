@@ -2,17 +2,9 @@ import Foundation
 import LoomSIMD
 import LoomModelPayload
 
-enum GLTFInterpolation {
-    case linear
-    case step
-    case cubic
-}
+enum GLTFInterpolation { case linear, step, cubic }
 
-enum GLTFPath: Int {
-    case translation = 0
-    case rotation = 1
-    case scale = 2
-}
+enum GLTFPath: Int { case translation = 0, rotation = 1, scale = 2 }
 
 struct GLTFChannelDef {
     let node: Int
@@ -187,7 +179,7 @@ struct GLTFAnimationSet {
                 let clocks = slots.compactMap { $0.map { anim.samplers[$0.sampler].clock } }
                 let merged = mergedTimes[clocks] ?? GLTFAnimationSet.mergedTimes(present)
                 if merged.count <= limits.maxKeyframesPerTrack { mergedTimes[clocks] = merged }
-                let times = GLTFAnimationSet.trackTimes(merged, samplers: present, maxKeys: limits.maxKeyframesPerTrack)
+                let times = try GLTFAnimationSet.trackTimes(merged, samplers: present, maxKeys: limits.maxKeyframesPerTrack)
                 guard !times.isEmpty else { continue }
                 duration = max(duration, times[times.count - 1])
                 let translations = samplers[0].map { GLTFAnimationSet.sampled($0, at: times) } ?? []
@@ -207,8 +199,8 @@ struct GLTFAnimationSet {
         return clips
     }
 
-    static func unionTimes(_ samplers: [GLTFSamplerData], maxKeys: Int) -> [Float] {
-        trackTimes(mergedTimes(samplers), samplers: samplers, maxKeys: maxKeys)
+    static func unionTimes(_ samplers: [GLTFSamplerData], maxKeys: Int) throws -> [Float] {
+        try trackTimes(mergedTimes(samplers), samplers: samplers, maxKeys: maxKeys)
     }
 
     private static func mergedTimes(_ samplers: [GLTFSamplerData]) -> [Float] {
@@ -242,7 +234,7 @@ struct GLTFAnimationSet {
         return unique
     }
 
-    private static func trackTimes(_ merged: [Float], samplers: [GLTFSamplerData], maxKeys: Int) -> [Float] {
+    private static func trackTimes(_ merged: [Float], samplers: [GLTFSamplerData], maxKeys: Int) throws -> [Float] {
         var unique = merged
         let cubics = samplers.filter { $0.interpolation == .cubic }
         if !cubics.isEmpty && unique.count > 1 {
@@ -253,7 +245,7 @@ struct GLTFAnimationSet {
                 let start = unique[i], end = unique[i + 1]
                 var pieces = 2
                 for (c, s) in cubics.enumerated() {
-                    pieces = max(pieces, cubicPieces(s, from: start, to: end, lowerKey: &lowerKeys[c]))
+                    pieces = max(pieces, try cubicPieces(s, from: start, to: end, lowerKey: &lowerKeys[c]))
                 }
                 for piece in 0 ..< pieces {
                     dense.append(start + (end - start) * (Float(piece) / Float(pieces)))
@@ -269,7 +261,7 @@ struct GLTFAnimationSet {
         return unique
     }
 
-    private static func cubicPieces(_ s: GLTFSamplerData, from start: Float, to end: Float, lowerKey: inout Int) -> Int {
+    private static func cubicPieces(_ s: GLTFSamplerData, from start: Float, to end: Float, lowerKey: inout Int) throws -> Int {
         let middle = start + (end - start) * 0.5
         while lowerKey + 1 < s.times.count && s.times[lowerKey + 1] <= middle { lowerKey += 1 }
         guard lowerKey + 1 < s.times.count, s.times[lowerKey] <= middle else { return 1 }
@@ -287,7 +279,9 @@ struct GLTFAnimationSet {
         guard reach > 0, bend.isFinite, reach.isFinite else { return 1 }
         let maxDeviation: Float = 0.01
         let share = min(1, (end - start) / span)
-        return Int((share * (bend / (8 * maxDeviation * reach)).squareRoot()).rounded(.up))
+        let estimate = (share * (bend / (8 * maxDeviation * reach)).squareRoot()).rounded(.up)
+        guard let pieces = Int(exactly: estimate), pieces <= 32 else { throw GLTFError.limitExceeded("animation subdivision exceeds the read budget") }
+        return pieces
     }
 
     private static func sampled(_ s: GLTFSamplerData, at times: [Float]) -> [Float] {

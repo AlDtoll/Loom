@@ -58,7 +58,7 @@ extension GLTFAnimationSet {
                 guard let sampler = anim.weights[node], let binding = bindings[node] else { continue }
                 let what = "animation \(ai) sampler \(sampler)"
                 let data = try weights(anim.samplers[sampler], targets: binding.targets, what: what)
-                let times = GLTFAnimationSet.unionTimes([data], maxKeys: limits.maxKeyframesPerTrack)
+                let times = try GLTFAnimationSet.unionTimes([data], maxKeys: limits.maxKeyframesPerTrack)
                 guard let last = times.last else { continue }
                 duration = max(duration, last)
                 let (keys, overflow) = times.count.multipliedReportingOverflow(by: binding.meshes.count)

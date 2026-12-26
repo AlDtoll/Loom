@@ -320,6 +320,11 @@ final class GLTFImportTests: XCTestCase {
         XCTAssertEqual(track.translations[6], 1, accuracy: 1e-6)
     }
 
+    func testSubnormalCubicReachRefusesUnrepresentableSubdivision() {
+        let tiny = GLTFSamplerData(times: [0, 1], values: [0, 0, 0, 0, .leastNonzeroMagnitude, 0], interpolation: .cubic, comps: 1)
+        XCTAssertThrowsError(try GLTFAnimationSet.unionTimes([tiny], maxKeys: 8)) { XCTAssertTrue(($0 as? GLTFError).map(isLimit) ?? false) }
+    }
+
     func testStepMergePreservesNeighbouringKeysAndHolds() {
         let step = 1 + 6 * Float.ulpOfOne
         let next = 1 + 12 * Float.ulpOfOne
@@ -327,9 +332,9 @@ final class GLTFImportTests: XCTestCase {
         let chained = [sampler([0, 1, next, 3], .linear), sampler([0, step], .step)]
         let closeSteps = [sampler([0, 1, late], .step)]
         let lateStart = [sampler([0, 3], .linear), sampler([1, late], .step)]
-        XCTAssertEqual(GLTFAnimationSet.unionTimes(chained, maxKeys: 8), [0, step - 1e-4, step, next, 3])
-        XCTAssertEqual(GLTFAnimationSet.unionTimes(closeSteps, maxKeys: 8), [0, Float(1) - 1e-4, late])
-        XCTAssertEqual(GLTFAnimationSet.unionTimes(lateStart, maxKeys: 8), [0, 1, 3])
+        XCTAssertEqual(try GLTFAnimationSet.unionTimes(chained, maxKeys: 8), [0, step - 1e-4, step, next, 3])
+        XCTAssertEqual(try GLTFAnimationSet.unionTimes(closeSteps, maxKeys: 8), [0, Float(1) - 1e-4, late])
+        XCTAssertEqual(try GLTFAnimationSet.unionTimes(lateStart, maxKeys: 8), [0, 1, 3])
     }
 
     func testCappedAnimationSamplingSkipsSourceKeys() throws {
