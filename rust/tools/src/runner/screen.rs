@@ -147,6 +147,7 @@ pub(super) struct Screen<'a> {
     pub calls: Vec<(String, Vec<Value>)>,
     scenario: &'a Scenario,
     mocks: &'a Mocks<'a>,
+    lookup: std::cell::RefCell<super::lookup::Lookup>,
     cursors: BTreeMap<String, usize>,
     pending: Vec<Pending>,
     keyboard: Option<Box<Keyboard>>,
@@ -263,6 +264,7 @@ impl Screen<'_> {
                 calls: vec![],
                 scenario,
                 mocks: &mocks,
+                lookup: Default::default(),
                 cursors: BTreeMap::new(),
                 pending: vec![],
                 keyboard: None,
@@ -645,10 +647,16 @@ impl Screen<'_> {
         export(self.runtime.values(), self.prop(index, key)?.value).ok()
     }
     pub fn index(&self, id: &str) -> Option<usize> {
-        self.runtime.instances().iter().enumerate().find_map(|(i,_)|{
-            let p=self.prop(i,PropKey::Id)?;
-            matches!(p.value,loom_runtime::model::Value::String(k) if self.runtime.values().string(k).ok()==Some(id)).then_some(i)
-        })
+        let mut lookup = self.lookup.borrow_mut();
+        lookup.update(self);
+        lookup.named(id)
+    }
+    pub fn text(&self, index: usize) -> String {
+        self.viewport
+            .page
+            .content(&self.runtime, index as u32)
+            .map(|(text, _)| text)
+            .unwrap_or_default()
     }
     pub fn parent(&self, index: usize) -> Option<usize> {
         self.runtime.instances()[index].parent.map(|i| i as usize)
@@ -691,18 +699,25 @@ impl Screen<'_> {
         };
         let (frame, intersects) = self.viewport.bounds(i);
         let visible = intersects && !self.ancestors(i).any(|n| self.hidden(n));
-        let text = |index| {
-            self.property(index, PropKey::Text)
-                .map(|s| s.text())
-                .filter(|s| !s.is_empty() && !self.flag(index, PropKey::Hidden))
+        let shown_text = |index| {
+            if self.flag(index, PropKey::Hidden) {
+                String::new()
+            } else {
+                self.text(index)
+            }
         };
-        let text = text(i).unwrap_or_else(|| {
-            (i + 1..self.runtime.instances().len())
-                .filter(|n| self.ancestors(*n).any(|p| p == i))
-                .filter_map(text)
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
+        let mut text = shown_text(i);
+        if text.is_empty() {
+            self.lookup.borrow().visit(self, i, |n| {
+                let child = shown_text(n);
+                if !child.is_empty() {
+                    if !text.is_empty() {
+                        text.push(' ')
+                    }
+                    text.push_str(&child);
+                }
+            });
+        }
         object([
             ("exists", Value::Bool(true)),
             ("visible", Value::Bool(visible)),

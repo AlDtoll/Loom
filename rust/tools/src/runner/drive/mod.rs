@@ -234,15 +234,7 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
             || [PropKey::SecretText, PropKey::SecretField]
                 .iter()
                 .any(|&key| !string(screen, i, key).is_empty());
-        let text = if matches!(
-            kind,
-            NodeKind::TextField | NodeKind::SearchField | NodeKind::CodeField
-        ) && let Some(value) = screen.property(i, PropKey::Binding)
-        {
-            value.text()
-        } else {
-            string(screen, i, PropKey::Text)
-        };
+        let text = screen.text(i);
         if secure {
             fields.set("secure", Value::Bool(true))
         }

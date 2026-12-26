@@ -317,11 +317,7 @@ impl Screen<'_> {
                 if self.flag(i, PropKey::Disabled) {
                     return Err(format!("cannot type into #{id}: it is disabled"));
                 }
-                let mut text = self
-                    .property(i, PropKey::Text)
-                    .or_else(|| self.property(i, PropKey::Binding))
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_default();
+                let mut text = self.text(i);
                 text.push_str(args.string(1)?);
                 if !self.enter(i, PropKey::Text, Value::string(&text))? {
                     return Err(format!(

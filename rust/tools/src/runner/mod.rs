@@ -4,6 +4,7 @@ pub mod contracts;
 pub mod drive;
 pub mod expression;
 mod functions;
+mod lookup;
 mod mocks;
 mod screen;
 pub mod strings;

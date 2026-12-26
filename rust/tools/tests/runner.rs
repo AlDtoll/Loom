@@ -228,3 +228,34 @@ VStack {
     fs::remove_dir_all(dir).unwrap();
     assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
 }
+
+#[test]
+fn element_text_follows_spans_and_duplicate_ids_across_state_changes() {
+    let dir = std::env::temp_dir().join(format!("loom-lookup-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("lookup.loom");
+    fs::write(
+        &path,
+        r#"state first = true
+VStack {
+    if first { Text(spans: [["text":"First"]]).id("same") }
+    HStack { Text(spans: [["text":"Sec"], ["text":"ond"]]) }.id("same")
+    Text("Outside")
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "lookup" {
+    expect(element("same").text == "First")
+    set(first: false)
+    expect(element("same").text == "Second")
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
