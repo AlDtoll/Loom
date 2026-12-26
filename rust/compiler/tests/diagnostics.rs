@@ -622,3 +622,14 @@ fn second_positional_value_warns_at_the_argument() {
         r#"Text takes one argument without a label, so this one replaces the one before it. Join the parts in one string: Text("\(name): \(value)")"#
     );
 }
+
+#[test]
+fn unknown_labelled_modifiers_keep_their_arguments_and_warn() {
+    let warnings = theme_lints("Rect().fram(width: 8, height: 8)");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!((warnings[0].line, warnings[0].column), (1, 8));
+    assert_eq!(
+        warnings[0].message,
+        "unknown modifier .fram (did you mean .frame?); its labels set properties of the view itself"
+    );
+}

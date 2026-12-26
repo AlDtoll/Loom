@@ -207,7 +207,6 @@ impl Builtin {
                 | FormatDuration
                 | Oklch
                 | OklchToRGB
-                | Log
                 | DateParts
                 | ShortTime
                 | Uses12HourClock
@@ -215,13 +214,6 @@ impl Builtin {
                 | FormatPercent
                 | CurrencyName
                 | FormatUnits
-                | BitAnd
-                | BitOr
-                | BitXor
-                | ShiftLeft
-                | ShiftRight
-                | WrapMul
-                | Hash32
                 | SplitWhitespace
                 | EmojiStripSkinTone
                 | EmojiWithSkinTone

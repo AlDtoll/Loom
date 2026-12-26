@@ -105,7 +105,9 @@ impl ColorRef {
         if base.is_empty() {
             return None;
         }
-        let Some(hex) = base.strip_prefix('#') else {
+        let Some(hex) =
+            base.strip_prefix('#').filter(|digits| !digits.chars().next().is_some_and(crate::text::extends))
+        else {
             return Some(ColorRef::Token(base.to_owned()));
         };
         let mut n = u32::from_str_radix(hex, 16).ok()?;

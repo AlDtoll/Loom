@@ -176,6 +176,155 @@ pub(super) fn argument_action_key(label: Option<&str>) -> Option<PropKey> {
     }
 }
 
+fn names_value(name: &str, label: &str) -> bool {
+    if label == "color" && COLOR_MODIFIERS.contains(&name) {
+        return true;
+    }
+    match label {
+        "_0" => matches!(name, "materialColors"),
+        "active" => matches!(name, "strikethrough" | "underline"),
+        "alignment" => matches!(name, "fillWidth" | "fillHeight" | "align" | "alignSelf" | "textAlign"),
+        "all" => matches!(name, "padding" | "margin"),
+        "angle" => matches!(name, "rotation3D"),
+        "binding" => matches!(name, "geometry"),
+        "clip" => matches!(name, "play" | "mix"),
+        "color" => matches!(name, "border"),
+        "colors" => matches!(name, "gradient"),
+        "condition" => matches!(
+            name,
+            "alignsOverflow"
+                | "hidden"
+                | "disabled"
+                | "sticky"
+                | "section"
+                | "aboveNatives"
+                | "belowNatives"
+                | "bendsBottom"
+                | "yieldsToControls"
+                | "takesFocus"
+                | "busy"
+                | "focusable"
+                | "hitThrough"
+                | "blocksPaging"
+                | "swallowsScroll"
+                | "controlled"
+        ),
+        "count" => matches!(name, "counter"),
+        "degrees" => matches!(name, "rotation"),
+        "degreesPerSecond" => matches!(name, "spin"),
+        "delay" => matches!(name, "onLongPress"),
+        "design" => matches!(name, "fontDesign"),
+        "direction" => matches!(name, "layoutDirection"),
+        "duration" => matches!(name, "animation" | "colorAnimation" | "keyframes"),
+        "factor" => matches!(name, "scale"),
+        "feet" => matches!(name, "footIK"),
+        "from" => matches!(name, "glyphRange"),
+        "hertz" => matches!(name, "letters"),
+        "hide" => matches!(name, "meshes"),
+        "hold" => matches!(name, "onMove"),
+        "id" => matches!(name, "matchedGeometry" | "flightSource" | "flightTarget" | "rowPin" | "loadMore"),
+        "identifier" => matches!(name, "id"),
+        "ids" => matches!(name, "snapshotSource"),
+        "increment" => matches!(name, "accessibilityAdjustable"),
+        "joint" => matches!(name, "attach"),
+        "joints" => matches!(name, "springBones"),
+        "kind" => matches!(name, "transition" | "contentTransition" | "material"),
+        "label" => matches!(name, "accessibility"),
+        "leading" => matches!(name, "onSwipeDrag" | "reveal"),
+        "linear" => matches!(name, "grayscale"),
+        "lines" => matches!(name, "lineLimit"),
+        "markers" => matches!(name, "events"),
+        "material" => matches!(name, "backdrop"),
+        "mode" => matches!(
+            name,
+            "justify" | "renderingMode" | "monospaced" | "lineBreak" | "truncation" | "markdown" | "selectable"
+        ),
+        "multiple" => matches!(name, "lineHeight"),
+        "multiplier" => matches!(name, "speed"),
+        "music" => matches!(name, "audio"),
+        "name" => matches!(
+            name,
+            "shader" | "secretField" | "secretText" | "cursor" | "accessibilityAction" | "sound" | "tag" | "part"
+        ),
+        "offset" => matches!(name, "scrollPath"),
+        "on" => matches!(name, "flipsForRightToLeft" | "holdsFirst" | "windowPointerPress" | "ascii" | "hoverable"),
+        "points" => matches!(name, "kerning" | "firstLineIndent" | "dragThreshold"),
+        "radius" => matches!(name, "cornerRadius" | "shadow" | "blur" | "glass" | "morphRadius"),
+        "ratio" => matches!(name, "aspect"),
+        "scale" => matches!(name, "pressScale"),
+        "seconds" => matches!(name, "crossfade" | "longPressDelay" | "time"),
+        "shape" => matches!(name, "mask" | "hitShape"),
+        "size" => matches!(name, "symbol"),
+        "spacing" => matches!(name, "glassGroup"),
+        "stopped" => matches!(name, "stop"),
+        "style" => matches!(name, "font" | "strikeStyle"),
+        "tags" => matches!(name, "fontFeatures"),
+        "target" => matches!(name, "lookAt"),
+        "text" => matches!(name, "tooltip"),
+        "to" => matches!(name, "joint" | "joint3d"),
+        "token" => matches!(
+            name,
+            "color"
+                | "foreground"
+                | "background"
+                | "fill"
+                | "tint"
+                | "caretColor"
+                | "hoverColor"
+                | "ripple"
+                | "pressColor"
+        ),
+        "top" => matches!(name, "contentInsets" | "scrollerInsets"),
+        "type" => matches!(name, "body" | "body3d"),
+        "value" => matches!(name, "priority" | "opacity" | "zIndex"),
+        "velocity" => matches!(name, "move"),
+        "visible" => matches!(name, "scrollIndicators"),
+        "walk" => matches!(name, "locomotion"),
+        "weight" => matches!(name, "grow"),
+        "whd" => matches!(name, "size"),
+        "width" => matches!(name, "frame"),
+        "wind" => matches!(name, "sway"),
+        "x" => matches!(name, "offset"),
+        "xyz" => matches!(name, "position"),
+        _ => false,
+    }
+}
+
+fn similar_modifiers(name: &str) -> String {
+    let lower = name.to_lowercase();
+    let count = crate::text::count(&lower);
+    let threshold = 1.max(count / 4);
+    let mut candidates: Vec<_> = PropKey::ALL
+        .iter()
+        .map(|k| k.name())
+        .filter(|s| {
+            !matches!(
+                *s,
+                "binding"
+                    | "condition"
+                    | "items"
+                    | "key"
+                    | "physics"
+                    | "scene3d"
+                    | "node3d"
+                    | "panel3d"
+                    | "maskContent"
+            )
+        })
+        .chain(["frame", "fillWidth", "fillHeight", "fill", "lineBreak", "size", "color"])
+        .filter(|s| {
+            let other = s.to_lowercase();
+            other.starts_with(&lower)
+                || (other.len() > 3 && lower.ends_with(&other))
+                || (count.abs_diff(other.len()) <= threshold && edit_distance(&lower, &other) <= threshold)
+        })
+        .collect();
+    candidates.sort_unstable();
+    candidates.dedup();
+    candidates.truncate(3);
+    if candidates.is_empty() { String::new() } else { format!(" (did you mean .{}?)", candidates.join(", .")) }
+}
+
 fn action_hint(name: &str) -> Option<&'static str> {
     Some(match name {
         "onScrollGeometryChange" | "onScrollPhaseChange" => {
@@ -938,7 +1087,25 @@ impl Codegen<'_> {
                         "unclippedFrame" => Some(PropKey::AccessibilityUnclippedFrame),
                         _ => None,
                     },
-                    _ => PropKey::named(label),
+                    _ => {
+                        let key = PropKey::named(&m.name);
+                        if self.lints
+                            && key.is_none()
+                            && !matches!(m.name.as_str(), "frame" | "fillWidth" | "fillHeight")
+                        {
+                            self.report_input(
+                                format!(
+                                    "unknown modifier .{}{}; its labels set properties of the view itself",
+                                    m.name,
+                                    similar_modifiers(&m.name)
+                                ),
+                                m.loc,
+                                scope,
+                                true,
+                            );
+                        }
+                        if i == 0 && key.is_some() && names_value(&m.name, label) { key } else { PropKey::named(label) }
+                    }
                 },
                 None if i == 0 => match m.name.as_str() {
                     "border" => Some(PropKey::BorderColor),

@@ -246,7 +246,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | The functions that take a lambda: `map`, `filter`, `sortBy`, `any`, `all`, `find` (`first`), `findIndex`, `minBy`, `maxBy`, `reduce`, `groupBy` | Supported | |
 | `capitalize`, `splitWhitespace`, `codepoints`, `fromCodepoints`, `percentEncode`, `textRuns` | Not yet | Text. |
 | `emojiStripSkinTone`, `emojiWithSkinTone`, `emojiNormalize` | Not yet | Emoji and their skin tones. |
-| `bitAnd`, `bitOr`, `bitXor`, `shiftLeft`, `shiftRight`, `wrapMul`, `hash32`, `log` | Not yet | Integer bits, and the logarithm. |
+| `bitAnd`, `bitOr`, `bitXor`, `shiftLeft`, `shiftRight`, `wrapMul`, `hash32`, `log` | Supported | Integer bits, and the logarithm. |
 | `darker`, `lighter`, `mix`, `mixColors`, `oklch`, `oklchToRGB`, `luma` | Not yet | Colors made from other colors. `"name.darker"` and `"name.lighter"` work on the app's colors. |
 | `formatNumber`, `formatCurrency`, `formatDate`, `relativeDate`, `formatFileSize`, `formatDuration` | Not yet | `format.number`, `format.currency`, `format.date`, `format.relativeDate`, `format.fileSize` and `format.duration` do the same, after `import format`. |
 | `formatPercent`, `formatCompactNumber`, `formatUnits`, `currencyName`, `dateParts`, `shortTime`, `uses12HourClock`, `datePattern`, `formatDatePattern` | Not yet | Numbers, currencies and dates in the user's locale. `time.dateParts` is there. |

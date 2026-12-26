@@ -800,20 +800,9 @@ impl Codegen<'_> {
             plain = Cow::Borrowed(&[]);
         } else if matches!(kind, NodeKind::Scene3D | NodeKind::Particles) {
             if self.lints && kind == NodeKind::Scene3D {
-                for a in args.iter() {
-                    if let Some(label) = a.label.as_deref()
-                        && label != "perspective"
-                    {
-                        self.check_option(
-                            label,
-                            name,
-                            &super::scene3d::SCENE_LABELS,
-                            name,
-                            a.loc.unwrap_or(loc),
-                            scope,
-                        );
-                    }
-                }
+                let mut known = super::scene3d::SCENE_LABELS.to_vec();
+                known.push("perspective");
+                self.check_options(&args, name, &known, name, loc, scope);
             }
             let mut fields = Vec::new();
             plain = Cow::Borrowed(&[]);

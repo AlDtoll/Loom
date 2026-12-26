@@ -33,12 +33,57 @@ impl Hash for ByNumber<'_> {
     }
 }
 
+fn exact_integer(v: &Value) -> Option<i64> {
+    match v {
+        Value::Int(n) => Some(*n),
+        Value::Double(d) if (*d >= i64::MIN as f64 && *d < -(i64::MIN as f64)) && d.fract() == 0.0 => Some(*d as i64),
+        _ => None,
+    }
+}
+
+fn integer_bits(f: Builtin, args: &[Value]) -> Value {
+    use Builtin::*;
+    let [first, second] = args else { return Value::Null };
+    let (Some(a), Some(b)) = (exact_integer(first), exact_integer(second)) else { return Value::Null };
+    Value::Int(match f {
+        BitAnd => a & b,
+        BitOr => a | b,
+        BitXor => a ^ b,
+        ShiftLeft | ShiftRight => {
+            let count = b.unsigned_abs().min(64) as u32;
+            if (f == ShiftLeft) == (b >= 0) { a.checked_shl(count).unwrap_or(0) } else { a >> count.min(63) }
+        }
+        WrapMul => a.wrapping_mul(b),
+        Hash32 => {
+            let mut x = (a as u32).wrapping_mul(73_856_093) ^ (b as u32).wrapping_mul(19_349_663);
+            x ^= x >> 13;
+            x = x.wrapping_mul(0x5bd1_e995);
+            i64::from(x ^ (x >> 15))
+        }
+        _ => return Value::Null,
+    })
+}
+
 pub fn call(f: Builtin, args: &[Value]) -> Value {
     use Builtin::*;
     let null = Value::Null;
     let first = args.first().unwrap_or(&null);
     let second = args.get(1).unwrap_or(&null);
     match f {
+        BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight | WrapMul | Hash32 => integer_bits(f, args),
+        Log => {
+            let Some(n) = first.as_double().filter(|v| *v > 0.0) else { return Value::Null };
+            if args.len() <= 1 {
+                return Value::Double(n.ln());
+            }
+            let result = match second.as_double() {
+                Some(2.0) => n.log2(),
+                Some(10.0) => n.log10(),
+                Some(base) if base > 0.0 && base != 1.0 => n.ln() / base.ln(),
+                _ => return Value::Null,
+            };
+            if result.is_finite() { Value::Double(result) } else { Value::Null }
+        }
         JsonParse => first.as_str().and_then(json::parse).unwrap_or_default(),
         JsonEncode => json::encode(first).map(|s| Value::string(&s)).unwrap_or_default(),
         JsonDecode => {
