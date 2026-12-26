@@ -373,11 +373,49 @@ mod tests {
 
     #[test]
     fn the_generic_space_goes_there_and_back() {
-        for color in [[0.0; 4], [1.0; 4], [0.2, 0.4, 0.8, 0.5], [0.9, 0.05, 0.3, 1.0]] {
+        for color in [
+            [0.2, 0.5, 0.8, 0.3],
+            [0.9, 0.4, 0.6, 1.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0, 0.0],
+            [0.01, 0.01, 0.01, 1.0],
+        ] {
             let back = from_generic(generic(color));
-            assert!(back.iter().zip(color).all(|(a, b)| (a - b).abs() < 1e-3), "{back:?}");
+            assert!(back.iter().zip(color).all(|(a, b)| (a - b).abs() <= 1e-6), "{back:?}");
         }
         let half = blend([0.0, 0.0, 0.0, 1.0], [1.0; 4], Blend::Rgb, 0.5);
         assert!(half[..3].iter().all(|v| (v * 255.0 - 146.0).abs() <= 0.1), "{half:?}");
+    }
+
+    #[test]
+    fn the_system_palette_of_macos_keeps_its_colors() {
+        for (generic, want) in [
+            ([1.0, 0.0, 0.0], [0xff, 0x26, 0x00]),
+            ([0.0, 1.0, 0.0], [0x00, 0xf9, 0x00]),
+            ([0.0, 0.0, 1.0], [0x04, 0x33, 0xff]),
+            ([1.0, 1.0, 0.0], [0xff, 0xfb, 0x00]),
+            ([0.0, 1.0, 1.0], [0x00, 0xfd, 0xff]),
+            ([1.0, 0.0, 1.0], [0xff, 0x40, 0xff]),
+            ([1.0, 0.5, 0.0], [0xff, 0x93, 0x00]),
+            ([0.0, 0.5, 1.0], [0x00, 0x96, 0xff]),
+            ([0.5, 0.0, 1.0], [0x94, 0x37, 0xff]),
+            ([0.5, 0.0, 0.0], [0x94, 0x11, 0x00]),
+            ([0.5, 0.5, 0.5], [0x92, 0x92, 0x92]),
+        ] {
+            let got = from_generic([generic[0], generic[1], generic[2], 1.0]);
+            for (part, want) in got.iter().zip(want) {
+                assert!((part * 255.0 - want as f64).abs() <= 1.0, "{generic:?}: {got:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_ends_of_a_blend_are_the_original_colors() {
+        let (blue, teal) = ([0.0, 0.0, 1.0, 1.0], [0.1, 0.7, 0.7, 0.4]);
+        for mode in [Blend::Rgb, Blend::Hsb] {
+            for (t, want) in [(0.0, blue), (1.0, teal), (-2.0, blue), (3.0, teal)] {
+                assert_eq!(blend(blue, teal, mode, t), want);
+            }
+        }
     }
 }
