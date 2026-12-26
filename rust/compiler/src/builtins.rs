@@ -1,3 +1,5 @@
+mod strings;
+
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -239,6 +241,10 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
                 if out.len() <= STRING_LIMIT { Value::string(out) } else { Value::Null }
             }),
         },
+        SplitWhitespace | EmojiStripSkinTone | EmojiWithSkinTone | EmojiNormalize => strings::unicode(f, a0, a1),
+        Capitalize => strings::capitalize(&a0.as_text()),
+        PercentEncode => strings::percent(&a0.as_text(), a1),
+        Entries => strings::entries(a0),
         Codepoints => {
             let Some(s) = a0.as_str().filter(|s| s.len() <= STRING_LIMIT) else { return Value::Null };
             let mut values = Vec::new();

@@ -212,19 +212,12 @@ impl Builtin {
                 | FormatPercent
                 | CurrencyName
                 | FormatUnits
-                | SplitWhitespace
-                | EmojiStripSkinTone
-                | EmojiWithSkinTone
-                | EmojiNormalize
                 | FormatCompactNumber
                 | FormatDatePattern
                 | TextRuns
-                | Capitalize
                 | SymbolAvailable
                 | ImageSize
-                | PercentEncode
                 | PlaceDisc
-                | Entries
                 | KeyLabel
         )
     }
