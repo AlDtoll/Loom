@@ -9,13 +9,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug)]
+mod sites;
+use crate::repair::{Change, Findings, Fix, repair};
+
+#[derive(Clone, Debug)]
 struct Issue {
     file: PathBuf,
     severity: &'static str,
     message: String,
     line: Option<u32>,
     column: Option<u32>,
+    fix: Option<Fix>,
 }
 
 impl Issue {
@@ -26,6 +30,7 @@ impl Issue {
             message: message.into(),
             line: None,
             column: None,
+            fix: None,
         }
     }
 
@@ -36,6 +41,7 @@ impl Issue {
             message: error.message,
             line: Some(error.line),
             column: Some(error.column),
+            fix: None,
         }
     }
 
@@ -60,6 +66,9 @@ impl Issue {
             fields.push(format!("\"line\":{line}"))
         }
         fields.push(format!("\"message\":{}", quote(&self.message)));
+        if self.fix.is_some() {
+            fields.push("\"repairable\":true".into())
+        }
         fields.push(format!("\"severity\":{}", quote(self.severity)));
         format!("{{{}}}", fields.join(","))
     }
@@ -72,6 +81,8 @@ pub struct Report {
     sidecars: usize,
     nodes: usize,
     issues: Vec<Issue>,
+    repaired: Vec<Issue>,
+    changes: Vec<Change>,
     costs: BTreeMap<PathBuf, Cost>,
     budgets: BTreeMap<PathBuf, crate::budget::Budget>,
     regressions: BTreeMap<PathBuf, Vec<String>>,
@@ -159,8 +170,23 @@ impl Report {
                 })
                 .collect(),
         );
+        let (diff, repaired) = if self.repaired.is_empty() {
+            (String::new(), String::new())
+        } else {
+            (
+                format!(",\"diff\":{}", quote(&self.diff())),
+                format!(
+                    ",\"repaired\":[{}]",
+                    self.repaired
+                        .iter()
+                        .map(Issue::json)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+            )
+        };
         format!(
-            "{{\"checked\":{}{cost}{limits}{sources}{regressions},\"files\":{},\"issues\":[{}],\"nodes\":{},\"ok\":{}}}",
+            "{{\"checked\":{}{cost}{limits}{sources}{regressions}{diff},\"files\":{},\"issues\":[{}],\"nodes\":{},\"ok\":{}{repaired}}}",
             self.checked,
             self.files,
             self.issues
@@ -176,14 +202,32 @@ impl Report {
     pub fn text(&self, fix: bool, dry: bool) -> String {
         let mut lines = Vec::new();
         if fix {
+            let files = self
+                .repaired
+                .iter()
+                .map(|i| &i.file)
+                .collect::<HashSet<_>>()
+                .len();
             lines.push(format!(
-                "{} 0 findings in 0 files",
+                "{} {} findings in {files} files",
                 if dry {
                     "--fix would repair"
                 } else {
                     "Repaired"
-                }
+                },
+                self.repaired.len()
             ));
+            for i in self.repaired.iter().take(12) {
+                lines.push(format!(
+                    "  {}:{}:{}",
+                    i.file.display(),
+                    i.line.unwrap_or(0),
+                    i.column.unwrap_or(0)
+                ))
+            }
+            if dry && !self.changes.is_empty() {
+                lines.push(self.diff())
+            }
         }
         let errors = self.issues.iter().filter(|i| i.severity == "error").count();
         let skipped = self
@@ -211,6 +255,13 @@ impl Report {
             self.files,
             self.issues.len() - errors - skipped
         ));
+        let n = self.issues.iter().filter(|i| i.fix.is_some()).count();
+        if n > 0 {
+            lines.push(format!(
+                "--fix can repair {n}, {} need a person",
+                self.issues.len() - skipped - n
+            ))
+        }
         let ranked = self
             .issues
             .iter()
@@ -219,6 +270,9 @@ impl Report {
         let mut sources = BTreeMap::new();
         for issue in ranked.take(12) {
             let mut line = issue.place();
+            if issue.fix.is_some() {
+                line.push_str(" [--fix repairs this]")
+            }
             if let (Some(row), Some(col)) = (issue.line, issue.column)
                 && col > 0
             {
@@ -416,7 +470,8 @@ impl Environment {
                 .map(|e| Issue::compiler(file, if e.strict { "error" } else { "warning" }, e)),
         );
         report.nodes += compiled.document.nodes.len();
-        let cost = Cost::estimate(&compiled.document, |_| None);
+        let sites = sites::collect(file, text, &compiled.document, &mut report.issues);
+        let cost = Cost::estimate(&compiled.document, |i| sites.get(i).cloned().flatten());
         let presentation = compiled
             .document
             .meta
@@ -443,39 +498,145 @@ impl Environment {
     }
 
     pub fn check(&self, path: &Path) -> Result<Report, String> {
-        self.check_files(&input_files(path)?)
+        self.run(path, false, false)
     }
-
-    pub fn check_files(&self, paths: &[PathBuf]) -> Result<Report, String> {
-        let all = paths.iter().map(PathBuf::as_path).collect();
-        let mut report = Report {
-            files: paths.len(),
-            sidecars: paths.iter().filter(|p| is_sidecar(p)).count(),
-            ..Default::default()
+    pub fn run(&self, path: &Path, fix: bool, dry: bool) -> Result<Report, String> {
+        let folder = if path.is_file() {
+            path.parent().unwrap_or(path)
+        } else {
+            path
         };
-        let mut previous = None;
-        for file in paths {
-            let result = if is_sidecar(file) && !file.to_string_lossy().ends_with(".test.loom") {
-                Ok(String::new())
-            } else {
-                fs::read_to_string(file)
+        self.run_files(&input_files(path)?, folder, fix, dry)
+    }
+    pub fn run_files(
+        &self,
+        paths: &[PathBuf],
+        folder: &Path,
+        fix: bool,
+        dry: bool,
+    ) -> Result<Report, String> {
+        let all = paths.iter().map(PathBuf::as_path).collect();
+        let mut report = Report::default();
+        let mut remaining = paths;
+        while let Some(file) = remaining.first() {
+            let end = remaining
+                .iter()
+                .skip(1)
+                .position(|p| !is_sidecar(p))
+                .map_or(remaining.len(), |i| i + 1);
+            let (group, rest) = remaining.split_at(end);
+            remaining = rest;
+            let source = fs::read_to_string(file);
+            let examine = |override_text: Option<&str>| {
+                let mut part = Report {
+                    files: group.len(),
+                    sidecars: group.iter().filter(|p| is_sidecar(p)).count(),
+                    ..Default::default()
+                };
+                let mut previous = None;
+                for path in group {
+                    let read;
+                    let text = if path == file {
+                        match override_text {
+                            Some(s) => Ok(s),
+                            None => source.as_deref(),
+                        }
+                    } else if path.to_string_lossy().ends_with(".test.loom") {
+                        read = fs::read_to_string(path);
+                        read.as_deref()
+                    } else {
+                        Ok("")
+                    };
+                    let result = text
+                        .map_err(|e| Issue::new(path, "error", e.to_string()))
+                        .and_then(|s| {
+                            self.examine(
+                                path,
+                                s.strip_prefix('\u{feff}').unwrap_or(s),
+                                &all,
+                                &mut part,
+                                &mut previous,
+                            )
+                        });
+                    if let Err(issue) = result {
+                        part.issues.push(issue)
+                    }
+                }
+                part
+            };
+            let mut part = examine(None);
+            if fix
+                && !is_sidecar(file)
+                && !part.fixes().is_empty()
+                && let Ok(before) = &source
+            {
+                let original = before.strip_prefix('\u{feff}').unwrap_or(before);
+                let mut known = part.issues.clone();
+                let (after, checked, fixed) = repair(original, part, |next| {
+                    let current = examine(Some(next));
+                    known.extend(current.issues.iter().cloned());
+                    current
+                });
+                part = checked;
+                if after != original {
+                    let change = Change::new(file, before.clone(), after.into_owned());
+                    for fix in fixed {
+                        if let Some(i) = known.iter().position(|i| i.fix.as_ref() == Some(&fix)) {
+                            part.repaired.push(known.remove(i))
+                        }
+                    }
+                    part.changes.push(change)
+                }
             }
-            .map_err(|e| Issue::new(file, "error", e.to_string()))
-            .and_then(|s| {
-                self.examine(
-                    file,
-                    s.strip_prefix('\u{feff}').unwrap_or(&s),
-                    &all,
-                    &mut report,
-                    &mut previous,
-                )
-            });
-            if let Err(issue) = result {
-                report.issues.push(issue)
-            }
+            report.add(part);
         }
         let mut unique = HashSet::new();
         report.issues.retain(|i| unique.insert(i.place()));
+        if !dry {
+            for change in &report.changes {
+                if let Err(e) = change.write(folder) {
+                    report.issues.push(Issue::new(
+                        &change.path,
+                        "error",
+                        format!("--fix wrote nothing to this file: {e}"),
+                    ));
+                    report.repaired.retain(|i| i.file != change.path)
+                }
+            }
+        }
         Ok(report)
+    }
+}
+
+impl Report {
+    fn add(&mut self, other: Self) {
+        self.files += other.files;
+        self.checked += other.checked;
+        self.sidecars += other.sidecars;
+        self.nodes += other.nodes;
+        self.issues.extend(other.issues);
+        self.costs.extend(other.costs);
+        self.budgets.extend(other.budgets);
+        self.regressions.extend(other.regressions);
+        self.repaired.extend(other.repaired);
+        self.changes.extend(other.changes);
+    }
+    fn diff(&self) -> String {
+        self.changes
+            .iter()
+            .map(|c| c.diff.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+impl Findings for Report {
+    fn total(&self) -> usize {
+        self.issues.len()
+    }
+    fn has_error(&self) -> bool {
+        !self.ok()
+    }
+    fn fixes(&self) -> Vec<&Fix> {
+        self.issues.iter().filter_map(|i| i.fix.as_ref()).collect()
     }
 }

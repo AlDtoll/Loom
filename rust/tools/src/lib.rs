@@ -16,6 +16,7 @@ pub mod date;
 pub mod json;
 pub mod arguments;
 pub mod budget;
+pub mod diff;
 pub mod files;
 pub mod profile;
 pub mod protocol;

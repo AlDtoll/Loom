@@ -23,7 +23,7 @@ fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
     let path = Path::new(raw)
         .canonicalize()
         .map_err(|_| format!("screen or path not found: {raw}"))?;
-    let report = env.check(&path)?;
+    let report = env.run(&path, fix, dry)?;
     Ok((
         report.ok(),
         if json {
@@ -96,7 +96,7 @@ fn repository(
         let path = screens
             .get(id)
             .ok_or_else(|| format!("screen or path not found: {id}"))?;
-        let report = env.check(&path.canonicalize().map_err(|e| e.to_string())?)?;
+        let report = env.run(&path.canonicalize().map_err(|e| e.to_string())?, fix, dry)?;
         return Ok((
             report.ok(),
             if json {
@@ -116,7 +116,7 @@ fn repository(
         )?)
     }
     files.sort();
-    let report = env.check_files(&files)?;
+    let report = env.run_files(&files, root, fix, dry)?;
     Ok((
         report.ok(),
         if json {
