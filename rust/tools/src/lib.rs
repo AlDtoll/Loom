@@ -27,5 +27,6 @@ pub mod profile;
 pub mod protocol;
 pub mod runner;
 pub mod sandbox;
+pub mod scaffold;
 pub mod scenario;
 pub mod skin;

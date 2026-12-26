@@ -38,16 +38,7 @@ fn record(v: Option<&Value>) -> Record {
 fn bounded(s: &str) -> &str {
     &s[..s.floor_char_boundary(s.len().min(512))]
 }
-fn valid_id(id: &str) -> bool {
-    (1..=96).contains(&id.len())
-        && !id.contains("..")
-        && !id.starts_with('.')
-        && id != "components"
-        && !id.ends_with(".default")
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
+use crate::files::valid_id;
 
 fn semver(text: &str) -> bool {
     let mut pieces = text.split('.');

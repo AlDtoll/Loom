@@ -70,6 +70,9 @@ fn main() -> ExitCode {
         };
     }
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "new" => {
+            command_result(args, loom_tools::scaffold::command(args))
+        }
         [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
             loom_tools::runner::drive::command(args)
         } else {
@@ -264,6 +267,23 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("usage: loom-tools fmt <file>");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn command_result(args: &[String], result: Result<String, String>) -> ExitCode {
+    match result {
+        Ok(message) => {
+            println!("{message}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            if args.iter().any(|s| s == "--json") {
+                println!(r#"{{"error":{},"ok":false}}"#, loom_tools::docs::quote(&e))
+            } else {
+                eprintln!("{e}")
+            }
+            ExitCode::FAILURE
         }
     }
 }

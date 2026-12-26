@@ -141,3 +141,14 @@ pub fn screen(root: Option<&Path>, raw: &str) -> Option<PathBuf> {
         .ok()
         .or_else(|| screens(root?, false).get(raw)?.canonicalize().ok())
 }
+
+pub fn valid_id(id: &str) -> bool {
+    (1..=96).contains(&id.len())
+        && !id.contains("..")
+        && !id.starts_with('.')
+        && id != "components"
+        && !id.ends_with(".default")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
