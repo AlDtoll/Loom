@@ -181,4 +181,4 @@ pub use nav_grid::*;
 mod raster;
 pub use raster::generated_mesh;
 mod document;
-pub use document::{DocumentError, DocumentScene};
+pub use document::{DocumentError, DocumentScene, GameAnswer};

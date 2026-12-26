@@ -1,3 +1,4 @@
+mod navigation;
 use super::*;
 use loom_runtime::layout::style::key;
 use loom_runtime::model::Value;
@@ -5,6 +6,7 @@ use loom_runtime::page::Snapshot as PageSnapshot;
 use loom_runtime::session::{EvaluatedProperty, Instance, Session};
 use loom_runtime::values::Values;
 use loom_terrain_particles::{Mesh, primitives::Primitive};
+pub use navigation::GameAnswer;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -211,6 +213,7 @@ fn property(props: &[EvaluatedProperty], key: u16) -> Value {
 #[derive(Debug, PartialEq, Eq)]
 pub enum DocumentError {
     MissingScene,
+    TrustMismatch,
     Unsupported(String),
     InvalidGeometry,
 }
@@ -232,6 +235,7 @@ struct CachedVoxel {
 }
 
 pub struct DocumentScene {
+    grid_sources: navigation::GridSources,
     voxel_cache: std::collections::VecDeque<CachedVoxel>,
     voxel_slots: HashMap<u64, u32>,
     free_meshes: Vec<u32>,
@@ -297,6 +301,7 @@ impl DocumentScene {
     }
     pub fn new(trust: Trust) -> Self {
         Self {
+            grid_sources: Default::default(),
             voxel_cache: Default::default(),
             voxel_slots: Default::default(),
             free_meshes: Vec::new(),
@@ -456,7 +461,7 @@ impl DocumentScene {
             self.release_voxel(element.key);
         }
         match r.text("kind").unwrap_or("group") {
-            "group" => (),
+            "group" | "navgrid" => (),
             "emitter" => {
                 let r = Record::new(r.values, r.get("emitter").unwrap_or(Value::Null));
                 self.emitters.push((element.key, r.emitter()));
@@ -692,6 +697,14 @@ impl DocumentScene {
         physics: &mut impl Physics,
         poses: &mut impl ModelPoses,
     ) -> Result<Frame<'_>, DocumentError> {
+        let required = match self.trust {
+            Trust::App => loom_runtime::model::Trust::App,
+            Trust::User => loom_runtime::model::Trust::User,
+            Trust::Untrusted => loom_runtime::model::Trust::Untrusted,
+        };
+        if session.trust() < required {
+            return Err(DocumentError::TrustMismatch);
+        }
         let instances = session.instances();
         let owner = instances.get(root).ok_or(DocumentError::MissingScene)?;
         let properties =
@@ -757,17 +770,20 @@ impl DocumentScene {
                     break;
                 }
                 if element.node {
-                    let item = self.read(element, Record::new(values, value))?;
+                    let r = Record::new(values, value);
+                    self.grid_sources.track(i, props, r);
+                    let item = self.read(element, r)?;
                     self.updates.push(item);
                 }
             }
         }
         if full {
+            self.grid_sources.reset();
             self.updates.clear();
             self.emitters.clear();
             self.next.clear();
             let cap = self.trust.limits().nodes;
-            for instance in &instances[root + 1..] {
+            for (index, instance) in instances.iter().enumerate().skip(root + 1) {
                 let Some(i) = instance.parent.map(|n| n as usize).filter(|p| *p >= root) else {
                     break;
                 };
@@ -794,7 +810,9 @@ impl DocumentScene {
                 };
                 self.next.push(element);
                 if element.node {
-                    let item = self.read(element, Record::new(values, value))?;
+                    let r = Record::new(values, value);
+                    self.grid_sources.track(index, props, r);
+                    let item = self.read(element, r)?;
                     self.updates.push(item)
                 }
             }

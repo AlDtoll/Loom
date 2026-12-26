@@ -305,6 +305,9 @@ impl Snapshot<'_> {
     }
 }
 impl Scene {
+    pub fn authored(&self, key: u64) -> Option<Id> {
+        self.data.authored.get(&key).copied()
+    }
     pub fn new(trust: Trust) -> Self {
         Self {
             trust,

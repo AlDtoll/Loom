@@ -221,3 +221,71 @@ fn testOnlyAppScenesAskTheHostForPictures() {
         assert_eq!(&pixels[center..center + 4], &[0, 0, 255, 255]);
     }
 }
+
+#[test]
+fn compiled_game_queries_follow_the_authored_navigation_grid() {
+    use loom_scene_3d::{GameAnswer, GridAnswer};
+    let bytes = compile(
+        r#"state grid = "farm"
+state start = [-8, -8]
+state end = [-2,8]
+state radius = 0.3
+state layout = [[0,0,12,1], [6,6,1.5]]
+Scene3D(camera: .ortho) {
+    NavGrid("farm", origin: [-10,-10], size: [20,20], cell: 0.5, blocked: layout, open: [[0,0,1.6,3]])
+}"#,
+    );
+    let mut session =
+        Session::open_restricted(&bytes, loom_runtime::model::Trust::Untrusted, &[], &[]).unwrap();
+    let mut scene = DocumentScene::new(Trust::Untrusted);
+    let root = DocumentScene::containers(&session, 0, None, 4)[0];
+    for attempt in 0..2 {
+        scene
+            .frame_session(&session, 1, root, 0., [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        let args = &session.state()[..4];
+        let Some(GameAnswer::Grid(GridAnswer::Path(route))) =
+            scene.query(&session, 1, "g3d.path", args, 0.)
+        else {
+            panic!("missing route")
+        };
+        assert_eq!(route.first(), Some(&[-8., -8.]));
+        assert_eq!(route.last(), Some(&[-2., 8.]));
+        assert_eq!(
+            scene.query(&session, 1, "g3d.reachable", args, 0.),
+            Some(GameAnswer::Grid(GridAnswer::Reachable(true)))
+        );
+        assert_eq!(
+            scene.query(
+                &session,
+                1,
+                "g3d.nearestFree",
+                &[args[0], args[2], args[3]],
+                0.
+            ),
+            Some(GameAnswer::Grid(GridAnswer::NearestFree([-2., 8.])))
+        );
+        assert_eq!(scene.query(&session, 1, "g3d.height", &[], 0.), None);
+        if attempt == 0 {
+            session
+                .step(&[Event::Set(
+                    SlotId(4),
+                    Input::List(&[Input::List(&[
+                        Input::Int(0),
+                        Input::Int(0),
+                        Input::Int(20),
+                        Input::Int(1),
+                    ])]),
+                )])
+                .unwrap();
+        }
+    }
+    let count = (0..200)
+        .filter(|_| {
+            scene
+                .query(&session, 1, "g3d.reachable", &session.state()[..3], 10.)
+                .is_some()
+        })
+        .count();
+    assert!((1..=120).contains(&count));
+}
