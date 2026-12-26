@@ -10,6 +10,7 @@ pub mod editing;
 pub mod editor_menu;
 pub mod field;
 pub mod filter;
+pub mod focus;
 pub mod gesture;
 pub mod history;
 pub mod hit;
@@ -75,3 +76,5 @@ fn frame_midpoint(origin: f64, length: f64) -> f64 {
 
 #[cfg(test)]
 mod track_tests;
+#[cfg(test)]
+mod focus_tests;

@@ -34,6 +34,7 @@ pub struct Target {
     pub yields_to_controls: bool,
     pub is_scroll_control: bool,
     pub scroll: Option<ScrollPosition>,
+    pub insets: [f64; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +165,7 @@ pub enum Input<'a> {
         instance: u32,
         distance: f64,
     },
+    RevealFocus,
     Focus(Option<u32>),
     Traverse {
         forward: bool,
@@ -313,6 +315,14 @@ pub struct Controls {
 impl Controls {
     pub fn settling(&self) -> impl Iterator<Item = u32> + '_ {
         self.dynamics.settling()
+    }
+
+    pub fn hovered(&self) -> Option<u32> {
+        self.hover
+    }
+
+    pub fn needs_hover_search(&self) -> bool {
+        self.hover.is_none() && self.changes.contains(&Change::SearchHoverAgain)
     }
 
     pub fn changes(&self) -> &[Change] {
@@ -761,18 +771,19 @@ impl Controls {
                         _ => unreachable!(),
                     };
                     if moved && let Some(s) = target.scroll {
-                        if let Some(node) = scene.tree.nodes.get_mut(instance as usize) {
-                            let offset = node.scroll_offset.get_or_insert_default();
-                            if s.horizontal {
-                                offset.x = s.value;
-                            } else {
-                                offset.y = s.value;
+                        self.publish_scroll(scene, instance, s);
+                    }
+                }
+                Input::RevealFocus => {
+                    if let Some(id) = self.focus {
+                        scene.reveal_focus(id, |scene, instance, delta| {
+                            if let Some(s) = scene.targets[instance as usize].scroll.as_mut()
+                                && s.move_by(delta)
+                            {
+                                let state = *s;
+                                self.dynamics.forget(instance);
+                                self.publish_scroll(scene, instance, state);
                             }
-                        }
-                        self.changes.push(Change::Scroll {
-                            instance,
-                            offset: s.value,
-                            sticks_to_bottom: s.sticks_to_bottom,
                         });
                     }
                 }
@@ -838,7 +849,15 @@ impl Controls {
                     }
                 }
                 Input::Focus(next) => {
-                    self.set_focus(next.filter(|&i| scene.targets.get(i as usize).is_some()))
+                    let target = next.and_then(|i| scene.targets.get(i as usize));
+                    let disabled =
+                        target.is_some_and(|t| t.control.disabled && t.control.kind == Kind::Field);
+                    use super::focus::{Request, request};
+                    match request(next.filter(|_| target.is_some()), false, disabled) {
+                        Request::Focus(id) => self.set_focus(Some(id)),
+                        Request::Clear => self.set_focus(None),
+                        Request::Ignore => (),
+                    }
                 }
                 Input::Traverse { forward } => {
                     self.set_focus(FocusOrder::next(scene.focus_order, self.focus, forward))
@@ -1061,6 +1080,22 @@ impl Controls {
                         || t.control.kind == Kind::Field)
         })
         .is_some_and(|h| !within(h.instance))
+    }
+
+    fn publish_scroll(&mut self, scene: &mut Scene<'_>, instance: u32, s: ScrollPosition) {
+        if let Some(node) = scene.tree.nodes.get_mut(instance as usize) {
+            let offset = node.scroll_offset.get_or_insert_default();
+            if s.horizontal {
+                offset.x = s.value;
+            } else {
+                offset.y = s.value;
+            }
+        }
+        self.changes.push(Change::Scroll {
+            instance,
+            offset: s.value,
+            sticks_to_bottom: s.sticks_to_bottom,
+        });
     }
 
     fn set_focus(&mut self, next: Option<u32>) {

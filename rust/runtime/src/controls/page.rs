@@ -220,6 +220,7 @@ impl ControlPage {
                     tree.scroll(e)
                         .map_or([0.; 2], |s| [s.inset_top, s.inset_bottom])
                 };
+                target.insets = insets;
                 target.scroll = Some(ScrollPosition {
                     value: if horizontal { offset.x } else { offset.y },
                     furthest: if horizontal {
@@ -404,6 +405,31 @@ impl ControlPage {
             .copied()
             .filter(|&i| i != NIL && i as usize > parent)
             .ok_or(Error::InvalidReference)
+    }
+
+    pub fn pin_row(&mut self, row: u32, shift: f64) -> Result<()> {
+        if !self.ready || !shift.is_finite() {
+            return Err(Error::InvalidReference);
+        }
+        let parent = self
+            .nodes
+            .get(row as usize)
+            .and_then(|n| n.parent)
+            .ok_or(Error::InvalidReference)?;
+        let node = &mut self.nodes[parent as usize];
+        let start = node.children.start as usize;
+        let end = start + node.children.count as usize;
+        let edges = &mut self.edges[start..end];
+        let index = edges
+            .iter()
+            .position(|e| e.child == row)
+            .ok_or(Error::InvalidReference)?;
+        edges[index].pinned_shift = Some(shift);
+        edges[index..].rotate_left(1);
+        node.children.count -= 1;
+        node.pinned_children.start = (end - 1) as u32;
+        node.pinned_children.count += 1;
+        Ok(())
     }
 
     pub fn scene(&mut self) -> Option<Scene<'_>> {
