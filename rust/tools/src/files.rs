@@ -74,17 +74,24 @@ fn module_file(
     {
         return Err("expected a relative .loom module path or a built-in loom: module".into());
     }
-    let dir = if let Some(importer) = importer {
-        let path = Path::new(importer);
-        if !path.starts_with(root) {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let directory = if let Some(importer) = importer {
+        let parent = Path::new(importer)
+            .parent()
+            .ok_or("module importer leaves the source directory")?;
+        let parent = parent.canonicalize().map_err(|e| e.to_string())?;
+        if !parent.starts_with(&root) {
             return Err("module importer leaves the source directory".into());
         }
-        path.parent().unwrap_or(root)
+        parent
     } else {
-        root
+        root.clone()
     };
-    let path = dir.join(name).canonicalize().map_err(|e| e.to_string())?;
-    if path == root || !path.starts_with(root) {
+    let path = directory
+        .join(name)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if path == root || !path.starts_with(&root) {
         return Err("module path leaves the source directory".into());
     }
     let data = bytes(&path, 1 << 20, true)
