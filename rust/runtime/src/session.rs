@@ -19,12 +19,14 @@ mod pending;
 mod restricted;
 pub use restricted::OpenError;
 mod timers;
+mod updates;
 use crate::document::{ActionOp, Document};
 use crate::environment::Environment;
 use crate::host::{Binding, Effect, Hosts, Kind, Subscription};
 use crate::model::*;
 use crate::values::{Arena, Error, Result, Values};
 use crate::vm::{Budget, Machine};
+use updates::Write;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Input<'a> {
@@ -1027,7 +1029,7 @@ impl<'a> Session<'a> {
             .min_by(f64::total_cmp)
     }
 
-    fn set_scalar_tree(&mut self, slot: SlotId, input: Input<'_>) -> Result<bool> {
+    fn set_scalar_tree(&mut self, slot: SlotId, input: Write<'_>) -> Result<bool> {
         let index = slot.0 as usize;
         let old = *self.frame.slots.get(index).ok_or(Error::InvalidReference)?;
         let revision = self
@@ -1037,14 +1039,6 @@ impl<'a> Session<'a> {
         let mark = self.frame.arena.mark();
         let mut rebuild = false;
         let result = (|| {
-            let value = input.value(&self.document.constants, &mut self.frame.arena)?;
-            if std::mem::discriminant(&old) == std::mem::discriminant(&value)
-                && self.values().equivalent(old, value)?
-            {
-                return Ok(None);
-            }
-            self.frame.list_nodes.remove(&SlotId(index as u32));
-            self.frame.slots[index] = value;
             let mut turn = Turn {
                 reuse: None,
                 ids: Identities::new(1),
@@ -1061,6 +1055,15 @@ impl<'a> Session<'a> {
                 state: &mut self.frame,
                 budget: Budget::frame(),
             };
+            let value = input.value(&mut turn)?;
+            if std::mem::discriminant(&old) == std::mem::discriminant(&value)
+                && turn.values().equivalent(old, value)?
+            {
+                rebuild = matches!(input, Write::Handler { .. });
+                return Ok(None);
+            }
+            turn.state.list_nodes.remove(&slot);
+            turn.state.slots[index] = value;
             let mut patches = Vec::new();
             let mut local_update = None;
             for n in 0..turn.state.dependencies.affected(slot).len() {
@@ -1255,7 +1258,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         let write = match events {
-            [Event::Set(slot, value)] => Some((slot, value)),
+            [Event::Set(slot, value)] => Some((*slot, Write::Direct(*value))),
             [Event::Source { slot, value, .. }]
                 if !self
                     .document
@@ -1263,7 +1266,10 @@ impl<'a> Session<'a> {
                     .iter()
                     .any(|h| self.document.constants.string(h.name) == Some("change")) =>
             {
-                Some((slot, value))
+                Some((*slot, Write::Direct(*value)))
+            }
+            [Event::Handler(name, args)] if self.trust == Trust::App => {
+                self.simple_handler(name, args)
             }
             _ => None,
         };
@@ -1274,9 +1280,9 @@ impl<'a> Session<'a> {
                 .subscriptions
                 .iter()
                 .any(|sub| sub.reads.binary_search_by_key(&slot.0, |id| id.0).is_ok())
-            && !self.frame.dependencies.rebuilds(*slot)
+            && !self.frame.dependencies.rebuilds(slot)
             && self.frame.arena.used_bytes() < self.compact_at
-            && match self.set_scalar_tree(*slot, *input) {
+            && match self.set_scalar_tree(slot, input) {
                 Err(Error::Limit("value arena")) => false,
                 result => result?,
             }

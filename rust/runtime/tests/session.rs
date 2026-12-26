@@ -1539,3 +1539,52 @@ fn full_handlers_report_changed_properties_only_on_an_unchanged_tree() {
     page.step(&[Event::Refresh]).unwrap();
     assert_eq!(page.changed(), None);
 }
+
+#[test]
+fn simple_assignments_reuse_instances_and_recompute_only_subscribers() {
+    let data = bytes(
+        "4c4f4f4d04000900016e04666c6167056669786564046177617903616464077265706c61636504666c697004626f746800020103000202000602010009010101010103010002000600010200020101050003010000030206000401000002010000030100010402000005000104070300010000050300030001000100001300000101030001000005040013000001030f00012601010202040000000200050604050100060101070002080003000700",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let tree = page.instances().as_ptr();
+    let last = page.instances().len() as u32 - 1;
+    for n in 1..=150 {
+        page.step(&[Event::Handler("add", &[Input::Int(3)])])
+            .unwrap();
+        assert_eq!(page.instances().as_ptr(), tree);
+        assert_eq!(page.state()[0], Value::Int(n * 3));
+        assert_eq!(page.changed(), Some([last].as_slice()));
+        assert_eq!(
+            page.values()
+                .text(page.properties().last().unwrap().value)
+                .unwrap(),
+            (n * 3).to_string()
+        );
+    }
+    let before = page.revision();
+    let huge = "x".repeat(1 + loom_runtime::values::STRING_BYTES);
+    assert_eq!(
+        page.step(&[Event::Handler("replace", &[Input::Text(&huge)])]),
+        Err(Error::Limit("input string"))
+    );
+    assert_eq!(page.revision(), before);
+    assert_eq!(page.state()[0], Value::Int(450));
+    page.step(&[Event::Handler("flip", &[])]).unwrap();
+    assert_eq!(page.changed(), None);
+    assert_eq!(page.state()[1], Value::Bool(false));
+    page.step(&[Event::Handler("replace", &[])]).unwrap();
+    assert_eq!(page.state()[0], Value::Null);
+    assert_eq!(page.changed(), Some([].as_slice()));
+    page.step(&[Event::Handler("replace", &[Input::Int(9), Input::Int(10)])])
+        .unwrap();
+    page.step(&[Event::Handler("both", &[])]).unwrap();
+    assert_eq!(page.state(), [Value::Int(10), Value::Bool(true)]);
+    assert_eq!(page.changed(), None);
+    assert_eq!(
+        page.values()
+            .text(page.properties().last().unwrap().value)
+            .unwrap(),
+        "10"
+    );
+}
