@@ -130,7 +130,20 @@ struct Element {
     node: bool,
     target: bool,
 }
+struct CachedVoxel {
+    size: [usize; 3],
+    palette: Vec<u32>,
+    grid: String,
+    scale: u32,
+    bounds: Bounds,
+    mesh: loom_raster_3d::Mesh,
+}
+
 pub struct DocumentScene {
+    voxel_cache: std::collections::VecDeque<CachedVoxel>,
+    voxel_slots: HashMap<u64, u32>,
+    free_meshes: Vec<u32>,
+    next_mesh: u32,
     pub driver: Driver,
     trust: Trust,
     stamp: Option<(u64, u64, u64)>,
@@ -140,8 +153,60 @@ pub struct DocumentScene {
     updates: Vec<AuthoredNode>,
 }
 impl DocumentScene {
+    pub fn containers(
+        session: &Session<'_>,
+        root: usize,
+        primary: Option<u64>,
+        limit: usize,
+    ) -> Vec<usize> {
+        let instances = session.instances();
+        let Some(subtree) = instances.get(root..) else {
+            return vec![];
+        };
+        if limit == 0 {
+            return vec![];
+        }
+        let is_scene = |instance: &Instance| {
+            instance.kind == 24
+                && instance
+                    .properties
+                    .slice(session.properties())
+                    .is_some_and(|p| property(p, key::SCENE3D) != Value::Null)
+        };
+        let mut found = Vec::new();
+        for (i, instance) in subtree.iter().enumerate() {
+            if i != 0 && instance.parent.is_none_or(|p| (p as usize) < root) {
+                break;
+            }
+            if !is_scene(instance) {
+                continue;
+            }
+            if primary == Some(instance.identity.0) {
+                if found.len() == limit {
+                    found.pop();
+                }
+                found.insert(0, root + i);
+                if found.len() == limit {
+                    break;
+                }
+            } else if found.len() < limit {
+                found.push(root + i);
+                if primary.is_none() && found.len() == limit {
+                    break;
+                }
+            }
+        }
+        found
+    }
+    pub fn holds_panels(doc: &loom_runtime::document::Document<'_>) -> bool {
+        doc.tree.properties.iter().any(|p| p.key == 165)
+    }
     pub fn new(trust: Trust) -> Self {
         Self {
+            voxel_cache: Default::default(),
+            voxel_slots: Default::default(),
+            free_meshes: Vec::new(),
+            next_mesh: 4,
             driver: Driver::new(trust),
             trust,
             stamp: None,
@@ -180,6 +245,80 @@ impl DocumentScene {
         self.geometry[index] = Some(b);
         Ok((index as u32, b))
     }
+    fn release_voxel(&mut self, key: u64) {
+        if let Some(slot) = self.voxel_slots.remove(&key) {
+            self.driver.mesh(slot, None);
+            self.free_meshes.push(slot);
+        }
+    }
+    fn voxel(&mut self, key: u64, r: Record<'_>) -> Option<(u32, Bounds)> {
+        let dimensions = r.list("size")?;
+        let colors = r.list("palette")?;
+        if dimensions.len() != 3 || !(1..=64).contains(&colors.len()) {
+            return None;
+        }
+        let mut size = [0; 3];
+        for (n, &d) in size.iter_mut().zip(dimensions) {
+            *n = r.values.integer(d).filter(|v| (1..=64).contains(v))? as usize;
+        }
+        let grid = r.text("grid")?;
+        if grid.len() > size.iter().product::<usize>() * 8 {
+            return None;
+        }
+        let mut palette = [0; 64];
+        for (p, &c) in palette.iter_mut().zip(colors) {
+            *p = r.values.integer(c)? as u32;
+        }
+        let palette = &palette[..colors.len()];
+        let scale = r.float("scale", 1. / 16.);
+        let existing = self.voxel_cache.iter().position(|v| {
+            v.size == size && v.grid == grid && v.scale == scale.to_bits() && v.palette == palette
+        });
+        let index = if let Some(i) = existing {
+            i
+        } else {
+            let model = loom_terrain_particles::primitives::VoxelModel::decode(
+                size,
+                palette,
+                grid.as_bytes(),
+                scale,
+            )?;
+            let data = voxel_mesh(size, model.cells(), model.palette(), model.scale(), true);
+            let bounds = Bounds {
+                lo: data.lo,
+                hi: data.hi,
+            };
+            let mesh = generated_mesh(data, self.trust).ok()?;
+            if self.voxel_cache.len() >= 128 {
+                self.voxel_cache.pop_front();
+            }
+            self.voxel_cache.push_back(CachedVoxel {
+                size,
+                palette: palette.to_vec(),
+                grid: grid.to_owned(),
+                scale: scale.to_bits(),
+                bounds,
+                mesh,
+            });
+            self.voxel_cache.len() - 1
+        };
+        let asset = self.voxel_cache.get(index)?;
+        let slot = if let Some(&slot) = self.voxel_slots.get(&key) {
+            slot
+        } else {
+            let n = if let Some(n) = self.free_meshes.pop() {
+                n
+            } else {
+                let n = self.next_mesh;
+                self.next_mesh = n.checked_add(1)?;
+                n
+            };
+            self.voxel_slots.insert(key, n);
+            n
+        };
+        self.driver.mesh(slot, Some(&asset.mesh));
+        Some((slot, asset.bounds))
+    }
     fn read(&mut self, element: Element, r: Record<'_>) -> Result<AuthoredNode, DocumentError> {
         let mut item = AuthoredNode {
             key: element.key,
@@ -199,10 +338,26 @@ impl DocumentScene {
             light: None,
         };
         let color = r.color(r.get("color"), u32::MAX);
+        if r.text("kind") != Some("voxels") {
+            self.release_voxel(element.key);
+        }
         match r.text("kind").unwrap_or("group") {
             "group" => (),
-            "mesh" if r.get("geometry").unwrap_or(Value::Null) == Value::Null => {
-                let (mesh, b) = self.primitive(r.text("shape").unwrap_or("box"))?;
+            kind @ ("voxels" | "mesh")
+                if r.get("geometry").unwrap_or(Value::Null) == Value::Null =>
+            {
+                let geometry = if kind == "voxels" {
+                    self.voxel(
+                        element.key,
+                        Record::new(r.values, r.get("model").unwrap_or(Value::Null)),
+                    )
+                } else {
+                    Some(self.primitive(r.text("shape").unwrap_or("box"))?)
+                };
+                let Some((mesh, b)) = geometry else {
+                    self.release_voxel(element.key);
+                    return Ok(item);
+                };
                 item.node.shape = Some(b);
                 let mat = Record::new(r.values, r.get("material").unwrap_or(Value::Null));
                 let kind = mat
@@ -535,6 +690,15 @@ impl DocumentScene {
                 if !same || !next.contains_key(&e.key) {
                     changes.push(Command::Forget(e.key))
                 }
+            }
+            let expired: Vec<u64> = self
+                .voxel_slots
+                .keys()
+                .copied()
+                .filter(|k| !next.contains_key(k))
+                .collect();
+            for key in expired {
+                self.release_voxel(key);
             }
             std::mem::swap(&mut self.scope, &mut self.next);
         }

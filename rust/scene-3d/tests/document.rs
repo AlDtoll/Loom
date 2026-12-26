@@ -8,8 +8,7 @@ use loom_runtime::{
 };
 use loom_scene_3d::{DocumentScene, NoPhysics, Rest, Trust};
 
-#[test]
-fn compiled_scene_retains_handles_moves_one_mesh_and_hides_its_group() {
+fn compile(source: &str) -> Vec<u8> {
     let libs = Libraries::standard();
     let opts = Options {
         trust: loom_compiler::Trust::App,
@@ -20,11 +19,15 @@ fn compiled_scene_retains_handles_moves_one_mesh_and_hides_its_group() {
         lints: false,
         pixels: false,
     };
-    let document = loom_compiler::compile(include_str!("fixtures/room.loom"), &opts)
+    loom_compiler::compile(source, &opts)
         .unwrap()
         .document
         .encoded()
-        .unwrap();
+        .unwrap()
+}
+#[test]
+fn compiled_scene_retains_handles_moves_one_mesh_and_hides_its_group() {
+    let document = compile(include_str!("fixtures/room.loom"));
     let mut session = Session::open(
         decode(&document, DecodeProfile::Bundled).unwrap(),
         loom_runtime::model::Trust::App,
@@ -67,4 +70,89 @@ fn compiled_scene_retains_handles_moves_one_mesh_and_hides_its_group() {
         .unwrap();
     assert!(frame.picture.instances.is_empty());
     assert!(frame.snapshot.get(cube).unwrap().bounds.is_none());
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn testContainersDiscoveryKeepsPrimaryHandlesRootAndEnforcesCap() {
+    let bytes = compile(
+        r#"state before = false
+VStack {
+    if before { Scene3D(shadows: false) { Mesh(.box).id("first") } }
+    for i in [0, 1, 2, 3, 4] key i { Scene3D(shadows: false) { Mesh(.box) } }
+}"#,
+    );
+    let mut session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let initial = DocumentScene::containers(&session, 0, None, 4);
+    assert_eq!(initial.len(), 4);
+    let primary = session.instances()[initial[0]].identity.0;
+    assert_eq!(
+        DocumentScene::containers(&session, initial[0], None, 4),
+        [initial[0]]
+    );
+    session
+        .step(&[Event::Set(SlotId(0), Input::Bool(true))])
+        .unwrap();
+    let kept = DocumentScene::containers(&session, 0, Some(primary), 4);
+    assert_eq!(kept.len(), 4);
+    assert_eq!(session.instances()[kept[0]].identity.0, primary);
+    assert_eq!(
+        DocumentScene::containers(&session, 0, Some(primary), 1).len(),
+        1
+    );
+    assert!(!DocumentScene::holds_panels(session.document()));
+    let bare = compile("Scene3D { Rect() }");
+    let bare = Session::open(
+        decode(&bare, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    assert!(DocumentScene::containers(&bare, 0, None, 4).is_empty());
+    let panel = compile("Scene3D(shadows: false) { Panel3D(.texture, width: 2) { Rect() } }");
+    assert!(DocumentScene::holds_panels(
+        &decode(&panel, DecodeProfile::Bundled).unwrap()
+    ));
+}
+
+#[test]
+fn voxel_instances_share_compiled_geometry_and_drop_with_their_group() {
+    let bytes = compile(
+        r####"voxels crate(palette: ["w": "#c8874a", "d": "#8a5a2e"], size: [2, 2, 2], data: """
+wd wd
+dd ww
+""", scale: 0.5)
+state shown = true
+Scene3D(shadows: false) {
+    if shown { Voxels("crate")
+        Voxels("crate").position([1,0,0]) }
+}"####,
+    );
+    let mut session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let root = DocumentScene::containers(&session, 0, None, 4)[0];
+    let f = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(f.picture.instances.len(), 2);
+    let mesh = &f.picture.instances[0].mesh;
+    assert!(!mesh.indices().is_empty());
+    assert!(std::ptr::eq(
+        mesh.vertices(),
+        f.picture.instances[1].mesh.vertices()
+    ));
+    session
+        .step(&[Event::Set(SlotId(0), Input::Bool(false))])
+        .unwrap();
+    let f = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert!(f.picture.instances.is_empty());
 }

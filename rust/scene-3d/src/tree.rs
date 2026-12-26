@@ -205,9 +205,6 @@ pub struct Snapshot<'a> {
     pub rejected: usize,
 }
 impl Snapshot<'_> {
-    pub(crate) fn capacity(&self) -> usize {
-        self.data.links.len()
-    }
     pub fn surface(&self, id: Id) -> Option<Surface> {
         self.data
             .surfaces

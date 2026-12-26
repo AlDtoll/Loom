@@ -7,7 +7,10 @@ pub(crate) struct Picture {
     meshes: HashMap<u32, Mesh>,
     slots: Vec<usize>,
     textures: HashMap<String, raster::Texture>,
-    refresh: bool,
+    bindings: Vec<Option<u32>>,
+    users: HashMap<u32, Vec<usize>>,
+    reload: Vec<u32>,
+    dirty_slots: Vec<usize>,
 }
 impl Picture {
     pub fn new(trust: Trust) -> Self {
@@ -23,7 +26,10 @@ impl Picture {
             meshes: HashMap::new(),
             slots: Vec::new(),
             textures: HashMap::new(),
-            refresh: false,
+            bindings: Vec::new(),
+            users: HashMap::new(),
+            reload: Vec::new(),
+            dirty_slots: Vec::new(),
         }
     }
     pub fn mesh(&mut self, id: u32, value: Option<&Mesh>) -> bool {
@@ -33,7 +39,9 @@ impl Picture {
             self.meshes.remove(&id);
         }
 
-        self.refresh = true;
+        if self.users.contains_key(&id) && !self.reload.contains(&id) {
+            self.reload.push(id);
+        }
         true
     }
     pub fn texture(&mut self, name: &str, texture: Option<&raster::Texture>) {
@@ -42,6 +50,29 @@ impl Picture {
         } else {
             self.textures.remove(name);
         }
+    }
+    fn bind(&mut self, slot: usize, mesh: Option<u32>) {
+        let old = self.bindings.get(slot).copied().flatten();
+        if old == mesh {
+            return;
+        }
+        if let Some(id) = old {
+            if let Some(users) = self.users.get_mut(&id) {
+                if let Some(i) = users.iter().position(|&i| i == slot) {
+                    users.swap_remove(i);
+                }
+                if users.is_empty() {
+                    self.users.remove(&id);
+                }
+            }
+        }
+        if let Some(id) = mesh {
+            self.users.entry(id).or_default().push(slot);
+        }
+        if self.bindings.len() <= slot {
+            self.bindings.resize(slot + 1, None);
+        }
+        self.bindings[slot] = mesh;
     }
     fn update_slot(
         &mut self,
@@ -101,20 +132,29 @@ impl Picture {
                 });
             }
         }
-        if self.refresh {
-            self.slots.clear();
-            self.scene.instances.clear();
-            for i in 0..snapshot.capacity() {
-                self.update_slot(i, snapshot.at(i), snapshot)
+        self.dirty_slots.clear();
+        for mesh in self.reload.drain(..) {
+            if let Some(users) = self.users.get(&mesh) {
+                self.dirty_slots.extend_from_slice(users);
             }
-            self.refresh = false;
-        } else {
-            for id in snapshot.removed {
-                self.update_slot(id.index as usize, None, snapshot)
-            }
-            for &i in snapshot.changed {
-                self.update_slot(i, snapshot.at(i), snapshot)
-            }
+        }
+        for id in snapshot.removed {
+            let i = id.index as usize;
+            self.bind(i, None);
+            self.update_slot(i, None, snapshot);
+        }
+        for &i in snapshot.changed {
+            let node = snapshot.at(i);
+            self.bind(
+                i,
+                node.and_then(|(id, _)| snapshot.surface(id))
+                    .map(|s| s.mesh),
+            );
+            self.update_slot(i, node, snapshot);
+        }
+        for j in 0..self.dirty_slots.len() {
+            let i = self.dirty_slots[j];
+            self.update_slot(i, snapshot.at(i), snapshot);
         }
     }
 }
