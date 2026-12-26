@@ -1,0 +1,4 @@
+module CLoomPhysics {
+    header "loom_physics.h"
+    export *
+}
