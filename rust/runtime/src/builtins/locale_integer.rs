@@ -1,4 +1,5 @@
 use crate::model::Value;
+use crate::values::Values;
 
 const LARGEST: i64 = 1 << 53;
 const CHECKS: [i64; 12] = [
@@ -70,6 +71,16 @@ impl LocaleInteger {
             }
         }
         Some(format)
+    }
+
+    pub fn library_number(values: Values<'_>, value: Value) -> Option<i64> {
+        if let Value::Int(integer) = value {
+            return (integer.unsigned_abs() < 1_000_000_000_000_000_000).then_some(integer);
+        }
+        values
+            .double(value)
+            .filter(|number| number.abs() < 1e18)
+            .map(|number| number.round() as i64)
     }
 
     pub fn text<'a>(&self, value: Value, buffer: &'a mut [u8; 256]) -> Option<&'a str> {
