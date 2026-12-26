@@ -6,6 +6,12 @@ mod page;
 pub use page::with_page_snapshot;
 mod spelling;
 
+pub use border::{
+    loom_physics_deformable_create, loom_physics_deformable_destroy, loom_physics_deformable_exec,
+    loom_physics_deformable_read_out, loom_physics_stateless_exec, loom_physics_world_create,
+    loom_physics_world_destroy, loom_physics_world_exec, loom_physics_world_read_out,
+};
+
 use std::{
     any::Any,
     collections::HashMap,

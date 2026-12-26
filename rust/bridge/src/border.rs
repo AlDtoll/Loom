@@ -1,10 +1,14 @@
 #![allow(unsafe_code)]
 
 use crate::{DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, find, free, read, spelling};
+use loom_physics_ffi::{
+    LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
+    LOOM_PHYSICS_ERR_PANIC, LOOM_PHYSICS_OK, protocol,
+};
 use std::{
     mem::forget,
     panic::{AssertUnwindSafe, catch_unwind},
-    ptr::NonNull,
+    ptr::{NonNull, null},
     slice,
 };
 
@@ -94,6 +98,61 @@ fn fill_from_two<I: Number, J: Number, O: Number>(
                     if is_done { DONE } else { REFUSED }
                 })
             })
+        })
+    })
+}
+
+type Place = (*mut u8, usize, *mut usize);
+
+fn send<R>(
+    (input, count): (*const u8, usize),
+    (output, capacity, length): Place,
+    work: impl FnOnce(Option<(&[u8], &dyn Fn(&[u8]) -> bool)>) -> R,
+) -> R {
+    let is_apart = !overlaps(input, count, output, capacity)
+        && !overlaps(input, count, length, 1)
+        && !overlaps(length, 1, output, capacity);
+    if !is_apart || !is_whole(length, 1) || (capacity > 0 && !is_whole(output, capacity)) {
+        return work(None);
+    }
+    let write = |answer: &[u8]| {
+        let is_enough = answer.len() <= capacity;
+        unsafe {
+            length.write(answer.len());
+            if is_enough && !answer.is_empty() {
+                output.copy_from(answer.as_ptr(), answer.len());
+            }
+        }
+        is_enough
+    };
+    lend_short(input, count, |input| {
+        work(input.map(|input| (input, &write as &dyn Fn(&[u8]) -> bool)))
+    })
+}
+
+fn lend_short<R>(data: *const u8, length: usize, work: impl FnOnce(Option<&[u8]>) -> R) -> R {
+    match length {
+        0 => work(Some(&[])),
+        1..=LONGEST_INPUT => lend(data, length, work),
+        _ => work(None),
+    }
+}
+
+fn physics(
+    input: (*const u8, usize),
+    place: Place,
+    work: impl FnOnce(&[u8], &dyn Fn(&[u8]) -> i32) -> i32,
+) -> i32 {
+    send(input, place, |lent| {
+        let Some((input, write)) = lent else {
+            return LOOM_PHYSICS_ERR_INVALID_ARGS;
+        };
+        work(input, &|answer| {
+            if write(answer) {
+                LOOM_PHYSICS_OK
+            } else {
+                LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL
+            }
         })
     })
 }
@@ -217,13 +276,145 @@ extern "C" fn loom_page_advance(id: u64, commands: *const u8, length: usize) -> 
     })
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_world_create(input: *const u8, count: usize) -> u64 {
+    guard(0, || {
+        lend_short(input, count, |input| {
+            input.map_or(0, |input| protocol::world_create(input).unwrap_or(0))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_world_destroy(id: u64) -> i32 {
+    guard(LOOM_PHYSICS_ERR_PANIC, || protocol::world_destroy(id))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_world_exec(
+    id: u64,
+    input: *const u8,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+    length: *mut usize,
+) -> i32 {
+    guard(LOOM_PHYSICS_ERR_PANIC, || {
+        physics(
+            (input, count),
+            (output, capacity, length),
+            |input, write| {
+                protocol::world_exec_decoded(id, protocol::decode_world_batch(input), write)
+            },
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_world_read_out(
+    id: u64,
+    output: *mut u8,
+    capacity: usize,
+    length: *mut usize,
+) -> i32 {
+    guard(LOOM_PHYSICS_ERR_PANIC, || {
+        physics((null(), 0), (output, capacity, length), |_, write| {
+            protocol::world_read_out(id, write)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_deformable_create(
+    input: *const u8,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+    length: *mut usize,
+) -> u64 {
+    guard(0, || {
+        send((input, count), (output, capacity, length), |lent| {
+            let Some((input, write)) = lent else {
+                return 0;
+            };
+            protocol::decode_deformable_spec(input).map_or(0, |spec| {
+                protocol::deformable_create_decoded(spec, |answer| {
+                    write(answer);
+                })
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_deformable_destroy(id: u64) -> i32 {
+    guard(LOOM_PHYSICS_ERR_PANIC, || protocol::deformable_destroy(id))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_deformable_exec(
+    id: u64,
+    input: *const u8,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+    length: *mut usize,
+) -> i32 {
+    guard(LOOM_PHYSICS_ERR_PANIC, || {
+        physics(
+            (input, count),
+            (output, capacity, length),
+            |input, write| {
+                protocol::deformable_exec_decoded(
+                    id,
+                    protocol::decode_deformable_batch(input),
+                    write,
+                )
+            },
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_deformable_read_out(
+    id: u64,
+    output: *mut u8,
+    capacity: usize,
+    length: *mut usize,
+) -> i32 {
+    guard(LOOM_PHYSICS_ERR_PANIC, || {
+        physics((null(), 0), (output, capacity, length), |_, write| {
+            protocol::deformable_read_out(id, write)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn loom_physics_stateless_exec(
+    input: *const u8,
+    count: usize,
+    output: *mut u8,
+    capacity: usize,
+    length: *mut usize,
+) -> i32 {
+    guard(LOOM_PHYSICS_ERR_PANIC, || {
+        physics(
+            (input, count),
+            (output, capacity, length),
+            |input, write| {
+                protocol::stateless_exec(input).map_or_else(|code| code, |answer| write(&answer))
+            },
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{bytes, keep};
     use std::{
         panic::panic_any,
-        ptr::{null, null_mut, without_provenance},
+        ptr::{null_mut, without_provenance},
     };
 
     fn state(text: *const u16, length: usize) -> u32 {
@@ -380,6 +571,37 @@ mod tests {
         let start = kept.as_ptr().cast_mut();
         assert!(!loom_bridge_read(answer.id, start, 4));
         assert!(loom_bridge_free(answer.id));
+    }
+
+    #[test]
+    fn an_answer_of_unknown_length_is_written_only_when_it_fits() {
+        let (input, mut output, mut length) = ([3, 4], [7; 4], 9);
+        let twice = |input: *const u8, count, place: Place| {
+            send((input, count), place, |lent| {
+                lent.map(|(input, write)| write(&[input, input].concat()))
+            })
+        };
+        let (place, count) = (output.as_mut_ptr(), &raw mut length);
+        assert_eq!(twice(input.as_ptr(), 2, (place, 3, count)), Some(false));
+        assert_eq!((output, length), ([7; 4], 4));
+        assert_eq!(twice(input.as_ptr(), 2, (place, 4, count)), Some(true));
+        assert_eq!((output, length), ([3, 4, 3, 4], 4));
+        assert_eq!(twice(null(), 0, (null_mut(), 0, count)), Some(true));
+        assert_eq!(length, 0);
+        for refused in [
+            twice(null(), 1, (place, 4, count)),
+            twice(input.as_ptr(), LONGEST_INPUT + 1, (place, 4, count)),
+            twice(input.as_ptr(), 2, (null_mut(), 4, count)),
+            twice(input.as_ptr(), 2, (place, usize::MAX, count)),
+            twice(input.as_ptr(), 2, (place, 4, null_mut())),
+            twice(input.as_ptr(), 2, (place, 4, count.wrapping_byte_add(1))),
+            twice(place.wrapping_add(3), 1, (place, 4, count)),
+            twice(count.cast_const().cast(), 1, (place, 4, count)),
+            twice(input.as_ptr(), 2, (count.cast(), 4, count)),
+        ] {
+            assert_eq!(refused, None);
+        }
+        assert_eq!((output, length), ([3, 4, 3, 4], 0));
     }
 
     #[test]
