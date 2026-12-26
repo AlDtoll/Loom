@@ -72,7 +72,15 @@ impl Picture {
         self.replace(Resource::Model(id), parts);
         Ok(())
     }
+    pub fn animating_sprites(&self, snapshot: &Snapshot<'_>) -> bool {
+        snapshot
+            .emitters()
+            .any(|(_, e)| e.active() && self.textures.contains_key(&e.spec().image))
+    }
     pub fn texture(&mut self, name: &str, texture: Option<&raster::Texture>) {
+        if self.trust != Trust::App {
+            return;
+        }
         if let Some(t) = texture {
             self.textures.insert(name.to_owned(), t.clone());
         } else {

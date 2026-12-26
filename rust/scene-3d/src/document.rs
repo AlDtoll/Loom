@@ -58,18 +58,110 @@ impl<'a> Record<'a> {
             .unwrap_or(fallback)
     }
     fn vector(self, name: &str, fallback: V) -> V {
-        if let Some(x) = self
-            .get(name)
-            .and_then(|v| self.values.double(v))
-            .filter(|x| x.is_finite())
-        {
-            return [scalar(x, 0.); 3];
+        self.get(name)
+            .map_or(fallback, |v| self.vector_value(v, fallback))
+    }
+    fn vector_value(self, value: Value, fallback: V) -> V {
+        if let Some(n) = self.values.double(value).filter(|v| v.is_finite()) {
+            return [scalar(n, 0.); 3];
         }
-        self.list(name)
-            .filter(|l| l.len() >= 3)
-            .map_or(fallback, |l| {
-                std::array::from_fn(|i| self.number(Some(l[i]), fallback[i]))
-            })
+        let list = if let Value::List(r) = value {
+            self.values.list(r).ok()
+        } else {
+            None
+        };
+        list.filter(|l| l.len() >= 3).map_or(fallback, |l| {
+            std::array::from_fn(|i| self.number(Some(l[i]), fallback[i]))
+        })
+    }
+    fn range(self, name: &str, fallback: [f32; 2]) -> [f32; 2] {
+        if let Some(l) = self.list(name).filter(|l| l.len() >= 2) {
+            return std::array::from_fn(|i| self.number(Some(l[i]), fallback[i]));
+        }
+        self.get(name)
+            .and_then(|v| self.values.double(v))
+            .filter(|n| n.is_finite())
+            .map_or(fallback, |n| [scalar(n, 0.); 2])
+    }
+    fn curve(self, name: &str, values: impl Fn(Value) -> Option<V4>) -> Option<Keys> {
+        let mut keys = Vec::new();
+        for v in self.list(name)?.iter().take(16) {
+            if let Value::List(pair) = v {
+                if let Ok([t, value]) = self.values.list(*pair) {
+                    if let Some(value) = values(*value) {
+                        keys.push((self.number(Some(*t), 0.), value));
+                    }
+                }
+            }
+        }
+        Keys::new(&keys)
+    }
+    fn emitter(self) -> EmitterSpec {
+        let mut spec = EmitterSpec::default();
+        if let Some(image) = self.text("image") {
+            spec.image = image.chars().take(200).collect();
+        }
+        if let Some(l) = self.list("frames").filter(|l| l.len() == 2) {
+            spec.frames = std::array::from_fn(|i| self.number(Some(l[i]), 1.).clamp(1., 64.) as i32)
+        }
+        spec.fps = self.float("fps", 0.);
+        spec.rate = self.float("rate", 10.);
+        spec.life = self.range("life", spec.life);
+        spec.velocity = self.range("velocity", spec.velocity);
+        spec.direction = (self.text("direction") != Some("random"))
+            .then(|| self.vector("direction", [0., 1., 0.]));
+        spec.across = self
+            .list("across")
+            .filter(|l| l.len() == 2)
+            .map(|l| std::array::from_fn(|i| self.vector_value(l[i], [0.; 3])));
+        spec.spread = self.float("spread", 0.);
+        spec.area = self.vector("area", [0.; 3]);
+        spec.volume = self.text("from") == Some("volume");
+        spec.gravity = if self
+            .get("gravity")
+            .and_then(|v| self.values.double(v))
+            .is_some()
+        {
+            [0., self.float("gravity", 0.), 0.]
+        } else {
+            self.vector("gravity", [0.; 3])
+        };
+        for &v in self.list("fields").unwrap_or(&[]).iter().take(4) {
+            let r = Record::new(self.values, v);
+            if let Some(field) = Field::new(
+                r.text("kind").unwrap_or(""),
+                r.vector("at", [0.; 3]),
+                r.vector("axis", [0., 1., 0.]),
+                r.float("strength", 1.),
+                r.get("size").map(|_| r.vector("size", [1.; 3])),
+            ) {
+                spec.fields.push(field);
+            }
+        }
+        spec.size = self.range("size", spec.size);
+        let number = |v| {
+            self.values
+                .double(v)
+                .map(|x| [scalar(x, 0.).clamp(-100., 100.); 4])
+        };
+        spec.size_curve = self.curve("sizeCurve", number);
+        spec.opacity_curve = self.curve("opacityCurve", number);
+        spec.color_curve = self.curve("colorCurve", |v| {
+            Some(linear(self.color(Some(v), u32::MAX)))
+        });
+        spec.color = self.color(self.get("color"), u32::MAX);
+        if let Some(l) = self.list("variation").filter(|l| l.len() >= 3) {
+            spec.variation = std::array::from_fn(|i| self.number(l.get(i).copied(), 0.))
+        }
+        spec.intensity = self.range("intensity", spec.intensity);
+        spec.angle = self.range("angle", spec.angle);
+        spec.stretch = self.float("stretch", 0.);
+        spec.facing = self.list("facing").map(|_| self.vector("facing", [0.; 3]));
+        spec.additive = self.text("blend") == Some("additive");
+        spec.warm_up = self.float("warmUp", 0.);
+        spec.speed = self.float("speed", 1.);
+        spec.seed = self.float("seed", 1.) as i32 as u32;
+        spec
     }
     fn color(self, value: Option<Value>, fallback: u32) -> u32 {
         let Some(value) = value else { return fallback };
@@ -152,6 +244,7 @@ pub struct DocumentScene {
     next: Vec<Element>,
     geometry: [Option<Bounds>; 4],
     updates: Vec<AuthoredNode>,
+    emitters: Vec<(u64, EmitterSpec)>,
 }
 impl DocumentScene {
     pub fn containers(
@@ -216,6 +309,7 @@ impl DocumentScene {
             next: vec![],
             geometry: [None; 4],
             updates: vec![],
+            emitters: vec![],
         }
     }
     pub fn model_asset(
@@ -354,6 +448,7 @@ impl DocumentScene {
             motion: None,
             surface: None,
             model: None,
+            emitter: r.text("kind") == Some("emitter"),
             light: None,
         };
         let color = r.color(r.get("color"), u32::MAX);
@@ -362,6 +457,10 @@ impl DocumentScene {
         }
         match r.text("kind").unwrap_or("group") {
             "group" => (),
+            "emitter" => {
+                let r = Record::new(r.values, r.get("emitter").unwrap_or(Value::Null));
+                self.emitters.push((element.key, r.emitter()));
+            }
             "model" => {
                 if let Some(name) = r.text("asset").filter(|s| !s.is_empty()) {
                     item.model = Some(
@@ -606,6 +705,7 @@ impl DocumentScene {
             return Ok(self.driver.frame(elapsed, size, &[], physics, poses));
         }
         self.updates.clear();
+        self.emitters.clear();
         let mut changes = Vec::new();
         let values = session.values();
         let dirty = session.changed().filter(|_| {
@@ -664,6 +764,7 @@ impl DocumentScene {
         }
         if full {
             self.updates.clear();
+            self.emitters.clear();
             self.next.clear();
             let cap = self.trust.limits().nodes;
             for instance in &instances[root + 1..] {
@@ -741,6 +842,11 @@ impl DocumentScene {
             self.configure(record, camera, key, follow && !name.is_empty());
         }
         changes.extend(self.updates.iter().map(Command::Sync));
+        changes.extend(
+            self.emitters
+                .iter()
+                .map(|(key, spec)| Command::AuthoredEmitter(*key, spec)),
+        );
         self.stamp = Some(stamp);
         Ok(self.driver.frame(elapsed, size, &changes, physics, poses))
     }

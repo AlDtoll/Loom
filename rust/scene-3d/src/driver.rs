@@ -7,6 +7,7 @@ pub struct Driver {
     pub budget: TickBudget,
     pub pointer: Pointer,
     pub navigation: Navigation,
+    walks: Vec<Walk>,
     pub phases: Phases,
     picture: crate::raster::Picture,
     pub time: f64,
@@ -38,6 +39,7 @@ impl Driver {
             budget: TickBudget::new(trust, f64::NAN),
             pointer: Pointer::default(),
             navigation: Navigation::default(),
+            walks: Vec::new(),
             phases: Phases::default(),
             picture: crate::raster::Picture::new(trust),
             time: 0.,
@@ -68,6 +70,14 @@ impl Driver {
     pub fn mesh(&mut self, id: u32, asset: Option<&loom_raster_3d::Mesh>) -> bool {
         self.picture.mesh(id, asset)
     }
+    pub fn fixed_navigation(&mut self, h: f32, physics: &mut impl Physics) {
+        self.walks.clear();
+        self.navigation
+            .step(h, physics.characters(), &mut self.walks);
+        if !self.walks.is_empty() {
+            physics.walk(&self.walks);
+        }
+    }
     pub fn frame(
         &mut self,
         elapsed: f64,
@@ -81,6 +91,30 @@ impl Driver {
         } else {
             elapsed.clamp(0., 0.1)
         };
+        self.walks.clear();
+        for command in commands {
+            if let Command::Game(game) = *command {
+                match game {
+                    GameCommand::Shake(amount) => self.camera.shake(amount),
+                    GameCommand::SetCamera(camera) => self.camera.override_view = camera,
+                    GameCommand::Navigate {
+                        body,
+                        target,
+                        speed,
+                    } => {
+                        if let Some((_, from)) = physics.characters().iter().find(|c| c.0 == body) {
+                            if let Some(walk) = self.navigation.navigate(body, *from, target, speed)
+                            {
+                                self.walks.push(walk);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !self.walks.is_empty() {
+            physics.walk(&self.walks);
+        }
         self.time += step;
         let snapshot = self
             .scene
@@ -102,6 +136,7 @@ impl Driver {
         self.phases
             .advance(self.time, self.wind, c.gust, c.atmosphere.velocity);
         self.picture.sync(&snapshot);
+        let sprites_active = self.picture.animating_sprites(&snapshot);
         let picture = &mut self.picture.scene;
         let view = &mut picture.view;
         view.eye = camera.position;
@@ -143,10 +178,7 @@ impl Driver {
         } else {
             None
         };
-        let lively = snapshot.moving
-            || snapshot.tweening
-            || !self.camera.settled
-            || snapshot.emitters().any(|(_, e)| e.active());
+        let lively = snapshot.moving || snapshot.tweening || !self.camera.settled || sprites_active;
         Frame {
             snapshot,
             light: &picture.view.light,

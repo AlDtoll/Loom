@@ -156,3 +156,68 @@ Scene3D(shadows: false) {
         .unwrap();
     assert!(f.picture.instances.is_empty());
 }
+
+fn emitter_stage(nodes: &str, trust: Trust) -> (Vec<u8>, DocumentScene) {
+    let source = format!(
+        r##"Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#0000ff", shadows: false) {{
+        {nodes}
+    }}.frame(width: 96, height: 96)"##
+    );
+    (compile(&source), DocumentScene::new(trust))
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn testClippedParticlesLeaveRoomForVisibleOnes() {
+    let (bytes, mut scene) = emitter_stage(
+        r#"Emitter3D(image: "spark", rate: 20, life: 3, velocity: 0, size: 0.5, warmUp: 0.6).position([100, 0, 0])
+        Emitter3D(image: "spark", rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6)"#,
+        Trust::App,
+    );
+    let session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 4)[0];
+    scene.driver.texture(
+        "spark",
+        Some(&loom_raster_3d::Texture::new(1, 1, vec![255, 0, 0, 255]).unwrap()),
+    );
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [96.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let mut renderer = loom_raster_3d::Renderer::default();
+    let pixels = renderer.draw(frame.picture, 96, 96).unwrap().pixels;
+    let center = (48 * 96 + 48) * 4;
+    assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255]);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn testOnlyAppScenesAskTheHostForPictures() {
+    for (trust, rt) in [
+        (Trust::User, loom_runtime::model::Trust::User),
+        (Trust::Untrusted, loom_runtime::model::Trust::Untrusted),
+    ] {
+        let (bytes, mut scene) = emitter_stage(
+            r#"Emitter3D(image: "spark", rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6)"#,
+            trust,
+        );
+        let session = Session::open_restricted(&bytes, rt, &[], &[]).unwrap();
+        let root = DocumentScene::containers(&session, 0, None, 4)[0];
+        scene.driver.texture(
+            "spark",
+            Some(&loom_raster_3d::Texture::new(1, 1, vec![255, 0, 0, 255]).unwrap()),
+        );
+        let frame = scene
+            .frame_session(&session, 1, root, 0., [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        assert!(!frame.lively);
+        assert!(frame.picture.detail.emitters.is_empty());
+        let mut renderer = loom_raster_3d::Renderer::default();
+        let pixels = renderer.draw(frame.picture, 96, 96).unwrap().pixels;
+        let center = (48 * 96 + 48) * 4;
+        assert_eq!(&pixels[center..center + 4], &[0, 0, 255, 255]);
+    }
+}

@@ -102,11 +102,14 @@ pub struct AuthoredNode {
     pub motion: Option<Motion>,
     pub surface: Option<Surface>,
     pub model: Option<u32>,
+    pub emitter: bool,
     pub light: Option<Lamp>,
 }
 
 #[derive(Clone, Copy)]
 pub enum Command<'a> {
+    Game(GameCommand),
+    AuthoredEmitter(u64, &'a EmitterSpec),
     Sync(&'a AuthoredNode),
     Detach(u64),
     Forget(u64),
@@ -124,6 +127,10 @@ pub enum Command<'a> {
     Tween(Id, Pose, f64, Option<Curve>),
 }
 pub trait Physics {
+    fn characters(&self) -> &[(u32, V)] {
+        &[]
+    }
+    fn walk(&mut self, _commands: &[Walk]) {}
     fn step(&mut self, dt: f32, commands: &[Command], outputs: &mut Vec<(Id, Pose)>);
 }
 pub struct NoPhysics;
@@ -467,6 +474,14 @@ impl Tables {
     }
     fn command(&mut self, c: Command, time: f64, limit: usize) -> Option<()> {
         match c {
+            Command::Game(_) => (),
+            Command::AuthoredEmitter(key, spec) => {
+                self.command(
+                    Command::Emitter(*self.authored.get(&key)?, Some(spec)),
+                    time,
+                    limit,
+                )?;
+            }
             Command::Sync(authored) => {
                 let parent = match authored.parent {
                     Some(key) => Some(*self.authored.get(&key)?),
@@ -493,6 +508,9 @@ impl Tables {
                 self.command(Command::Move(id, authored.motion), time, limit)?;
                 self.command(Command::Surface(id, authored.surface), time, limit)?;
                 self.command(Command::Lamp(id, authored.light), time, limit)?;
+                if !authored.emitter && !self.emitters.is_empty() {
+                    self.command(Command::Emitter(id, None), time, limit)?;
+                }
                 if authored.model.is_some()
                     || self
                         .model_slots
