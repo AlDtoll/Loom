@@ -236,10 +236,10 @@ impl Codegen<'_> {
                 }
             }
             Ast::Binding(name, l) => {
-                if let Some((ast, s)) = scope.lookup_param(name) {
-                    return self.emit(&ast, &s, code);
+                if scope.module() != 0 && !scope.declares_own(name) {
+                    return Err(error(format!("unknown state {name}"), Some(*l)));
                 }
-                let Some(&slot) = self.slots.get(name).filter(|_| scope.module() == 0) else {
+                let PropValue::Binding(slot) = self.binding_slot(e, *l, Some(scope), None)? else {
                     return Err(error(format!("unknown state {name}"), Some(*l)));
                 };
                 code.push(Instr::Slot(slot));

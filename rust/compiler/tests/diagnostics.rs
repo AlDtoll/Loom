@@ -668,3 +668,26 @@ fn component_calls_and_scene_arguments_report_the_call_site() {
     }
     assert!(compiled("Scene3D(camera: .ortho(size: 4)) { Model(asset: \"a\") }").is_ok());
 }
+
+#[test]
+fn source_locations_and_suggestions_follow_swift_spelling() {
+    let error = compiled("ScrollView(.horizon\n) { LazyHStack { for i in range(3) { Rect() } } }").err().unwrap();
+    assert_eq!(
+        (error.line, error.column, error.message.as_str()),
+        (1, 12, "ScrollView axis must be .horizontal or .vertical")
+    );
+    let error = compiled("state note = \"Draf👋t\"\nText($no-e)").err().unwrap();
+    assert_eq!((error.line, error.column), (2, 6));
+    assert_eq!(
+        error.message,
+        "unknown state no: binding: takes $slot, a whole state slot, or a component parameter that was given one; a field or a list item cannot be bound; pass the value as a plain argument and change it in .onChange { … newValue … }"
+    );
+    let error = compiled("Text(\"a\").onLo\u{301}ress { emit(\"at\", rootX) }").err().unwrap();
+    assert!(error.message.starts_with("unknown action modifier .onLo\u{301}ress; a block goes on"));
+    let warnings = theme_lints("Rect().hover(width: 8)");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].message,
+        "unknown modifier .hover (did you mean .hoverColor, .hoverImage, .hoverTint?); its labels set properties of the view itself"
+    );
+}

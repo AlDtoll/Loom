@@ -314,7 +314,7 @@ impl Codegen<'_> {
                         fixed_height = true;
                     }
                 }
-            } else if m.name == "padding" && (fixed_width || fixed_height) && m.loc.offset < PRELUDE_BASE {
+            } else if m.name == "padding" && (fixed_width || fixed_height) && m.loc.offset / PRELUDE_BASE != 1 {
                 let hits = m.args.iter().any(|a| match a.label.as_deref() {
                     None => true,
                     Some(label) => {
@@ -325,7 +325,7 @@ impl Codegen<'_> {
                 if !hits || !self.linted_padding.insert(m.loc.offset) {
                     continue;
                 }
-                self.warnings.push(error("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", Some(m.loc)));
+                self.warnings.push(self.placed(error("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", Some(m.loc))));
                 return;
             }
         }

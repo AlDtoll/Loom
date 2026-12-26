@@ -350,7 +350,7 @@ fn unknown_action(what: &str, name: &str) -> String {
         return format!("unknown {what}: {hint}");
     }
     let lowered = name.to_lowercase();
-    let limit = (name.chars().count() / 3).max(2);
+    let limit = (crate::text::count(name) / 3).max(2);
     let mut scored: Vec<(&str, usize)> = ACTION_MODIFIER_NAMES
         .iter()
         .map(|c| (*c, edit_distance(&lowered, &c.to_lowercase())))

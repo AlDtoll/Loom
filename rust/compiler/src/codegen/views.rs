@@ -184,7 +184,7 @@ fn axis_of(
             (ArgValue::Expr(Ast::EnumCase(v)), true) => v.to_string(),
             (ArgValue::Expr(Ast::Literal(Value::String(v))), true) if labelled => v.to_string(),
             (ArgValue::Expr(_), true) if labelled => {
-                return Err(error(format!("{what} axis must be .horizontal or .vertical"), Some(loc)));
+                return Err(error(format!("{what} axis must be .horizontal or .vertical"), a.loc.or(Some(loc))));
             }
             _ => {
                 kept.push(a);
@@ -194,7 +194,7 @@ fn axis_of(
         kind = match axis.as_str() {
             "horizontal" => horizontal,
             "vertical" => vertical,
-            _ => return Err(error(format!("{what} axis must be .horizontal or .vertical"), Some(loc))),
+            _ => return Err(error(format!("{what} axis must be .horizontal or .vertical"), a.loc.or(Some(loc)))),
         };
     }
     *args = kept;

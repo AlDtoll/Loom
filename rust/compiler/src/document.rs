@@ -516,7 +516,8 @@ impl PropKey {
         }
         Self::canonical(name).filter(|k| {
             use PropKey::*;
-            !k.is_slot_target()
+            (*k as u16) < 1024
+                && !k.is_slot_target()
                 && !matches!(
                     k,
                     MenuPoint
