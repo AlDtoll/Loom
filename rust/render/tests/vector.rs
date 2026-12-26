@@ -112,3 +112,71 @@ fn reject_bad_paths_and_unbounded_references_at_preparation() {
         Err(Error::Geometry)
     ));
 }
+
+#[test]
+fn nonoverlapping_faded_grid_is_direct_until_a_transformed_overlap() {
+    use loom_render::list::{Command, Layer};
+    let mut source = VectorPicture {
+        view_box: [0., 0., 640., 86.],
+        ..Default::default()
+    };
+    source.verbs = vec![0, 1, 1, 1, 4].into();
+    for v in [0., 0., 9., 0., 9., 9., 0., 9.] {
+        source.points.push(v);
+    }
+    let frame = Frame {
+        x: 0.,
+        y: 0.,
+        width: 640.,
+        height: 86.,
+    };
+    source.nodes.to_mut().resize_with(365, Default::default);
+    source.nodes.to_mut()[0].is_group = true;
+    source.nodes.to_mut()[0].end = 365;
+    source.nodes.to_mut()[0].opacity = 0.5;
+    for i in 0..364 {
+        let node = &mut source.nodes.to_mut()[i + 1];
+        node.transform = i as i32;
+        node.end = i as i32 + 2;
+        node.verb_count = 5;
+        for v in [1., 0., 0., 1., (i / 7 * 12) as f32, (i % 7 * 12) as f32] {
+            source.transforms.push(v);
+        }
+    }
+    assert!(
+        VectorDrawing::new(&source, frame, [1.; 4], None, Trust::Untrusted)
+            .unwrap()
+            .list()
+            .layers
+            .is_empty()
+    );
+    source.nodes.to_mut().resize_with(367, Default::default);
+    let nodes = source.nodes.to_mut();
+    nodes[0].end = 367;
+    nodes[365].is_group = true;
+    nodes[365].transform = 364;
+    nodes[365].end = 367;
+    nodes[366].end = 367;
+    nodes[366].verb_count = 5;
+    for v in [1., 0., 0., 1., 120., 12.] {
+        source.transforms.push(v);
+    }
+    for v in [4. / 9., 0., 0., 4. / 9., 0., 0.] {
+        source.transforms.push(v);
+    }
+    nodes[366].transform = 365;
+    let drawing = VectorDrawing::new(&source, frame, [1.; 4], None, Trust::Untrusted).unwrap();
+    assert!(matches!(drawing.list().layers, [Layer::Opacity(0.5)]));
+    assert!(matches!(
+        drawing.list().commands[0],
+        Command::Group { children: 365, .. }
+    ));
+    source.nodes.to_mut()[0].opacity = 1.;
+    assert!(
+        VectorDrawing::new(&source, frame, [1.; 4], None, Trust::Untrusted)
+            .unwrap()
+            .list()
+            .layers
+            .is_empty()
+    );
+}

@@ -1,7 +1,7 @@
 use crate::{
     Frame, TableRange,
     geometry::Affine,
-    list::{Command, DisplayList, Error, Path, PathStyle, Trust, frame_ok},
+    list::{ColorStop, Command, DisplayList, Error, Path, PathStyle, Trust, frame_ok},
     path::coordinate_count,
     runtime::{Rgba, packed},
 };
@@ -12,6 +12,8 @@ pub struct VectorDrawing<'a> {
     verbs: &'a [u8],
     coordinates: Vec<f32>,
     dashes: Vec<f32>,
+    layers: Vec<crate::list::Layer>,
+    stops: Vec<ColorStop>,
     paths: Vec<Path>,
     commands: Vec<Command>,
 }
@@ -57,28 +59,8 @@ fn affine(source: &VectorPicture<'_>, index: i32) -> Affine {
     }
 }
 
-fn color(
-    paint: VectorPaint,
-    current: Rgba,
-    tint: Option<Rgba>,
-    alpha: f64,
-) -> Result<Option<u32>, Error> {
-    let rgba = match paint {
-        VectorPaint::None => return Ok(None),
-        VectorPaint::Current => tint.unwrap_or(current),
-        VectorPaint::Color(v) => {
-            let original = v.to_be_bytes().map(|value| f64::from(value) / 255.);
-            if let Some(mut t) = tint {
-                t[3] *= original[3];
-                t
-            } else {
-                original
-            }
-        }
-        VectorPaint::Gradient(_) => return Err(Error::Effect),
-    };
-    Ok(Some(packed(rgba, alpha)))
-}
+mod brush;
+mod overlap;
 
 impl<'a> VectorDrawing<'a> {
     pub fn new(
@@ -108,13 +90,19 @@ impl<'a> VectorDrawing<'a> {
             commands: Vec::with_capacity(source.nodes.len()),
             ..Default::default()
         };
-        let mut stack = vec![(source.nodes.len(), fit(source, frame), 1.)];
+        let mut areas = overlap::Areas::default();
+        let mut stack = vec![(source.nodes.len(), fit(source, frame), 1., None)];
         let mut i = 0;
-        while i < source.nodes.len() {
-            while stack.last().is_some_and(|&(end, _, _)| end == i) {
-                stack.pop();
+        loop {
+            while stack.last().is_some_and(|&(end, ..)| end == i) {
+                if let Some((_, _, _, Some(begin))) = stack.pop() {
+                    result.close_group(begin)?;
+                }
             }
-            let &(_, parent, opacity) = stack.last().ok_or(Error::Group)?;
+            if i == source.nodes.len() {
+                break;
+            }
+            let &(_, parent, opacity, _) = stack.last().ok_or(Error::Group)?;
             let node = source.nodes[i];
             if node.clip >= 0 {
                 let clip = source.clips[node.clip as usize];
@@ -128,13 +116,32 @@ impl<'a> VectorDrawing<'a> {
                 return Err(Error::Effect);
             }
             let transform = affine(source, node.transform).then(parent);
-            let alpha = opacity * f64::from(node.opacity);
+            let isolate =
+                node.opacity < 1. && areas.overlaps(source, &result.coordinates, i, transform)?;
+            let group = if isolate {
+                let index = result.commands.len();
+                result.commands.push(Command::Group {
+                    layer: result.layers.len() as u32,
+                    children: 0,
+                });
+                result
+                    .layers
+                    .push(crate::list::Layer::Opacity(node.opacity));
+                Some(index)
+            } else {
+                None
+            };
+            let alpha = if isolate {
+                opacity
+            } else {
+                opacity * f64::from(node.opacity)
+            };
             if !transform.is_finite() || !alpha.is_finite() {
                 return Err(Error::Geometry);
             }
             i += 1;
             if node.is_group {
-                stack.push((node.end as usize, transform, alpha));
+                stack.push((node.end as usize, transform, alpha, group));
                 continue;
             }
             let verbs = TableRange {
@@ -146,7 +153,16 @@ impl<'a> VectorDrawing<'a> {
                 start: node.point_start as u32,
                 count: count as u32,
             };
-            let mut emit = |style, color| {
+            let mut brush = brush::Brush {
+                source,
+                transform,
+                verbs: verbs.slice(result.verbs).ok_or(Error::Index)?,
+                points: coordinates.slice(&result.coordinates).ok_or(Error::Index)?,
+                current,
+                tint,
+                stops: &mut result.stops,
+            };
+            let mut emit = |style, (color, gradient)| {
                 result
                     .commands
                     .push(Command::Path(result.paths.len() as u32));
@@ -156,15 +172,10 @@ impl<'a> VectorDrawing<'a> {
                     transform,
                     style,
                     color,
-                    gradient: None,
+                    gradient,
                 });
             };
-            if let Some(fill) = color(
-                node.fill,
-                current,
-                tint,
-                f64::from(node.fill_opacity) * alpha,
-            )? {
+            if let Some(fill) = brush.resolve(node.fill, f64::from(node.fill_opacity) * alpha)? {
                 emit(
                     PathStyle::Fill {
                         even_odd: node.is_even_odd,
@@ -173,12 +184,8 @@ impl<'a> VectorDrawing<'a> {
                 );
             }
             if node.is_stroked()
-                && let Some(stroke) = color(
-                    node.stroke,
-                    current,
-                    tint,
-                    f64::from(node.stroke_opacity) * alpha,
-                )?
+                && let Some(stroke) =
+                    brush.resolve(node.stroke, f64::from(node.stroke_opacity) * alpha)?
             {
                 let scale = transform.magnitude();
                 let dash = TableRange {
@@ -203,9 +210,21 @@ impl<'a> VectorDrawing<'a> {
                     stroke,
                 );
             }
+            if let Some(begin) = group {
+                result.close_group(begin)?;
+            }
         }
         result.list().validate()?;
         Ok(result)
+    }
+
+    fn close_group(&mut self, index: usize) -> Result<(), Error> {
+        let count = self.commands.len() - index - 1;
+        let Command::Group { children, .. } = &mut self.commands[index] else {
+            return Err(Error::Group);
+        };
+        *children = count as u32;
+        Ok(())
     }
 
     pub fn list(&self) -> DisplayList<'_> {
@@ -213,9 +232,12 @@ impl<'a> VectorDrawing<'a> {
             verbs: self.verbs,
             coordinates: &self.coordinates,
             dashes: &self.dashes,
+            stops: &self.stops,
+            layers: &self.layers,
             paths: &self.paths,
             commands: &self.commands,
             ..Default::default()
         }
     }
 }
+pub use crate::extent::path_bounds;

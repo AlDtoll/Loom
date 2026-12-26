@@ -5,6 +5,7 @@ pub mod geometry;
 
 pub use loom_runtime::model::{Frame, TableRange};
 pub mod bindings;
+mod extent;
 pub mod list;
 mod path;
 pub mod radial;
