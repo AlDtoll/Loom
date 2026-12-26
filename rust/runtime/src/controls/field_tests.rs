@@ -31,6 +31,17 @@ impl Characters for FixtureCharacters {
             let sample = [
                 "👨‍👩‍👧‍👦",
                 "🇯🇵",
+                "🇺🇳",
+                "🇧🇷",
+                "🇦🇧",
+                "🇦",
+                "🇧",
+                "🇷",
+                "👋🏽",
+                "💡",
+                "世",
+                "界",
+                "国",
                 "𝟚",
                 "۳",
                 "４",
@@ -1164,4 +1175,22 @@ fn batch_commit_of_over_limit_preedit_is_one_undo_step() {
     assert_eq!(field.edit.undo_depth(), 1);
     apply(&mut field, None, Undo);
     assert_eq!(field.edit.text(), "ab");
+}
+
+#[path = "field_model_tests.rs"]
+mod model;
+
+#[test]
+fn ascii_fast_paths_preserve_crlf_graphemes() {
+    let mut edit = TextEdit::new("a\r\nb", 4, true);
+    assert_eq!(edit.grapheme_boundary(&FixtureCharacters, 2, false), Ok(1));
+    assert_eq!(edit.grapheme_boundary(&FixtureCharacters, 2, true), Ok(3));
+    edit.replace(&FixtureCharacters, "cd", EditKind::Other)
+        .unwrap();
+    assert_eq!(edit.text(), "a\r\nbc");
+    edit.reset("ab");
+    edit.select(1, 1);
+    edit.replace(&FixtureCharacters, "cdef", EditKind::Other)
+        .unwrap();
+    assert_eq!(edit.text(), "acdb");
 }
