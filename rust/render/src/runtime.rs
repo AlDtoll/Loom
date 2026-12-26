@@ -3,7 +3,7 @@ use crate::{
     list::{BoxShape, DisplayList, Error, MAX_COMMANDS, Picture, Quad, TextLine, frame_ok},
 };
 pub use loom_runtime::{
-    display::{Display, DisplayLayer, Grid, Op, Pose, Rgba},
+    display::{Display, DisplayLayer, Grid, Op, Pose, Rgba, Theme},
     layout::page::PageLayout,
     layout::style::Align,
 };

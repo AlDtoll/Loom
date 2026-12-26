@@ -418,3 +418,6 @@ fn a_change_is_painted_like_a_fresh_screen() {
         }
     }
 }
+
+#[path = "radial_tests.rs"]
+mod radial_tests;
