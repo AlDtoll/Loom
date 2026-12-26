@@ -303,14 +303,16 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn consumed(self, value: Value) -> Result<usize> {
+        self.consumed_at_depth(value, VALUE_DEPTH)
+    }
+
+    pub(crate) fn consumed_at_depth(self, value: Value, depth: usize) -> Result<usize> {
         let mut remaining = VALUE_NODES - 1;
-        Ok(
-            if self.consume_children(value, &mut remaining, VALUE_DEPTH)? {
-                VALUE_NODES - remaining
-            } else {
-                VALUE_NODES + 1
-            },
-        )
+        Ok(if self.consume_children(value, &mut remaining, depth)? {
+            VALUE_NODES - remaining
+        } else {
+            VALUE_NODES + 1
+        })
     }
 
     fn consume_children(self, value: Value, remaining: &mut usize, depth: usize) -> Result<bool> {

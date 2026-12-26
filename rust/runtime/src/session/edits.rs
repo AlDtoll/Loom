@@ -1,6 +1,6 @@
 use super::*;
 use crate::document::Instruction;
-use crate::values::COLLECTION_LIMIT;
+use crate::values::{COLLECTION_LIMIT, VALUE_DEPTH, VALUE_NODES};
 
 impl Turn<'_, '_> {
     pub(super) fn write_record(&mut self, id: u32, key: StringId, value: Value) -> Result<Value> {
@@ -20,6 +20,52 @@ impl Turn<'_, '_> {
         }
         self.budget.charge(items.len())?;
         self.state.arena.record(&self.doc.constants, &keys, &items)
+    }
+
+    fn count_nodes(&mut self, value: Value, depth: usize) -> Result<usize> {
+        let nodes = self.values().consumed_at_depth(value, depth)?;
+        self.budget.charge(nodes >> 4)?;
+        Ok(nodes)
+    }
+
+    fn commit_list_edit(
+        &mut self,
+        slot: SlotId,
+        items: &[Value],
+        written: Value,
+        removed: Option<Value>,
+        added: Option<Value>,
+    ) -> Result<()> {
+        let current = self.state.slots[slot.0 as usize];
+        let mut count = self.state.list_nodes.get(&slot).copied();
+        let charged = added.is_some() && matches!(written, Value::List(_) | Value::Record(_));
+        if self.trust == Trust::App && (charged || count.is_some()) {
+            let before = match removed {
+                Some(v) => self.count_nodes(v, VALUE_DEPTH - 1)?,
+                None => 0,
+            };
+            let after = match added {
+                Some(v) => self.count_nodes(v, VALUE_DEPTH - 1)?,
+                None => 0,
+            };
+            if charged && after > before && count.is_none() {
+                count = Some(if matches!(current, Value::List(_)) {
+                    self.count_nodes(current, VALUE_DEPTH)?
+                } else {
+                    1
+                });
+            }
+            count = count.and_then(|n| n.checked_sub(before)?.checked_add(after));
+            if charged && after > before && count.is_none_or(|n| n > VALUE_NODES) {
+                return Ok(());
+            }
+        }
+        let value = self.state.arena.list(items)?;
+        self.assign(slot, value)?;
+        if let Some(n) = count.filter(|&n| n <= VALUE_NODES) {
+            self.state.list_nodes.insert(slot, n);
+        }
+        Ok(())
     }
 
     pub(super) fn edit_member(
@@ -45,6 +91,7 @@ impl Turn<'_, '_> {
                 };
                 let mut items = self.values().list(range)?.to_vec();
                 self.budget.charge(items.len())?;
+                let old = items[i];
                 items[i] = if let Some(key) = field {
                     let Value::Record(id) = items[i] else {
                         return Ok(());
@@ -53,7 +100,7 @@ impl Turn<'_, '_> {
                 } else {
                     value
                 };
-                self.state.arena.list(&items)?
+                return self.commit_list_edit(slot, &items, value, Some(old), Some(items[i]));
             }
             Value::Record(id) => {
                 let program = &self.doc.program;
@@ -82,6 +129,12 @@ impl Turn<'_, '_> {
             }
             _ => return Ok(()),
         };
+        if self.trust == Trust::App
+            && matches!(value, Value::List(_) | Value::Record(_))
+            && self.count_nodes(updated, VALUE_DEPTH)? > VALUE_NODES
+        {
+            return Ok(());
+        }
         self.assign(slot, updated)
     }
 
@@ -105,6 +158,7 @@ impl Turn<'_, '_> {
         let operand = self.eval(expr, locals)?;
         if append {
             list.push(operand);
+            self.commit_list_edit(slot, &list, operand, None, Some(operand))
         } else {
             let Some(index) = self
                 .values()
@@ -114,10 +168,9 @@ impl Turn<'_, '_> {
             else {
                 return Ok(());
             };
-            list.remove(index);
+            let old = list.remove(index);
+            self.commit_list_edit(slot, &list, Value::Null, Some(old), None)
         }
-        let value = self.state.arena.list(&list)?;
-        self.assign(slot, value)
     }
 
     pub(super) fn assign(&mut self, slot: SlotId, value: Value) -> Result<()> {
@@ -138,6 +191,7 @@ impl Turn<'_, '_> {
             };
             self.state.usage.replace(values, slot, value)?;
         }
+        self.state.list_nodes.remove(&slot);
         self.state.written.push(slot);
         self.state.slots[slot.0 as usize] = value;
         self.state.animation_ms = self.state.animation_ms.max(self.animation_ms);

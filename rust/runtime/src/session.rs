@@ -194,6 +194,7 @@ struct FrameState {
     views: Vec<appearance::View>,
     local_plan: Option<locals::Plan>,
     usage: restricted::StateUsage,
+    list_nodes: HashMap<SlotId, usize>,
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
@@ -1041,6 +1042,7 @@ impl<'a> Session<'a> {
             {
                 return Ok(None);
             }
+            self.frame.list_nodes.remove(&SlotId(index as u32));
             self.frame.slots[index] = value;
             let mut turn = Turn {
                 reuse: None,
@@ -1306,6 +1308,7 @@ impl<'a> Session<'a> {
             let mut next = if reuse {
                 let mut next = FrameState {
                     slots: self.frame.slots.clone(),
+                    list_nodes: self.frame.list_nodes.clone(),
                     views: self.frame.views.clone(),
                     timers: self.frame.timers.clone(),
                     pending: self.frame.pending.clone(),
@@ -1373,6 +1376,7 @@ impl<'a> Session<'a> {
                 .push(view.transfer(self.values(), &mut next.arena)?);
         }
         next.usage = self.frame.usage.clone();
+        next.list_nodes.clone_from(&self.frame.list_nodes);
         next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
         next.pending = self
             .frame
