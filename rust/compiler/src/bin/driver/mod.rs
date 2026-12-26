@@ -16,6 +16,46 @@ fn read(path: &Path, limit: u64) -> Result<String, String> {
     Ok(text)
 }
 
+fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
+    use std::io::Read;
+    use std::path::Component;
+    const UNREADABLE: &str = "module file not found or unreadable";
+    const OUTSIDE: &str = "module path leaves the source directory";
+    const SIZE: u64 = 1 << 20;
+    let contains = |file: &Path| file != root && file.starts_with(root);
+    let mut file = match importer.map(Path::new) {
+        Some(path) if !contains(path) => return Err("module importer leaves the source directory".into()),
+        Some(path) => path.parent().unwrap_or(root),
+        None => root,
+    }
+    .to_owned();
+    for part in Path::new(name).components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(value) => file.push(value),
+            Component::ParentDir if file != root => {
+                file.pop();
+            }
+            _ => return Err(OUTSIDE.into()),
+        }
+    }
+    let file = file.canonicalize().map_err(|_| UNREADABLE)?;
+    if !contains(&file) {
+        return Err(OUTSIDE.into());
+    }
+    let info = file.metadata().map_err(|_| UNREADABLE)?;
+    if !info.is_file() || info.len() > SIZE {
+        return Err("module must be a regular file of at most 1 MiB".into());
+    }
+    let mut bytes = Vec::with_capacity(info.len() as usize);
+    fs::File::open(&file).and_then(|file| file.take(SIZE + 1).read_to_end(&mut bytes)).map_err(|_| UNREADABLE)?;
+    let text = String::from_utf8(bytes)
+        .ok()
+        .filter(|text| text.len() as u64 <= SIZE)
+        .ok_or("module must be UTF-8 and at most 1 MiB")?;
+    Ok(ModuleSource { id: file.to_string_lossy().into_owned(), text })
+}
+
 fn files(dir: &Path, extension: &str) -> io::Result<Vec<std::path::PathBuf>> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -97,6 +137,8 @@ impl Profile {
         let path = Path::new(input).canonicalize()?;
         let root = path.parent().ok_or("missing directory")?;
         let source = read(&path, 16 << 20)?;
+        let module_root =
+            root.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "Loom")).unwrap_or(root);
         let resolve = |name: &str, importer: Option<&str>| -> Result<ModuleSource, String> {
             if let Some(module) = self.host.get(name) {
                 return Ok(module.clone());
@@ -104,12 +146,7 @@ impl Profile {
             if !(name.starts_with("./") || name.starts_with("../")) {
                 return Err("expected a relative .loom module path or a built-in loom: module".into());
             }
-            let base = importer.and_then(|s| Path::new(s).parent()).unwrap_or(root);
-            let file = base.join(name).canonicalize().map_err(|e| e.to_string())?;
-            if !file.starts_with(root) {
-                return Err("module path leaves the source directory".into());
-            }
-            Ok(ModuleSource { id: file.to_string_lossy().into_owned(), text: read(&file, 1 << 20)? })
+            resolve_file(module_root, name, importer)
         };
         let options = Options {
             trust,

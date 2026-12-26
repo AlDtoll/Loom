@@ -44,3 +44,33 @@ node[0] text children=[] props=["text=expr(0)", "onTap=action(0)"]
     assert_eq!(result.stdout, format!("{}: module\n", input.display()).as_bytes());
     fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn swift_module_root_and_bounded_file_errors() {
+    let folder = std::env::temp_dir().join(format!("loom-module-test-{}", std::process::id()));
+    let root = folder.join("Loom");
+    let pages = root.join("Pages");
+    fs::create_dir_all(&pages).unwrap();
+    let input = pages.join("one.loom");
+    let module = root.join("parts.loom");
+    let run = |path: &str| {
+        fs::write(&input, format!("import parts from \"{path}\"\nparts.Tile(text: \"Ready\")")).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_loomc")).arg(&input).arg("-o").arg(folder.join("one.loomb")).output().unwrap()
+    };
+    let error = |path: &str, expected: &str| {
+        let result = run(path);
+        assert!(!result.status.success());
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert!(message.contains(expected), "{message}");
+    };
+    error("../../parts.loom", "module path leaves the source directory");
+    error("../parts.loom", "module file not found or unreadable");
+    fs::write(&module, [0xff]).unwrap();
+    error("../parts.loom", "module must be UTF-8 and at most 1 MiB");
+    fs::write(&module, vec![b' '; 1_048_577]).unwrap();
+    error("../parts.loom", "module must be a regular file of at most 1 MiB");
+    fs::write(&module, "component Tile(text) { Text(text) }").unwrap();
+    let result = run("../parts.loom");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    fs::remove_dir_all(&folder).unwrap();
+}
