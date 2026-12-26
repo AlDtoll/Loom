@@ -1588,3 +1588,35 @@ fn simple_assignments_reuse_instances_and_recompute_only_subscribers() {
         "10"
     );
 }
+
+#[test]
+fn jump_loops_keep_local_values_and_stop_at_the_action_step_limit() {
+    let data = bytes(
+        "4c4f4f4d080005000467726964036f75740277390373756d00000201060c03000302030403060308030a030c030e0310031203140316020300000b0201010901010100030003020300030206000302010003020600030204000318060401020104020302020900010607030202020304030200090f01096f01030201020406000502040003040604000302060508040a01010a02080a03010f0201000105010706040a04070a01030b0004050f03010f01020a03020f02040a01010a02080a03010f0601000105010706030a0407070a010a0109000f07010f05020a03020f060103000100010000000203010004010400070000",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    page.step(&[Event::Handler("sum", &[Input::Int(1024)])])
+        .unwrap();
+    assert_eq!(page.state()[1], Value::Int(512 * 512));
+    page.step(&[Event::Handler("w9", &[Input::Int(1200)])])
+        .unwrap();
+    assert_eq!(page.state()[1], Value::Int(1200));
+    let Value::List(grid) = page.state()[0] else {
+        panic!()
+    };
+    assert_eq!(
+        page.values().list(grid).unwrap(),
+        (1189..=1200).map(Value::Int).collect::<Vec<_>>()
+    );
+    let revision = page.revision();
+    assert_eq!(
+        page.step(&[Event::Handler("w9", &[Input::Int(30000)])]),
+        Err(Error::Limit("action instruction limit"))
+    );
+    assert_eq!(page.revision(), revision);
+    assert_eq!(page.state()[1], Value::Int(1200));
+    page.step(&[Event::Handler("sum", &[Input::Int(6)])])
+        .unwrap();
+    assert_eq!(page.state()[1], Value::Int(9));
+}

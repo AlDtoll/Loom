@@ -244,6 +244,12 @@ pub struct Session<'a> {
     next_identity: u64,
 }
 
+enum ActionStep {
+    Finished,
+    Jump(ActionId),
+    Suspended,
+}
+
 struct Turn<'a, 'd> {
     ids: Identities,
     windows: HashMap<InstanceId, rows::Window>,
@@ -658,16 +664,51 @@ impl Turn<'_, '_> {
     }
 
     fn ops(&mut self, range: TableRange, locals: &mut Vec<Value>, depth: usize) -> Result<()> {
-        if self.trust == Trust::App || self.budget.in_action() {
-            return self.execute(range, locals, depth);
+        let bounded = self.trust != Trust::App && !self.budget.in_action();
+        if bounded {
+            self.budget.begin_action();
         }
-        self.budget.begin_action();
-        let result = self.execute(range, locals, depth);
-        self.budget.end_action();
+        let result = self.run_blocks(range, locals, depth);
+        if bounded {
+            self.budget.end_action();
+        }
         result
     }
 
-    fn execute(&mut self, range: TableRange, locals: &mut Vec<Value>, depth: usize) -> Result<()> {
+    fn action_step(&mut self) -> Result<()> {
+        self.budget.charge(1)?;
+        self.action_steps += 1;
+        if self.action_steps > 100_000 {
+            return Err(Error::Limit("action instruction limit"));
+        }
+        Ok(())
+    }
+
+    fn run_blocks(
+        &mut self,
+        mut range: TableRange,
+        locals: &mut Vec<Value>,
+        depth: usize,
+    ) -> Result<()> {
+        while let ActionStep::Jump(target) = self.execute(range, locals, depth)? {
+            self.action_step()?;
+            range = self
+                .doc
+                .program
+                .actions
+                .get(target.0 as usize)
+                .ok_or(Error::InvalidReference)?
+                .ops;
+        }
+        Ok(())
+    }
+
+    fn execute(
+        &mut self,
+        range: TableRange,
+        locals: &mut Vec<Value>,
+        depth: usize,
+    ) -> Result<ActionStep> {
         if depth >= 64 {
             return Err(Error::Limit("action depth"));
         }
@@ -675,11 +716,7 @@ impl Turn<'_, '_> {
             .slice(&self.doc.program.operations)
             .ok_or(Error::InvalidReference)?;
         for op in ops {
-            self.budget.charge(1)?;
-            self.action_steps += 1;
-            if self.action_steps > 100_000 {
-                return Err(Error::Limit("action instruction limit"));
-            }
+            self.action_step()?;
             if locals.len() > 255 {
                 return Err(Error::Limit("action locals"));
             }
@@ -700,9 +737,12 @@ impl Turn<'_, '_> {
                     let prior = self.animation_ms;
                     self.animation_ms = prior.max(duration);
                     let scope = locals.len();
-                    self.ops(body, locals, depth + 1)?;
-                    locals.truncate(scope);
+                    let result = self.execute(body, locals, depth + 1)?;
                     self.animation_ms = prior;
+                    if !matches!(result, ActionStep::Finished) {
+                        return Ok(result);
+                    }
+                    locals.truncate(scope);
                 }
                 ActionOp::Timer(kind, delay, key, target, body) => {
                     self.schedule(kind, delay, key, target, body, locals, depth)?
@@ -712,20 +752,22 @@ impl Turn<'_, '_> {
                     self.cancel_timer(handle)?;
                 }
                 ActionOp::AwaitHost(ref call, ref site) => {
-                    return self.suspend(
+                    self.suspend(
                         std::slice::from_ref(call),
                         false,
                         false,
                         site,
                         locals,
                         depth,
-                    );
+                    )?;
+                    return Ok(ActionStep::Suspended);
                 }
                 ActionOp::AwaitGroup(race, branches, ref site) => {
                     let calls = branches
                         .slice(&self.doc.program.branches)
                         .ok_or(Error::InvalidReference)?;
-                    return self.suspend(calls, true, race, site, locals, depth);
+                    self.suspend(calls, true, race, site, locals, depth)?;
+                    return Ok(ActionStep::Suspended);
                 }
                 ActionOp::Host(ref call) => {
                     self.hosts.get(
@@ -786,16 +828,16 @@ impl Turn<'_, '_> {
                     let value = self.eval(expr, locals)?;
                     let branch = if self.values().truth(value)? { yes } else { no };
                     let scope = locals.len();
-                    self.ops(branch, locals, depth + 1)?;
+                    let result = self.execute(branch, locals, depth + 1)?;
+                    if !matches!(result, ActionStep::Finished) {
+                        return Ok(result);
+                    }
                     locals.truncate(scope);
                 }
-                ActionOp::Jump(action) => {
-                    self.action(action, locals, depth + 1)?;
-                    return Ok(());
-                }
+                ActionOp::Jump(action) => return Ok(ActionStep::Jump(action)),
             }
         }
-        Ok(())
+        Ok(ActionStep::Finished)
     }
 }
 
