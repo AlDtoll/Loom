@@ -51,7 +51,7 @@ impl<'a> Session<'a> {
         bytes: &'a [u8],
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
-        bindings: &[Binding<'a>],
+        bindings: &[crate::host::NamedBinding<'_, 'a>],
     ) -> std::result::Result<Self, OpenError> {
         Self::open_restricted_with_environment(
             bytes,
@@ -66,7 +66,7 @@ impl<'a> Session<'a> {
         bytes: &'a [u8],
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
-        bindings: &[Binding<'a>],
+        bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
     ) -> std::result::Result<Self, OpenError> {
         if trust == Trust::App {
@@ -82,7 +82,7 @@ impl<'a> Session<'a> {
         doc: Document<'a>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
-        bindings: &[Binding<'a>],
+        bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
     ) -> std::result::Result<Self, OpenError> {
         if doc.sources.len() > 32 {

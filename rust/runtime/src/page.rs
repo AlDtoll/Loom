@@ -9,7 +9,6 @@ use crate::{
     },
     display::{Display, Grid, Theme},
     document::decode,
-    host::Binding,
     layout::{
         box_model::Size,
         flights::{Moment, Turn},
@@ -101,7 +100,7 @@ impl<'doc> Page<'doc> {
         bytes: &'doc [u8],
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
-        bindings: &[Binding<'doc>],
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
@@ -122,7 +121,7 @@ impl<'doc> Page<'doc> {
         bytes: &[u8],
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
-        bindings: &[Binding<'doc>],
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {

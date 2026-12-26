@@ -457,3 +457,29 @@ fn owned_page_survives_the_document_buffer_for_both_trust_levels() {
         assert!(!snapshot.display.ops.is_empty());
     }
 }
+
+#[test]
+fn a_page_releases_host_binding_names_after_open() {
+    let mut host = Host::default();
+    let page = {
+        let name = String::from("ui.send");
+        let binding = loom_runtime::host::NamedBinding {
+            name: &name,
+            kind: loom_runtime::host::Kind::Action,
+            access: Trust::App,
+            min_arguments: 0,
+            max_arguments: 1,
+            replies: &[],
+        };
+        Page::open_owned(
+            &document(),
+            Trust::App,
+            &[],
+            &[binding],
+            surface(),
+            &mut host,
+        )
+        .unwrap()
+    };
+    assert!(!page.snapshot().unwrap().display.layers.is_empty());
+}

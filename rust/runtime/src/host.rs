@@ -18,8 +18,8 @@ pub struct Reply<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Binding<'a> {
-    pub name: &'a str,
+pub struct NamedBinding<'name, 'a> {
+    pub name: &'name str,
     pub kind: Kind,
     pub access: Trust,
     pub min_arguments: u8,
@@ -27,13 +27,19 @@ pub struct Binding<'a> {
     pub replies: &'a [Reply<'a>],
 }
 
+pub type Binding<'a> = NamedBinding<'a, 'a>;
+
 pub trait PureHost: Sync {
     fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
 }
 
 #[derive(Clone, Copy)]
-struct Resolved<'a> {
-    binding: Binding<'a>,
+pub(crate) struct Resolved<'a> {
+    kind: Kind,
+    access: Trust,
+    min_arguments: u8,
+    max_arguments: u8,
+    pub(crate) replies: &'a [Reply<'a>],
     standard: bool,
 }
 
@@ -68,23 +74,20 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
         ("time.dayStart", Kind::Pure, 3, 3),
         ("time.tzOffset", Kind::Pure, 0, 1),
     ];
-    let &(name, kind, min_arguments, max_arguments) =
+    let &(_, kind, min_arguments, max_arguments) =
         SIGNATURES.iter().find(|entry| entry.0 == name)?;
     Some(Resolved {
-        binding: Binding {
-            name,
-            kind,
-            access: Trust::Untrusted,
-            min_arguments,
-            max_arguments,
-            replies: &[],
-        },
+        kind,
+        access: Trust::Untrusted,
+        min_arguments,
+        max_arguments,
+        replies: &[],
         standard: true,
     })
 }
 
 pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
-    let binding = standard(name)?.binding;
+    let binding = standard(name)?;
     (binding.kind == Kind::Action).then_some((binding.min_arguments, binding.max_arguments))
 }
 
@@ -95,8 +98,11 @@ pub(crate) struct Hosts<'a> {
 }
 
 impl<'a> Hosts<'a> {
-    pub(crate) fn resolve(document: &Document<'a>, bindings: &[Binding<'a>]) -> Result<Self> {
-        let mut names = std::collections::HashMap::<&str, Vec<Binding<'a>>>::new();
+    pub(crate) fn resolve(
+        document: &Document<'a>,
+        bindings: &[NamedBinding<'_, 'a>],
+    ) -> Result<Self> {
+        let mut names = std::collections::HashMap::<&str, Vec<NamedBinding<'_, 'a>>>::new();
         for &binding in bindings {
             let group = names.entry(binding.name).or_default();
             if binding.min_arguments > binding.max_arguments
@@ -117,7 +123,11 @@ impl<'a> Hosts<'a> {
                 .ok_or(Error::InvalidReference)?;
             if let Some(group) = names.get(name) {
                 overloads.extend(group.iter().map(|&binding| Resolved {
-                    binding,
+                    kind: binding.kind,
+                    access: binding.access,
+                    min_arguments: binding.min_arguments,
+                    max_arguments: binding.max_arguments,
+                    replies: binding.replies,
                     standard: false,
                 }));
             } else if let Some(builtin) = standard(name) {
@@ -146,9 +156,9 @@ impl<'a> Hosts<'a> {
             .ok_or(Error::UnboundFunction(function))?;
         let entry = self.overloads[range.clone()]
             .iter()
-            .find(|f| f.binding.kind == kind)
+            .find(|f| f.kind == kind)
             .ok_or(Error::AccessDenied)?;
-        let b = entry.binding;
+        let b = entry;
         if b.access > trust {
             return Err(Error::AccessDenied);
         }
@@ -164,8 +174,8 @@ impl<'a> Hosts<'a> {
         kind: Kind,
         arity: usize,
         trust: Trust,
-    ) -> Result<Binding<'a>> {
-        Ok(self.resolve_call(function, kind, arity, trust)?.binding)
+    ) -> Result<Resolved<'a>> {
+        self.resolve_call(function, kind, arity, trust)
     }
 
     pub(crate) fn pure(
@@ -177,12 +187,17 @@ impl<'a> Hosts<'a> {
         trust: Trust,
     ) -> Result<Value> {
         let entry = self.resolve_call(function, Kind::Pure, args.len(), trust)?;
-        let b = entry.binding;
+        let b = entry;
+        let name = doc
+            .functions
+            .get(function as usize)
+            .and_then(|id| doc.constants.string(*id))
+            .ok_or(Error::InvalidReference)?;
         if entry.standard {
-            let result = crate::builtins::standard::call(&doc.constants, arena, b.name, args);
+            let result = crate::builtins::standard::call(&doc.constants, arena, name, args);
             if matches!(result, Err(Error::Unsupported(_)))
                 && let Some(env) = self.environment.as_deref()
-                && let Some(value) = env.library(&doc.constants, arena, b.name, args)?
+                && let Some(value) = env.library(&doc.constants, arena, name, args)?
             {
                 return Ok(value);
             }
@@ -195,7 +210,7 @@ impl<'a> Hosts<'a> {
         }
         if let Some(host) = self.environment.as_deref().and_then(|env| env.pure)
             && let Some(input) = host.reply(
-                b.name,
+                name,
                 Values {
                     constants: &doc.constants,
                     arena,
