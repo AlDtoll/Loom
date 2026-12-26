@@ -74,6 +74,7 @@ fn read_properties(
             41 => node.hidden = values.truth(v)?,
             42 => node.escapes_frame &= !values.truth(v)?,
             58 => control.disabled = values.truth(v)?,
+            61 => target.on_menu = p.action,
             62 => control.tap_on_press = values.truth(v)?,
             69 => focus.silent = matches!(v, Value::String(s) if values.string(s)? == "none"),
             74 => target.on_drag = p.action,
@@ -212,6 +213,9 @@ impl ControlPage {
                 &mut focus,
                 &mut target,
             )?);
+            if let Some(parent) = item.parent {
+                target.control.busy |= self.targets[parent as usize].control.busy;
+            }
             let pose = page.pose(e);
             if pose != crate::display::Pose::default() && !node.transparent {
                 node.pose = Some(self.poses.len() as u32);
@@ -579,5 +583,83 @@ mod tests {
                 }
             ]
         );
+    }
+
+    #[test]
+    fn menu_uses_local_and_root_coordinates_and_half_open_segment_slots() {
+        let mut view = ControlPage {
+            ready: true,
+            ..Default::default()
+        };
+        let frame = Frame {
+            x: 80.,
+            y: 30.,
+            width: 60.,
+            height: 20.,
+        };
+        let action = crate::model::ActionId(1);
+        let mut t = Target {
+            on_menu: Some(action),
+            ..Default::default()
+        };
+        t.control.kind = Kind::Segments;
+        view.nodes.push(HitNode {
+            frame,
+            ..Default::default()
+        });
+        view.targets.push(t);
+        let mut controls = Controls::default();
+        let mut scene = view.scene().unwrap();
+        let slots = [10., 20.].map(|x| Frame {
+            x,
+            y: 0.,
+            width: 10.,
+            height: 10.,
+        });
+        for (x, segment) in [
+            (109., None),
+            (110., Some(0)),
+            (119., Some(0)),
+            (120., Some(1)),
+            (129., Some(1)),
+            (130., None),
+        ] {
+            let point = Point { x, y: 45. };
+            let events = [input(Input::ContextMenu {
+                point,
+                segments: Some((0, x - 100., &slots)),
+            })];
+            assert_eq!(
+                controls.batch(&mut scene, &events),
+                &[Change::ContextMenu {
+                    instance: 0,
+                    action,
+                    local: Point { x: x - 80., y: 15. },
+                    window: point,
+                    segment
+                }]
+            );
+        }
+        scene.targets[0].control.kind = Kind::Other;
+        let point = Point { x: 112., y: 37. };
+        let events = [input(Input::ContextMenu {
+            point,
+            segments: None,
+        })];
+        assert_eq!(
+            controls.batch(&mut scene, &events),
+            &[Change::ContextMenu {
+                instance: 0,
+                action,
+                local: Point { x: 32., y: 7. },
+                window: point,
+                segment: None
+            }]
+        );
+        scene.targets[0].control.busy = true;
+        assert!(controls.batch(&mut scene, &events).is_empty());
+        scene.targets[0].control.busy = false;
+        scene.targets[0].control.disabled = true;
+        assert!(controls.batch(&mut scene, &events).is_empty());
     }
 }

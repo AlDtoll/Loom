@@ -294,3 +294,105 @@ pub fn can_present_popover(
         && width > 0.
         && height > 0.
 }
+
+pub fn is_shown<'a>(
+    presenters: impl IntoIterator<Item = Option<(bool, Option<&'a str>)>>,
+    excluded: &[&str],
+) -> bool {
+    presenters
+        .into_iter()
+        .flatten()
+        .any(|(closed, name)| !closed && name.is_none_or(|n| !excluded.contains(&n)))
+}
+
+pub fn visible_bounds(
+    better_inside: bool,
+    full_screen: bool,
+    owner: impl FnOnce() -> crate::model::Frame,
+    screen: impl FnOnce() -> crate::model::Frame,
+) -> crate::model::Frame {
+    if better_inside || full_screen {
+        owner()
+    } else {
+        screen()
+    }
+}
+
+pub fn title<'a>(
+    text: &'a str,
+    remove_tail: bool,
+    characters: &impl super::characters::Characters,
+) -> Result<std::borrow::Cow<'a, str>, super::field::FieldError> {
+    use std::borrow::Cow;
+    if remove_tail && text.len() > 30 {
+        let mut clusters = super::characters::Clusters::new(characters, text)?;
+        let end = clusters
+            .by_ref()
+            .take(30)
+            .map(|(s, _)| s.len())
+            .sum::<usize>();
+        if end < text.len() {
+            return Ok(Cow::Owned(format!("{}…", &text[..end])));
+        }
+    }
+    Ok(Cow::Borrowed(text))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Equivalent {
+    None,
+    CmdS,
+    CmdC,
+    CmdE,
+    CmdR,
+}
+impl Equivalent {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::CmdS => "⌘S",
+            Self::CmdC => "⌘C",
+            Self::CmdE => "⌘E",
+            Self::CmdR => "⌘R",
+        }
+    }
+}
+
+#[cfg(test)]
+mod visibility_tests {
+    use super::*;
+    use crate::{
+        controls::{characters::Characters, field::Grapheme},
+        model::Frame,
+    };
+    use std::borrow::Cow;
+    struct Latin;
+    impl Characters for Latin {
+        fn non_ascii(&self, s: &str) -> Option<Cow<'_, [Grapheme]>> {
+            Some(Cow::Owned(
+                s.chars()
+                    .map(|c| Grapheme {
+                        bytes: c.len_utf8(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ))
+        }
+    }
+    #[test]
+    fn menu_visibility_and_labels() {
+        let items = [None, Some((true, None)), Some((false, Some("edit")))];
+        assert!(!is_shown(items, &["edit"]));
+        assert!(is_shown(items, &[]));
+        assert_eq!(
+            visible_bounds(false, true, Frame::default, || panic!()),
+            Frame::default()
+        );
+        let name = "é".repeat(30);
+        let long = format!("{name}!");
+        assert_eq!(title(&long, true, &Latin).unwrap(), format!("{name}…"));
+        assert_eq!(title(&long, false, &Latin).unwrap(), long);
+        assert_ne!((&name, true), (&name, false));
+        assert_eq!(Equivalent::CmdC.label(), "⌘C");
+    }
+}

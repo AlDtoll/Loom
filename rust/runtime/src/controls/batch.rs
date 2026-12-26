@@ -19,6 +19,7 @@ pub struct Target {
     pub checks_window: bool,
     pub rtl: bool,
     pub mirrored_coordinates: bool,
+    pub on_menu: Option<ActionId>,
     pub on_hover: Option<ActionId>,
     pub hover_point: bool,
     pub on_scroll: Option<ActionId>,
@@ -65,6 +66,14 @@ pub struct Scene<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Input<'a> {
+    Pick {
+        instance: u32,
+        index: usize,
+    },
+    ContextMenu {
+        point: Point,
+        segments: Option<(u32, f64, &'a [crate::model::Frame])>,
+    },
     Press {
         point: Point,
     },
@@ -160,6 +169,17 @@ pub struct TimedInput<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    Pick {
+        instance: u32,
+        index: usize,
+    },
+    ContextMenu {
+        instance: u32,
+        action: ActionId,
+        local: Point,
+        window: Point,
+        segment: Option<usize>,
+    },
     Slider {
         instance: u32,
         value: f64,
@@ -305,6 +325,41 @@ impl Controls {
         self.changes.clear();
         for input in events {
             match input.event {
+                Input::Pick { instance, index } => {
+                    if let Some(t) = scene.targets.get(instance as usize)
+                        && matches!(t.control.kind, Kind::Segments | Kind::StepSlider)
+                        && !t.control.disabled
+                        && !t.control.busy
+                    {
+                        self.changes.push(Change::Pick { instance, index });
+                    }
+                }
+                Input::ContextMenu { point, segments } => {
+                    if let Some(hit) = self.hit(scene, point, |_, t| {
+                        t.on_menu.is_some() && !t.control.disabled
+                    }) && !self.yields(scene, hit.instance, point, false)
+                    {
+                        let t = scene.targets[hit.instance as usize];
+                        if let Some(action) = t.on_menu
+                            && !t.control.busy
+                        {
+                            let segment = segments
+                                .filter(|(id, _, _)| {
+                                    *id == hit.instance && t.control.kind == Kind::Segments
+                                })
+                                .and_then(|(_, x, slots)| {
+                                    slots.iter().position(|f| x >= f.x && x < f.x + f.width)
+                                });
+                            self.changes.push(Change::ContextMenu {
+                                instance: hit.instance,
+                                action,
+                                local: hit.point,
+                                window: point,
+                                segment,
+                            });
+                        }
+                    }
+                }
                 Input::Press { point } | Input::ClickPress { point, .. } => {
                     self.cancel_tracking(scene);
                     let clicks = if let Input::ClickPress { clicks, .. } = input.event {

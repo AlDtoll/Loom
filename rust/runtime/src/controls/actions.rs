@@ -4,7 +4,7 @@ use super::{
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
     step_slider::StepSlider,
     wheel::Phase,
-    widgets::{Kind, Slider, ToggleWrite, toggle_write},
+    widgets::{Kind, SegmentSelection, Slider, ToggleWrite, toggle_write},
 };
 use crate::{
     model::{ActionId, SlotId, Value},
@@ -261,6 +261,54 @@ impl Actions {
         };
         for &change in changes {
             match change {
+                Change::Pick { instance, index } => {
+                    let t = target(instance)?;
+                    let props = properties(s, instance)?;
+                    let Some(Value::List(steps)) = property(props, 65).map(|p| p.value) else {
+                        continue;
+                    };
+                    let count = steps.count as usize;
+                    if index >= count || t.control.busy || t.control.disabled {
+                        continue;
+                    }
+                    let value = Input::Int(index as i64);
+                    if t.control.kind == Kind::Segments {
+                        let overlapping = match property(props, 224) {
+                            Some(p) => s.values().truth(p.value)?,
+                            None => false,
+                        };
+                        let current = self.current(s, props)?;
+                        if SegmentSelection::index(current, count, overlapping) != Some(index) {
+                            self.change(instance, props, value);
+                        }
+                        if action(props, 35).is_some() {
+                            self.call(instance, 35, &[value]);
+                        }
+                    } else if t.control.kind == Kind::StepSlider {
+                        self.change(instance, props, value);
+                    }
+                }
+                Change::ContextMenu {
+                    instance,
+                    action,
+                    local,
+                    window,
+                    segment,
+                } => {
+                    let props = properties(s, instance)?;
+                    let args = [
+                        Double(local.x),
+                        Double(local.y),
+                        Double(window.x),
+                        Double(window.y),
+                        Input::Int(segment.map_or(-1, |i| i as i64)),
+                    ];
+                    let show = match property(props, 230) {
+                        Some(p) => s.values().truth(p.value)?,
+                        None => false,
+                    };
+                    self.send(s, instance, 61, action, if show { &args } else { &[] })?;
+                }
                 Change::Turn {
                     instance,
                     side,
