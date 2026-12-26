@@ -1,3 +1,4 @@
+use loom_runtime::access::Unattended;
 use loom_runtime::display::{Display, Grid, Op, Pose, Rgba};
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::page::{PageLayout, TextHost};
@@ -214,6 +215,33 @@ pub fn rows(
     rows
 }
 
+pub fn spoken(page: &mut PageLayout, session: &Session<'_>) -> Shown {
+    let mut found = HashMap::new();
+    paths(page, page.root(), "@0".into(), &mut found);
+    let nodes = page.access(session, &Unattended).unwrap();
+    let mut rows = Shown::new();
+    for node in &nodes {
+        let parent = node.parent.map_or("-", |at| found[&nodes[at as usize].element].as_str());
+        let role = format!("{:?}", node.role);
+        let role = format!("{}{}", role[..1].to_lowercase(), &role[1..]);
+        let truth = |v: bool| if v { "t" } else { "f" }.to_owned();
+        let none = || "n".to_owned();
+        for (name, payload) in [
+            ("parent", parent.to_owned()),
+            ("role", text(&role)),
+            ("label", text(&node.label)),
+            ("value", node.value.as_deref().map_or_else(none, text)),
+            ("number", node.number.map_or_else(none, bits)),
+            ("on", node.on.map_or_else(none, truth)),
+            ("help", text(&node.help)),
+            ("enabled", truth(node.enabled)),
+        ] {
+            rows.push([found[&node.element].clone(), format!("access.{name}"), payload]);
+        }
+    }
+    rows
+}
+
 fn carried(row: &mut impl FnMut(String, String), values: Values<'_>, name: &str, v: Value) {
     if !matches!(v, Value::Null) {
         row(format!("paint.{name}"), value(values, v));
@@ -227,7 +255,8 @@ fn readable(payload: &str) -> String {
         let (open, body) = part.split_at(at);
         let end = body.trim_end_matches(']');
         let number = end.strip_prefix('d').and_then(|h| u64::from_str_radix(h, 16).ok());
-        let shown = number.map_or(end.to_owned(), |n| f64::from_bits(n).to_string());
+        let words = end.strip_prefix('s').filter(|_| payload.starts_with('s')).map(super::plain);
+        let shown = number.map_or(words.unwrap_or(end.to_owned()), |n| f64::from_bits(n).to_string());
         out += &format!("{open}{shown}{} ", &body[end.len()..]);
     }
     out

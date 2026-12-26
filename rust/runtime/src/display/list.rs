@@ -243,7 +243,7 @@ impl PageLayout {
         }
     }
 
-    fn holds(&self, e: u32, chosen: u32) -> bool {
+    pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {
         let tree = &self.layout.tree;
         e == chosen
             || tree.n(e).kind.transparent()

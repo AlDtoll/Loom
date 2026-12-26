@@ -275,7 +275,7 @@ pub(crate) fn fingerprint(values: Values<'_>, value: Value) -> Result<u64> {
     Ok(hasher.finish())
 }
 
-fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
+pub(crate) fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
     let items = match value {
         Value::Spans(id) => return Ok(values.string(values.spans(id)?.text)?.to_owned()),
         Value::List(range) => values.list(range)?,
@@ -312,7 +312,7 @@ fn last(props: &[EvaluatedProperty], keys: &[u16]) -> Option<Value> {
         .map(|p| p.value)
 }
 
-fn is_field(kind: Kind) -> bool {
+pub(crate) fn is_field(kind: Kind) -> bool {
     matches!(
         kind,
         Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField | Kind::KeyEntry
