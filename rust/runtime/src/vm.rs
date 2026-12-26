@@ -221,6 +221,16 @@ impl Machine<'_, '_> {
         })
     }
 
+    fn literal(&mut self, value: Value) -> Result<Value> {
+        let nodes = self.values().consumed(value)?;
+        self.budget.instruction(nodes >> 4)?;
+        Ok(if nodes > crate::values::VALUE_NODES {
+            Value::Null
+        } else {
+            value
+        })
+    }
+
     fn value_cost(&self, value: Value, full: bool) -> Result<usize> {
         let n = match value {
             Value::List(items) => items.count as usize,
@@ -365,7 +375,8 @@ impl Machine<'_, '_> {
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let args = &self.stack[start..];
                     let value = if matches!(instr, List(_)) {
-                        self.arena.list(args)?
+                        let list = self.arena.list(args)?;
+                        self.literal(list)?
                     } else if let Some(text) = builtins::join(self.values(), args, "")? {
                         self.budget.instruction(text.len() >> 5)?;
                         self.arena.string(text)?
@@ -387,7 +398,7 @@ impl Machine<'_, '_> {
                         args,
                     )?;
                     self.stack.truncate(start);
-                    value
+                    self.literal(value)?
                 }
                 Host(f, n) => {
                     let start = base.max(self.stack.len().saturating_sub(n as usize));

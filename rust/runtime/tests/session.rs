@@ -746,3 +746,23 @@ fn string_fields_and_subscripts_use_checked_grapheme_boundaries() {
     .unwrap();
     assert_eq!(strings(&p), ["XE\u{301}", "xe\u{301}", "2", "e\u{301}"]);
 }
+
+#[test]
+fn swift_literal_limits_count_repeated_subtrees_and_record_depth() {
+    let data = bytes(
+        "4c4f4f4d040006000174046974656d04746573740467726f7704777261700001010302000203010001000b020201000c01020201000000010000010103000100000503000002040000050001000700",
+    );
+    for (handler, limit) in [("grow", 19), ("wrap", 32)] {
+        for steps in [limit, limit + 1] {
+            let mut page =
+                Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+            let turns: Vec<_> = (0..steps).map(|_| Event::Handler(handler, &[])).collect();
+            page.step(&turns).unwrap();
+            assert_eq!(
+                page.state()[0] == Value::Null,
+                steps > limit,
+                "{handler} {steps}"
+            );
+        }
+    }
+}

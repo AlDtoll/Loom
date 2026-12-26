@@ -3,6 +3,8 @@ use crate::model::{StringId, TableRange, Value};
 use crate::number;
 
 pub const STRING_BYTES: usize = 1 << 20;
+pub const VALUE_NODES: usize = 1 << 20;
+pub const VALUE_DEPTH: usize = 32;
 pub const STATE_BYTES: usize = 16 << 20;
 pub const COLLECTION_LIMIT: usize = 100_000;
 pub(crate) const DYNAMIC: u32 = 1 << 31;
@@ -153,6 +155,40 @@ impl<'a> Values<'a> {
         ))
     }
 
+    pub(crate) fn consumed(self, value: Value) -> Result<usize> {
+        let mut remaining = VALUE_NODES - 1;
+        Ok(
+            if self.consume_children(value, &mut remaining, VALUE_DEPTH)? {
+                VALUE_NODES - remaining
+            } else {
+                VALUE_NODES + 1
+            },
+        )
+    }
+
+    fn consume_children(self, value: Value, remaining: &mut usize, depth: usize) -> Result<bool> {
+        let items = match value {
+            Value::List(range) => self.list(range)?,
+            Value::Record(id) => self.record(id)?.1,
+            _ => return Ok(true),
+        };
+        if items.is_empty() {
+            return Ok(true);
+        }
+        if depth == 0 || items.len() > *remaining {
+            return Ok(false);
+        }
+        *remaining -= items.len();
+        for &child in items {
+            if matches!(child, Value::List(_) | Value::Record(_))
+                && !self.consume_children(child, remaining, depth - 1)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub fn truth(self, v: Value) -> Result<bool> {
         Ok(match v {
             Value::Null => false,
@@ -247,7 +283,7 @@ impl<'a> Values<'a> {
 
     pub(crate) fn charge_state(self, v: Value, remaining: &mut usize, depth: usize) -> Result<()> {
         let limit = Error::Limit("state memory limit");
-        if depth > 32 {
+        if depth > VALUE_DEPTH {
             return Err(limit);
         }
         *remaining = remaining.checked_sub(16).ok_or(limit.clone())?;
