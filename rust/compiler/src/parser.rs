@@ -398,7 +398,7 @@ impl Parser {
             let name = self.ident()?;
             let args = self.arg_list()?;
             if f.game_assets.iter().any(|a| a.keyword == keyword && a.name == name) {
-                return Err(self.error(format!("{keyword} {name} is declared twice")));
+                return Err(Self::error_at(format!("{keyword} {name} is declared twice"), l));
             }
             f.game_assets.push(Asset { keyword, name, args, loc: l });
         } else if self.is_ident("import") {

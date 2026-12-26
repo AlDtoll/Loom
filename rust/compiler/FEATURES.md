@@ -34,7 +34,8 @@ A row that says "Not in Swift Loom" is loom-rs's own.
 | Page tests: `*.test.loom` and `*.mock.loom` | Not yet | Pages compile, and nothing runs their tests. |
 | Trust levels `user` and `untrusted` | Not yet | Every page compiles as `app`. |
 | `shader` | Not yet | Metal shaders. |
-| `voxels`, `pixels`, `tilemap`, `spritesheet` | Not yet | Game assets. |
+| `voxels`, `pixels` | Not yet | Game assets. |
+| `tilemap`, `spritesheet` | Partly | Inline maps, Tiled, image atlases and Aseprite. Embedded pixel art is pending. |
 | Modifiers of the app's own, declared in its library next to its functions | Supported | Not in Swift Loom. The compiler checks them and the item carries their values to the app, as INTERFACE.md says. |
 | Pixel lengths, 12px, behind a compiler switch | Supported | Not in Swift Loom. Off by default; INTERFACE.md says what they are. |
 | A component's parameter given a `$` binding: a whole state, `$on`, or a part of one, `$items[i]`, `$settings.on`, `$items[i].on` | Supported | Not in Swift Loom, where a component's actions change only the page's states of their name. A control in the component can bind only a whole state. |
@@ -63,7 +64,8 @@ A row that says "Not in Swift Loom" is loom-rs's own.
 | `Panel3D` | Supported | Views on a surface in a 3D scene. |
 | `MetalView` | Not yet | Metal drawing. Drawing that the engine can't describe can be a `Media` until then. |
 | `Physics` | Supported | Physics. |
-| `Voxels`, `Terrain`, `Tilemap`, `Sprite` | Not yet | Games. |
+| `Voxels`, `Terrain` | Not yet | Games. |
+| `Tilemap`, `Sprite` | Supported | Map and sprite views. |
 | `NavGrid` | Supported | Navigation grids in a scene. |
 | `CheckBox`, `RadioButton` | Supported | Not in Swift Loom. The app draws them in its own look, and its pages read as check boxes and radio buttons to a screen reader. `CheckBox(mixed: true)` is neither on nor off, drawn with a dash. |
 | `ComboBox` | Supported | Not in Swift Loom. The app draws the box, and shows its titles when the user opens it. |

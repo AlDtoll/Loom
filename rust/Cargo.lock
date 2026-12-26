@@ -33,9 +33,11 @@ version = "0.1.0"
 name = "loom-compiler"
 version = "0.1.0"
 dependencies = [
+ "loom-aseprite-import",
  "loom-regex",
  "loom-shader-program",
  "loom-svg",
+ "loom-tiled-import",
 ]
 
 [[package]]

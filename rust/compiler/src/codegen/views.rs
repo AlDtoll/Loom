@@ -674,8 +674,7 @@ impl Codegen<'_> {
             }
         }
         match name {
-            "Tilemap" => refuse(Kind::Language, "tilemap", Some(loc))?,
-            "Sprite" => refuse(Kind::Language, "spritesheet", Some(loc))?,
+            "Tilemap" | "Sprite" => {}
             _ => refuse(Kind::View, name, Some(loc))?,
         }
         let Some(mut kind) = NodeKind::named(name) else {
@@ -741,6 +740,10 @@ impl Codegen<'_> {
         let mut props: Vec<Prop> = Vec::new();
         let mut child_indices: Vec<i32> = Vec::new();
         let mut plain = args.clone();
+        if matches!(name, "Tilemap" | "Sprite") {
+            props.extend(self.game_view(name, &args, scope, loc)?);
+            plain.clear();
+        }
         if name == "MetalView" {
             props.push(self.shader_prop(&args, true, "shader", scope, loc)?);
             plain.clear();
@@ -887,6 +890,17 @@ impl Codegen<'_> {
         check_flips(kind, &props, loc)?;
         check_scroll_insets(kind, &props, loc)?;
         let mut index = self.add(Node::new(kind, dedupe(props), child_indices));
+        if self.lints && self.trust != crate::Trust::App && kind == NodeKind::List {
+            let file = self.imported_file(scope);
+            if loc.offset < PRELUDE_BASE || file.is_some() {
+                let mut warning = error(
+                    "This List doesn't scroll by itself, so rows past the visible area are cut off. Put it in a scroll view with a height: ScrollView { List { … } }.grow() (loom docs lists).",
+                    Some(loc),
+                );
+                warning.file = file;
+                self.unscrolled_lists.insert(index, warning);
+            }
+        }
         if split < modifiers.len() {
             index = self.masked(index, &modifiers[split..], scope)?;
         }

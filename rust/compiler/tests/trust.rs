@@ -166,3 +166,26 @@ fn host_keyboard_actions_cannot_be_downgraded_by_an_extra_manifest() {
         assert!(compile(&source, &options).is_ok());
     }
 }
+
+#[test]
+fn list_without_a_vertical_scroll_warns_only_for_external_pages() {
+    let libraries = Libraries::standard();
+    let list = "List { for row in [1, 2] key row { Text(str(row)) } }";
+    for trust in [Trust::App, Trust::User, Trust::Untrusted] {
+        let options = Options {
+            trust,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: true,
+            pixels: false,
+        };
+        for (source, expected) in [(list.to_owned(), trust != Trust::App), (format!("ScrollView {{ {list} }}"), false)]
+        {
+            let result = compile(&source, &options).unwrap();
+            let warning = result.warnings.iter().find(|w| w.message.starts_with("This List doesn't scroll by itself"));
+            assert_eq!(warning.map(|w| (w.line, w.column)), expected.then_some((1, 1)));
+        }
+    }
+}

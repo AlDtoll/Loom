@@ -143,7 +143,11 @@ impl Profile {
             if let Some(module) = self.host.get(name) {
                 return Ok(module.clone());
             }
-            if !(name.starts_with("./") || name.starts_with("../")) {
+            let asset = Path::new(name)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "tmj" | "json" | "ase" | "aseprite"));
+            if !(asset || name.starts_with("./") || name.starts_with("../")) {
                 return Err("expected a relative .loom module path or a built-in loom: module".into());
             }
             resolve_file(module_root, name, importer)

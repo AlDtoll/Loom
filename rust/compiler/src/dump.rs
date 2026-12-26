@@ -44,8 +44,8 @@ fn array(items: impl Iterator<Item = String>) -> String {
     format!("[{}]", items.collect::<Vec<_>>().join(", "))
 }
 
-fn value(v: &Value) -> String {
-    let body = match v {
+pub(crate) fn value_description(v: &Value) -> String {
+    match v {
         Value::Null => "null".into(),
         Value::Bool(b) => format!("bool({b})"),
         Value::Int(i) => format!("int({i})"),
@@ -57,8 +57,11 @@ fn value(v: &Value) -> String {
             array(r.iter().map(|(_, v)| value(v)))
         ),
         Value::LongList(_) => "longList(LoomCore.LoomLongList)".into(),
-    };
-    format!("LoomCore.Value.{body}")
+    }
+}
+
+fn value(v: &Value) -> String {
+    format!("LoomCore.Value.{}", value_description(v))
 }
 
 fn instr(i: &Instr) -> String {

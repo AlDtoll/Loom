@@ -80,11 +80,11 @@ pub fn contract(source: &str, options: &Options) -> Result<contract::Contract, C
 }
 
 pub fn compile(source: &str, options: &Options) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, false, None, None)
+    codegen::compile(source, options, false, None, None, None)
 }
 
 pub fn compile_with_performance_checks(source: &str, options: &Options) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, true, None, None)
+    codegen::compile(source, options, true, None, None, None)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -99,10 +99,23 @@ pub fn compile_with_theme(
     theme: &ThemeVocabulary,
     performance_checks: bool,
 ) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, performance_checks, Some(theme), None)
+    codegen::compile(source, options, performance_checks, Some(theme), None, None)
 }
 
 pub type Resources<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+pub type BinaryAssets<'a> = &'a dyn Fn(&str, Option<&str>) -> Result<Vec<u8>, String>;
+
+pub fn compile_with_assets(
+    source: &str,
+    options: &Options,
+    resources: Resources<'_>,
+    binary_assets: BinaryAssets<'_>,
+    theme: Option<&ThemeVocabulary>,
+    performance_checks: bool,
+) -> Result<Compiled, CompileError> {
+    codegen::compile(source, options, performance_checks, theme, Some(resources), Some(binary_assets))
+}
 
 pub fn compile_with_resources(
     source: &str,
@@ -111,7 +124,7 @@ pub fn compile_with_resources(
     theme: Option<&ThemeVocabulary>,
     performance_checks: bool,
 ) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, performance_checks, theme, Some(resources))
+    codegen::compile(source, options, performance_checks, theme, Some(resources), None)
 }
 
 pub fn contract_with_resources(

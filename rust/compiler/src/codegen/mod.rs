@@ -3,6 +3,7 @@ mod branches;
 mod cps;
 mod effect_options;
 mod exprs;
+mod game;
 mod idle;
 mod lint;
 mod modifiers;
@@ -357,11 +358,16 @@ pub(crate) struct Codegen<'a> {
     warnings: Vec<CompileError>,
     lints: bool,
     performance_checks: bool,
+    unscrolled_lists: HashMap<i32, CompileError>,
     dynamic_repeat_warnings: HashMap<i32, CompileError>,
     constant_repeat_slots: HashMap<i32, i32>,
     linted_padding: HashSet<u64>,
     linted_transparent: HashSet<String>,
     theme: Option<&'a crate::ThemeVocabulary>,
+    binary_assets: Option<crate::BinaryAssets<'a>>,
+    module_resolver: Option<Resolver<'a>>,
+    source_id: Option<&'a str>,
+    game_assets: HashMap<String, Value>,
     resources: Option<crate::Resources<'a>>,
     vectors: Vec<Rc<[u8]>>,
     vector_indices: HashMap<Rc<[u8]>, usize>,
@@ -536,10 +542,12 @@ pub(crate) fn compile<'a>(
     performance_checks: bool,
     theme: Option<&'a crate::ThemeVocabulary>,
     resources: Option<crate::Resources<'a>>,
+    binary_assets: Option<crate::BinaryAssets<'a>>,
 ) -> Result<Compiled> {
     let scans = performance_checks && options.lints && !source.as_bytes().contains(&1);
     let (mut codegen, original) = codegen(source, options, options.lints, scans)?;
     let before_codegen = codegen.warnings.len();
+    codegen.binary_assets = binary_assets;
     codegen.resources = resources;
     codegen.theme = theme;
     codegen.performance_checks = performance_checks && options.lints;
@@ -677,6 +685,8 @@ fn codegen<'a>(
         }
     }
     let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
+    codegen.module_resolver = resolver;
+    codegen.source_id = source_id;
     codegen.warnings = warnings;
     codegen.source_is_module = source_is_module;
     codegen.prelude_components = prelude_components;
@@ -746,11 +756,16 @@ impl<'a> Codegen<'a> {
             warnings: Vec::new(),
             lints,
             performance_checks: false,
+            unscrolled_lists: HashMap::new(),
             dynamic_repeat_warnings: HashMap::new(),
             constant_repeat_slots: HashMap::new(),
             linted_padding: HashSet::new(),
             linted_transparent: HashSet::new(),
             theme: None,
+            binary_assets: None,
+            module_resolver: None,
+            source_id: None,
+            game_assets: HashMap::new(),
             resources: None,
             vectors: Vec::new(),
             vector_indices: HashMap::new(),
@@ -871,7 +886,9 @@ impl<'a> Codegen<'a> {
     fn refuse_file_features(&self) -> Result<()> {
         let file = &self.file;
         for asset in &file.game_assets {
-            refuse(Kind::Language, &asset.keyword, Some(asset.loc))?;
+            if asset.keyword == "pixels" {
+                refuse(Kind::Language, &asset.keyword, Some(asset.loc))?;
+            }
         }
         Ok(())
     }
@@ -1050,6 +1067,18 @@ impl<'a> Codegen<'a> {
         if (!host_lists || self.performance_checks) && !self.dynamic_repeat_warnings.is_empty() {
             let written = written_slots(&self.actions);
             self.warn_about_eager_repeats(root, &written);
+        }
+        if !self.unscrolled_lists.is_empty() {
+            let mut pending = vec![root];
+            while let Some(index) = pending.pop() {
+                let node = &self.nodes[index as usize];
+                if let Some(warning) = self.unscrolled_lists.get(&index) {
+                    self.warnings.push(warning.clone());
+                }
+                if node.kind != crate::NodeKind::Scroll {
+                    pending.extend(node.children.iter().copied());
+                }
+            }
         }
         let exprs = std::mem::take(&mut self.exprs);
         state.extend(self.scale_state());
