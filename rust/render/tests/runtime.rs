@@ -122,6 +122,7 @@ fn layer_pose_rotates_then_scales_about_the_absolute_center() {
         offset: [4., -1.],
         scale: [2., 0.25, 1.5],
         rotation: 90.,
+        flips: false,
     };
     let t = transform(frame, pose).unwrap();
     assert_eq!(t.apply(15., 12.), (19., 11.));
@@ -263,5 +264,29 @@ fn prepared_rows_are_borrowed_by_instance_and_failed_placement_is_atomic() {
                 .unwrap_err(),
             Error::Index
         );
+    }
+}
+
+#[test]
+fn directional_images_flip_about_the_center_only_in_right_to_left_layouts() {
+    let frame = Frame {
+        x: 10.,
+        y: 4.,
+        width: 40.,
+        height: 20.,
+    };
+    for flips in [false, true] {
+        for rtl in [false, true] {
+            let pose = resolved_pose(
+                Pose {
+                    flips,
+                    ..Pose::default()
+                },
+                rtl,
+            );
+            let t = transform(frame, pose).unwrap();
+            assert_eq!(t.apply(30., 14.), (30., 14.));
+            assert_eq!(t.apply(12., 7.), (if flips && rtl { 48. } else { 12. }, 7.));
+        }
     }
 }

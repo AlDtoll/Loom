@@ -12,7 +12,11 @@ pub(super) fn submit(
 ) -> Result<(), Error> {
     let display = frame.display;
     let layout = frame.resources.layout();
-    let pose = |layer: &DisplayLayer| layout.map_or_else(Pose::default, |l| l.pose(layer.element));
+    let pose = |layer: &DisplayLayer| {
+        layout.map_or_else(Pose::default, |l| {
+            loom_render::runtime::layer_pose(l, layer)
+        })
+    };
     if let Some(clip) = solid_clip {
         super::solids(
             Some(clip),

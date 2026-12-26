@@ -48,6 +48,28 @@ impl Bindings for PageLayout {
     }
 }
 
+pub fn resolved_pose(mut pose: Pose, right_to_left: bool) -> Pose {
+    if pose.flips && right_to_left {
+        pose.scale[1] = -pose.scale[1];
+    }
+    pose.flips = false;
+    pose
+}
+
+pub fn layer_pose(layout: &PageLayout, layer: &DisplayLayer) -> Pose {
+    let pose = layout.pose(layer.element);
+    if !pose.flips {
+        return pose;
+    }
+    let rtl = layout
+        .layout
+        .tree
+        .nodes
+        .get(layer.element as usize)
+        .is_some_and(|node| node.has(loom_runtime::layout::tree::bit::RTL));
+    resolved_pose(pose, rtl)
+}
+
 pub fn transform(frame: Frame, pose: Pose) -> Result<crate::geometry::Affine, Error> {
     use crate::geometry::Affine;
     let x = frame.x + frame.width * 0.5;
@@ -163,7 +185,7 @@ impl Input<'_> {
             if let Some(first) = clip
                 && (layer.opacity != 1.
                     || first != layer.clip
-                    || layout.is_some_and(|l| l.pose(layer.element) != Pose::default()))
+                    || layout.is_some_and(|l| layer_pose(l, layer) != Pose::default()))
             {
                 clip = None;
             }
