@@ -2,7 +2,8 @@ mod property_lists;
 use crate::binary::{Constants, DecodeError, DecodeProfile, Reader, Result, StateSlot};
 use crate::model::*;
 pub use loom_vectors::vector::{
-    Gradient as VectorGradient, Limits as VectorLimits, Paint as VectorPaint, Picture,
+    Clip as VectorClip, Gradient as VectorGradient, Limits as VectorLimits, Node as VectorNode,
+    Paint as VectorPaint, Picture,
 };
 
 #[derive(Debug)]
