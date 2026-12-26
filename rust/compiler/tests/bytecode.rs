@@ -360,6 +360,22 @@ fn swift_wire_format() {
             "Scene3D(camera: [0, 0, 5]) { Model(\"a.glb\").meshes(hide: [\"*\"], show: [\"Plane\"]) }\n",
             "4c4f4f4d06000b00056173736574046b696e64066d657368657305612e676c62056d6f64656c04686964650473686f77012a05506c616e650663616d6572610303010203020607010a000000000002020001a3000800050405050801060105080601050900180001a2000802060303000300030a0100010000070000",
         ),
+        (
+            "let line = darker(color(.grayIcon, opacity: 0.14), 0.4)\nRect().background(line)\n",
+            "4c4f4f4d04000300046c696e65116772617949636f6e2a302e3640302e3134000101050200010101000001110001110100000000000700",
+        ),
+        (
+            "Text(str([lighter(\"#4578ff\"), darker(\"text|accent\"), darker(lighter(\"primary\", 0.5), 0.4), mix(\"#abcdef40\", \"#998877cc\", 0.2), mix(\"accent\", \"text\"), mixColors(\"text\", \"red\", 0.3, \"hsb\")]))\n",
+            "4c4f4f4d04000200615b2334353738666666662c20746578742a302e38357c616363656e742a302e38352c207072696d6172792a302e392c202361336165626135632c20616363656e742b746578747e302e352c206d697868736228746578742c7265642c302e33295d00000000000103000100000501000000000700",
+        ),
+        (
+            "Text(\"header\").fillWidth(alignment: .leading).fillHeight(alignment: .top)\n",
+            "4c4f4f4d040004000668656164657208696e66696e69747903746f70000000000001030004000005010d000502020005030f000502000000000700",
+        ),
+        (
+            "state first = 0\nstate second = 1\nText(\"watch\").onChange(of: first) { emit(\"a\", newValue) }.onChange(of: second) { emit(\"b\", oldValue) }\n",
+            "4c4f4f4d09000600056669727374067365636f6e640161016205776174636800000201030002030200040101000102000101010102010201040301010104040103010300050000050514050015070014050215070100000000070000",
+        ),
     ];
     for (source, expected) in cases {
         let result = compile(source, &options).unwrap();
@@ -367,4 +383,23 @@ fn swift_wire_format() {
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex, expected, "{source}");
     }
+}
+
+#[test]
+fn unrelated_prelude_types_leave_untyped_loop_identity_unchanged() {
+    let libraries = Libraries::standard();
+    let prelude = loom_compiler::Prelude::parse("type Row { name: string }").unwrap();
+    let mut options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: true,
+        pixels: false,
+    };
+    let source = "VStack {\n let title = l10n(\"Title\")\n for name in [title] { Text(name) }\n}";
+    let expected = compile(source, &options).unwrap().document.encoded().unwrap();
+    options.prelude = Some(&prelude);
+    assert_eq!(compile(source, &options).unwrap().document.encoded().unwrap(), expected);
 }

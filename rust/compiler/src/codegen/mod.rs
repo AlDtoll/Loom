@@ -353,6 +353,7 @@ pub(crate) struct Codegen<'a> {
     linted_transparent: HashSet<String>,
     linted_theme: HashSet<(i32, u64, String)>,
     prelude_components: HashSet<String>,
+    prelude_types_only: bool,
     in_3d: bool,
     panel_3d: bool,
     fold_exceeded: bool,
@@ -569,6 +570,7 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
         file = linked;
         graph = Some(linked_graph);
     }
+    let prelude_types_only = file.types.is_empty();
     let mut prelude_components = HashSet::new();
     if let Some(prelude) = prelude {
         let texts = graph.as_mut().map(|g| std::mem::take(&mut g.texts)).unwrap_or_default();
@@ -614,6 +616,7 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
     }
     let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
     codegen.prelude_components = prelude_components;
+    codegen.prelude_types_only = prelude_types_only;
     codegen.pixels = pixels;
     codegen.scale_slot = codegen.file.state.len() as i32;
     codegen.pixel_lets = pixel_lets;
@@ -676,6 +679,7 @@ impl<'a> Codegen<'a> {
             linted_transparent: HashSet::new(),
             linted_theme: HashSet::new(),
             prelude_components: HashSet::new(),
+            prelude_types_only: false,
             in_3d: false,
             panel_3d: false,
             fold_exceeded: false,

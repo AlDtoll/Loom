@@ -201,9 +201,6 @@ impl Builtin {
                 | Oklch
                 | OklchToRGB
                 | Log
-                | Darker
-                | Lighter
-                | Mix
                 | DateParts
                 | ShortTime
                 | Uses12HourClock
@@ -211,7 +208,6 @@ impl Builtin {
                 | FormatPercent
                 | CurrencyName
                 | FormatUnits
-                | MixColors
                 | BitAnd
                 | BitOr
                 | BitXor

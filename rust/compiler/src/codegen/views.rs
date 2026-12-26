@@ -30,8 +30,13 @@ pub(super) enum LoopIdentity {
 
 pub(super) fn dedupe(props: Vec<Prop>) -> Vec<Prop> {
     let mut seen = HashSet::new();
-    let mut out: Vec<Prop> =
-        props.into_iter().rev().filter(|p| p.key == PropKey::AppModifier || seen.insert(p.key)).collect();
+    let mut out: Vec<Prop> = props
+        .into_iter()
+        .rev()
+        .filter(|p| {
+            matches!(p.key, PropKey::ChangeOf | PropKey::OnChangeOf | PropKey::AppModifier) || seen.insert(p.key)
+        })
+        .collect();
     out.reverse();
     out
 }

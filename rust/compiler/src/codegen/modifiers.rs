@@ -940,7 +940,7 @@ impl Codegen<'_> {
                 props.push(Prop::new(k, value));
             }
         }
-        if m.args.is_empty() {
+        if m.args.is_empty() || matches!(m.name.as_str(), "fillWidth" | "fillHeight") {
             let constant = |v: Value| PropValue::Constant(v);
             match m.name.as_str() {
                 "border" => {
