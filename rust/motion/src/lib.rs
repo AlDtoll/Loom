@@ -52,9 +52,13 @@ pub use swipe_layout::{
     ButtonFrame, ButtonLabel, SwipeHeader, SwipeIcon, SwipeLayout, SwipeMetrics, icon_plays, icon_plays_in,
 };
 
+pub mod effects;
+pub mod follow;
+pub mod menu;
 pub mod modal;
 pub mod pages;
-pub mod follow;
+pub mod placement;
 pub mod policy;
+pub mod scale;
 pub mod scheduler;
 pub mod transforms;
