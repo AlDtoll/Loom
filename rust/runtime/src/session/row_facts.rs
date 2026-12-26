@@ -8,6 +8,7 @@ const TEMPLATE_DEPTH: usize = 128;
 
 #[derive(Debug, Default)]
 pub struct RowFacts {
+    pub keys: Vec<u64>,
     pub sections: Vec<usize>,
     pub heights: Vec<f64>,
 }
@@ -131,9 +132,6 @@ impl Session<'_> {
             headed |= has_header(&self.document, child, 0)?;
         }
         let mut facts = RowFacts::default();
-        if !headed && height.is_none() {
-            return Ok(facts);
-        }
         let mut scope = instance
             .locals
             .slice(&self.frame.locals)
@@ -143,7 +141,8 @@ impl Session<'_> {
         let result = self.with_turn(|turn| {
             for index in 0..count {
                 turn.state.reads.clear();
-                turn.row(node, items, index, &mut scope)?;
+                let key = turn.row(node, items, index, &mut scope)?;
+                facts.keys.push(crate::layout::page::fingerprint(turn.values(), key)?);
                 if let Some(height) = height {
                     let value = turn.resolved(height, &scope)?;
                     let height = turn.values().double(value).unwrap_or(0.0);

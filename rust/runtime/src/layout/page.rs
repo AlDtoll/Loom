@@ -68,6 +68,7 @@ pub trait TextHost {
 
 pub struct PageLayout {
     pub layout: Layout,
+    pub row_keep: Option<f64>,
     root: u32,
     bound: Vec<Bound>,
     elements: Vec<u32>,
@@ -80,6 +81,7 @@ pub struct PageLayout {
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
     pub(super) held: Vec<Pin>,
+    keys: HashMap<u32, Vec<u64>>,
     pub(super) targets: Vec<Target>,
     pub(super) facts: HashMap<InstanceId, RowFacts>,
     revision: u64,
@@ -89,6 +91,7 @@ impl Default for PageLayout {
     fn default() -> Self {
         Self {
             layout: Layout::default(),
+            row_keep: None,
             root: NIL,
             bound: Vec::new(),
             elements: Vec::new(),
@@ -101,6 +104,7 @@ impl Default for PageLayout {
             lists: Vec::new(),
             margins: Margins::default(),
             held: Vec::new(),
+            keys: HashMap::new(),
             targets: Vec::new(),
             facts: HashMap::new(),
             revision: 0,
@@ -232,6 +236,12 @@ fn hash_value(values: Values<'_>, value: Value, into: &mut impl Hasher, depth: u
     Ok(())
 }
 
+pub(crate) fn fingerprint(values: Values<'_>, value: Value) -> Result<u64> {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    hash_value(values, value, &mut hasher, 0)?;
+    Ok(hasher.finish())
+}
+
 fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
     let items = match value {
         Value::Spans(id) => return Ok(values.string(values.spans(id)?.text)?.to_owned()),
@@ -286,7 +296,7 @@ impl PageLayout {
         self.bound.get(element as usize).map(|b| b.instance)
     }
 
-    pub(super) fn learn(&mut self, session: &mut Session<'_>) -> Result<()> {
+    pub(super) fn learn(&mut self, session: &mut Session<'_>, windows_only: bool) -> Result<()> {
         if self.revision == session.revision() {
             return Ok(());
         }
@@ -296,9 +306,13 @@ impl PageLayout {
             .filter(|i| i.kind == Kind::ForEach as u8 && session.lazy_rows(i.identity).is_some())
             .map(|i| i.identity)
             .collect();
-        self.facts.clear();
+        if !windows_only {
+            self.facts.clear();
+        }
         for id in lists {
-            self.facts.insert(id, session.row_facts(id)?);
+            if !self.facts.contains_key(&id) {
+                self.facts.insert(id, session.row_facts(id)?);
+            }
         }
         Ok(())
     }
@@ -316,7 +330,17 @@ impl PageLayout {
                 .elements
                 .iter()
                 .zip(instances)
-                .all(|(&e, i)| self.bound[e as usize].identity == i.identity);
+                .all(|(&e, i)| {
+                    let index = i.row_index.unwrap_or(u32::MAX);
+                    self.bound[e as usize].identity == i.identity
+                        && (index == u32::MAX || self.layout.tree.n(e).row == index)
+                })
+            && self.lists.iter().all(|&list| {
+                let facts = self.facts.get(&self.bound[list as usize].identity);
+                let keys = self.keys.get(&list);
+                facts.map(|f| &f.keys) == keys
+                    && facts.is_none_or(|f| f.sections == self.layout.tree.rows(list).headers)
+            });
         if instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
@@ -458,6 +482,7 @@ impl PageLayout {
             }
         }
         for e in self.removed.drain(..) {
+            self.keys.remove(&e);
             self.layout.tree.remove(e);
         }
         self.layout.tree.recycle();
@@ -478,14 +503,26 @@ impl PageLayout {
             rows.heights = (0..count).map(hint).collect();
             tree.mark(e, true, ParentChange::None);
         }
-        while tree.rows(e).count() < count {
-            let end = tree.rows(e).count();
-            tree.edit_rows(e, end, true);
-            tree.rows_mut(e).heights[end] = hint(end);
-        }
-        while tree.rows(e).count() > count {
-            let end = tree.rows(e).count() - 1;
-            tree.edit_rows(e, end, false);
+        let keys = facts.map_or(&[][..], |f| &f.keys);
+        let known = self.keys.entry(e).or_default();
+        if tree.rows(e).count() != count || known != keys {
+            tree.forget_laid(e);
+            tree.mark(e, true, ParentChange::None);
+            let rows = tree.rows_mut(e);
+            let places: HashMap<u64, usize> =
+                known.iter().enumerate().rev().map(|(at, &key)| (key, at)).collect();
+            let heights = (0..count).map(|at| {
+                let old = keys.get(at).and_then(|key| places.get(key));
+                old.and_then(|&old| rows.heights.get(old).copied()).unwrap_or_else(|| hint(at))
+            });
+            rows.heights = heights.collect();
+            rows.elements = vec![NIL; count];
+            rows.offsets.clear();
+            rows.valid = false;
+            rows.placed = false;
+            rows.full_grid = false;
+            known.clear();
+            known.extend_from_slice(keys);
         }
         let headers = facts.map_or(&[][..], |f| &f.sections);
         if tree.rows(e).headers != headers {

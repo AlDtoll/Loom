@@ -175,6 +175,7 @@ fn main() {
         if opens {
             page = PageLayout::default();
             page.layout.scale = 1.0;
+            page.row_keep = Some(4.0);
         }
         let want = &steps[index];
         let sides: Vec<f64> = steps[index].get("@0").map_or(vec![0.0; 4], |root| {
@@ -190,9 +191,13 @@ fn main() {
         }
         let mut laid = Ok(());
         let step = proof::step_with(&mut session, &bytes, frame, scrolls, |session| {
-            laid = page
-                .show(session, &mut page_layout::Cells, viewport)
-                .map_err(|e| format!("{e:?}"));
+            for _ in 0..1 + opens as usize {
+                if laid.is_ok() {
+                    laid = page
+                        .show(session, &mut page_layout::Cells, viewport)
+                        .map_err(|e| format!("{e:?}"));
+                }
+            }
             Ok(())
         });
         match step {
@@ -204,7 +209,10 @@ fn main() {
             }
             Err(error) => {
                 blocked += 1;
-                stopped.get_or_insert(error);
+                stopped.get_or_insert(match laid {
+                    Ok(()) => error,
+                    Err(cause) => format!("layout: {cause}"),
+                });
                 session = None;
                 index += 1;
                 continue;

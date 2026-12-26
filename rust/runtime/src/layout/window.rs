@@ -11,6 +11,7 @@ use std::ops::Range;
 const STANDARD_AHEAD: f64 = 0.5;
 const ROW_PADDING: f64 = 0.25;
 const LEAST_KEPT: f64 = 1.5;
+const KEEP_SLACK: f64 = 0.5;
 const PINNED_ROWS: usize = 160;
 const SETTLING_ROUNDS: usize = 10_000;
 const PUBLISHING_ROUNDS: usize = 4;
@@ -164,11 +165,43 @@ fn holds_scrolled(tree: &Tree, e: u32) -> bool {
     scrolls && !rests || tree.children(e).iter().any(|&c| holds_scrolled(tree, c))
 }
 
-fn kept(tree: &Tree, rows: u32, seen: &Window, now: Range<u32>, margins: Margins) -> Range<u32> {
-    let keep = (margins.ahead(is_grid(tree, rows)) + 1.0).max(LEAST_KEPT);
-    let first = first_row(tree, rows, seen.top - seen.length * keep);
-    let limit = seen.top + seen.length * (1.0 + keep);
-    let end = tree.rows(rows).offsets.partition_point(|&o| o <= limit).max(first);
+fn first_kept(tree: &Tree, rows: u32, from: f64, asked: Option<f64>) -> usize {
+    if asked.is_none() {
+        return first_row(tree, rows, from);
+    }
+    let state = tree.rows(rows);
+    let row = state.offsets.partition_point(|&o| o < from).saturating_sub(1);
+    if is_grid(tree, rows) { state.row_start(row) } else { row }
+}
+
+fn kept(
+    tree: &Tree,
+    rows: u32,
+    seen: &Window,
+    now: Range<u32>,
+    margins: Margins,
+    asked: Option<f64>,
+) -> Range<u32> {
+    let grid = is_grid(tree, rows);
+    let ahead = margins.ahead(grid);
+    let (keep, slack) = match asked {
+        None => ((ahead + 1.0).max(LEAST_KEPT), 0.0),
+        Some(asked) => {
+            let asked = if grid { asked.min(LEAST_KEPT) } else { asked };
+            (ahead.max(asked.max(ROW_PADDING)), KEEP_SLACK)
+        }
+    };
+    let bounds = |viewports: f64| {
+        let first = first_kept(tree, rows, seen.top - seen.length * viewports, asked);
+        let limit = seen.top + seen.length * (1.0 + viewports);
+        let end = tree.rows(rows).offsets.partition_point(|&o| o <= limit);
+        (first, end.max(first))
+    };
+    let loose = bounds(keep + slack);
+    if now.start as usize >= loose.0 && now.end as usize <= loose.1 {
+        return now;
+    }
+    let (first, end) = bounds(keep);
     let elements = &tree.rows(rows).elements;
     let mut left = now;
     while !left.is_empty() && (left.start as usize) < first {
@@ -372,7 +405,7 @@ impl PageLayout {
             let seen = window(tree, rows, viewport);
             let left = match &seen {
                 Some(seen) if releases && !now.is_empty() => {
-                    kept(tree, rows, seen, now.clone(), self.margins)
+                    kept(tree, rows, seen, now.clone(), self.margins, self.row_keep)
                 }
                 _ => now.clone(),
             };
@@ -412,7 +445,7 @@ impl PageLayout {
                 pin.offset = position(&self.layout.tree, pin.scroll);
             }
         }
-        self.learn(session)?;
+        self.learn(session, false)?;
         self.layout(session, host, viewport)?;
         held.retain_mut(|pin| self.restore(pin));
         let mut releases = true;
@@ -427,7 +460,7 @@ impl PageLayout {
                 session.step(&[Event::Rows(id, range)])?;
             }
             let mut pins = self.pins(viewport, 1, &held);
-            self.learn(session)?;
+            self.learn(session, true)?;
             self.layout(session, host, viewport)?;
             for pin in held.iter_mut().chain(&mut pins) {
                 self.restore(pin);
