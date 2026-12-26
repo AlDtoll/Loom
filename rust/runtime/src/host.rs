@@ -115,6 +115,17 @@ impl<'a> Hosts<'a> {
 
 #[derive(Debug)]
 pub enum Effect {
+    Await {
+        request: u64,
+        branch: u8,
+        function: u32,
+        args: Vec<Value>,
+        deadline: f64,
+    },
+    CancelAwait {
+        request: u64,
+        branch: u8,
+    },
     Action {
         function: u32,
         args: Vec<Value>,

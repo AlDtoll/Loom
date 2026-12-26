@@ -1,3 +1,4 @@
+mod pending;
 use crate::document::{ActionOp, Document};
 use crate::host::{Binding, Effect, Hosts, Kind, Subscription};
 use crate::model::*;
@@ -82,6 +83,12 @@ impl Input<'_> {
 }
 
 pub enum Event<'a> {
+    Clock(f64),
+    Reply {
+        request: u64,
+        branch: u8,
+        answer: std::result::Result<Input<'a>, Input<'a>>,
+    },
     Set(SlotId, Input<'a>),
     Source {
         slot: SlotId,
@@ -116,6 +123,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    pending: pending::Pending,
     effects: Vec<Effect>,
     subscriptions: Vec<Subscription>,
     dependencies: crate::dependencies::Dependencies,
@@ -140,6 +148,8 @@ pub struct Session<'a> {
 }
 
 struct Turn<'a, 'd> {
+    exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
+    target: Option<crate::identity::InstanceId>,
     doc: &'a Document<'d>,
     hosts: &'a Hosts<'d>,
     trust: Trust,
@@ -395,6 +405,16 @@ impl Turn<'_, '_> {
             .actions
             .get(id.0 as usize)
             .ok_or(Error::InvalidReference)?;
+        if action.exclusive {
+            let key = (id, self.target);
+            if self.state.pending.is_active(key) {
+                return Ok(());
+            }
+            let previous = self.exclusive.replace(key);
+            let result = self.ops(action.ops, locals, depth);
+            self.exclusive = previous;
+            return result;
+        }
         self.ops(action.ops, locals, depth)
     }
 
@@ -415,6 +435,22 @@ impl Turn<'_, '_> {
                         .slots
                         .get_mut(id.0 as usize)
                         .ok_or(Error::InvalidReference)? = value;
+                }
+                ActionOp::AwaitHost(ref call, ref site) => {
+                    return self.suspend(
+                        std::slice::from_ref(call),
+                        false,
+                        false,
+                        site,
+                        locals,
+                        depth,
+                    );
+                }
+                ActionOp::AwaitGroup(race, branches, ref site) => {
+                    let calls = branches
+                        .slice(&self.doc.program.branches)
+                        .ok_or(Error::InvalidReference)?;
+                    return self.suspend(calls, true, race, site, locals, depth);
                 }
                 ActionOp::Host(ref call) => {
                     self.hosts.get(
@@ -534,6 +570,8 @@ impl<'a> Session<'a> {
                 .ok_or(Error::InvalidReference)? = value;
         }
         let mut turn = Turn {
+            exclusive: None,
+            target: None,
             doc: &document,
             hosts: &hosts,
             trust,
@@ -603,6 +641,8 @@ impl<'a> Session<'a> {
             }
             self.frame.slots[index] = value;
             let mut turn = Turn {
+                exclusive: None,
+                target: None,
                 doc: &self.document,
                 hosts: &self.hosts,
                 trust: self.trust,
@@ -661,6 +701,10 @@ impl<'a> Session<'a> {
             return self.set_scalar_tree(*slot, *input);
         }
         let mut next = FrameState::default();
+        next.pending = self
+            .frame
+            .pending
+            .transfer(self.values(), &mut next.arena)?;
         let mut remaining = crate::values::STATE_BYTES;
         for &v in self.state() {
             self.values().charge_state(v, &mut remaining, 0)?;
@@ -668,6 +712,8 @@ impl<'a> Session<'a> {
                 .push(self.values().transfer(v, &mut next.arena, 0)?);
         }
         let mut turn = Turn {
+            exclusive: None,
+            target: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,
@@ -676,7 +722,14 @@ impl<'a> Session<'a> {
         };
         for event in events {
             turn.budget.charge(1)?;
+            turn.target = None;
             match *event {
+                Event::Clock(time) => turn.advance(time)?,
+                Event::Reply {
+                    request,
+                    branch,
+                    answer,
+                } => turn.complete(request, branch, answer)?,
                 Event::Source {
                     slot,
                     generation,
@@ -723,6 +776,7 @@ impl<'a> Session<'a> {
                         .instances()
                         .get(instance as usize)
                         .ok_or(Error::InvalidReference)?;
+                    turn.target = Some(instance.identity);
                     let props = instance
                         .properties
                         .slice(self.properties())
