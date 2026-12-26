@@ -126,7 +126,7 @@ impl Replay {
     }
 }
 
-fn main() {
+pub fn replay(input: impl BufRead) -> (usize, usize, usize) {
     let mut replay: Option<Replay> = None;
     let (mut scenarios, mut same, mut same_work, mut layouts, mut shown) = (0, 0, 0, 0, 0);
     let mut frames = 0;
@@ -152,7 +152,7 @@ fn main() {
             }
         }
     };
-    for line in std::io::stdin().lock().lines() {
+    for line in input.lines() {
         let line = line.unwrap();
         let words: Vec<&str> = line.split(' ').collect();
         if words[0] == "scenario" {
@@ -261,7 +261,13 @@ fn main() {
     }
     finish(replay.take());
     println!("{same} of {scenarios} scenarios the same ({same_work} with the same work), {layouts} layouts, {frames} frames");
-    if same != scenarios {
+    (scenarios, same, same_work)
+}
+
+#[allow(dead_code)]
+fn main() {
+    let (scenarios, same, _) = replay(std::io::stdin().lock());
+    if scenarios == 0 || same != scenarios {
         std::process::exit(1);
     }
 }
