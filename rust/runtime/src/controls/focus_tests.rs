@@ -628,3 +628,60 @@ fn an_offered_row_precedes_the_enclosing_swipe_at_its_edges() {
         }
     }
 }
+
+#[test]
+fn swipe_drag_reports_start_relative_moves_and_cancellation_in_row_coordinates() {
+    use super::wheel::Phase;
+    let mut f = Fixture::default();
+    f.targets[0].has_reveal_rows = true;
+    f.targets[0].has_reveal_drags = true;
+    f.targets[1].reveal_edge = Some(0.);
+    f.targets[1].reveal_drag = true;
+    f.targets[1].reveal_sides = 2;
+    f.targets[1].rtl = true;
+    let wheel = |time, dx, phase| TimedInput {
+        time,
+        event: Input::Wheel {
+            point: Point { x: 35., y: 15. },
+            dx,
+            dy: 0.,
+            phase,
+            momentum: Phase::None,
+            precise: true,
+            inverted: true,
+            modifiers: 0,
+        },
+    };
+    let events = [
+        wheel(0., 3., Phase::Began),
+        wheel(0.015625, 12., Phase::Changed),
+        wheel(0.03125, 0., Phase::Cancelled),
+    ];
+    let mut c = Controls::default();
+    let mut scene = f.scene();
+    let reports: Vec<_> = c
+        .batch(&mut scene, &events)
+        .iter()
+        .map(|c| {
+            let Change::SwipeDrag { instance, report } = c else {
+                panic!()
+            };
+            assert_eq!(*instance, 1);
+            (
+                report.phase,
+                report.translation,
+                report.progress,
+                report.velocity,
+            )
+        })
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            ("began", -0., 0., -0.),
+            ("changed", -3., -0.1, -0.),
+            ("changed", -15., -0.5, -960.),
+            ("cancelled", -15., -0.5, -960.)
+        ]
+    );
+}

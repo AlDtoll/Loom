@@ -140,6 +140,9 @@ impl Offer {
     }
 
     pub(crate) fn option_sides(self, values: Values<'_>) -> Result<u8> {
+        if self.drag {
+            return Ok(u8::from(self.leading.allowed) | (u8::from(self.trailing.allowed) << 1));
+        }
         let mut mask = 0;
         for (side, bit) in [(self.leading, 1), (self.trailing, 2)] {
             if let Some(r) = side.entries

@@ -36,6 +36,7 @@ pub struct Target {
     pub reveal_drag: bool,
     pub reveal_sides: u8,
     pub has_reveal_rows: bool,
+    pub has_reveal_drags: bool,
     pub has_swipe_handlers: Option<bool>,
     pub has_scroll_handlers: Option<bool>,
     pub on_drag: Option<ActionId>,
@@ -196,6 +197,10 @@ pub struct TimedInput<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    SwipeDrag {
+        instance: u32,
+        report: super::swipe::Report,
+    },
     RowSwipe(super::reveal::Gesture),
     RevealOption(super::reveal::Choice),
     Swipe {
@@ -334,6 +339,8 @@ pub struct Controls {
     wheel_owner: Option<u32>,
     view_swipe: Option<(u32, f64)>,
     row_swipe: Option<super::reveal::Gesture>,
+    streaming_row: bool,
+    row_stream: super::swipe::Stream,
     scroll_point: Point,
     pinch_point: Point,
     pinches: [PinchTarget; 2],
@@ -1268,8 +1275,16 @@ impl Controls {
         {
             return false;
         }
-        if scene.targets[scene.root as usize].has_reveal_rows
-            && let Some(hit) = scene.reveal_hit(&mut self.walk, point, false)
+        let root = &scene.targets[scene.root as usize];
+        let accepts_drag = root.has_reveal_drags
+            && self
+                .hit(scene, point, |_, t| {
+                    t.scroll.is_some_and(|s| s.horizontal && s.furthest > 1.)
+                        && !t.scroll_policy.pager
+                })
+                .is_none();
+        if root.has_reveal_rows
+            && let Some(hit) = scene.reveal_hit(&mut self.walk, point, accepts_drag)
         {
             let t = &scene.targets[hit.instance as usize];
             let turned = if inverted { dx } else { -dx };
@@ -1284,7 +1299,18 @@ impl Controls {
                     direction: if turned > 0. { 1. } else { -1. },
                     translation: 0.,
                 };
-                self.changes.push(Change::RowSwipe(start));
+                self.streaming_row = t.reveal_drag;
+                if self.streaming_row {
+                    self.row_stream.samples.clear();
+                    self.row_stream.width = scene.tree.nodes[hit.instance as usize].frame.width;
+                    let report = self.row_stream.begin(time, t.rtl);
+                    self.changes.push(Change::SwipeDrag {
+                        instance: hit.instance,
+                        report,
+                    });
+                } else {
+                    self.changes.push(Change::RowSwipe(start));
+                }
                 self.row_swipe = Some(start);
                 self.wheel_owner = None;
                 return self.continue_row_swipe(dx, inverted, Phase::Changed, time);
@@ -1318,7 +1344,22 @@ impl Controls {
             self.row_swipe = Some(g);
             self.wheel_router.claim(time);
         }
-        self.changes.push(Change::RowSwipe(g));
+        if self.streaming_row {
+            let report = if matches!(phase, Phase::Ended | Phase::Cancelled) {
+                self.streaming_row = false;
+                self.row_stream
+                    .finish(None, None, phase == Phase::Cancelled, time, g.rtl)
+            } else {
+                self.row_stream
+                    .change(g.translation, false, None, time, g.rtl)
+            };
+            self.changes.push(Change::SwipeDrag {
+                instance: g.instance,
+                report,
+            });
+        } else {
+            self.changes.push(Change::RowSwipe(g));
+        }
         true
     }
 
