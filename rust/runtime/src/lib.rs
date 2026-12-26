@@ -16,3 +16,4 @@ mod builtin_table;
 pub mod identity;
 mod dependencies;
 pub mod host;
+pub mod environment;

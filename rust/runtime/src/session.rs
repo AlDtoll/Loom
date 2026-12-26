@@ -10,6 +10,7 @@ use std::ops::Range;
 mod pending;
 mod timers;
 use crate::document::{ActionOp, Document};
+use crate::environment::Environment;
 use crate::host::{Binding, Effect, Hosts, Kind, Subscription};
 use crate::model::*;
 use crate::values::{Arena, Error, Result, Values};
@@ -93,6 +94,7 @@ impl Input<'_> {
 }
 
 pub enum Event<'a> {
+    Refresh,
     Clock(f64),
     Reply {
         request: u64,
@@ -162,6 +164,7 @@ struct FrameState {
 }
 
 pub struct Session<'a> {
+    environment_revision: u64,
     slot_revisions: Vec<u64>,
     document: Document<'a>,
     hosts: Hosts<'a>,
@@ -596,7 +599,7 @@ impl<'a> Session<'a> {
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
     ) -> Result<Self> {
-        Self::create(document, trust, initial, &[], false)
+        Self::create(document, trust, initial, &[], false, None)
     }
 
     pub fn open_with_host(
@@ -605,7 +608,34 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[Binding<'a>],
     ) -> Result<Self> {
-        Self::create(document, trust, initial, bindings, true)
+        Self::create(document, trust, initial, bindings, true, None)
+    }
+
+    pub fn open_with_environment(
+        document: Document<'a>,
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[Binding<'a>],
+        environment: Environment<'a>,
+    ) -> Result<Self> {
+        Self::create(
+            document,
+            trust,
+            initial,
+            bindings,
+            true,
+            Some(Box::new(environment)),
+        )
+    }
+
+    pub fn refresh_environment(&mut self, environment: Environment<'a>) -> Result<()> {
+        let previous = self.hosts.environment.replace(Box::new(environment));
+        if let Err(e) = self.step(&[Event::Refresh]) {
+            self.hosts.environment = previous;
+            return Err(e);
+        }
+        self.environment_revision = self.revision;
+        Ok(())
     }
 
     fn create(
@@ -614,8 +644,10 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[Binding<'a>],
         live_sources: bool,
+        environment: Option<Box<Environment<'a>>>,
     ) -> Result<Self> {
-        let hosts = Hosts::resolve(&document, bindings)?;
+        let mut hosts = Hosts::resolve(&document, bindings)?;
+        hosts.environment = environment;
         if trust != Trust::App {
             return Err(Error::AccessDenied);
         }
@@ -657,6 +689,7 @@ impl<'a> Session<'a> {
         turn.build(document.root, None, &[], 0)?;
         let next_identity = turn.ids.next();
         Ok(Self {
+            environment_revision: 1,
             slot_revisions: vec![1; document.slots.len()],
             hosts,
             live_sources,
@@ -880,6 +913,7 @@ impl<'a> Session<'a> {
                     let window = rows::Window::checked(list.count, range.clone(), retained)?;
                     turn.windows.insert(id, window);
                 }
+                Event::Refresh => (),
                 Event::Clock(time) => turn.advance(time)?,
                 Event::Reply {
                     request,

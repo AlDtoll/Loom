@@ -544,3 +544,83 @@ fn height_dependencies_follow_helper_calls_but_ignore_label_updates() {
     assert_eq!(p.row_facts_revision(id).unwrap(), p.revision());
     assert_eq!(p.row_facts(id).unwrap().heights, [29.]);
 }
+
+#[test]
+fn localization_prefers_matching_plural_form_with_other_as_fallback() {
+    use loom_runtime::environment::Environment;
+    let data = bytes(
+        "4c4f4f4d07000300016e0670656f706c650000010103020001030005020100093d02000103000100010000000000070000",
+    );
+    let env = Environment::new(
+        &[("people_one", "%d person"), ("people_other", "%d people")],
+        &[],
+    )
+    .unwrap();
+    let mut s = Session::open_with_environment(
+        decode(&data, DecodeProfile::Standard).unwrap(),
+        Trust::App,
+        &[],
+        &[],
+        env,
+    )
+    .unwrap();
+    for (n, expected) in [(1, "1 person"), (-1, "-1 person"), (12, "12 people")] {
+        s.step(&[Event::Set(SlotId(0), Input::Int(n))]).unwrap();
+        assert_eq!(s.values().text(s.properties()[0].value).unwrap(), expected);
+    }
+    s.refresh_environment(Environment::new(&[("people_other", "%d visitors")], &[]).unwrap())
+        .unwrap();
+    s.step(&[Event::Set(SlotId(0), Input::Int(1))]).unwrap();
+    assert_eq!(
+        s.values().text(s.properties()[0].value).unwrap(),
+        "1 visitors"
+    );
+}
+
+#[test]
+fn environment_batches_independent_calls_and_discards_failed_refreshes() {
+    use loom_runtime::environment::{Answer, Environment, Fact};
+    let data = bytes(
+        "4c4f4f4d04000400036b65790141054c6162656c0001010502000105000503090d010100090d0106000001030001000100000000000700",
+    );
+    let env = Environment::new(&[("Label", "Name "), ("A", "Ada"), ("B", "Bob")], &[]).unwrap();
+    let mut s = Session::open_with_environment(
+        decode(&data, DecodeProfile::Standard).unwrap(),
+        Trust::App,
+        &[],
+        &[],
+        env,
+    )
+    .unwrap();
+    let text = |s: &Session<'_>| s.values().text(s.properties()[0].value).unwrap();
+    assert_eq!(text(&s), "Name Ada");
+    let bad = Fact {
+        opcode: 13,
+        arguments: &[Input::Text("A")],
+        answer: Answer::Value(Input::List(&[Input::Text("bad")])),
+    };
+    let invalid = Fact {
+        answer: Answer::Emoji(&[1]),
+        ..bad
+    };
+    let revision = s.revision();
+    for malformed in [bad, invalid] {
+        let result =
+            s.refresh_environment(Environment::new(&[("Label", "wrong")], &[malformed]).unwrap());
+        assert_eq!(result, Err(Error::InvalidReference));
+    }
+    assert_eq!(s.revision(), revision);
+    assert_eq!(text(&s), "Name Ada");
+    s.step(&[Event::Set(SlotId(0), Input::Text("B"))]).unwrap();
+    assert_eq!(text(&s), "Name Bob");
+    let fact = Fact {
+        opcode: 13,
+        arguments: &[Input::Text("B")],
+        answer: Answer::Value(Input::Text("Robert")),
+    };
+    s.refresh_environment(
+        Environment::new(&[("Label", "Hello "), ("B", "fallback")], &[fact]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(text(&s), "Hello Robert");
+}

@@ -66,7 +66,10 @@ fn standard(name: &str) -> Option<Resolved<'_>> {
     })
 }
 
-pub(crate) struct Hosts<'a>(Vec<Option<Resolved<'a>>>);
+pub(crate) struct Hosts<'a> {
+    functions: Vec<Option<Resolved<'a>>>,
+    pub(crate) environment: Option<Box<crate::environment::Environment<'a>>>,
+}
 
 impl<'a> Hosts<'a> {
     pub(crate) fn resolve(document: &Document<'a>, bindings: &[Binding<'a>]) -> Result<Self> {
@@ -79,8 +82,8 @@ impl<'a> Hosts<'a> {
                 return Err(Error::InvalidReference);
             }
         }
-        Ok(Self(
-            document
+        Ok(Self {
+            functions: document
                 .functions
                 .iter()
                 .map(|&id| {
@@ -96,7 +99,8 @@ impl<'a> Hosts<'a> {
                     })
                 })
                 .collect(),
-        ))
+            environment: None,
+        })
     }
 
     pub(crate) fn get(
@@ -107,7 +111,7 @@ impl<'a> Hosts<'a> {
         trust: Trust,
     ) -> Result<Binding<'a>> {
         let b = self
-            .0
+            .functions
             .get(function as usize)
             .copied()
             .flatten()
@@ -131,30 +135,11 @@ impl<'a> Hosts<'a> {
         trust: Trust,
     ) -> Result<Value> {
         let b = self.get(function, Kind::Pure, args.len(), trust)?;
-        if self.0[function as usize].is_some_and(|f| f.standard) {
+        if self.functions[function as usize].is_some_and(|f| f.standard) {
             return crate::builtins::standard::call(&doc.constants, arena, b.name, args);
         }
         for reply in b.replies {
-            if reply.arguments.len() != args.len() {
-                continue;
-            }
-            let mark = arena.mark();
-            let matched = (|| {
-                for (&expected, &actual) in reply.arguments.iter().zip(args) {
-                    let expected = expected.value(&doc.constants, arena)?;
-                    if !(Values {
-                        constants: &doc.constants,
-                        arena,
-                    })
-                    .equal(expected, actual)?
-                    {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            })();
-            arena.rewind(mark);
-            if matched? {
+            if arguments_match(&doc.constants, arena, reply.arguments, args)? {
                 return reply.value.value(&doc.constants, arena);
             }
         }
@@ -195,4 +180,32 @@ pub enum Effect {
 pub(crate) struct Subscription {
     pub args: Vec<Value>,
     pub generation: u64,
+}
+
+pub(crate) fn arguments_match(
+    constants: &crate::binary::Constants<'_>,
+    arena: &mut Arena,
+    expected_args: &[Input<'_>],
+    args: &[Value],
+) -> Result<bool> {
+    if expected_args.len() != args.len() {
+        return Ok(false);
+    }
+    let mark = arena.mark();
+    let matched = (|| {
+        for (&expected, &actual) in expected_args.iter().zip(args) {
+            let expected = expected.value(constants, arena)?;
+            if !(Values {
+                constants: constants,
+                arena,
+            })
+            .equal(expected, actual)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })();
+    arena.rewind(mark);
+    matched
 }

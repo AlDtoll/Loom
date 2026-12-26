@@ -209,3 +209,31 @@ fn surviving_rows_observe_index_selection_and_item_fields() {
         assert_eq!(log(&p), expected);
     }
 }
+
+#[test]
+fn refresh_environment_observes_translations_and_formats_live_arguments() {
+    use loom_runtime::environment::Environment;
+    let hex = "4c4f4f4d090005000472756e73084772656574696e6703416461034b6579000001010300000303000502000503090d0202000504090d01030100000302060001010000020103000300010014050115070000000000070000";
+    let data = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect::<Vec<_>>();
+    let env = |key| Environment::new(&[("Key", key), ("Greeting", "Hello, %@")], &[]).unwrap();
+    let mut s = Session::open_with_environment(
+        decode(&data, DecodeProfile::Standard).unwrap(),
+        Trust::App,
+        &[],
+        &[],
+        env("one"),
+    )
+    .unwrap();
+    assert_eq!(
+        s.values().text(s.properties()[0].value).unwrap(),
+        "Hello, Ada"
+    );
+    assert_eq!(s.state()[0], Value::Int(0));
+    s.refresh_environment(env("two")).unwrap();
+    assert_eq!(s.state()[0], Value::Int(1));
+    s.refresh_environment(env("two")).unwrap();
+    assert_eq!(s.state()[0], Value::Int(1));
+}

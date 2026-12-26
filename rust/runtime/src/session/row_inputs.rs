@@ -9,7 +9,7 @@ impl Session<'_> {
 
     pub fn row_facts_revision(&self, id: InstanceId) -> Result<u64> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
-        let mut revision = 1;
+        let mut revision = self.environment_revision;
         let mut expressions = Vec::new();
         let mut seen = HashSet::new();
         let mut ancestors = Some(list.instance);

@@ -81,6 +81,79 @@ impl Machine<'_, '_> {
         }
     }
 
+    fn environment_calls(
+        &mut self,
+        code: &[Instruction],
+        pc: &mut usize,
+        base: usize,
+        locals: &[Value],
+        op: u8,
+        start: usize,
+    ) -> Result<()> {
+        use crate::builtins::batch::{Request, evaluate};
+        use Instruction::*;
+        let mut env = self
+            .hosts
+            .environment
+            .as_deref()
+            .ok_or(Error::InvalidReference)?;
+        let mut calls = vec![(op, start..self.stack.len())];
+        while calls.len() < 256 {
+            let mut end = *pc;
+            while matches!(code.get(end), Some(Push(_) | Slot(_) | Local(_))) {
+                end += 1;
+            }
+            let Some(&Call(next, arity)) = code.get(end) else {
+                break;
+            };
+            let argc = end - *pc;
+            if argc != arity as usize
+                || !env.handles(next)
+                || start - base + calls.len() + argc > 256
+            {
+                break;
+            }
+            self.budget.instruction(1 + argc)?;
+            let offset = self.stack.len();
+            for arg in &code[*pc..end] {
+                self.stack.push(match *arg {
+                    Push(value) => value,
+                    Slot(slot) => {
+                        self.reads.push(slot);
+                        *self
+                            .slots
+                            .get(slot.0 as usize)
+                            .ok_or(Error::InvalidReference)?
+                    }
+                    Local(i) => locals.get(i as usize).copied().unwrap_or(Value::Null),
+                    _ => return Err(Error::InvalidReference),
+                });
+            }
+            self.budget
+                .instruction(builtins::cost(self.values(), next, &self.stack[offset..])?)?;
+            calls.push((next, offset..self.stack.len()));
+            *pc = end + 1;
+        }
+        let requests: Vec<_> = calls
+            .into_iter()
+            .map(|(opcode, range)| Request {
+                opcode,
+                arguments: &self.stack[range],
+            })
+            .collect();
+        let mut output = Vec::new();
+        evaluate(
+            &self.document.constants,
+            self.arena,
+            &requests,
+            &mut env,
+            &mut output,
+        )?;
+        self.stack.truncate(start);
+        self.stack.extend(output);
+        Ok(())
+    }
+
     fn value_cost(&self, value: Value, full: bool) -> Result<usize> {
         let n = match value {
             Value::List(items) => items.count as usize,
@@ -203,6 +276,15 @@ impl Machine<'_, '_> {
                     let args = &self.stack[start..];
                     self.budget
                         .instruction(builtins::cost(self.values(), op, args)?)?;
+                    if self
+                        .hosts
+                        .environment
+                        .as_ref()
+                        .is_some_and(|env| env.handles(op))
+                    {
+                        self.environment_calls(code, &mut pc, base, &locals, op, start)?;
+                        continue;
+                    }
                     let value = crate::builtin_table::call(&doc.constants, self.arena, op, args)?;
                     self.stack.truncate(start);
                     value
