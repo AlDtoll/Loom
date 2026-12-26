@@ -9,3 +9,6 @@ publish = false
 [[example]]
 name = "proof-session"
 path = "../runtime-proof/session.rs"
+
+[dependencies]
+loom-wire-bytes = { path = "../wire-bytes" }

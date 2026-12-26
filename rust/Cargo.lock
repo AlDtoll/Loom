@@ -246,6 +246,9 @@ dependencies = [
 [[package]]
 name = "loom-runtime"
 version = "0.1.0"
+dependencies = [
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-runtime-proof"
