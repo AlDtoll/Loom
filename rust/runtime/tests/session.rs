@@ -474,3 +474,38 @@ fn control_arguments_follow_row_scope_and_share_a_turn_with_binding_writes() {
     assert_eq!(p.revision(), revision);
     assert_eq!(p.state()[0], Value::Bool(true));
 }
+
+#[test]
+fn pinned_and_measured_rows_survive_outside_the_visible_range_in_logical_order() {
+    let data = bytes(
+        "4c4f4f4d0400020005636f756e7400010103c09a0c000301010001020002020009010100030300010001020010000227010028010101000d000001010200000700",
+    );
+    let mut p = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let id = p.instances()[1].identity;
+    let indices = |s: &Session<'_>| {
+        s.instances()
+            .iter()
+            .filter_map(|i| i.row_index)
+            .collect::<Vec<_>>()
+    };
+    p.step(&[Event::RowsWith(id, 40..42, &[99_999, 41, 39, 0, 39])])
+        .unwrap();
+    assert_eq!(p.retained_rows(id), Some([0, 39, 99_999].as_slice()));
+    assert_eq!(indices(&p), [0, 39, 40, 41, 99_999]);
+    let header = p.instances()[4].identity;
+    let rev = p.revision();
+    p.step(&[Event::RowsWith(id, 40..42, &[0, 39, 99_999])])
+        .unwrap();
+    assert_eq!(p.revision(), rev);
+    assert_eq!(
+        p.step(&[Event::RowsWith(id, 0..0, &[100_000])]),
+        Err(Error::InvalidReference)
+    );
+    assert_eq!(p.revision(), rev);
+    p.step(&[Event::Set(SlotId(0), Input::Int(41))]).unwrap();
+    assert_eq!(indices(&p), [0, 39, 40]);
+    p.step(&[Event::Rows(id, 39..41)]).unwrap();
+    assert_eq!(indices(&p), [39, 40]);
+    assert_eq!(p.instances()[2].identity, header);
+    assert_eq!(p.retained_rows(id), Some([].as_slice()));
+}

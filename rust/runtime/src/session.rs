@@ -99,6 +99,7 @@ pub enum Event<'a> {
         answer: std::result::Result<Input<'a>, Input<'a>>,
     },
     Rows(InstanceId, Range<u32>),
+    RowsWith(InstanceId, Range<u32>, &'a [u32]),
     Set(SlotId, Input<'a>),
     Source {
         slot: SlotId,
@@ -170,7 +171,7 @@ pub struct Session<'a> {
 
 struct Turn<'a, 'd> {
     ids: Identities,
-    windows: HashMap<InstanceId, Range<u32>>,
+    windows: HashMap<InstanceId, rows::Window>,
     animation_ms: u32,
     action_steps: usize,
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
@@ -788,9 +789,16 @@ impl<'a> Session<'a> {
                     false
                 }
             }
-            [Event::Rows(id, range)] => {
-                self.frame.lists.get(id).is_some_and(|l| l.window == *range)
-            }
+            [Event::RowsWith(id, range, retained)] => self
+                .frame
+                .lists
+                .get(id)
+                .is_some_and(|l| l.window.range == *range && l.window.retained == *retained),
+            [Event::Rows(id, range)] => self
+                .frame
+                .lists
+                .get(id)
+                .is_some_and(|l| l.window.range == *range && l.window.retained.is_empty()),
             [
                 Event::Reply {
                     request, branch, ..
@@ -857,12 +865,15 @@ impl<'a> Session<'a> {
             turn.budget.charge(1)?;
             turn.target = None;
             match *event {
-                Event::Rows(id, ref range) => {
+                Event::Rows(id, ref range) | Event::RowsWith(id, ref range, _) => {
                     let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
-                    if range.start > range.end || range.end > list.count {
-                        return Err(Error::InvalidReference);
-                    }
-                    turn.windows.insert(id, range.clone());
+                    let retained = match *event {
+                        Event::RowsWith(_, _, indices) => indices,
+                        _ => &[],
+                    };
+                    turn.budget.charge(retained.len())?;
+                    let window = rows::Window::checked(list.count, range.clone(), retained)?;
+                    turn.windows.insert(id, window);
                 }
                 Event::Clock(time) => turn.advance(time)?,
                 Event::Reply {

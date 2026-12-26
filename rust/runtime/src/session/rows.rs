@@ -1,8 +1,52 @@
 use super::*;
 
+#[derive(Clone, Default)]
+pub(super) struct Window {
+    pub range: Range<u32>,
+    pub retained: Vec<u32>,
+}
+
+impl Window {
+    pub fn checked(count: u32, range: Range<u32>, retained: &[u32]) -> Result<Self> {
+        if range.start > range.end
+            || range.end > count
+            || retained.len() > crate::values::COLLECTION_LIMIT
+            || retained.iter().any(|&row| row >= count)
+        {
+            return Err(Error::InvalidReference);
+        }
+        let mut retained: Vec<_> = retained
+            .iter()
+            .copied()
+            .filter(|i| !range.contains(i))
+            .collect();
+        retained.sort_unstable();
+        retained.dedup();
+        Ok(Self { range, retained })
+    }
+
+    fn clamp(mut self, count: u32) -> Self {
+        self.range = self.range.start.min(count)..self.range.end.min(count);
+        self.retained
+            .truncate(self.retained.partition_point(|i| *i < count));
+        self
+    }
+
+    fn indices(&self) -> impl Iterator<Item = u32> + '_ {
+        let (before, after) = self
+            .retained
+            .split_at(self.retained.partition_point(|i| *i < self.range.start));
+        before
+            .iter()
+            .copied()
+            .chain(self.range.clone())
+            .chain(after.iter().copied())
+    }
+}
+
 pub(super) struct List {
     pub(super) count: u32,
-    pub(super) window: Range<u32>,
+    pub(super) window: Window,
     pub(super) instance: u32,
     pub(super) items: Value,
 }
@@ -78,7 +122,7 @@ impl Turn<'_, '_> {
         let window = if self.in_list(id) {
             let key = instance.identity;
             let requested = self.windows.remove(&key).unwrap_or_default();
-            let window = requested.start.min(count)..requested.end.min(count);
+            let window = requested.clamp(count);
             self.state.lists.insert(
                 key,
                 List {
@@ -90,13 +134,16 @@ impl Turn<'_, '_> {
             );
             window
         } else {
-            0..count
+            Window {
+                range: 0..count,
+                retained: Vec::new(),
+            }
         };
         let children = node
             .children
             .slice(&self.doc.tree.children)
             .ok_or(Error::InvalidReference)?;
-        for i in window {
+        for i in window.indices() {
             let key = self.row(node, items, i, &mut scope)?;
             let row = self.add(index, 19, Some(id), &scope, Some((i, key)))?;
             for &child in children {
@@ -112,7 +159,14 @@ impl Session<'_> {
         self.frame
             .lists
             .get(&id)
-            .map(|l| (l.count, l.window.clone()))
+            .map(|l| (l.count, l.window.range.clone()))
+    }
+
+    pub fn retained_rows(&self, id: InstanceId) -> Option<&[u32]> {
+        self.frame
+            .lists
+            .get(&id)
+            .map(|l| l.window.retained.as_slice())
     }
 
     pub fn with_row_keys<R>(
