@@ -20,6 +20,33 @@ fn open<T>(
     mut setup: Record,
     run: impl FnOnce(&mut Screen<'_>, &Scenario) -> Result<T, String>,
 ) -> Result<T, String> {
+    with_prepared(file, env, |prepared, scenarios| {
+        let mut scenario = scenarios.resolve(case)?.clone();
+        if let Some(value) = setup.get("reducedMotion") {
+            scenario
+                .libraries
+                .insert("motion.reduced".into(), value.clone());
+            setup.remove("reducedMotion");
+        }
+        if setup.get("actions").is_some() {
+            return Err("supply actions as driver steps".into());
+        }
+        setup.remove("motion");
+        scenario.apply(&setup)?;
+        scenario.validate(&prepared.compiled, prepared.registry)?;
+        Screen::run(prepared, &scenario, |screen| {
+            for action in &scenario.actions {
+                screen.action(action)?
+            }
+            run(screen, &scenario)
+        })
+    })
+}
+fn with_prepared<T>(
+    file: &Path,
+    env: &Environment,
+    run: impl FnOnce(&super::Prepared<'_>, &Scenarios) -> Result<T, String>,
+) -> Result<T, String> {
     let source =
         String::from_utf8(files::bytes(file, 1 << 20, false)?).map_err(|_| "invalid UTF-8")?;
     let root = files::module_root(file);
@@ -38,25 +65,7 @@ fn open<T>(
         .map_err(|e| e.to_string())?
         .document;
     let prepared = prepare(doc, &libraries, env, Default::default())?;
-    let mut scenario = Scenarios::load(file)?.resolve(case)?.clone();
-    if let Some(value) = setup.get("reducedMotion") {
-        scenario
-            .libraries
-            .insert("motion.reduced".into(), value.clone());
-        setup.remove("reducedMotion");
-    }
-    if setup.get("actions").is_some() {
-        return Err("supply actions as driver steps".into());
-    }
-    setup.remove("motion");
-    scenario.apply(&setup)?;
-    scenario.validate(&prepared.compiled, &libraries)?;
-    Screen::run(&prepared, &scenario, |screen| {
-        for action in &scenario.actions {
-            screen.action(action)?
-        }
-        run(screen, &scenario)
-    })
+    run(&prepared, &Scenarios::load(file)?)
 }
 
 fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {
@@ -170,7 +179,15 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
             || [PropKey::SecretText, PropKey::SecretField]
                 .iter()
                 .any(|&key| !string(screen, i, key).is_empty());
-        let text = string(screen, i, PropKey::Text);
+        let text = if matches!(
+            kind,
+            NodeKind::TextField | NodeKind::SearchField | NodeKind::CodeField
+        ) && let Some(value) = screen.property(i, PropKey::Binding)
+        {
+            value.text()
+        } else {
+            string(screen, i, PropKey::Text)
+        };
         if secure {
             fields.set("secure", Value::Bool(true))
         }
@@ -193,7 +210,10 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
                 )
             }
             if kind == NodeKind::Toggle || screen.prop(i, PropKey::Binding).is_some() {
-                let value = screen.control_value(i);
+                let value = match screen.control_value(i) {
+                    Value::Bool(v) => Value::Int(i64::from(v)),
+                    v => v,
+                };
                 if value.as_str().is_none_or(|s| !redact(s)) {
                     fields.set("value", value)
                 }
