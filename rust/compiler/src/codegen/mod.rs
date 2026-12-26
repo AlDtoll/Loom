@@ -7,6 +7,7 @@ mod modifiers;
 mod modules;
 mod pixels;
 mod scene3d;
+mod shaders;
 mod types;
 mod views;
 
@@ -380,7 +381,9 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
     if kind == Kind::View
         && matches!(
             name,
-            "InfiniteProgress"
+            "KeyEntry"
+                | "MetalView"
+                | "InfiniteProgress"
                 | "ArcProgress"
                 | "Particles"
                 | "RadialProgress"
@@ -403,7 +406,12 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
     if kind == Kind::Modifier
         && matches!(
             name,
-            "alphaMorphology"
+            "audio"
+                | "shader"
+                | "layerEffect"
+                | "colorEffect"
+                | "distortionEffect"
+                | "alphaMorphology"
                 | "pointerTransform"
                 | "alongPath"
                 | "windowPointerPress"

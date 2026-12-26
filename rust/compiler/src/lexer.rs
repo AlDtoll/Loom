@@ -20,12 +20,13 @@ pub struct Token {
     pub loc: Location,
     pub end: u64,
     pub content_line: u32,
+    pub integer_magnitude: Option<std::num::NonZeroU64>,
     pub interpolations: Vec<Location>,
 }
 
 impl Token {
     fn new(kind: TokenKind, loc: Location, end: u64) -> Self {
-        Token { kind, loc, end, content_line: 0, interpolations: Vec::new() }
+        Token { kind, loc, end, content_line: 0, integer_magnitude: None, interpolations: Vec::new() }
     }
 }
 
@@ -320,7 +321,11 @@ impl<'a> Lexer<'a> {
                 self.advance();
                 return Ok(Token::new(TokenKind::Pixels(v), loc, self.u16));
             }
-            Ok(Token::new(TokenKind::Number(v, is_int), loc, self.u16))
+            let mut number = Token::new(TokenKind::Number(v, is_int), loc, self.u16);
+            if is_int && v >= 9e15 {
+                number.integer_magnitude = s.parse().ok();
+            }
+            Ok(number)
         } else if self.at_raw_quote() {
             self.advance();
             self.advance();

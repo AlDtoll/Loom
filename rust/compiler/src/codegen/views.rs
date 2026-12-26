@@ -717,6 +717,10 @@ impl Codegen<'_> {
         let mut props: Vec<Prop> = Vec::new();
         let mut child_indices: Vec<i32> = Vec::new();
         let mut plain = args.clone();
+        if name == "MetalView" {
+            props.push(self.shader_prop(&args, true, scope, loc)?);
+            plain.clear();
+        }
         if kind == NodeKind::GlassWave {
             const LABELS: [&str; 11] =
                 ["amplitude", "animated", "colors", "crests", "disc", "flat", "level", "max", "rest", "seed", "travel"];
@@ -1239,7 +1243,8 @@ impl Codegen<'_> {
                 (K::FireTimer, "sparksWhilePaused") => put(self, PropKey::Markers)?,
                 (K::CodeField, "count") => put(self, PropKey::Columns)?,
                 (K::PieChart, "items") | (K::TokenField, "tokens") => put(self, PropKey::Steps)?,
-                (K::TokenField, "failed") => put(self, PropKey::Markers)?,
+                (K::KeyEntry, "text") => put(self, PropKey::Text)?,
+                (K::KeyEntry, "selection") | (K::TokenField, "failed") => put(self, PropKey::Markers)?,
                 (K::Waveform, "from") => put(self, PropKey::MinValue)?,
                 (K::Waveform, "to") => put(self, PropKey::MaxValue)?,
                 (K::Waveform, "outside") => put(self, PropKey::OffTint)?,

@@ -331,6 +331,49 @@ impl Codegen<'_> {
         }
         refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         match m.name.as_str() {
+            "shader" | "layerEffect" | "colorEffect" | "distortionEffect" => {
+                props.push(self.shader_prop(&m.args, false, scope, m.loc)?);
+                return Ok(());
+            }
+            "audio" => {
+                const LABELS: &[&str] = &[
+                    "crossfade",
+                    "effectsVolume",
+                    "listener",
+                    "loopMusic",
+                    "music",
+                    "musicVolume",
+                    "paused",
+                    "range",
+                    "rolloff",
+                    "spatial",
+                    "voices",
+                    "volume",
+                ];
+                let mut fields = Vec::new();
+                for arg in &m.args {
+                    let loc = arg.loc.or(Some(m.loc));
+                    let (Some(label), ArgValue::Expr(value)) =
+                        (arg.label.as_deref().filter(|l| LABELS.contains(l)), &arg.value)
+                    else {
+                        return Err(error(format!("audio takes {}:", LABELS.join(":, ")), loc));
+                    };
+                    if fields.iter().any(|(k, _)| k == label) {
+                        return Err(error(format!("audio repeats {label}"), loc));
+                    }
+                    let value = if let ("spatial", Ast::EnumCase(mode)) = (label, value) {
+                        if !matches!(mode.as_str(), "hrtf" | "panning") {
+                            return Err(error("audio spatial: is one of .hrtf, .panning", loc));
+                        }
+                        Ast::Literal(Value::string(mode))
+                    } else {
+                        value.clone()
+                    };
+                    fields.push((label.to_owned(), value));
+                }
+                props.push(Prop::new(PropKey::Audio, self.prop_value(&Ast::Record(fields), scope)?));
+                return Ok(());
+            }
             "scrollPath" => {
                 let mut fields = Vec::new();
                 for a in &m.args {

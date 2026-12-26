@@ -1406,7 +1406,12 @@ impl Parser {
             }
             if parser.is_symbol("-") {
                 parser.next();
-                return Ok(Expr::Unary(UnaryOp::Neg, Box::new(parser.unary()?)));
+                let minimum = parser.tok().integer_magnitude.is_some_and(|n| n.get() == i64::MIN.unsigned_abs());
+                let operand = parser.unary()?;
+                if minimum && matches!(operand, Expr::Literal(Value::Double(_))) {
+                    return Ok(Expr::Literal(Value::Int(i64::MIN)));
+                }
+                return Ok(Expr::Unary(UnaryOp::Neg, Box::new(operand)));
             }
             if parser.is_ident("await") {
                 return parser.await_expr();
@@ -1531,6 +1536,10 @@ impl Parser {
         match &self.tok().kind {
             TokenKind::Number(v, is_int) => {
                 let (v, is_int) = (*v, *is_int);
+                if let Some(value) = self.tok().integer_magnitude.and_then(|n| i64::try_from(n.get()).ok()) {
+                    self.next();
+                    return Ok(Expr::Literal(Value::Int(value)));
+                }
                 self.next();
                 Ok(Expr::Literal(if is_int && v < 9e15 { Value::Int(v as i64) } else { Value::Double(v) }))
             }
