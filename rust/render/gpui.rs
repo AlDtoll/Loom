@@ -403,6 +403,59 @@ impl<'a> Batch<'a> {
                 }
                 Ok(())
             }
+            Layer::Mask { bounds, content } => {
+                let scale = stage(|s| f64::from(s.scale));
+                let area = loom_render::geometry::Edges::frame(bounds).device(scale, false);
+                if !area.positive() {
+                    return Ok(());
+                }
+                let x = ((area.left - 1.) / scale) as f32;
+                let y = ((area.top - 1.) / scale) as f32;
+                let width = ((area.right - area.left + 2.) / scale) as f32;
+                let height = ((area.bottom - area.top + 2.) / scale) as f32;
+                if !super::loom_group_begin(x, y, width, height, false) {
+                    let visible = stage(|s| {
+                        s.clips
+                            .last()
+                            .is_some_and(|clip| clip.intersects(&rect(x, y, width, height)))
+                    });
+                    return if visible { Err(Error::Effect) } else { Ok(()) };
+                }
+                let (body, stencil) = children.split_at(content as usize);
+                self.draw(body, opacity)?;
+                super::loom_group_next();
+                let saved = self.clips;
+                let depth = self.depth;
+                self.depth = 0;
+                self.draw(stencil, 1.)?;
+                self.clips = saved;
+                self.depth = depth;
+                if !super::loom_group_end(0, 1.) {
+                    return Err(Error::Effect);
+                }
+                Ok(())
+            }
+            Layer::CrossFade { before, progress } => {
+                let (old, new) = children.split_at(before as usize);
+                if progress == 0. {
+                    return self.draw(old, opacity);
+                }
+                if progress == 1. {
+                    return self.draw(new, opacity);
+                }
+                if !layer::loom_fade_begin() {
+                    return Err(Error::Effect);
+                }
+                self.draw(old, opacity)?;
+                if !layer::loom_fade_begin() {
+                    return Err(Error::Effect);
+                }
+                self.draw(new, opacity)?;
+                if !layer::loom_cross_end(progress) {
+                    return Err(Error::Effect);
+                }
+                Ok(())
+            }
             Layer::Clip(f) => {
                 let [x, y, w, h] = placement(f);
                 super::loom_clip_push(x, y, w, h);

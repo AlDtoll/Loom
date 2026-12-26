@@ -311,6 +311,14 @@ impl Fixture {
                             mode: n(1) as u32,
                             linear: n(2) != 0.,
                         },
+                        "mask" => Layer::Mask {
+                            bounds: frame(),
+                            content: n(5) as u32,
+                        },
+                        "cross" => Layer::CrossFade {
+                            before: n(2) as u32,
+                            progress: f(1),
+                        },
                         "clip" => Layer::Clip(frame()),
                         "rounded" => Layer::RoundedClip(shape()),
                         "opacity" => Layer::Opacity(f(1)),
@@ -404,6 +412,7 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
     let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     std::fs::create_dir_all(&out).unwrap();
     for (name, source) in [
+        ("masks", include_str!("proof/pixels/masks.tsv")),
         ("rings", include_str!("proof/pixels/rings.tsv")),
         ("clips", include_str!("proof/pixels/clips.tsv")),
         ("turns", include_str!("proof/pixels/turns.tsv")),

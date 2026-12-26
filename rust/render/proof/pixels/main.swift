@@ -98,6 +98,25 @@ func draw(_ range: Range<Int>, _ canvas: Canvas) {
                 loom_path_miter(Float(n(6)))
                 loom_path_stroke(color(2).faded(canvas.alpha).packed,Float(n(3)),UInt32(n(4)),UInt32(n(5)))
             }
+        case "mask":
+            let inner = group(Int(row[6])!)
+            let cut = inner.lowerBound + Int(n(5))
+            precondition(canvas.grouped(Area(rect()), clears: false) {
+                draw(inner.lowerBound..<cut, canvas)
+                loom_group_next()
+                var stencil = canvas.opaque(1)
+                stencil.clips = []
+                draw(cut..<inner.upperBound, stencil)
+                return canvas.finish(.mask)
+            })
+        case "cross":
+            let inner = group(Int(row[3])!)
+            let cut = inner.lowerBound + Int(n(2))
+            precondition(loom_fade_begin())
+            draw(inner.lowerBound..<cut, canvas)
+            precondition(loom_fade_begin())
+            draw(cut..<inner.upperBound, canvas)
+            precondition(loom_cross_end(Float(n(1))))
         case "blend":
             let inner = group(Int(row[3])!)
             precondition(loom_fade_begin())
