@@ -291,3 +291,54 @@ fn retained_mesh_draws_and_disappears() {
     );
     assert!(f.picture.instances.is_empty());
 }
+
+#[test]
+fn testTheSeedChoosesTheShake() {
+    let shaken = |seed| {
+        let mut d = Driver::new(Trust::App);
+        d.camera.camera.position = [0., 5., 5.];
+        d.camera.rig.seed(seed);
+        d.camera.shake(1.);
+        d.frame(0.1, [60.; 2], &[], &mut NoPhysics, &mut Rest)
+            .picture
+            .view
+            .eye
+    };
+    assert_eq!(shaken(7), shaken(7));
+    assert_ne!(shaken(7), shaken(8));
+}
+
+#[test]
+fn testTheFollowCameraLooksAheadAndComesBack() {
+    for duration in [0., 0.5] {
+        let mut s = Scene::new(Trust::App);
+        let mut c = follow();
+        c.rigged = true;
+        c.follow.as_mut().unwrap().smoothing = 0.;
+        c.rig.look_ahead = [0.5; 3];
+        c.rig.look_ahead_smoothing = duration;
+        c.look(
+            &s.frame(0., 0., &[Command::Add(None, at(0.))], &mut NoPhysics),
+            0.,
+            None,
+        );
+        let mut eye = 0.;
+        for i in 1..=30 {
+            let x = 4. * i as f32 / 60.;
+            let f = s.frame(0., 0., &[Command::Set(HERO, at(x))], &mut NoPhysics);
+            eye = c.look(&f, 1. / 60., Some([4., 0., 0.])).position[0];
+        }
+        let expected = if duration == 0. {
+            2.
+        } else {
+            2. * (1. - (-1f32).exp())
+        };
+        assert!((eye - 2. - expected).abs() < 0.05);
+        let f = s.frame(0., 0., &[], &mut NoPhysics);
+        for _ in 0..1200 {
+            eye = c.look(&f, 1. / 60., Some([0.; 3])).position[0];
+        }
+        assert!((eye - 2.).abs() < 0.001);
+        assert!(c.settled);
+    }
+}

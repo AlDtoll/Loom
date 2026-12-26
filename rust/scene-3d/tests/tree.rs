@@ -221,3 +221,38 @@ fn tag_overlap_respects_open_edges_visibility_and_generation() {
     );
     assert!(f.hit(ROOT, 28, 0.).is_none());
 }
+
+#[test]
+fn testRayBoxRejectsNonFiniteInputs() {
+    let bounds = Bounds {
+        lo: [-1.; 3],
+        hi: [1.; 3],
+    };
+    let origin = [-3., 0., 0.];
+    let direction = [1., 0., 0.];
+    assert_eq!(bounds.ray(origin, direction), Some(2.));
+    for (o, d, b) in [
+        ([f32::NAN, 0., 0.], direction, bounds),
+        ([0., f32::INFINITY, 0.], direction, bounds),
+        (origin, [f32::NAN, 0., 0.], bounds),
+        (origin, [1., 0., f32::INFINITY], bounds),
+        (
+            origin,
+            direction,
+            Bounds {
+                lo: [f32::NAN, -1., -1.],
+                ..bounds
+            },
+        ),
+        (
+            origin,
+            direction,
+            Bounds {
+                hi: [1., f32::INFINITY, 1.],
+                ..bounds
+            },
+        ),
+    ] {
+        assert_eq!(b.ray(o, d), None);
+    }
+}
