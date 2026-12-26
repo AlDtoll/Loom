@@ -34,7 +34,7 @@ fn consume(v: Values<'_>, value: Value, left: &mut usize, depth: usize) -> Resul
     Ok(true)
 }
 pub(crate) fn admit(v: Values<'_>, value: Value) -> Result<Value> {
-    Ok(if consume(v, value, &mut (1 << 20), 32)? {
+    Ok(if v.consumed(value)? <= crate::values::VALUE_NODES {
         value
     } else {
         Null
@@ -310,17 +310,11 @@ fn ordered(
             let spelling = if let String(id) = key {
                 let s = v.string(id)?;
                 if let Some(mode) = case.filter(|_| matches!(items[i], String(_))) {
-                    let converted: std::string::String = if mode == "upper" {
-                        s.to_uppercase()
-                    } else {
-                        s.chars().flat_map(char::to_lowercase).collect()
-                    };
-                    let normalized = forms.key(&converted)?;
-                    partial |= normalized.len() != converted.len();
-                    (
-                        std::borrow::Cow::Owned(normalized.to_owned()),
-                        converted.len(),
-                    )
+                    let converted = super::text::transform(if mode == "upper" { 2 } else { 3 }, s)?;
+                    let len = converted.len();
+                    let normalized = forms.normalized(converted)?;
+                    partial |= normalized.len() != len;
+                    (normalized, len)
                 } else {
                     let normalized = forms.key(s)?;
                     partial |= normalized.len() != s.len();

@@ -839,6 +839,8 @@ fn expression_benchmark() {
     let mut reads = Vec::new();
     let hosts = crate::host::Hosts::resolve(&doc, &[]).unwrap();
     let mut sum = 0u64;
+    let retain = std::env::var_os("LOOM_BUILTIN_RETAIN").is_some();
+    let mut kept = Vec::with_capacity(if retain { count as usize } else { 0 });
     let start = std::time::Instant::now();
     for i in 0..count {
         if op == 95 {
@@ -863,7 +865,11 @@ fn expression_benchmark() {
             reads: &mut reads,
             stack: &mut stack,
         };
-        match machine.eval(ExprId(0), &[]).unwrap() {
+        let item = machine.eval(ExprId(0), &[]).unwrap();
+        if retain {
+            kept.push(item);
+        }
+        match item {
             Int(i) => sum += i as u64,
             String(id) => {
                 sum += Values {
@@ -887,6 +893,7 @@ fn expression_benchmark() {
             v => panic!("unexpected {v:?}"),
         }
     }
+    std::hint::black_box(&kept);
     println!("{name} {count} {sum} {}", start.elapsed().as_nanos());
 }
 
@@ -986,6 +993,21 @@ fn unchanged_results_keep_their_indices() {
         assert_eq!(call(&c, &mut a, op, &[items]), Ok(items));
     }
     assert_eq!(a.used_bytes(), bytes);
+    let one = a.list(&[original]).unwrap();
+    let rich = spans::rich::parse(&c, &mut a, one).unwrap();
+    let before = a.used_bytes();
+    assert_eq!(call(&c, &mut a, 1, &[rich]), Ok(original));
+    assert_eq!(a.used_bytes(), before);
+    for (op, source) in [(2, "😀ΑΒÉ"), (3, "aβωé"), (2, "日本語"), (3, "中文")] {
+        let item = a.push_text(source).unwrap();
+        let before = a.used_bytes();
+        assert!(matches!(
+            text::transform(op, source),
+            Ok(std::borrow::Cow::Borrowed(_))
+        ));
+        assert_eq!(call(&c, &mut a, op, &[item]), Ok(item));
+        assert_eq!(a.used_bytes(), before);
+    }
 }
 
 #[test]
@@ -1115,4 +1137,81 @@ fn utf16_lengths_and_markers_cross_block_edges() {
     }
     let s = "𐐀".repeat(400);
     assert_eq!(text::utf16_count(&s), 800);
+}
+
+#[test]
+fn all_unicode_scalars_match_swift_properties() {
+    let mut properties = vec![0u8; 0x110000];
+    for row in include_str!("emoji-properties.tsv").lines() {
+        let mut columns = row.split('\t');
+        let start: usize = columns.next().unwrap().parse().unwrap();
+        let end: usize = columns.next().unwrap().parse().unwrap();
+        properties[start..=end].fill(columns.next().unwrap().parse().unwrap());
+    }
+    let constants = Constants::default();
+    let mut count = 0;
+    for start in (0..0x110000).step_by(2048) {
+        let mut arena = Arena::default();
+        let mut text = Text::new();
+        let mut separated = Text::new();
+        let mut stripped = Text::new();
+        let mut normalized = Text::new();
+        let mut facts = Vec::new();
+        let mut codes = Vec::new();
+        for ch in (start..start + 2048).filter_map(char::from_u32) {
+            let property = properties[ch as usize];
+            text.push(ch);
+            codes.push(Int(ch as i64));
+            separated.extend(['a', ch, 'b']);
+            facts.extend([0, property, 0]);
+            stripped.push('a');
+            if !matches!(ch as u32, 0xfe0f | 0x1f3fb..=0x1f3ff) {
+                stripped.push(ch);
+            }
+            stripped.push('b');
+            normalized.extend(['a', ch]);
+            if property & 3 == 1 {
+                normalized.push('\u{fe0f}');
+            }
+            normalized.push('b');
+        }
+        count += codes.len();
+        let source = arena.push_text(&text).unwrap();
+        let List(range) = call(&constants, &mut arena, 97, &[source]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            Values {
+                constants: &constants,
+                arena: &arena
+            }
+            .list(range)
+            .unwrap(),
+            codes
+        );
+        let encoded = call(&constants, &mut arena, 98, &[List(range)]).unwrap();
+        let source = arena.string(separated).unwrap();
+        let removed = call(&constants, &mut arena, 99, &[source]).unwrap();
+        let emoji = replay(
+            &constants,
+            &mut arena,
+            101,
+            &[source],
+            batch::Reply::Emoji(facts),
+        )
+        .unwrap();
+        let v = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        for (result, expected) in [(encoded, text), (removed, stripped), (emoji, normalized)] {
+            let String(id) = result else { panic!() };
+            assert_eq!(
+                v.string(id).unwrap().as_bytes(),
+                expected.as_bytes(),
+                "block {start:x}"
+            );
+        }
+    }
+    assert_eq!(count, 1_112_064);
 }

@@ -328,13 +328,15 @@ pub(crate) fn parse_with_headers(
         return Ok(value);
     }
     let count = if let List(r) = value {
-        Values {
+        let items = Values {
             constants: c,
             arena: a,
         }
-        .list(r)?
-        .len()
-        .min(MAX_RUNS)
+        .list(r)?;
+        if let [String(id)] = items {
+            return a.store_spans(c, *id, &[], true);
+        }
+        items.len().min(MAX_RUNS)
     } else {
         0
     };

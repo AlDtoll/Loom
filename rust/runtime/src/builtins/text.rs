@@ -5,11 +5,13 @@ use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values
 use std::borrow::Cow;
 
 pub(super) fn text(v: Values<'_>, value: Value) -> Result<Cow<'_, str>> {
-    if let String(id) = value {
-        Ok(Cow::Borrowed(v.string(id)?))
-    } else {
-        Ok(Cow::Owned(v.text(value)?))
-    }
+    Ok(match value {
+        Null => Cow::Borrowed(""),
+        Bool(flag) => Cow::Borrowed(if flag { "true" } else { "false" }),
+        String(id) => Cow::Borrowed(v.string(id)?),
+        Spans(id) => Cow::Borrowed(v.string(v.spans(id)?.text)?),
+        _ => Cow::Owned(v.text(value)?),
+    })
 }
 
 pub(crate) fn utf16_count(text: &str) -> usize {
@@ -101,14 +103,27 @@ pub(super) fn find(text: &str, needle: &str, start: usize) -> Result<i64> {
 
 pub(super) fn transform(op: u8, source: &str) -> Result<Cow<'_, str>> {
     Ok(match op {
-        2 if source.is_ascii() && !source.bytes().any(|b| b.is_ascii_lowercase()) => {
-            Cow::Borrowed(source)
+        2 | 3 => {
+            let upper = op == 2;
+            let unchanged = if source.is_ascii() {
+                if upper {
+                    !source.bytes().any(|b| b.is_ascii_lowercase())
+                } else {
+                    !source.bytes().any(|b| b.is_ascii_uppercase())
+                }
+            } else if upper {
+                source.chars().all(|c| c.to_uppercase().eq([c]))
+            } else {
+                source.chars().all(|c| c.to_lowercase().eq([c]))
+            };
+            if unchanged {
+                Cow::Borrowed(source)
+            } else if upper {
+                Cow::Owned(source.to_uppercase())
+            } else {
+                Cow::Owned(source.chars().flat_map(char::to_lowercase).collect())
+            }
         }
-        3 if source.is_ascii() && !source.bytes().any(|b| b.is_ascii_uppercase()) => {
-            Cow::Borrowed(source)
-        }
-        2 => Cow::Owned(source.to_uppercase()),
-        3 => Cow::Owned(source.chars().flat_map(char::to_lowercase).collect()),
         24 => {
             plain(source)?;
             Cow::Borrowed(source.trim_matches(|c| matches!(c, ' ' | '\t'..='\r')))

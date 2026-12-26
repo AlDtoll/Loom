@@ -125,8 +125,11 @@ pub(crate) fn call(
             String(id) => character_count(v.string(id)?)?,
             _ => list.len() as i64,
         }),
-        1 if matches!(a, String(_)) => a,
-        1 => arena.string(v.text(a)?)?,
+        1 => match a {
+            String(_) => a,
+            Spans(id) => String(v.spans(id)?.text),
+            _ => arena.string(v.text(a)?)?,
+        },
         6..=9 | 34..=39 => number(v, op, a, b),
         2 | 3 | 24 | 31..=33 | 44 | 45 | 96..=100 | 105 | 108 => {
             return text::call(constants, arena, op, args);

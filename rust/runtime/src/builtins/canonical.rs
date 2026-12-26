@@ -1,5 +1,6 @@
 use crate::model::Value::{self, *};
 use crate::values::{Error, Result, STATE_BYTES, Values};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -24,10 +25,20 @@ impl Forms {
         if s.is_ascii() {
             Ok(s)
         } else {
-            self.0
-                .get(s)
-                .map(|s| s.as_str())
-                .ok_or(Error::Unsupported("canonical string forms"))
+            self.canonical(s)
+        }
+    }
+    fn canonical(&self, s: &str) -> Result<&str> {
+        self.0
+            .get(s)
+            .map(|s| s.as_str())
+            .ok_or(Error::Unsupported("canonical string forms"))
+    }
+    pub(super) fn normalized<'a>(&'a self, text: Cow<'a, str>) -> Result<Cow<'a, str>> {
+        if text.is_ascii() {
+            Ok(text)
+        } else {
+            self.canonical(&text).map(Cow::Borrowed)
         }
     }
     fn same(&self, a: &str, b: &str) -> Result<bool> {
