@@ -352,7 +352,7 @@ impl Fixture {
             };
             fixture.commands.push(cmd);
         }
-        if source == RUNTIME {
+        if source == RUNTIME || source == include_str!("proof/pixels/tiles.tsv") {
             fixture.runtime = Some(runtime_tests::runtime(&fixture));
         }
         fixture
@@ -453,6 +453,37 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
             assert_eq!(ERROR.take(), None);
             let candidate = image::open(&path).unwrap().into_rgba8();
             let presented = presenter_tests::capture(source, scale);
+            {
+                let _guard = media::tests::exclusive();
+                let mut reader = Capture::open(96., 72., scale).unwrap();
+                let mut resources = Fixture::read_at(source, f64::from(scale));
+                resources.prepare_resources().unwrap();
+                let input = || match &resources.runtime {
+                    Some(display) => Input::Runtime(RuntimeFrame {
+                        display,
+                        resources: &resources,
+                    }),
+                    None => Input::Commands(resources.list()),
+                };
+                let revision = Revision {
+                    session: 7,
+                    display: 1,
+                    resources: 2,
+                };
+                let image = reader.render(revision, input()).unwrap().unwrap();
+                assert_eq!(image.dimensions(), candidate.dimensions());
+                assert_eq!(
+                    image
+                        .pixels()
+                        .zip(candidate.pixels())
+                        .filter(|(a, b)| a != b)
+                        .count(),
+                    0,
+                    "{name} at {scale}x readback"
+                );
+                assert!(reader.render(revision, input()).unwrap().is_none());
+                assert!(reader.expose().unwrap() == image);
+            }
             assert_eq!(presented.dimensions(), candidate.dimensions());
             let presentation_errors = presented
                 .pixels()
@@ -564,10 +595,19 @@ thread_local! {
 extern "C" fn bench_frame(_: f32, _: f32, _: f32, _: f64) {
     CAPTURE.with_borrow(|fixture| {
         let started = std::time::Instant::now();
-        let list = fixture.list();
-        let result = list
-            .validate()
-            .and_then(|()| Batch::new(list, false).submit());
+        let result = if let Some(display) = &fixture.runtime {
+            let input = RuntimeFrame {
+                display,
+                resources: &(),
+            };
+            Input::Runtime(input)
+                .validate()
+                .and_then(|()| runtime_batch::submit(input, false))
+        } else {
+            let list = fixture.list();
+            list.validate()
+                .and_then(|()| Batch::new(list, false).submit())
+        };
         TIMES.with_borrow_mut(|times| times.push(started.elapsed().as_nanos()));
         if let Err(e) = result {
             ERROR.replace(Some(e));
@@ -582,6 +622,16 @@ extern "C" fn bench_step(index: u32) -> bool {
 #[test]
 #[ignore = "matched Release measurement with the Swift Canvas benchmark"]
 fn release_quad_submission() {
+    measure_boxes(false)
+}
+
+#[test]
+#[ignore = "matched Release measurement with the runtime Display"]
+fn release_display_submission() {
+    measure_boxes(true)
+}
+
+fn measure_boxes(runtime: bool) {
     let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     let mut fixture = Fixture::default();
     for i in 0u32..4096 {
@@ -600,6 +650,13 @@ fn release_quad_submission() {
             ..Default::default()
         });
         fixture.commands.push(Command::Quad(i));
+    }
+    if runtime {
+        let display = runtime_tests::runtime(&fixture);
+        fixture = Fixture {
+            runtime: Some(display),
+            ..Fixture::default()
+        };
     }
     CAPTURE.replace(fixture);
     std::fs::create_dir_all(&out).unwrap();

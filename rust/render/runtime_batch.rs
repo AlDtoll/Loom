@@ -6,6 +6,28 @@ use loom_render::runtime::{DisplayLayer, Op, RuntimeFrame, packed, rectangle};
 
 pub(super) fn submit(frame: RuntimeFrame<'_>, effects: bool) -> Result<(), Error> {
     let display = frame.display;
+    if display.ops.len() >= 32
+        && let Some(first) = display.layers.first()
+        && display
+            .layers
+            .iter()
+            .all(|layer| layer.clip == first.clip && layer.opacity == 1.)
+        && display
+            .ops
+            .iter()
+            .all(|op| matches!(op,Op::Fill{radius:0.,ellipse:false,color,..} if color[3]==1.))
+    {
+        super::solids(
+            Some(first.clip),
+            display.ops.iter().map(|op| {
+                let Op::Fill { frame, color, .. } = *op else {
+                    unreachable!()
+                };
+                (frame, packed(color, 1.))
+            }),
+        );
+        return Ok(());
+    }
     let mut batch = Batch::new(DisplayList::default(), effects);
     let mut i = 0;
     while i < display.layers.len() {

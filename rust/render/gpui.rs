@@ -9,6 +9,12 @@ pub use loom_render::{Frame, TableRange, list::*};
 
 pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, RuntimeFrame};
 
+#[cfg(feature = "capture")]
+#[path = "capture.rs"]
+mod capture;
+#[cfg(feature = "capture")]
+pub use capture::Capture;
+
 #[path = "runtime_batch.rs"]
 mod runtime_batch;
 
@@ -145,6 +151,36 @@ fn faded(color: u32, opacity: f64) -> u32 {
     color & !255 | alpha
 }
 
+fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)>) {
+    stage(|s| {
+        let Some(mut area) = s.visible_clip(None) else {
+            return;
+        };
+        if let Some(clip) = clip {
+            let [x, y, w, h] = placement(clip);
+            area = area.intersect(&rect(x, y, w, h));
+            if area.is_empty() {
+                return;
+            }
+        }
+        let mut batch = Vec::with_capacity(boxes.len());
+        for (frame, color) in boxes {
+            let [x, y, w, h] = placement(frame);
+            if rect(x, y, w, h).intersects(&area) {
+                batch.push(LoomSpeck { x, y, w, h, color });
+            }
+        }
+        if !batch.is_empty() {
+            s.frame.specks += batch.len();
+            s.frame.items.push(Item {
+                clip: area,
+                curve: CornerCurve::Circular,
+                shape: Shape::Specks(batch.into_boxed_slice()),
+            });
+        }
+    });
+}
+
 struct Batch<'a> {
     list: DisplayList<'a>,
     effects: bool,
@@ -178,37 +214,17 @@ impl<'a> Batch<'a> {
                     && q.color & 255 == 255
             })
         {
-            return stage(|s| {
-                let Some(clip) = s.visible_clip(None) else {
-                    return Ok(());
-                };
-                let mut batch = Vec::with_capacity(commands.len());
-                for cmd in commands {
+            solids(
+                None,
+                commands.iter().map(|cmd| {
                     let Command::Quad(i) = *cmd else {
                         unreachable!()
                     };
                     let q = &self.list.quads[i as usize];
-                    let [x, y, w, h] = placement(q.shape.frame);
-                    if rect(x, y, w, h).intersects(&clip) {
-                        batch.push(LoomSpeck {
-                            x,
-                            y,
-                            w,
-                            h,
-                            color: q.color,
-                        });
-                    }
-                }
-                if !batch.is_empty() {
-                    s.frame.specks += batch.len();
-                    s.frame.items.push(Item {
-                        clip,
-                        curve: CornerCurve::Circular,
-                        shape: Shape::Specks(batch.into_boxed_slice()),
-                    });
-                }
-                Ok(())
-            });
+                    (q.shape.frame, q.color)
+                }),
+            );
+            return Ok(());
         }
         self.draw(commands, 1.)
     }
