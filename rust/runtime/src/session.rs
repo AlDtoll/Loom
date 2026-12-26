@@ -1,3 +1,4 @@
+mod edits;
 mod pending;
 mod timers;
 use crate::document::{ActionOp, Document};
@@ -124,6 +125,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    animation_ms: u32,
     pending: pending::Pending,
     timers: timers::Timers,
     effects: Vec<Effect>,
@@ -150,6 +152,8 @@ pub struct Session<'a> {
 }
 
 struct Turn<'a, 'd> {
+    animation_ms: u32,
+    action_steps: usize,
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
     target: Option<crate::identity::InstanceId>,
     doc: &'a Document<'d>,
@@ -429,14 +433,33 @@ impl Turn<'_, '_> {
             .ok_or(Error::InvalidReference)?;
         for op in ops {
             self.budget.charge(1)?;
+            self.action_steps += 1;
+            if self.action_steps > 100_000 {
+                return Err(Error::Limit("action instruction limit"));
+            }
+            if locals.len() > 255 {
+                return Err(Error::Limit("action locals"));
+            }
             match *op {
                 ActionOp::Set(id, expr) => {
                     let value = self.eval(expr, locals)?;
-                    *self
-                        .state
-                        .slots
-                        .get_mut(id.0 as usize)
-                        .ok_or(Error::InvalidReference)? = value;
+                    self.assign(id, value)?;
+                }
+                ActionOp::Append(slot, expr) => self.edit_list(slot, expr, true, locals)?,
+                ActionOp::Remove(slot, expr) => self.edit_list(slot, expr, false, locals)?,
+                ActionOp::SetField(slot, index, key, expr) => {
+                    self.edit_member(slot, index, Some(key), expr, locals)?
+                }
+                ActionOp::SetIndex(slot, index, expr) => {
+                    self.edit_member(slot, index, None, expr, locals)?
+                }
+                ActionOp::Animate(duration, body) => {
+                    let prior = self.animation_ms;
+                    self.animation_ms = prior.max(duration);
+                    let scope = locals.len();
+                    self.ops(body, locals, depth + 1)?;
+                    locals.truncate(scope);
+                    self.animation_ms = prior;
                 }
                 ActionOp::Timer(kind, delay, key, target, body) => {
                     self.schedule(kind, delay, key, target, body, locals, depth)?
@@ -494,9 +517,12 @@ impl Turn<'_, '_> {
                         .slots
                         .get(id.0 as usize)
                         .ok_or(Error::InvalidReference)?;
-                    self.state.slots[id.0 as usize] = Value::Bool(!self.values().truth(value)?);
+                    self.assign(id, Value::Bool(!self.values().truth(value)?))?;
                 }
                 ActionOp::SetLocal(index, expr) => {
+                    if index == 255 {
+                        continue;
+                    }
                     let value = self.eval(expr, locals)?;
                     let index = index as usize;
                     if locals.len() <= index {
@@ -505,6 +531,9 @@ impl Turn<'_, '_> {
                     locals[index] = value;
                 }
                 ActionOp::Bind(expr) => {
+                    if locals.len() >= 255 {
+                        return Err(Error::Limit("action locals"));
+                    }
                     let v = self.eval(expr, locals)?;
                     locals.push(v);
                 }
@@ -519,7 +548,6 @@ impl Turn<'_, '_> {
                     self.action(action, locals, depth + 1)?;
                     return Ok(());
                 }
-                _ => return Err(Error::Unsupported("action operation")),
             }
         }
         Ok(())
@@ -579,6 +607,8 @@ impl<'a> Session<'a> {
                 .ok_or(Error::InvalidReference)? = value;
         }
         let mut turn = Turn {
+            animation_ms: 0,
+            action_steps: 0,
             exclusive: None,
             target: None,
             doc: &document,
@@ -650,6 +680,8 @@ impl<'a> Session<'a> {
             }
             self.frame.slots[index] = value;
             let mut turn = Turn {
+                animation_ms: 0,
+                action_steps: 0,
                 exclusive: None,
                 target: None,
                 doc: &self.document,
@@ -693,12 +725,16 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub fn animation_ms(&self) -> u32 {
+        self.frame.animation_ms
+    }
     pub fn effects(&self) -> &[Effect] {
         &self.frame.effects
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
         if events.is_empty() {
             self.frame.effects.clear();
+            self.frame.animation_ms = 0;
             return Ok(());
         }
         if let [Event::Set(slot, input)] = events
@@ -707,7 +743,9 @@ impl<'a> Session<'a> {
             && !self.frame.structural
             && self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 4
         {
-            return self.set_scalar_tree(*slot, *input);
+            self.set_scalar_tree(*slot, *input)?;
+            self.frame.animation_ms = 0;
+            return Ok(());
         }
         let mut next = FrameState::default();
         next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
@@ -722,6 +760,8 @@ impl<'a> Session<'a> {
                 .push(self.values().transfer(v, &mut next.arena, 0)?);
         }
         let mut turn = Turn {
+            animation_ms: 0,
+            action_steps: 0,
             exclusive: None,
             target: None,
             doc: &self.document,

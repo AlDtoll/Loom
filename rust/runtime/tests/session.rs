@@ -275,3 +275,26 @@ fn host_replies_match_arguments_and_source_generations_drop_old_results() {
     assert!(session.effects().is_empty());
     assert_eq!(session.values().text(session.state()[0]).unwrap(), "new");
 }
+
+#[test]
+fn ordinary_action_operations_mutate_lists_records_and_locals() {
+    let data = bytes(
+        "4c4f4f4d0700080005746f74616c04726f7773046974656d016e07656e61626c6564047365656e02676f01010400040103000206020302030403080003000501000f02010009010101000300010003040302000003060600010200030100000302060001000312010100010000010003140200030205010102010101010201020304010103010d09010a00020a00030000040000050101060201010b010107050208040403030c000900010100000a0d0b0406030c0d0e0103000100010000000107000000070000",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    page.step(&[Event::Handler("go", &[])]).unwrap();
+    let state = page
+        .state()
+        .iter()
+        .map(|&v| page.values().text(v).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(state, ["6", "[6, 9]", "{n: 5}", "true"]);
+    let [loom_runtime::host::Effect::Emit { name, args }] = page.effects() else {
+        panic!()
+    };
+    assert_eq!(page.values().string(*name).unwrap(), "seen");
+    assert_eq!(args[1..], [Value::Int(5), Value::Bool(true)]);
+    page.step(&[Event::Clock(20.0)]).unwrap();
+    assert_eq!(page.state()[0], Value::Int(6));
+}
