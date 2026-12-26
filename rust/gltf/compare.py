@@ -13,7 +13,7 @@ parser.add_argument("--seed", type=int, default=403)
 parser.add_argument("--iterations",type=int,default=4096)
 parser.add_argument("--seconds",type=int)
 parser.add_argument("--first",type=int,default=0)
-parser.add_argument("--stage",choices=["buffers","scene","static","payload"],default="buffers")
+parser.add_argument("--stage",choices=["buffers","scene","static","animated","payload"],default="buffers")
 args = parser.parse_args()
 out = args.out.resolve()
 pkg = Path(__file__).resolve().parent
@@ -58,6 +58,28 @@ def compare(rows):
 
 def fixtures():
     seeds=subprocess.check_output([swift,"seeds"]).splitlines()
+    if args.stage=="animated":
+        yield seeds[0]
+        for mode in ("STEP","LINEAR","CUBICSPLINE"):
+            for count in (1,2,4,6):
+                for normals in (False,True):
+                    case=json.loads(base64.b64decode(seeds[2]))
+                    primitive=case["meshes"][0]["primitives"][0]
+                    if normals:
+                        primitive["attributes"]["NORMAL"]=0
+                    primitive["targets"]=[dict(POSITION=0,NORMAL=0)]*count
+                    def scalars(numbers):
+                        data=struct.pack("<"+"f"*len(numbers),*numbers)
+                        case["buffers"].append(dict(byteLength=len(data),uri="data:application/octet-stream;base64,"+base64.b64encode(data).decode()))
+                        case["bufferViews"].append(dict(buffer=len(case["buffers"])-1,byteLength=len(data)))
+                        case["accessors"].append(dict(bufferView=len(case["bufferViews"])-1,componentType=5126,count=len(numbers),type="SCALAR"))
+                        return len(case["accessors"])-1
+                    sam=dict(input=scalars([0,0.33,1]),output=scalars([i*0.125-1.3 for i in range(count*(9 if mode=="CUBICSPLINE" else 3))]),interpolation=mode)
+                    case["animations"]=[dict(samplers=[sam],channels=[dict(sampler=0,target=dict(node=1,path="weights"))])]
+                    for w in ([],[0.5],[10,0,0.8],[-1001]):
+                        case["nodes"][1]["weights"]=w
+                        yield base64.b64encode(json.dumps(case).encode())
+        return
     if args.stage=="static":
         for seed in (1,2,3,5):
             yield seeds[seed]
@@ -121,7 +143,7 @@ if batch:
     compare(batch)
 start = last = time.monotonic()
 index = args.first
-while args.stage!="static":
+while args.stage not in ("static","animated"):
     count = 32
     if args.seconds is None:
         count = min(count,args.first+args.iterations-index)

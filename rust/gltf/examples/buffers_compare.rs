@@ -75,7 +75,7 @@ fn scene(data: &[u8], options: Options) -> Result<Vec<u8>> {
 fn main() -> io::Result<()> {
     let evaluate: fn(&[u8], Options) -> Result<Vec<u8>> = match std::env::args().nth(1).as_deref() {
         Some("scene") => scene,
-        Some("static") | Some("payload") => {
+        Some("animated") | Some("static") | Some("payload") => {
             |data, options| loom_gltf::encoded_payload(data, options, None)
         }
         _ => evaluate,

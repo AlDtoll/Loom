@@ -190,10 +190,13 @@ struct Mesh {
     cards: Vec<f32>,
     colors: Vec<u8>,
     indices: Vec<u32>,
+    weights: skin::Weights,
+    targets: morph::Targets,
     material: Option<usize>,
 }
 impl Mesh {
     fn bake(&mut self, m: &Matrix, what: &str) -> Result<()> {
+        self.targets.bake(m, &self.normals);
         bake(
             m,
             &mut self.positions,
@@ -201,6 +204,9 @@ impl Mesh {
             &mut self.cards,
             &mut self.indices,
         );
+        self.check_positions(what)
+    }
+    fn check_positions(&self, what: &str) -> Result<()> {
         for v in &self.positions {
             if !v.is_finite() {
                 return Err(Malformed(format!("{what} positions are not finite")));
@@ -212,7 +218,11 @@ impl Mesh {
         Ok(())
     }
 }
-struct Builder<'a> {
+struct Builder<'a, 'b> {
+    scene: &'b Scene,
+    morphed: &'b [bool],
+    room: usize,
+    skeleton: &'b skin::Skeleton,
     store: Store<'a>,
     options: Options,
     vertices: usize,
@@ -220,7 +230,7 @@ struct Builder<'a> {
     materials: usize,
     mappings: Vec<(Option<Mapping>, bool)>,
 }
-impl Builder<'_> {
+impl Builder<'_, '_> {
     fn attribute(
         &mut self,
         attrs: &Object<'_>,
@@ -251,12 +261,13 @@ impl Builder<'_> {
     fn primitive(
         &mut self,
         p: &Object<'_>,
-        node: &Node,
+        node_index: usize,
         mesh: &Object<'_>,
         mi: usize,
         copies: usize,
         what: &str,
     ) -> Result<Option<Mesh>> {
+        let node = &self.scene.nodes[node_index];
         let mode = if p.contains_key("mode") {
             p.index("mode")
                 .filter(|&m| m <= 6)
@@ -340,6 +351,7 @@ impl Builder<'_> {
         } else {
             Vec::new()
         };
+        let mut retained = morph::Targets::default();
         if let Some(raw) = p.get("targets") {
             let limit = self.options.morph_targets;
             let targets = raw
@@ -356,7 +368,7 @@ impl Builder<'_> {
             } else {
                 Vec::new()
             };
-            for (k, (raw, w)) in targets.iter().zip(weights).enumerate() {
+            for (k, (raw, &w)) in targets.iter().zip(&weights).enumerate() {
                 if w == 0. {
                     continue;
                 }
@@ -378,6 +390,9 @@ impl Builder<'_> {
                         }
                     }
                 }
+            }
+            if self.morphed[node_index] {
+                retained.weights = weights;
             }
             for (key, values) in [("positions", &positions), ("normals", &normals)] {
                 if values.iter().any(|v| !v.is_finite()) {
@@ -403,7 +418,24 @@ impl Builder<'_> {
         if indices.is_empty() {
             return Ok(None);
         }
+        let weights =
+            self.skeleton
+                .weights(node_index, self.scene, attrs, vc, &mut self.store, what)?;
+        if self.morphed[node_index]
+            && let Some(list) = p.get("targets").and_then(|v| v.array())
+        {
+            retained.keep(
+                &mut self.store,
+                list,
+                [positions.len(), normals.len()],
+                copies,
+                &mut self.room,
+                what,
+            )?;
+        }
         let mut mesh = Mesh {
+            targets: retained,
+            weights,
             name: node.name.clone(),
             positions,
             normals,
@@ -414,7 +446,14 @@ impl Builder<'_> {
             material,
         };
         if node.instances.is_none() {
-            mesh.bake(&node.global, what)?
+            if mesh.weights.skinned {
+                for v in &mut mesh.cards {
+                    *v = v.clamp(-30., 30.)
+                }
+                mesh.check_positions(what)?
+            } else {
+                mesh.bake(&self.skeleton.bind(node_index, self.scene), what)?
+            }
         }
         Ok(Some(mesh))
     }
@@ -478,9 +517,15 @@ fn encode(
     materials: &[Material],
     meshes: &[Mesh],
     textures: &[image::Image],
+    scene: &Scene,
+    skeleton: &skin::Skeleton,
+    clips: &[animation::Clip],
+    morphs: &[morph::MorphClip],
     limits: Limits,
 ) -> Result<Vec<u8>> {
-    let extended = materials.iter().any(|m| m.surface != Surface::default())
+    let has_targets = meshes.iter().any(|m| !m.targets.deltas.is_empty());
+    let extended = has_targets
+        || materials.iter().any(|m| m.surface != Surface::default())
         || meshes.iter().any(|m| !m.colors.is_empty());
     let version = if extended { 3 } else { 2 };
     let mut out = Vec::new();
@@ -490,8 +535,8 @@ fn encode(
         materials.len() as u32,
         textures.len() as u32,
         meshes.len() as u32,
-        0,
-        0,
+        skeleton.joints.len() as u32,
+        clips.len() as u32,
         0,
     ] {
         word(&mut out, n)
@@ -529,9 +574,11 @@ fn encode(
     for m in meshes {
         let flags = u32::from(!m.normals.is_empty())
             | (u32::from(!m.uvs.is_empty()) << 1)
+            | (u32::from(!m.weights.joints.is_empty()) << 2)
             | (u32::from(!m.name.is_empty()) << 3)
             | (u32::from(!m.cards.is_empty()) << 4)
-            | (u32::from(!m.colors.is_empty()) << 5);
+            | (u32::from(!m.colors.is_empty()) << 5)
+            | (u32::from(!m.targets.deltas.is_empty()) << 6);
         word(&mut out, (m.positions.len() / 3) as u32);
         word(&mut out, (m.indices.len() / 3) as u32);
         word(&mut out, flags);
@@ -549,6 +596,8 @@ fn encode(
             m.uvs.len(),
             m.cards.len(),
             m.indices.len(),
+            m.weights.joints.len() / 2,
+            m.weights.values.len(),
         ] {
             remaining = remaining
                 .checked_sub(count.checked_mul(4).ok_or_else(size_error)?)
@@ -557,12 +606,79 @@ fn encode(
         if m.colors.len() > remaining {
             return Err(size_error());
         }
-        for v in [&m.positions, &m.normals, &m.uvs, &m.cards] {
+        for v in [&m.positions, &m.normals, &m.uvs] {
             floats(&mut out, v)
         }
+        for &j in &m.weights.joints {
+            out.extend(j.to_le_bytes())
+        }
+        floats(&mut out, &m.weights.values);
+        floats(&mut out, &m.cards);
         out.extend_from_slice(&m.colors);
+        if !m.targets.deltas.is_empty() {
+            word(&mut out, m.targets.deltas.len() as u32);
+            floats(&mut out, &m.targets.weights);
+            for [p, n] in &m.targets.deltas {
+                word(
+                    &mut out,
+                    u32::from(!p.is_empty()) | u32::from(!n.is_empty()) << 1,
+                );
+                floats(&mut out, p);
+                floats(&mut out, n);
+                if out.len() > limits.payload_bytes {
+                    return Err(size_error());
+                }
+            }
+        }
         for &v in &m.indices {
             word(&mut out, v)
+        }
+    }
+    for j in &skeleton.joints {
+        let n = &scene.nodes[j.node];
+        name(&mut out, &j.name);
+        word(&mut out, j.parent.map_or(u32::MAX, |i| i as u32));
+        floats(&mut out, &n.translation);
+        floats(&mut out, &n.rotation);
+        floats(&mut out, &n.scale);
+        floats(&mut out, j.inverse.as_flattened());
+    }
+    for clip in clips {
+        name(&mut out, &clip.name);
+        word(&mut out, clip.duration.to_bits());
+        word(&mut out, clip.tracks.len() as u32);
+        word(&mut out, 0);
+        for (j, t) in &clip.tracks {
+            word(&mut out, *j as u32);
+            word(&mut out, t.times.len() as u32);
+            let mut flags = 0;
+            for (i, v) in t.values.iter().enumerate() {
+                if !v.is_empty() {
+                    flags |= 1 << i
+                }
+            }
+            word(&mut out, flags);
+            floats(&mut out, &t.times);
+            for v in &t.values {
+                floats(&mut out, v)
+            }
+        }
+    }
+    if has_targets {
+        word(&mut out, morphs.len() as u32);
+        for clip in morphs {
+            name(&mut out, &clip.name);
+            word(&mut out, clip.duration.to_bits());
+            word(&mut out, clip.tracks.len() as u32);
+            for (mesh, track) in &clip.tracks {
+                word(&mut out, *mesh as u32);
+                word(&mut out, track.times.len() as u32);
+                floats(&mut out, &track.times);
+                floats(&mut out, &track.weights);
+                if out.len() > limits.payload_bytes {
+                    return Err(size_error());
+                }
+            }
         }
     }
     use loom_model_payload::Error as ModelError;
@@ -582,11 +698,10 @@ pub fn encoded_payload(
     let mut store = Store::new(&root, bin, options, resolve)?;
     let scene = Scene::new(&root, &mut store, options)?;
     let limits = options.limits;
-    let animations = root.list("animations", options.animations)?;
-    if !animations.is_empty() || !scene.skins.is_empty() {
-        return Err(Unsupported("animated or skinned scene".into()));
-    }
+    let animations = animation::Animations::new(&root, scene.nodes.len(), &store, options)?;
     let mesh_list = root.list("meshes", limits.meshes.saturating_mul(4).max(1))?;
+    let skeleton = skin::Skeleton::new(&scene, &mesh_list, &animations.animated, limits)?;
+    let mut bindings = morph::Bindings::default();
     let material_list = root.list("materials", limits.materials)?;
     let mut textures = Textures::new(&root, options)?;
     let mut materials = material_list
@@ -598,6 +713,10 @@ pub fn encoded_payload(
         emission(m, o, i, &mut textures, &store, resolve)
     }
     let mut builder = Builder {
+        scene: &scene,
+        morphed: &animations.morphed,
+        room: options.morph_bytes,
+        skeleton: &skeleton,
         mappings: materials
             .iter()
             .map(|m| (m.mapping.clone(), m.optional_uv))
@@ -626,7 +745,7 @@ pub fn encoded_payload(
             let mut transforms = None;
             for (pi, p) in primitives.iter().enumerate() {
                 let what = format!("mesh {mi} primitive {pi}");
-                let Some(mut m) = builder.primitive(p, node, mesh, mi, copies, &what)? else {
+                let Some(mut m) = builder.primitive(p, i, mesh, mi, copies, &what)? else {
                     continue;
                 };
                 if copies > limits.meshes - meshes.len() {
@@ -644,14 +763,18 @@ pub fn encoded_payload(
                 }
                 if let Some(instances) = &node.instances {
                     if transforms.is_none() {
-                        transforms = Some(instances.transforms(&mut builder.store, &node.global)?)
+                        transforms = Some(
+                            instances.transforms(&mut builder.store, &skeleton.bind(i, &scene))?,
+                        )
                     }
                     for t in transforms.iter().flatten() {
                         let mut copy = m.clone();
                         copy.bake(t, &what)?;
+                        bindings.bind(i, copy.targets.deltas.len(), meshes.len(), &what)?;
                         meshes.push(copy);
                     }
                 } else {
+                    bindings.bind(i, m.targets.deltas.len(), meshes.len(), &what)?;
                     meshes.push(m)
                 }
             }
@@ -660,5 +783,22 @@ pub fn encoded_payload(
     if meshes.is_empty() {
         return Err(Malformed("model has no triangle meshes".into()));
     }
-    encode(&materials, &meshes, &textures.decoded, limits)
+    let clips = animations.clips(&mut builder.store, &skeleton, limits)?;
+    let morphs = bindings.clips(
+        &animations,
+        &clips,
+        &mut builder.store,
+        limits,
+        &mut builder.room,
+    )?;
+    encode(
+        &materials,
+        &meshes,
+        &textures.decoded,
+        &scene,
+        &skeleton,
+        &clips,
+        &morphs,
+        limits,
+    )
 }

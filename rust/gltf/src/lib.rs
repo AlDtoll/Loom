@@ -197,6 +197,9 @@ pub fn read_scene(data: &[u8], options: Options, resolve: Option<&Resolver<'_>>)
     Scene::new(&input.root, &mut store, options)
 }
 mod model;
+mod morph;
 pub use model::encoded_payload;
+mod animation;
 mod image;
+mod skin;
 mod texture;

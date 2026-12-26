@@ -30,11 +30,7 @@ pub fn cross([a, b, c]: V3, [d, e, f]: V3) -> V3 {
 }
 pub fn dot(a: V3, b: V3) -> f32 {
     let [x, y, z] = std::array::from_fn(|i| a[i] * b[i]);
-    if cfg!(target_vendor = "apple") {
-        (x + z) + y
-    } else {
-        x + y + z
-    }
+    x + y + z
 }
 pub fn length4(q: V4) -> f32 {
     let [x, y, z, w] = q.map(|n| n * n);
@@ -89,8 +85,8 @@ pub fn tqs(t: V3, [x, y, z, w]: V4, s: V3) -> Matrix {
     }
     m
 }
-fn quaternion_reciprocal(x: f32) -> f32 {
-    if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) && (1.0..8.0).contains(&x) {
+pub fn quaternion_reciprocal(x: f32) -> f32 {
+    if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) && (0.5..8.0).contains(&x) {
         let bits = x.to_bits();
         let bucket = 256 + ((bits >> 15) & 255);
         let denom = 2 * bucket + 1;
@@ -199,10 +195,10 @@ pub fn triangles(mut indices: Vec<u32>, mode: usize) -> Vec<u32> {
     }
     out
 }
-fn cross64([a, b, c]: [f64; 3], [d, e, f]: [f64; 3]) -> [f64; 3] {
+pub(super) fn cross64([a, b, c]: [f64; 3], [d, e, f]: [f64; 3]) -> [f64; 3] {
     [b * f - c * e, c * d - a * f, a * e - b * d]
 }
-fn dot64(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(super) fn dot64(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 pub fn bake(
@@ -274,4 +270,28 @@ pub fn bake(
             tri.swap(1, 2)
         }
     }
+}
+
+pub fn rotation_normalize(v: V4) -> V4 {
+    if !cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
+        let len = length4(v);
+        return v.map(|n| n / len);
+    }
+    let [x, y, z, w] = v.map(|n| n * n);
+    let square = (x + z) + (y + w);
+    if square == 0. {
+        return IDENTITY[3];
+    }
+    if !(0.25..4.).contains(&square) {
+        return normalized(v);
+    }
+    let base = if square >= 1. { 0.5 } else { 1. };
+    let m = f64::from(square * base * base);
+    let steps = if m < 0.5 { 512. } else { 256. };
+    let midpoint = ((m * steps).floor() + 0.5) / steps;
+    let mut inv = (256. / midpoint.sqrt()).round() as f32 / 256. * base;
+    for _ in 0..2 {
+        inv *= (-square).mul_add(inv * inv, 3.) * 0.5;
+    }
+    v.map(|n| n * inv)
 }
