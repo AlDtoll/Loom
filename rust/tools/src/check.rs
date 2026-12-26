@@ -488,7 +488,7 @@ impl Environment {
                 .map(|e| Issue::compiler(file, if e.strict { "error" } else { "warning" }, e)),
         );
         report.nodes += compiled.document.nodes.len();
-        let sites = sites::collect(file, text, &compiled.document, &mut report.issues);
+        let sites = sites::collect(file, text, &compiled.document, &mut report.issues, &resolve);
         let cost = Cost::estimate(&compiled.document, |i| sites.get(i).cloned().flatten());
         let presentation = compiled
             .document
