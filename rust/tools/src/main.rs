@@ -10,6 +10,31 @@ use std::{
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "drive") && args.iter().any(|a| a == "--mcp") {
+        let result = (|| {
+            let options = loom_tools::arguments::Arguments::parse(
+                "drive",
+                &args[1..],
+                &["--mcp", "--prelude"],
+                &[],
+            )?;
+            options.require("drive", 0..=0)?;
+            let server = loom_tools::mcp::project::Project::open(
+                std::path::Path::new(options.values["--mcp"]),
+                options.values.get("--prelude").map(|s| s.to_string()),
+            )?;
+            server
+                .serve(io::stdin().lock(), io::stdout().lock())
+                .map_err(|e| e.to_string())
+        })();
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     if args.get(1).is_some_and(|s| s == "--drive") {
         use loom_tools::arguments::{Arguments, OPTIONS};
         let result = (|| {

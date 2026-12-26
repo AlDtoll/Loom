@@ -273,31 +273,50 @@ impl<F: FnMut(&str, &str, &Parameters) -> Result<Value, String>> Server<F> {
         })
     }
 
-    pub fn serve(&mut self, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-        let mut line = Vec::new();
-        let mut oversized = false;
-        loop {
-            let buf = input.fill_buf()?;
-            if buf.is_empty() {
-                return Ok(());
-            }
-            let n = buf.iter().position(|b| *b == b'\n').unwrap_or(buf.len());
-            oversized |= n > FRAME_LIMIT - line.len();
-            if !oversized {
-                line.extend_from_slice(&buf[..n])
-            }
-            if n == buf.len() {
-                input.consume(n);
-                continue;
-            }
-            input.consume(n + 1);
-            if let Some(response) = self.respond(if oversized { &[] } else { &line }) {
-                writeln!(output, "{}", encode(&response))?;
+    pub fn serve(&mut self, input: impl BufRead, output: impl Write) -> io::Result<()> {
+        frames(input, output, FRAME_LIMIT, false, |line| {
+            self.respond(line).as_ref().map(encode)
+        })
+    }
+}
+fn frames(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    limit: usize,
+    allow_partial: bool,
+    mut reply: impl FnMut(&[u8]) -> Option<String>,
+) -> io::Result<()> {
+    let mut line = Vec::new();
+    let mut oversized = false;
+    loop {
+        let buf = input.fill_buf()?;
+        if buf.is_empty() {
+            if allow_partial
+                && (oversized || !line.is_empty())
+                && let Some(value) = reply(if oversized { &[] } else { &line })
+            {
+                writeln!(output, "{value}")?;
                 output.flush()?;
             }
-            line.clear();
-            oversized = false;
+            return Ok(());
         }
+        let n = buf.iter().position(|b| *b == b'\n').unwrap_or(buf.len());
+        oversized |= n > limit - line.len();
+        if !oversized {
+            line.extend_from_slice(&buf[..n])
+        }
+        if n == buf.len() {
+            input.consume(n);
+            continue;
+        }
+        input.consume(n + 1);
+        if let Some(response) = reply(if oversized { &[] } else { &line }) {
+            writeln!(output, "{response}")?;
+            output.flush()?;
+        }
+        line.clear();
+        oversized = false;
     }
 }
 pub mod client;
+pub mod project;
