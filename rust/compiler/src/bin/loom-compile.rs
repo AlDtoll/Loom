@@ -28,9 +28,21 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     )?;
     fs::create_dir(output)?;
     let show_dump = env::var_os("LOOM_DUMP").is_some();
+    let show_map = env::var_os("LOOM_SOURCE_MAP").is_some();
     for (index, line) in io::stdin().lock().lines().enumerate() {
         let target = output.join(index.to_string());
-        let out = profile.document(&line?, show_dump, false, trust, rest.is_empty())?;
+        let mut map = show_map.then(loom_compiler::SourceMap::new);
+        let out = profile.document_with_map(&line?, show_dump, false, trust, rest.is_empty(), map.as_mut())?;
+        if let Some(map) = map
+            && out.bytes.is_some()
+        {
+            use std::io::Write;
+            let mut file = io::BufWriter::new(fs::File::create(target.with_extension("map"))?);
+            for (node, range) in map {
+                writeln!(file, "{node} {} {}", range.start, range.end)?;
+            }
+            file.flush()?;
+        }
         if let Some(bytes) = out.bytes {
             fs::write(target.with_extension("loomb"), bytes)?;
         }
