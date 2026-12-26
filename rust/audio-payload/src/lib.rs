@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod aac;
 mod alac;
 mod bits;
 mod caf;
@@ -8,8 +9,11 @@ mod flac;
 mod interchange;
 mod movie;
 mod pcmfile;
+mod track;
+mod transform;
 mod wave;
 
+pub use aac::decode_adts;
 pub use caf::decode_caf;
 pub use container::Container;
 pub use flac::decode_flac;
