@@ -1,3 +1,4 @@
+mod changes;
 mod edits;
 mod rows;
 use crate::identity::{Identities, InstanceId};
@@ -131,6 +132,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
     lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
@@ -312,6 +314,10 @@ impl Turn<'_, '_> {
             .ok_or(Error::InvalidReference)?;
         let mut condition = Value::Null;
         let mut items = Value::Null;
+        let mut callbacks = props.iter().filter_map(|p| match p.value {
+            PropertyValue::Action(a) if p.key == 277 => Some(a),
+            _ => None,
+        });
         for prop in props {
             self.state.reads.clear();
             self.budget.charge(1)?;
@@ -343,6 +349,17 @@ impl Turn<'_, '_> {
             }
             if prop.key == 39 {
                 items = value;
+            }
+            if prop.key == 276
+                && let Some(action) = callbacks.next()
+            {
+                self.state.structural = true;
+                self.state.watches.push(changes::Watch {
+                    instance: id,
+                    property: self.state.properties.len(),
+                    action,
+                    dependency: self.state.reads.iter().copied().min_by_key(|s| s.0),
+                });
             }
             if !self.state.structural {
                 self.state.dependencies.add(
@@ -902,10 +919,11 @@ impl<'a> Session<'a> {
             }
         }
         turn.state.reads.clear();
+        turn.build(self.document.root, None, &[], 0)?;
+        turn.changes(&self.frame, self.values())?;
         if self.live_sources {
             turn.sources(Some((&self.frame.subscriptions, self.values())))?;
         }
-        turn.build(self.document.root, None, &[], 0)?;
         self.next_identity = turn.ids.next();
         self.frame = next;
         self.revision = self
