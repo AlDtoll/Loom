@@ -93,7 +93,11 @@ impl Codegen<'_> {
         Ok(self.intern(code))
     }
 
-    fn intern(&mut self, code: Vec<Instr>) -> i32 {
+    fn intern(&mut self, mut code: Vec<Instr>) -> i32 {
+        if code.iter().any(|i| matches!(i,Instr::Push(v) if !self.count_value(v))) {
+            code.clear();
+            code.push(Instr::Push(Value::Null));
+        }
         if let Some(&i) = self.expr_index.get(&code) {
             return i;
         }
@@ -115,6 +119,10 @@ impl Codegen<'_> {
         }
         self.emit(e, scope, code)?;
         self.fold_exceeded = false;
+        if let [Instr::Push(value)] = code.as_slice() {
+            self.count_value(value);
+            return Ok(Some(value.clone()));
+        }
         for i in code.iter() {
             match i {
                 Instr::Slot(_) | Instr::Local(_) | Instr::Host(..) | Instr::Lifted(..) => return Ok(None),
@@ -135,6 +143,7 @@ impl Codegen<'_> {
         let mut work = 0;
         let value = crate::vm::eval(&Expr::new(code.clone()), &[], &self.exprs, &mut work);
         self.spend(work.max(0) as usize, None)?;
+        self.count_value(&value);
         if work > crate::vm::STEP_LIMIT && value.is_null() {
             self.fold_exceeded = true;
             return Ok(None);
@@ -1064,7 +1073,7 @@ impl Codegen<'_> {
     }
 
     pub(super) fn resolve_members(&self, e: &Ast, scope: &Scope, depth: usize, members: bool) -> (Ast, Scope) {
-        if depth >= 16 {
+        if !self.charge(1) || depth >= 16 {
             return (e.clone(), scope.clone());
         }
         match e {
@@ -1144,7 +1153,7 @@ impl Codegen<'_> {
 
     fn expansion_count(&self, symbol: &str, depth: usize) -> usize {
         let Some(entry) = self.inline_bodies.get(symbol) else { return 0 };
-        if depth >= 16 {
+        if !self.charge(1) || depth >= 16 {
             return 1;
         }
         if let Some(&count) = entry.expansion_counts.borrow().get(&depth) {
@@ -1156,7 +1165,7 @@ impl Codegen<'_> {
     }
 
     fn node_count(&self, e: &Ast, scope: Option<&Scope>, depth: usize) -> usize {
-        if depth >= 16 {
+        if !self.charge(1) || depth >= 16 {
             return 1;
         }
         match e {

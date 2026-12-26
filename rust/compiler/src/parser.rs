@@ -493,6 +493,9 @@ impl Parser {
         self.next();
         let l = self.loc();
         let name = self.ident()?;
+        if name == "openingMeta" {
+            return Err(self.error("on openingMeta is written by the compiler for `meta` values that read state"));
+        }
         let mut params = Vec::new();
         if self.is_symbol("(") {
             self.next();

@@ -328,6 +328,21 @@ impl Codegen<'_> {
         }
         refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         match m.name.as_str() {
+            "onChange" if m.args.iter().any(|a| a.label.as_deref() == Some("of")) => {
+                let usage = ".onChange(of: value) { … } takes one value and one action block, which reads newValue and oldValue";
+                let watched = m.args.iter().find(|a| a.label.as_deref() == Some("of"));
+                let block = m.args.iter().find(|a| a.label.is_none());
+                let (
+                    2,
+                    Some(Arg { value: ArgValue::Expr(watched), .. }),
+                    Some(Arg { value: ArgValue::Action(stmts), .. }),
+                ) = (m.args.len(), watched, block)
+                else {
+                    return Err(error(usage, Some(m.loc)));
+                };
+                props.push(Prop::new(PropKey::ChangeOf, PropValue::Expr(self.expr_ref(watched, scope)?)));
+                return self.action_prop(PropKey::OnChangeOf, stmts, scope, false, props);
+            }
             "onMove" => return Err(error(".onMove applies to a for loop", Some(m.loc))),
             "geometry" => {
                 let usage = ".geometry takes one state binding: .geometry($size)";
@@ -731,6 +746,7 @@ impl Codegen<'_> {
         use PropKey::*;
         let names: &[&str] = match key {
             OnChange => &["newValue"],
+            OnChangeOf => &["newValue", "oldValue"],
             OnLink => &["url"],
             OnDrag => &["dx", "dy", "ended", "x", "y"],
             OnReveal | OnAccessibilityAction => &["action"],

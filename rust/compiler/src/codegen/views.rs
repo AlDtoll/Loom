@@ -35,9 +35,36 @@ pub(super) fn dedupe(props: Vec<Prop>) -> Vec<Prop> {
     out
 }
 
+fn literal_member(e: &Ast, scope: &Scope, depth: usize) -> Option<(Ast, Scope)> {
+    if depth >= 16 {
+        return None;
+    }
+    let base = match e {
+        Ast::Field(base, ..) | Ast::Index(base, _) => base,
+        _ => return None,
+    };
+    let (mut value, mut origin) = (base.as_ref().clone(), scope.clone());
+    while let Ast::Ident(name, _) = &value {
+        (value, origin) = origin.lookup_param(name)?;
+    }
+    if let Some(pair) = literal_member(&value, &origin, depth + 1) {
+        (value, origin) = pair;
+    }
+    let item = match (e, value) {
+        (Ast::Field(_, name, _), Ast::Record(fields)) => fields.into_iter().rev().find(|(k, _)| k == name)?.1,
+        (Ast::Index(_, idx), Ast::List(items)) => {
+            let Ast::Literal(Value::Int(i)) = idx.as_ref() else { return None };
+            items.into_iter().nth(usize::try_from(*i).ok()?)?
+        }
+        _ => return None,
+    };
+    Some((item, origin))
+}
+
 pub(super) fn is_binding(e: &Ast, scope: &Scope) -> bool {
     match e {
         Ast::Binding(..) => true,
+        Ast::Field(..) | Ast::Index(..) => literal_member(e, scope, 0).is_some_and(|(v, s)| is_binding(&v, &s)),
         Ast::Ident(name, _) => scope.lookup_param(name).is_some_and(|(ast, s)| is_binding(&ast, &s)),
         _ => false,
     }
@@ -666,19 +693,20 @@ impl Codegen<'_> {
         if scene {
             props.push(self.scene_3d_props(&args, scope, loc)?);
             plain.clear();
-        } else if kind == NodeKind::Scene3D {
+        } else if matches!(kind, NodeKind::Scene3D | NodeKind::Particles) {
             let mut fields = Vec::new();
             plain.clear();
             for a in &args {
                 match &a.value {
-                    ArgValue::Expr(e) => {
+                    ArgValue::Expr(e) if a.label.is_some() || kind == NodeKind::Scene3D => {
                         fields.push((a.label.clone().unwrap_or_else(|| "perspective".into()), e.clone()))
                     }
-                    ArgValue::Action(_) => plain.push(a.clone()),
+                    _ => plain.push(a.clone()),
                 }
             }
             if !fields.is_empty() {
-                props.push(Prop::new(PropKey::Transform, self.prop_value(&Ast::Record(fields), scope)?));
+                let key = if kind == NodeKind::Particles { PropKey::Particles } else { PropKey::Transform };
+                props.push(Prop::new(key, self.prop_value(&Ast::Record(fields), scope)?));
             }
         }
         let mut button_exclusive = false;
@@ -1133,6 +1161,11 @@ impl Codegen<'_> {
         {
             return self.binding_slot(&ast, loc, Some(&s), advice);
         }
+        if let Some(scope) = scope
+            && let Some((value, origin)) = literal_member(e, scope, 0)
+        {
+            return self.binding_slot(&value, loc, Some(&origin), advice);
+        }
         let rule = advice.unwrap_or_else(|| binding_advice(None, "binding"));
         if let Some(state) = part_of_state(e) {
             return Err(error(
@@ -1143,7 +1176,7 @@ impl Codegen<'_> {
         let Ast::Binding(name, l) = e else {
             return Err(error(format!("expected a $binding: {rule}"), location_of(e).or(Some(loc))));
         };
-        let Some(&slot) = self.slots.get(name) else {
+        let Some(&slot) = self.slots.get(name).filter(|_| !scope.is_some_and(|s| s.declares_own(name))) else {
             return Err(error(format!("unknown state {name}: {rule}"), Some(*l)));
         };
         Ok(PropValue::Binding(slot))
