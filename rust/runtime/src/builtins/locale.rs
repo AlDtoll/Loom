@@ -8,16 +8,26 @@ pub(super) fn record(
     arena: &mut Arena,
     fields: &[(&str, Value)],
 ) -> Result<Value> {
+    let sorted = fields.windows(2).all(|w| w[0].0 < w[1].0);
+    let values: Vec<_> = fields.iter().map(|&(_, value)| value).collect();
+    if sorted
+        && let Some(shape) =
+            arena.shared_shape(constants, fields.iter().map(|&(name, _)| Ok(name)))?
+    {
+        return arena.shaped(shape, &values);
+    }
     let mut keys = Vec::with_capacity(fields.len());
-    let mut values = Vec::with_capacity(fields.len());
-    for &(name, value) in fields {
-        let String(id) = arena.string(name.into())? else {
+    for &(name, _) in fields {
+        let String(id) = arena.push_text(name)? else {
             return Err(Error::InvalidReference);
         };
         keys.push(id);
-        values.push(value)
     }
-    arena.record(constants, &keys, &values)
+    if sorted {
+        arena.record_ordered(constants, &keys, &values)
+    } else {
+        arena.record(constants, &keys, &values)
+    }
 }
 const EPOCH: f64 = 978_307_200.0;
 const FIRST: f64 = -62_135_596_800.0;

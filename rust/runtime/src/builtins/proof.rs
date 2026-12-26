@@ -250,15 +250,61 @@ fn compare(corpus: &str, overrides: &str) {
                     c: &Constants<'_>,
                     a: &mut Arena,
                     inputs: &[Value],
-                    _: &str,
-                    _: &str,
+                    mode: &str,
+                    link_weight: &str,
                 ) -> Result<Vec<Value>> {
                     if inputs.len() != self.0.len() {
                         return Err(Error::InvalidReference);
                     }
                     self.0
                         .iter()
-                        .map(|&v| spans::rich::parse(c, a, v))
+                        .map(|&item| {
+                            if !matches!(item, Record(_)) {
+                                return spans::rich::parse(c, a, item);
+                            }
+                            let v = Values {
+                                constants: c,
+                                arena: a,
+                            };
+                            let String(text) = v.lookup(item, "string")? else {
+                                panic!()
+                            };
+                            let List(b) = v.lookup(item, "bold")? else {
+                                panic!()
+                            };
+                            let List(l) = v.lookup(item, "links")? else {
+                                panic!()
+                            };
+                            let fields = |&r: &Value| match r {
+                                List(r) => v.list(r).unwrap(),
+                                _ => panic!(),
+                            };
+                            let range = |xs: &[Value]| {
+                                let i = v.integer(xs[0]).unwrap() as usize;
+                                i..i + v.integer(xs[1]).unwrap() as usize
+                            };
+                            let bold: Vec<_> = v.list(b)?.iter().map(fields).map(range).collect();
+                            let links: Vec<_> = v
+                                .list(l)?
+                                .iter()
+                                .map(fields)
+                                .map(|xs| {
+                                    let String(id) = xs[2] else { panic!() };
+                                    (range(xs), id)
+                                })
+                                .collect();
+                            spans::markdown::inline(
+                                c,
+                                a,
+                                spans::markdown::Inline {
+                                    text,
+                                    bold: &bold,
+                                    links: &links,
+                                },
+                                mode,
+                                link_weight,
+                            )
+                        })
                         .collect()
                 }
             }
@@ -295,45 +341,83 @@ fn compare(corpus: &str, overrides: &str) {
                 &args,
                 batch::Reply::Format(primitive),
             )
-        } else if facts.clone().next() == Some("C") {
-            facts.next();
-            let values: Vec<_> = facts.map(|item| decode(item, &mut arena)).collect();
-            let v = Values {
-                constants: &constants,
-                arena: &arena,
-            };
-            let forms = canonical::Forms::new(
-                values
-                    .chunks_exact(2)
-                    .map(|p| (v.text(p[0]).unwrap(), v.text(p[1]).unwrap())),
-            )
-            .unwrap();
-            replay(
-                &constants,
-                &mut arena,
-                op,
-                &args,
-                batch::Reply::Canonical(forms),
-            )
-        } else if matches!(op, 204 | 205) {
-            let List(r) = args[0] else { panic!() };
-            let v = Values {
-                constants: &constants,
-                arena: &arena,
-            };
-            let keys: Vec<_> = v
-                .list(r)
+        } else if matches!(op, 204 | 205 | 211) || facts.clone().next() == Some("C") {
+            let forms = if facts.next() == Some("C") {
+                let values: Vec<_> = facts.map(|item| decode(item, &mut arena)).collect();
+                let v = Values {
+                    constants: &constants,
+                    arena: &arena,
+                };
+                canonical::Forms::new(
+                    values
+                        .chunks_exact(2)
+                        .map(|p| (v.text(p[0]).unwrap(), v.text(p[1]).unwrap())),
+                )
                 .unwrap()
-                .iter()
-                .map(|&item| v.lookup(item, "k").unwrap())
-                .collect();
-            collection::finish_each(
-                &constants,
-                &mut arena,
-                if op == 204 { 3 } else { 12 },
-                args[0],
-                &keys,
-            )
+            } else {
+                canonical::Forms::default()
+            };
+            if op == 211 {
+                let List(r) = args[0] else { panic!() };
+                let v = Values {
+                    constants: &constants,
+                    arena: &arena,
+                };
+                let source: Vec<_> = v.list(r).unwrap().to_vec();
+                let items: Vec<_> = source
+                    .into_iter()
+                    .map(|value| spans::rich::parse(&constants, &mut arena, value).unwrap())
+                    .collect();
+                let list = arena.list(&items).unwrap();
+                let List(result) =
+                    collection::with_forms(&constants, &mut arena, 41, &[list], &forms).unwrap()
+                else {
+                    panic!()
+                };
+                let v = Values {
+                    constants: &constants,
+                    arena: &arena,
+                };
+                let output: Vec<_> = v
+                    .list(result)
+                    .unwrap()
+                    .to_vec()
+                    .into_iter()
+                    .map(|value| {
+                        let Spans(id) = value else { panic!() };
+                        spans::rich::as_list(&constants, &mut arena, id).unwrap()
+                    })
+                    .collect();
+                arena.list(&output)
+            } else if matches!(op, 204 | 205) {
+                let List(r) = args[0] else { panic!() };
+                let v = Values {
+                    constants: &constants,
+                    arena: &arena,
+                };
+                let keys: Vec<_> = v
+                    .list(r)
+                    .unwrap()
+                    .iter()
+                    .map(|&item| v.lookup(item, "k").unwrap())
+                    .collect();
+                collection::finish_each_with_forms(
+                    &constants,
+                    &mut arena,
+                    if op == 204 { 3 } else { 12 },
+                    args[0],
+                    &keys,
+                    &forms,
+                )
+            } else {
+                replay(
+                    &constants,
+                    &mut arena,
+                    op,
+                    &args,
+                    batch::Reply::Canonical(forms),
+                )
+            }
         } else if matches!(op, 202 | 203) {
             let Spans(id) = spans::rich::parse(&constants, &mut arena, args[0]).unwrap() else {
                 panic!()
@@ -484,6 +568,7 @@ fn swift_reference() {
     };
     compare(include_str!("library.tsv"), library);
     compare(include_str!("helpers.tsv"), helpers);
+    compare(include_str!("span-tests.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }
@@ -797,4 +882,59 @@ fn string_limit_applies_after_transforming_the_input() {
         text::transform(3, &kelvin).unwrap(),
         "k".repeat(STRING_BYTES / 3 + 1)
     );
+}
+
+#[test]
+fn malformed_helper_facts_are_rejected() {
+    let c = Constants::default();
+    let mut a = Arena::default();
+    let text = a.push_text("é🙂").unwrap();
+    let target = a.push_text("é").unwrap();
+    let replacement = a.push_text("x").unwrap();
+    for bounds in [
+        &[Int(1), Int(2)][..],
+        &[Int(0), Int(4)],
+        &[Int(0), Int(2), Int(1), Int(6)],
+        &[Int(0), Int(7)],
+        &[Int(-1), Int(2)],
+        &[Int(2)],
+    ] {
+        let facts = a.list(bounds).unwrap();
+        assert_eq!(
+            standard::resolve(
+                &c,
+                &mut a,
+                "text.replacing",
+                &[text, target, replacement],
+                &[facts]
+            ),
+            Err(Error::InvalidReference)
+        );
+    }
+    assert_eq!(
+        format_host::temperature(&c, &mut a, 20.0, &[Bool(true), Double(20.0), text]),
+        Err(Error::InvalidReference)
+    );
+    let String(id) = text else { panic!() };
+    for ranges in [vec![0..4, 4..5], vec![0..2, 1..3]] {
+        let input = spans::markdown::Inline {
+            text: id,
+            bold: &ranges,
+            links: &[],
+        };
+        assert_eq!(
+            spans::markdown::inline(&c, &mut a, input, "bold", ""),
+            Err(Error::InvalidReference)
+        );
+    }
+    let header = a.push_text(&"🙂".repeat(257)).unwrap();
+    let quote = locale::record(&c, &mut a, &[("header", header)]).unwrap();
+    let span = locale::record(&c, &mut a, &[("quote", quote), ("text", text)]).unwrap();
+    let value = a.list(&[span]).unwrap();
+    for ends in [&[4, 5][..], &[4, 4], &[4, 8], &[4, 1032]] {
+        assert_eq!(
+            spans::rich::parse_with_headers(&c, &mut a, value, &[ends]),
+            Err(Error::InvalidReference)
+        );
+    }
 }

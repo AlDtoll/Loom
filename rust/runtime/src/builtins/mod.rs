@@ -258,10 +258,10 @@ pub(crate) fn call(
             let Record(id) = a else { return Ok(a) };
             let (keys, values) = v.record(id)?;
             let fields: Vec<_> = keys.iter().zip(values).map(|(&k, &v)| (k, v)).collect();
-            let String(key) = arena.string("key".into())? else {
+            let String(key) = arena.push_text("key")? else {
                 return Err(Error::InvalidReference);
             };
-            let String(value) = arena.string("value".into())? else {
+            let String(value) = arena.push_text("value")? else {
                 return Err(Error::InvalidReference);
             };
             let mut entries = Vec::with_capacity(fields.len());

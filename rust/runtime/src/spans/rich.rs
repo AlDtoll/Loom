@@ -53,7 +53,7 @@ fn quote(c: &Constants<'_>, a: &mut Arena, value: Value, ends: Option<&[u32]>) -
     };
     let color = color::canonical(c, a, get(a, "color")?, false)?;
     let color = if color == Null {
-        a.string("accent".into())?
+        a.push_text("accent")?
     } else {
         color
     };
@@ -199,7 +199,7 @@ fn style(c: &Constants<'_>, a: &mut Arena, item: Value, ends: Option<&[u32]>) ->
     if keys.is_empty() {
         Ok(Null)
     } else {
-        a.record(c, &keys, &values)
+        a.record_ordered(c, &keys, &values)
     }
 }
 pub(super) fn attribute_bytes(v: Values<'_>, style: Value) -> Result<u32> {
@@ -424,7 +424,7 @@ pub(crate) fn as_list(c: &Constants<'_>, a: &mut Arena, id: u32) -> Result<Value
     .string(parsed.text)?
     .encode_utf16()
     .collect();
-    let String(text_key) = a.string("text".into())? else {
+    let String(text_key) = a.push_text("text")? else {
         return Err(Error::InvalidReference);
     };
     let mut parts = Vec::with_capacity(runs.len());

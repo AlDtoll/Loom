@@ -5,6 +5,7 @@ use crate::model::{
     Value::{self, *},
 };
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, Values};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, Hasher};
@@ -70,7 +71,16 @@ fn hash(
                 hash(forms, v, x, state)?
             }
         }
-        Spans(_) => return Err(Error::Unsupported("rich text equality")),
+        Spans(id) => {
+            let parsed = v.spans(id)?;
+            forms.key(v.string(parsed.text)?)?.hash(state);
+            parsed.plain.hash(state);
+            for run in parsed.runs {
+                run.location.hash(state);
+                run.length.hash(state);
+                hash(forms, v, run.attributes, state)?;
+            }
+        }
     }
     Ok(())
 }
@@ -569,6 +579,24 @@ pub(crate) fn finish_each(
     source: Value,
     keys: &[Value],
 ) -> Result<Value> {
+    finish_each_with_forms(
+        constants,
+        arena,
+        op,
+        source,
+        keys,
+        &super::canonical::Forms::default(),
+    )
+}
+
+pub(crate) fn finish_each_with_forms(
+    constants: &Constants<'_>,
+    arena: &mut Arena,
+    op: u8,
+    source: Value,
+    keys: &[Value],
+    forms: &super::canonical::Forms,
+) -> Result<Value> {
     let v = Values { constants, arena };
     let items = if let List(range) = source {
         v.list(range)?
@@ -579,7 +607,7 @@ pub(crate) fn finish_each(
         return Err(Error::InvalidReference);
     }
     if op == 3 {
-        return match ordered(&super::canonical::Forms::default(), v, items, keys, None)? {
+        return match ordered(forms, v, items, keys, None)? {
             Some(result) => arena.list(&result),
             None if matches!(source, List(_)) => Ok(source),
             None => arena.list(&[]),
@@ -595,14 +623,18 @@ pub(crate) fn finish_each(
         if matches!(key, Null | List(_) | Record(_)) {
             return Ok(Null);
         }
-        let name = super::text::text(v, key)?;
-        if !name.is_ascii() {
-            return Err(Error::Unsupported("canonical grouping keys"));
-        }
+        let (name, existing) = match key {
+            String(id) => (Cow::Borrowed(forms.key(v.string(id)?)?), Some(id)),
+            Spans(id) => {
+                let text = v.spans(id)?.text;
+                (Cow::Borrowed(forms.key(v.string(text)?)?), Some(text))
+            }
+            _ => (Cow::Owned(v.text(key)?), None),
+        };
         let next = counts.len();
-        let index = *groups.entry(name).or_insert(next);
+        let (index, _) = *groups.entry(name).or_insert((next, existing));
         if index == next {
-            counts.push(0)
+            counts.push(0);
         }
         counts[index] += 1;
         assignments.push(index);
@@ -618,19 +650,35 @@ pub(crate) fn finish_each(
         grouped[cursors[index]] = item;
         cursors[index] += 1
     }
+    enum GroupName {
+        Existing(crate::model::StringId),
+        Generated(std::string::String),
+    }
     let names: Vec<_> = groups
         .into_iter()
-        .map(|(name, i)| (name.into_owned(), i))
+        .map(|(name, (i, existing))| {
+            let field = match existing {
+                Some(key) => GroupName::Existing(key),
+                None => GroupName::Generated(name.into_owned()),
+            };
+            (field, i)
+        })
         .collect();
     let mut field_keys = Vec::with_capacity(names.len());
     let mut field_values = Vec::with_capacity(names.len());
     for (name, i) in names {
-        let String(key) = arena.string(name)? else {
-            return Ok(Null);
+        let key = match name {
+            GroupName::Existing(id) => id,
+            GroupName::Generated(text) => {
+                let String(id) = arena.string(text)? else {
+                    return Ok(Null);
+                };
+                id
+            }
         };
         field_keys.push(key);
         field_values.push(arena.list(&grouped[offsets[i]..offsets[i + 1]])?);
     }
-    let result = arena.record(constants, &field_keys, &field_values)?;
+    let result = arena.record_ordered(constants, &field_keys, &field_values)?;
     admit(Values { constants, arena }, result)
 }

@@ -65,7 +65,30 @@ impl Forms {
                 }
                 (av, bv)
             }
-            (Spans(_), Spans(_)) => return v.equal(a, b),
+            (Spans(x), Spans(y)) => {
+                if x == y {
+                    return Ok(true);
+                }
+                let (x, y) = (v.spans(x)?, v.spans(y)?);
+                if x.plain != y.plain
+                    || x.runs.len() != y.runs.len()
+                    || !self.same(v.string(x.text)?, v.string(y.text)?)?
+                {
+                    return Ok(false);
+                }
+                for (a, b) in x.runs.iter().zip(y.runs) {
+                    if (a.location, a.length) != (b.location, b.length)
+                        || !v.equal(
+                            v.lookup(a.attributes, "link")?,
+                            v.lookup(b.attributes, "link")?,
+                        )?
+                        || !self.value(v, a.attributes, b.attributes, false, left, depth + 1)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            }
             (Int(_), Double(_)) | (Double(_), Int(_)) if numeric => return v.equal(a, b),
             _ => return Ok(a == b),
         };

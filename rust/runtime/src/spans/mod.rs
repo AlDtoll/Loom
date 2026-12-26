@@ -250,7 +250,7 @@ pub(crate) fn text_runs(
         Err(Error::Limit("text run fields")) => return Ok(Value::Null),
         Err(e) => return Err(e),
     };
-    let Value::String(text_key) = arena.string("text".into())? else {
+    let Value::String(text_key) = arena.push_text("text")? else {
         return Err(Error::InvalidReference);
     };
     let mut out = Vec::with_capacity(fields.len());

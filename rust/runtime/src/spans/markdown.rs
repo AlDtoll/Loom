@@ -215,3 +215,108 @@ fn overlay(
     let fields: Vec<_> = fields.iter().map(|(k, &v)| (k.as_str(), v)).collect();
     crate::builtins::locale::record(c, a, &fields)
 }
+
+pub(crate) struct Inline<'a> {
+    pub text: crate::model::StringId,
+    pub bold: &'a [std::ops::Range<usize>],
+    pub links: &'a [(std::ops::Range<usize>, crate::model::StringId)],
+}
+
+pub(crate) fn inline(
+    c: &Constants<'_>,
+    a: &mut Arena,
+    input: Inline<'_>,
+    mode: &str,
+    link_weight: &str,
+) -> Result<Value> {
+    if input.bold.is_empty() && input.links.is_empty() {
+        return a.store_spans(c, input.text, &[], true);
+    }
+    let v = Values {
+        constants: c,
+        arena: a,
+    };
+    let count = v.string(input.text)?.encode_utf16().count();
+    if input.bold.len() > COLLECTION_LIMIT || input.links.len() > COLLECTION_LIMIT {
+        return Err(Error::Limit("markdown marks"));
+    }
+    let mut marks = vec![0u32; count];
+    let mut previous = 0;
+    for range in input.bold {
+        if range.start < previous {
+            return Err(Error::InvalidReference);
+        }
+        marks
+            .get_mut(range.clone())
+            .ok_or(Error::InvalidReference)?
+            .fill(1);
+        previous = range.end;
+    }
+    previous = 0;
+    for (i, (range, target)) in input.links.iter().enumerate() {
+        v.string(*target)?;
+        if range.start < previous {
+            return Err(Error::InvalidReference);
+        }
+        let link = (i as u32 + 1) << 1;
+        let values = marks
+            .get_mut(range.clone())
+            .ok_or(Error::InvalidReference)?;
+        if link_weight.is_empty() {
+            for mark in values {
+                *mark |= link;
+            }
+        } else {
+            values.fill(link);
+        }
+        previous = range.end;
+    }
+    let weight = if !input.bold.is_empty() {
+        a.push_text(mode)?
+    } else {
+        Null
+    };
+    let link_weight = if !link_weight.is_empty() && !input.links.is_empty() {
+        a.push_text(link_weight)?
+    } else {
+        Null
+    };
+    let mut runs = Vec::new();
+    let mut start = 0;
+    while start < count {
+        let mark = marks[start];
+        let mut end = start + 1;
+        while end < count && marks[end] == mark {
+            end += 1;
+        }
+        if runs.len() >= COLLECTION_LIMIT {
+            return Err(Error::Limit("markdown runs"));
+        }
+        let link = mark >> 1;
+        let attributes = if link != 0 {
+            let target = String(input.links[link as usize - 1].1);
+            let chosen = if mark & 1 == 1 { weight } else { link_weight };
+            let fields = [("link", target), ("weight", chosen)];
+            crate::builtins::locale::record(c, a, &fields[..if chosen == Null { 1 } else { 2 }])?
+        } else if mark == 1 {
+            crate::builtins::locale::record(c, a, &[("weight", weight)])?
+        } else {
+            Null
+        };
+        runs.push(SpanRun {
+            location: start as u32,
+            length: (end - start) as u32,
+            attributes,
+            attribute_bytes: rich::attribute_bytes(
+                Values {
+                    constants: c,
+                    arena: a,
+                },
+                attributes,
+            )?,
+        });
+        start = end;
+    }
+    let plain = runs.is_empty() || runs.len() == 1 && runs[0].attributes == Null;
+    a.store_spans(c, input.text, if plain { &[] } else { &runs }, plain)
+}
