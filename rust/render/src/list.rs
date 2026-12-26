@@ -94,6 +94,22 @@ pub struct Glass {
     pub panel: Quad,
 }
 
+pub use loom_runtime::model::Trust;
+
+pub fn blur_radius(points: f64, trust: Trust) -> f64 {
+    let limit = match trust {
+        Trust::Untrusted => 30.,
+        Trust::User | Trust::App => 200.,
+    };
+    points.max(0.).min(limit)
+}
+
+impl Layer {
+    pub fn blur(points: f64, trust: Trust) -> Self {
+        Self::Blur(blur_radius(points, trust) as f32)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Layer {
     Clip(Frame),

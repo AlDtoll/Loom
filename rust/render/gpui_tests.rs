@@ -27,7 +27,7 @@ struct Fixture {
     glass: Vec<Glass>,
     gradients: Vec<GradientPicture>,
     text: Vec<TextLine>,
-    text_sources: Vec<(String, f32, String, u32, String, u32)>,
+    text_sources: Vec<(String, f32, String, u32, String, u32, u32)>,
     text_blocks: Vec<resources::ShapedText>,
     pictures: Vec<Picture>,
     pixels: Vec<Vec<u8>>,
@@ -55,7 +55,7 @@ impl Fixture {
     }
 
     fn prepare_resources(&mut self) -> Result<(), Error> {
-        for (line, (family, size, first, left, second, right)) in self
+        for (line, (family, size, first, left, second, right, flags)) in self
             .text
             .iter_mut()
             .zip(&self.text_sources)
@@ -66,7 +66,7 @@ impl Fixture {
                 family,
                 size: *size,
                 weight: 400.,
-                flags: 0,
+                flags: *flags,
                 color: *left,
             };
             let span = |start, count, face| resources::Span {
@@ -276,6 +276,7 @@ impl Fixture {
                         color(6),
                         values[7].into(),
                         color(8),
+                        values.get(9).map_or(0, |v| v.parse().unwrap()),
                     ));
                     fixture.text.push(TextLine {
                         block: 0,
@@ -336,7 +337,7 @@ impl Fixture {
                             sigma: f(3),
                             color: color(4),
                         },
-                        "blur" => Layer::Blur(f(1)),
+                        "blur" => Layer::blur(n(1), Trust::App),
                         "transform" => Layer::Transform(Affine {
                             a: n(1),
                             b: n(2),

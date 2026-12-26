@@ -155,3 +155,20 @@ fn two_pass_layers_never_cut_a_child_group_in_half() {
         }
     }
 }
+
+#[test]
+fn blur_limits_are_applied_to_each_endpoint_before_interpolation() {
+    for trust in [Trust::User, Trust::App] {
+        assert!(matches!(Layer::blur(300., trust), Layer::Blur(200.)));
+        assert_eq!(blur_radius(0., trust), 0.);
+        assert_eq!(blur_radius(4., trust), 4.);
+        assert_eq!(blur_radius(80., trust), 80.);
+    }
+    let bounded = |radius| blur_radius(radius, Trust::Untrusted);
+    assert_eq!(bounded(300.), 30.);
+    assert_eq!((bounded(0.) + bounded(300.)) * 0.5, 15.);
+    assert_eq!(bounded(500.), 30.);
+    assert_eq!(bounded(80.), 30.);
+    assert_eq!(bounded(-1.), 0.);
+    assert_eq!(bounded(f64::NAN), 0.);
+}

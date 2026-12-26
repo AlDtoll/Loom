@@ -421,3 +421,43 @@ fn a_change_is_painted_like_a_fresh_screen() {
 
 #[path = "radial_tests.rs"]
 mod radial_tests;
+
+#[test]
+fn every_kind_of_content_is_blurred() {
+    let bodies = [
+        "text 44 62 24 .SystemUIFont Hid 000000ff den 000000ff",
+        "text 56 56 14 .SystemUIFont Hid ff0000ff den ff0000ff 2",
+        "quad 50 30 60 40 8 ff0000ff 0 00000000",
+        "quad 60 30 40 40 20 ff0000ff 0 00000000",
+        "gradient 50 30 60 40 0 ff0000ff 0 00000000 180 0 ff0000ff 1 0000ffff",
+        "pathFill 0114 ff0000ff 0 50 25 110 25 80 75",
+        "pathStroke 01 ff0000ff 5 0 0 10 , 52 50 108 45",
+        "quad 56 40 48 20 10 ff0000ff 0 00000000\ntext 60 56 14 .SystemUIFont Na 00000000 me 00000000",
+        "quad 44 38 72 24 0 eeeeffff 0 00000000\nquad 46 40 20 20 10 ff0000ff 0 00000000\ntext 70 56 14 .SystemUIFont Na 000000ff me 000000ff",
+    ];
+    for body in bodies {
+        let picture = |prefix: &str| {
+            let source = format!("quad 0 0 160 100 0 ffffffff 0 00000000\n{prefix}{body}");
+            capture_fixture(Fixture::read(&source), 1., [160., 100.])
+        };
+        let blurred = |radius| picture(&format!("blur {radius} {}\n", body.lines().count()));
+        let sharp = picture("");
+        let soft = blurred(4);
+        assert!(sharp != soft, "{body}");
+        assert!(soft != blurred(2), "{body}");
+        assert!(sharp == blurred(0), "{body}");
+    }
+}
+
+#[test]
+fn a_blur_keeps_opacity_and_isolates_blends() {
+    let square = "quad 18 16 60 40 0 ff0000ff 0 00000000";
+    let soft = shot(&format!("blur 4 1\n{square}"));
+    assert!(soft != shot(&format!("opacity 0.5 2\nblur 4 1\n{square}")));
+    let mixed = format!("blend 1 1 1\n{square}");
+    let blurred = shot(&format!("blur 4 2\n{mixed}"));
+    assert!(soft == blurred);
+    assert!(shot(&mixed) != blurred);
+    let shadowed = format!("shadow 18 16 60 40 0 0 0 6 00000070\n{square}");
+    assert!(shot(&shadowed) != shot(&format!("blur 4 2\n{shadowed}")));
+}
