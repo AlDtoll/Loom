@@ -5,6 +5,9 @@ mod effect_options;
 mod exprs;
 mod game;
 mod idle;
+mod inspection;
+pub use inspection::{ComponentCall, DebugSymbols, SourceSite};
+use inspection::ViewSites;
 mod lint;
 mod modifiers;
 mod modules;
@@ -395,12 +398,6 @@ pub(crate) struct Codegen<'a> {
     view_sites: Option<ViewSites>,
 }
 
-#[derive(Default)]
-struct ViewSites {
-    caller: Option<u64>,
-    nodes: BTreeMap<i32, u64>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentFunction {
     Pure { index: i32, arity: usize },
@@ -409,6 +406,7 @@ pub enum DocumentFunction {
 }
 
 pub struct Compiled {
+    pub symbols: Option<DebugSymbols>,
     pub document_functions: BTreeMap<String, DocumentFunction>,
     pub document: Document,
     pub warnings: Vec<CompileError>,
@@ -568,7 +566,7 @@ pub(crate) fn compile<'a>(
 ) -> Result<Compiled> {
     let scans = performance_checks && options.lints && !source.as_bytes().contains(&1);
     let (mut codegen, original) = codegen(source, options, options.lints, scans, source_map.is_some())?;
-    codegen.view_sites = source_map.as_ref().map(|_| ViewSites::default());
+    codegen.view_sites = source_map.as_ref().map(|_| ViewSites::new(options, codegen.modules.as_deref()));
     let before_codegen = codegen.warnings.len();
     codegen.binary_assets = binary_assets;
     codegen.resources = resources;
@@ -588,9 +586,10 @@ pub(crate) fn compile<'a>(
         codegen.warnings.extend(found);
     }
     let mut document_functions = BTreeMap::new();
-    if let Some(map) = source_map {
+    let mut symbols = None;
+    if let (Some(map), Some(sites)) = (source_map, codegen.view_sites.take()) {
         document_functions = codegen.document_function_table();
-        let sites = codegen.view_sites.take().unwrap_or_default();
+        symbols = Some(sites.symbols);
         for (index, start) in sites.nodes {
             if let Some(&end) = codegen.file.spans.get(&start)
                 && start < end
@@ -599,7 +598,7 @@ pub(crate) fn compile<'a>(
             }
         }
     }
-    Ok(Compiled { document, document_functions, warnings: codegen.warnings })
+    Ok(Compiled { document, document_functions, symbols, warnings: codegen.warnings })
 }
 
 pub(crate) fn contract<'a>(
@@ -1168,7 +1167,11 @@ impl<'a> Codegen<'a> {
         if self.lints && !document.sources.is_empty() {
             self.lint_idle_clocks(&mut document, source_text);
         }
-        document.prune_nodes(self.view_sites.as_mut().map(|sites| &mut sites.nodes));
+        if let Some(indices) = document.prune_nodes()
+            && let Some(sites) = &mut self.view_sites
+        {
+            sites.renumber(&indices);
+        }
         if self.view_sites.is_none() {
             document.remove_unused_expressions();
         }
@@ -1480,8 +1483,14 @@ impl<'a> Codegen<'a> {
     }
 
     fn add(&mut self, node: Node) -> i32 {
+        let index = self.nodes.len() as i32;
         self.nodes.push(node);
-        self.nodes.len() as i32 - 1
+        if let Some(sites) = &mut self.view_sites
+            && let Some(call) = sites.active_call
+        {
+            sites.symbols.node_calls.insert(index, call);
+        }
+        index
     }
 
     fn warn_about_eager_repeats(&mut self, root: i32, written: &HashSet<i32>) {

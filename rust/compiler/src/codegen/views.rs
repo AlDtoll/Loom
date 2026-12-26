@@ -648,10 +648,11 @@ impl Codegen<'_> {
                 ));
             }
             let module = self.origin(&linked);
-            let caller = self.view_sites.as_mut().and_then(|sites| std::mem::replace(&mut sites.caller, site));
+            let outer = self.view_sites.as_mut().map(|sites| sites.enter(&linked, loc, scope.module(), site));
             let expanded = self.expand(&component, args, children, modifiers, scope, loc, module);
-            if let Some(sites) = &mut self.view_sites {
+            if let (Some(sites), Some((caller, call))) = (&mut self.view_sites, outer) {
                 sites.caller = caller;
+                sites.active_call = call;
                 if let (Some(start), Ok(nodes)) = (site, &expanded) {
                     for &index in nodes {
                         sites.nodes.entry(index).or_insert(start);
@@ -897,8 +898,11 @@ impl Codegen<'_> {
         check_flips(kind, &props, loc)?;
         check_scroll_insets(kind, &props, loc)?;
         let mut index = self.add(Node::new(kind, dedupe(props), child_indices));
-        if let (Some(start), Some(sites)) = (site, &mut self.view_sites) {
-            sites.nodes.insert(index, start);
+        if let Some(sites) = &mut self.view_sites {
+            sites.symbols.node_sites.insert(index, sites.site(loc, scope.module()));
+            if let Some(start) = site {
+                sites.nodes.insert(index, start);
+            }
         }
         if self.lints && self.trust != crate::Trust::App && kind == NodeKind::List {
             let file = self.imported_file(scope);

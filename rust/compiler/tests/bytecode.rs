@@ -709,6 +709,15 @@ VStack {
         expected.iter().enumerate().map(|(index, text)| (index as i32, text.to_string())).collect::<Vec<_>>()
     );
     assert_eq!(compiled.document.nodes.len(), 5);
+    let symbols = compiled.symbols.unwrap();
+    assert_eq!(symbols.calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Badge", "Title"]);
+    assert_eq!(symbols.calls[0].site.file.as_deref(), Some("screen.loom"));
+    assert_eq!(symbols.calls[0].site.line, 5);
+    assert_eq!(symbols.node_sites[&0].file.as_deref(), Some("./parts.loom"));
+    assert_eq!(symbols.node_sites[&0].line, 1);
+    assert_eq!(symbols.node_sites[&1].line, 2);
+    assert_eq!(symbols.node_sites.len(), 4);
+    assert_eq!(symbols.node_calls.into_iter().collect::<Vec<_>>(), [(0, 0), (1, 1)]);
 }
 
 #[test]

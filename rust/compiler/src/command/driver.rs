@@ -98,6 +98,7 @@ pub struct Profile {
 
 #[derive(Default)]
 pub struct Output {
+    pub symbols: Option<crate::DebugSymbols>,
     pub document_functions: std::collections::BTreeMap<String, crate::DocumentFunction>,
     pub bytes: Option<Vec<u8>>,
     pub stdout: String,
@@ -209,6 +210,7 @@ impl Profile {
                 for warning in &result.warnings {
                     out.stderr += &format!("{}:{warning} (warning)\n", warning.file.as_deref().unwrap_or(input));
                 }
+                out.symbols = result.symbols;
                 out.document_functions = result.document_functions;
                 let doc = &mut result.document;
                 if embed
