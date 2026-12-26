@@ -4,7 +4,7 @@ pub mod check;
 pub mod cost;
 pub mod docs;
 pub mod fixture;
-pub mod formatter;
+pub use loom_compiler::formatter;
 pub mod lsp;
 pub mod repair;
 pub use loom_compiler::{Record, Value};
