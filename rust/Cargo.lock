@@ -217,6 +217,13 @@ name = "loom-ascii-3d"
 version = "0.1.0"
 
 [[package]]
+name = "loom-aseprite-import"
+version = "0.1.0"
+dependencies = [
+ "loom-wire-bytes",
+]
+
+[[package]]
 name = "loom-audio-payload"
 version = "0.1.0"
 
