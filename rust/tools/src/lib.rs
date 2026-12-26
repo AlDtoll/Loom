@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
 
 pub mod check;
+mod check_command;
+pub mod driver;
+pub use driver::{handles, run};
 pub mod cost;
 pub mod docs;
 pub mod fixture;

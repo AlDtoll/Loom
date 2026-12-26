@@ -1,5 +1,5 @@
-use loom_tools::arguments::{Arguments, OPTIONS};
-use loom_tools::{check::Environment, docs::quote};
+use crate::arguments::{Arguments, OPTIONS};
+use crate::{check::Environment, docs::quote};
 use std::{path::Path, process::ExitCode};
 
 fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
@@ -65,7 +65,7 @@ fn repository(
     dry: bool,
     json: bool,
 ) -> Result<(bool, String), String> {
-    let screens = loom_tools::files::screens(root, true);
+    let screens = crate::files::screens(root, true);
     if let Some(id) = id {
         let path = screens
             .get(id)
@@ -85,7 +85,7 @@ fn repository(
     }
     let mut files = Vec::new();
     for file in screens.into_values() {
-        files.extend(loom_tools::check::input_files(
+        files.extend(crate::check::input_files(
             &file.canonicalize().map_err(|e| e.to_string())?,
         )?)
     }
