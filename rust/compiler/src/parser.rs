@@ -1095,7 +1095,8 @@ impl Parser {
         if self.is_ident("await") {
             return self.await_statement(l);
         }
-        if self.is_ident("try") {
+        let mutates_variable = ["=", "+=", "-=", "*=", ".", "["].iter().any(|op| self.is_symbol_at(op, 1));
+        if self.is_ident("try") && !mutates_variable {
             return self.try_statement(l);
         }
         if self.is_ident("for") {
@@ -1107,10 +1108,10 @@ impl Parser {
         if self.is_qualified_call(0, true) {
             return self.host_statement(l);
         }
-        if self.is_ident("emit") || self.is_ident("send") {
+        if (self.is_ident("emit") || self.is_ident("send")) && !mutates_variable {
             return self.emit_statement();
         }
-        if self.is_ident("withAnimation") || self.is_ident("animate") {
+        if (self.is_ident("withAnimation") || self.is_ident("animate")) && !mutates_variable {
             return self.animate_statement();
         }
         if (self.is_ident("let") || self.is_ident("var"))
@@ -1452,22 +1453,23 @@ impl Parser {
             {
                 if self.is_symbol_at("(", 2) && is_named(&f) {
                     self.next();
+                    let call_location = self.loc();
                     self.next();
                     let mut args = vec![e];
-                    self.expect("(")?;
-                    while !self.is_symbol(")") {
-                        self.skip_label();
-                        args.push(self.expr()?);
-                        if self.is_symbol(",") {
-                            self.next();
-                        }
-                    }
-                    self.next();
-                    e = Expr::Call(f, args, self.loc());
+                    args.extend(self.call_args()?);
+                    e = Expr::Call(f, args, call_location);
                 } else {
                     self.next();
                     let field_location = self.loc();
                     self.next();
+                    if self.is_symbol("(") {
+                        return Err(Self::error_at(
+                            format!(
+                                "unknown function {f}: a value takes only functions of the standard library, as in name.upper()"
+                            ),
+                            field_location,
+                        ));
+                    }
                     e = match e {
                         Expr::Ident(name, l)
                             if name == "env" && matches!(f.as_str(), "rtl" | "reduceMotion" | "reduceTransparency") =>
@@ -1702,12 +1704,18 @@ impl Parser {
             } else {
                 let first = self.expr()?;
                 if self.is_symbol(":") {
+                    if !items.is_empty() {
+                        return Err(self.error("record fields cannot mix with list items"));
+                    }
                     self.next();
                     let key = record_key(first, self)?;
                     fields.push((key, self.expr()?));
                 } else {
                     if !spread_parts.is_empty() {
                         return Err(self.error("record spread entries need key: value"));
+                    }
+                    if !fields.is_empty() {
+                        return Err(self.error("record fields cannot mix with list items"));
                     }
                     items.push(first);
                 }

@@ -359,6 +359,7 @@ pub(crate) struct Codegen<'a> {
     linted_input: HashSet<(i32, u64, String)>,
     prelude_components: HashSet<String>,
     prelude_types_only: bool,
+    source_is_module: bool,
     in_3d: bool,
     panel_3d: bool,
     fold_exceeded: bool,
@@ -521,10 +522,17 @@ pub type Resolver<'r> = &'r dyn Fn(&str, Option<&str>) -> std::result::Result<Mo
 
 pub(crate) fn compile(source: &str, options: &crate::Options, performance_checks: bool) -> Result<Compiled> {
     let mut codegen = codegen(source, options, options.lints)?;
+    let before_codegen = codegen.warnings.len();
     codegen.performance_checks = performance_checks && options.lints;
     let result = codegen.run();
     codegen.spend(0, None)?;
-    let document = result.map_err(|e| codegen.placed(e))?;
+    let document = result.map_err(|mut e| {
+        if codegen.source_is_module && e.line == 0 && e.message == "no views" && e.file.is_none() {
+            codegen.warnings.truncate(before_codegen);
+            e.module_warnings = Some(std::mem::take(&mut codegen.warnings).into_boxed_slice());
+        }
+        codegen.placed(e)
+    })?;
     Ok(Compiled { document, warnings: codegen.warnings })
 }
 
@@ -554,6 +562,7 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
         return Err(CompileError::new("source is larger than 1 MiB", 1, 1));
     }
     let (mut file, warnings) = crate::parser::document(source, lints)?;
+    let source_is_module = modules::is_module(&file);
     let mut pixel_lets = HashMap::new();
     if pixels {
         let mut names = HashSet::new();
@@ -634,6 +643,7 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
     }
     let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
     codegen.warnings = warnings;
+    codegen.source_is_module = source_is_module;
     codegen.prelude_components = prelude_components;
     codegen.prelude_types_only = prelude_types_only;
     codegen.pixels = pixels;
@@ -709,6 +719,7 @@ impl<'a> Codegen<'a> {
             linted_input: HashSet::new(),
             prelude_components: HashSet::new(),
             prelude_types_only: false,
+            source_is_module: false,
             in_3d: false,
             panel_3d: false,
             fold_exceeded: false,

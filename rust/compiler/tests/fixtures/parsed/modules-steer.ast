@@ -32,7 +32,7 @@ func "flock" ["cfg" "a" "others" "weights"] (call "v.add" 48:39@2207 [(call "v.a
 func "avoidWalls" ["cfg" "a" "bounds" "margin"] (? (and (eq (id "x" 53:12@2658) (index (field (id "a" 53:17@2663) "v" 53:19@2665) (lit int 0))) (eq (id "y" 53:27@2673) (index (field (id "a" 53:32@2678) "v" 53:34@2680) (lit int 1)))) (list [(lit int 0) (lit int 0)]) (call "toward" 53:50@2696 [(id "cfg" 53:57@2703) (id "a" 53:62@2708) (list [(id "x" 53:66@2712) (id "y" 53:69@2715)])])) 50:6@2362
 func "integrate" ["cfg" "a" "force" "dt"] (rec [("p" (call "v.madd" 58:18@2843 [(field (id "a" 58:25@2850) "p" 58:27@2852) (id "velocity" 58:30@2855) (id "dt" 58:40@2865)])) ("v" (id "velocity" 58:50@2875))]) 56:6@2727
 half 0: ok 5c6eb03252334cc0
-drop 0: ok 71c95fc2c9d91ad2
+drop 0: ok 81506541fe080388
 half 1: ok ec77a34f5c0b52f0
 drop 1: ok bc3cdacc20163b79
 half 2: 3:84 unterminated string

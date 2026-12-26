@@ -17,7 +17,7 @@ func "step" ["cfg" "c" "p" "forward" "velocity" "bank" "landed" "dt"] (? (id "la
 func "pull" ["c" "hit"] (? (eq (id "hit" 21:21@1199) (lit null)) (id "c" 21:34@1212) (rec [("eye" (call "v.madd" 21:46@1224 [(list [(field (id "hit" 21:54@1232) "x" 21:58@1236) (field (id "hit" 21:61@1239) "y" 21:65@1243) (field (id "hit" 21:68@1246) "z" 21:72@1250)]) (call "v.norm" 21:76@1254 [(call "v.sub" 21:83@1261 [(field (id "c" 21:89@1267) "look" 21:91@1269) (list [(field (id "hit" 21:98@1276) "x" 21:102@1280) (field (id "hit" 21:105@1283) "y" 21:109@1287) (field (id "hit" 21:112@1290) "z" 21:116@1294)])])]) (lit double 3fd3333333333333)])) ("look" (field (id "c" 21:136@1314) "look" 21:138@1316)) ("roll" (field (id "c" 21:152@1330) "roll" 21:154@1332)) ("orbit" (field (id "c" 21:169@1347) "orbit" 21:171@1349)) ("mode" (field (id "c" 21:186@1364) "mode" 21:188@1366))])) 21:6@1184
 func "up" ["c"] (call "v.madd" 26:12@1480 [(call "v.scale" 26:19@1487 [(list [(lit int 0) (lit int 1) (lit int 0)]) (call "cos" 26:38@1506 [(field (id "c" 26:42@1510) "roll" 26:44@1512)])]) (id "r" 26:52@1520) (call "sin" 26:55@1523 [(field (id "c" 26:59@1527) "roll" 26:61@1529)])]) 23:6@1378
 half 0: ok 5c6eb03252334cc0
-drop 0: ok 1cb23ccb6e9cf738
+drop 0: ok a7d71f452c94e31c
 half 1: ok a5d33b8f8e620465
 drop 1: ok c6a0afe937ca8b45
 half 2: 3:77 unterminated string

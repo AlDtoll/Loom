@@ -104,8 +104,8 @@ impl<'a> Lexer<'a> {
         let mut j = from;
         while j < self.chars.len() {
             match self.at(j) {
-                " " | "\t" => j += 1,
-                ")" | "," | "]" | "}" | ";" | "\n" | "\r\n" => return true,
+                ")" | "," | "]" | "}" | ":" | ";" | "\n" | "\r\n" => return true,
+                c if is_whitespace(c) => j += 1,
                 "/" if j + 1 < self.chars.len() => {
                     if self.is(j + 1, "/") {
                         return true;

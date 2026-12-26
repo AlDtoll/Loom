@@ -813,7 +813,7 @@ impl Codegen<'_> {
             plain.remove(idx);
         }
         for a in &plain {
-            self.positional(kind, a, &mut props, &mut child_indices, scope, loc, button_exclusive)?;
+            self.positional(kind, a, &mut props, &mut child_indices, scope, a.loc.unwrap_or(loc), button_exclusive)?;
         }
         if let Some(t) = trailing {
             let action = self.action(t, scope, button_exclusive)?;

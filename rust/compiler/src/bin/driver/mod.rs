@@ -156,10 +156,16 @@ impl Profile {
                     }
                 }
             }
-            Err(error) if skip_modules && error.message == "no views" && error.line == 0 => {
-                out.stdout = format!("{input}: module\n");
-            }
             Err(error) => {
+                if let Some(warnings) = &error.module_warnings {
+                    for warning in warnings {
+                        out.stderr += &format!("{}:{warning} (warning)\n", warning.file.as_deref().unwrap_or(input));
+                    }
+                    if skip_modules {
+                        out.stdout = format!("{input}: module\n");
+                        return Ok(out);
+                    }
+                }
                 out.status = 1;
                 out.stderr += &format!("{}:{error}\n", error.file.as_deref().unwrap_or(input));
                 if error.file.is_none()

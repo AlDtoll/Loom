@@ -207,7 +207,7 @@ fn unknown_action(what: &str, name: &str) -> String {
     let near: Vec<String> = scored.iter().take(3).map(|c| format!(".{}", c.0)).collect();
     let suggestion = if near.is_empty() { String::new() } else { format!(" (did you mean {}?)", near.join(", ")) };
     format!(
-        "unknown {what}{suggestion}; a block goes on .onTap, .onChange, .onMenu, .onLongPress, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .onHover, .onDrag, .onSwipe, .onFocus, .onLink, .onRemove, .onDrop, .onDropHover, .onScrub, .onPage, .onZoom, .onZoomOut, .reveal or .accessibilityAction"
+        "unknown {what}{suggestion}; a block goes on .onTap, .onChange, .onMenu, .onLongPress, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .onHover, .onDrag, .onSwipe, .onFocus, .onLink, .onTextAction, .onRemove, .onDrop, .onDropHover, .onScrub, .onPage, .onZoom, .onZoomOut, .reveal or .accessibilityAction"
     )
 }
 
@@ -865,6 +865,7 @@ impl Codegen<'_> {
             m.args.remove(idx);
         }
         for (i, a) in m.args.iter().enumerate() {
+            let loc = a.loc.unwrap_or(m.loc);
             let e = match &a.value {
                 ArgValue::Action(stmts) => {
                     let Some(key) = modifier_action_key(&m.name) else {
@@ -940,11 +941,11 @@ impl Codegen<'_> {
             let Some(k) = key else {
                 return Err(error(
                     format!("unknown modifier argument .{}({}:)", m.name, a.label.as_deref().unwrap_or("_")),
-                    Some(m.loc),
+                    Some(loc),
                 ));
             };
             if k == PropKey::Binding {
-                let value = self.binding_slot(e, m.loc, Some(scope), None)?;
+                let value = self.binding_slot(e, loc, Some(scope), None)?;
                 props.push(Prop::new(PropKey::Binding, value));
             } else {
                 let value = self.prop_value(e, scope)?;
@@ -952,14 +953,14 @@ impl Codegen<'_> {
                     && let PropValue::Constant(v) = &value
                     && !matches!(v.as_str(), Some("inner" | "outer"))
                 {
-                    return Err(error("a border's background is .inner or .outer", Some(m.loc)));
+                    return Err(error("a border's background is .inner or .outer", Some(loc)));
                 }
                 if (k == PropKey::Prefix || k == PropKey::Suffix)
                     && matches!(&value, PropValue::Constant(Value::String(s)) if s.is_empty())
                 {
                     continue;
                 }
-                self.lint_theme(k, &value, e, scope, m.loc);
+                self.lint_theme(k, &value, e, scope, loc);
                 props.push(Prop::new(k, value));
             }
         }

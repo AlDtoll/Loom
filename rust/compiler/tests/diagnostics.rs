@@ -268,3 +268,30 @@ fn warnings_keep_escape_and_trailing_comment_locations() {
     assert!(warnings[0].strict);
     assert_eq!(warnings[0].to_string(), "1:11: this /* has no */, so the rest of the document is a comment");
 }
+
+#[test]
+fn mixed_records_fail_at_the_first_incompatible_entry() {
+    for (source, column) in [("state a = [1, 2: 3]", 16), ("state a = [k: 1, 2]", 19)] {
+        let error = compiled(source).err().unwrap();
+        assert_eq!(error.message, "record fields cannot mix with list items");
+        assert_eq!((error.line, error.column), (1, column));
+    }
+    assert!(compiled("state a = true ? 1.2% : 2.5%\nText(str(a))").is_ok());
+}
+
+#[test]
+fn only_declarations_can_be_skipped_as_viewless_modules() {
+    let empty = compiled("").err().unwrap();
+    assert!(empty.module_warnings.is_none());
+    let module = compiled("func f() = 1").err().unwrap();
+    assert_eq!(module.module_warnings.as_deref(), Some(&[][..]));
+}
+
+#[test]
+fn argument_errors_and_keyword_subscripts_use_their_own_locations() {
+    for (source, diagnostic) in
+        [("Text(st: 1)", "1:6: unknown argument st"), (r#"Text("a").onTap { emit["a"}"#, "1:27: expected ']'")]
+    {
+        assert_eq!(compiled(source).err().unwrap().to_string(), diagnostic);
+    }
+}

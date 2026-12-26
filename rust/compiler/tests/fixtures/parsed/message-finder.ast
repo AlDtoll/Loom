@@ -806,7 +806,7 @@ drop 341: ok 8c8ed1e7e48b488c
 half 342: 341:51 expected '}': this { is never closed
 drop 342: ok 893c4f1fe624ddfc
 half 343: 344:35 expected ',' or ')'
-drop 343: 344:31 expected identifier
+drop 343: 344:22 unknown function keyframes: a value takes only functions of the standard library, as in name.upper()
 half 344: 345:44 unterminated string
 drop 344: 345:33 expected identifier
 half 345: 346:62 expected an expression
@@ -820,7 +820,7 @@ drop 348: 349:24 expected identifier
 half 349: 350:51 expected ',' or ')'
 drop 349: ok c3ed8304a0450d4b
 half 350: 351:25 expected an expression
-drop 350: 351:43 expected ',' or ')'
+drop 350: 351:39 unknown function body: a value takes only functions of the standard library, as in name.upper()
 half 351: 314:66 expected '}': this { is never closed
 drop 351: ok 8d91b5a37a347c1e
 half 352: 353:41 expected identifier
