@@ -291,15 +291,7 @@ impl Screen<'_> {
                         args.name, args.name
                     ));
                 };
-                if !menu {
-                    return self.tap(i, id, local);
-                }
-                if let Some(target) = self.target(i, PropKey::OnMenu) {
-                    return self.activate(target, PropKey::OnMenu, &[]);
-                }
-                Err(format!(
-                    "cannot open the menu of #{id}: neither it nor a view around it has .onMenu {{ … }}"
-                ))
+                self.pointer(i, id, local, menu)
             }
             "type" => {
                 args.validate(2, &[])?;
@@ -359,9 +351,7 @@ impl Screen<'_> {
                         args.pos[1].text()
                     ));
                 }
-                if self.flag(i, PropKey::Disabled)
-                    || !self.enter(i, PropKey::Value, Value::Int(index as i64))?
-                {
+                if !self.select(i, index as usize)? {
                     return Err(format!("cannot select in #{id}: it is disabled or busy"));
                 }
                 Ok(())

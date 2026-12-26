@@ -138,6 +138,30 @@ test "numeric id" { expect(element("42").text == "forty two") }
     yield [main]
     for name in ("first sized", "duplicate diagnosis", "inactive alternative", "nameless root", "numeric id"):
         yield [main, "--filter", name]
+    main.write_text('''state selected = 0
+state picks = 0
+state last = []
+VStack(spacing: 0) {
+    Segments(titles: ["One","Two"], selected: $selected).id("segments").onTap { picks += 1 }
+    Segments(titles: ["A","B"], selected: 0).id("unbound")
+    Segments(titles: ["A","B"], selected: 0).disabled(true).id("disabled")
+    VStack(spacing: 0) {
+        Rect().frame(width: 100, height: 20).id("first")
+        Rect().frame(width: 100, height: 20).id("second").onMenu { last = ["inner", x, y, segment] }
+        Rect().frame(width: 100, height: 20).disabled().id("off").onMenu { last = ["off"] }
+    }.onMenu { last = ["outer", x, y] }
+}
+''')
+    tests.write_text('''test "segment write" { select("segments", 1) select("segments", 1) expect(selected == 0 && picks == 2) }
+test "no binding" { select("unbound", 1) }
+test "disabled segment" { select("disabled", 1) }
+test "child menu" { menu("second", x: 4, y: 3) expect(last == ["inner", 4.0, 3.0, -1]) }
+test "parent menu" { menu("first", x: 7, y: 9) expect(last == ["outer", 7.0, 9.0]) }
+test "disabled menu" { menu("off", x: 1, y: 2) expect(last == ["outer", 1.0, 42.0]) }
+''')
+    yield [main]
+    for name in ("segment write", "no binding", "disabled segment", "child menu", "parent menu", "disabled menu"):
+        yield [main, "--filter", name]
     tests.write_text('test "compile" { expect(true) }')
     main.write_text('Text(unknown)\n')
     yield [main]
