@@ -22,7 +22,7 @@ pub(super) fn collect(
         sites: vec![None; doc.nodes.len()],
         issues,
         components: Default::default(),
-        remaining: doc.nodes.len().saturating_mul(4) + 32,
+        remaining: doc.nodes.len().saturating_mul(12) + 128,
     };
     let Ok(ast) = loom_compiler::parse(source) else {
         return map.sites;
@@ -52,7 +52,7 @@ pub(super) fn collect(
             }
         }
     }
-    map.roots(file, &ast.roots, doc.root, true, 0);
+    map.roots(Origin { file, caller: None }, &ast.roots, doc.root, true, 0);
     map.sites
 }
 
@@ -65,8 +65,52 @@ struct SourceMap<'a> {
     components: BTreeMap<String, (PathBuf, Rc<Component>)>,
     remaining: usize,
 }
+#[derive(Clone, Copy)]
+struct Origin<'a> {
+    file: &'a Path,
+    caller: Option<(&'a Origin<'a>, &'a [View])>,
+}
+impl<'a> Origin<'a> {
+    fn expand(self, views: &'a [View], out: &mut Vec<(Self, &'a View)>, remaining: &mut usize) {
+        for view in views {
+            if *remaining == 0 {
+                return;
+            }
+            *remaining -= 1;
+            let (name, fallback) = match view {
+                View::Local(..) => continue,
+                View::Content => ("content", None),
+                View::Slot(name, _, fallback, _) => (name.as_str(), fallback.as_deref()),
+                _ => {
+                    out.push((self, view));
+                    continue;
+                }
+            };
+            if let Some((parent, children)) = self.caller {
+                if let Some(body) = children.iter().find_map(|v| match v {
+                    View::Slot(key, _, Some(body), _) if key == name => Some(body),
+                    _ => None,
+                }) {
+                    parent.expand(body, out, remaining);
+                    continue;
+                }
+                if name == "content" && children.iter().any(|v| !matches!(v, View::Slot(..))) {
+                    for child in children {
+                        if !matches!(child, View::Slot(..)) {
+                            parent.expand(std::slice::from_ref(child), out, remaining)
+                        }
+                    }
+                    continue;
+                }
+            }
+            if let Some(body) = fallback {
+                self.expand(body, out, remaining)
+            }
+        }
+    }
+}
 impl SourceMap<'_> {
-    fn roots(&mut self, file: &Path, views: &[View], root: i32, visible: bool, depth: usize) {
+    fn roots(&mut self, origin: Origin, views: &[View], root: i32, visible: bool, depth: usize) {
         let Some(node) = self.doc.nodes.get(root as usize) else {
             return;
         };
@@ -77,12 +121,19 @@ impl SourceMap<'_> {
                 .count()
                 > 1
         {
-            self.group(file, views, &node.children, visible, depth)
+            self.group(origin, views, &node.children, visible, depth)
         } else {
-            self.group(file, views, &[root], visible, depth)
+            self.group(origin, views, &[root], visible, depth)
         }
     }
-    fn group(&mut self, file: &Path, views: &[View], indices: &[i32], visible: bool, depth: usize) {
+    fn group(
+        &mut self,
+        origin: Origin,
+        views: &[View],
+        indices: &[i32],
+        visible: bool,
+        depth: usize,
+    ) {
         if depth > 192 || self.remaining == 0 {
             return;
         }
@@ -99,23 +150,33 @@ impl SourceMap<'_> {
                 flattened.push(i)
             }
         }
-        let views = views.iter().filter(|v| !matches!(v, View::Local(..)));
-        if views.clone().count() != flattened.len() {
+        let mut expanded = Vec::new();
+        origin.expand(views, &mut expanded, &mut self.remaining);
+        if expanded.len() != flattened.len() {
             return;
         }
-        for (view, i) in views.zip(flattened) {
+        for ((origin, view), i) in expanded.into_iter().zip(flattened) {
+            let file = origin.file;
             let node = &self.doc.nodes[i as usize];
             match view {
                 View::Conditional(_, yes, no) if node.kind == NodeKind::Conditional => {
                     for (branch, index) in std::iter::once(yes).chain(no.iter()).zip(&node.children)
                     {
                         if let Some(group) = self.doc.nodes.get(*index as usize) {
-                            self.group(file, branch, &group.children, false, depth + 1);
+                            self.group(origin, branch, &group.children, false, depth + 1);
                         }
                     }
                 }
+                View::Conditional(loom_compiler::syntax::Expr::Literal(test), yes, no) => {
+                    let branch = if test.is_truthy() {
+                        yes.as_slice()
+                    } else {
+                        no.as_deref().unwrap_or_default()
+                    };
+                    self.roots(origin, branch, i, false, depth + 1)
+                }
                 View::ForEach { body, .. } if node.kind == NodeKind::ForEach => {
-                    self.group(file, body, &node.children, false, depth + 1);
+                    self.group(origin, body, &node.children, false, depth + 1);
                 }
                 View::Call {
                     name,
@@ -125,7 +186,11 @@ impl SourceMap<'_> {
                     ..
                 } => {
                     if let Some((path, component)) = self.components.get(name).cloned() {
-                        self.roots(&path, &component.body, i, false, depth + 1);
+                        let nested = Origin {
+                            file: &path,
+                            caller: children.as_deref().map(|body| (&origin, body)),
+                        };
+                        self.roots(nested, &component.body, i, false, depth + 1);
                         continue;
                     }
                     if NodeKind::named(name) != Some(node.kind) {
@@ -154,7 +219,7 @@ impl SourceMap<'_> {
                                     PropKey::Hidden | PropKey::Keyframes | PropKey::Opacity
                                 )
                             });
-                        self.group(file, children, &node.children, visible, depth + 1);
+                        self.group(origin, children, &node.children, visible, depth + 1);
                     }
                 }
                 _ => {}
@@ -399,6 +464,38 @@ VStack {
                 ("root.loom".into(), 12, 9),
                 ("row.loom".into(), 2, 5)
             ]
+        );
+    }
+    use crate::check::Environment;
+    #[test]
+    fn tracks_text_passed_through_a_component() {
+        let source = "component Card() { if true { content } }\nCard { Text(\"hello\") }";
+        let env = Environment::default();
+        let file = Path::new("page.loom");
+        let resolve = |name: &str, from: Option<&str>| env.resolve(Path::new("."), name, from);
+        let options = loom_compiler::Options {
+            libraries: &env.libraries,
+            trust: env.trust,
+            prelude: None,
+            resolver: Some(&resolve),
+            source_id: file.to_str(),
+            lints: false,
+            pixels: false,
+        };
+        let doc = loom_compiler::compile(source, &options).unwrap().document;
+        let result = collect(file, source, &doc, &mut vec![], &resolve);
+        let i = doc
+            .nodes
+            .iter()
+            .position(|n| n.kind == NodeKind::Text)
+            .unwrap();
+        assert_eq!(
+            result[i],
+            Some(Site {
+                file: "page.loom".into(),
+                line: 2,
+                column: 8
+            })
         );
     }
 }
