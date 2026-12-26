@@ -1,4 +1,3 @@
-use loom_strings::canonical;
 use std::collections::HashSet;
 
 use super::{Error, Limits, Reader, Words, consume, valid_index};
@@ -32,6 +31,46 @@ pub struct Clip<'a> {
     pub duration: f32,
     pub tracks: Vec<Track<'a>>,
     pub events: Vec<Event<'a>>,
+}
+
+#[cfg(target_vendor = "apple")]
+pub(super) use loom_strings::canonical as clip_key;
+
+#[cfg(not(target_vendor = "apple"))]
+pub(super) fn clip_key(name: &str) -> std::borrow::Cow<'_, str> {
+    use loom_strings::canonical;
+    use std::borrow::Cow;
+
+    if name.is_ascii() {
+        return Cow::Borrowed(name);
+    }
+    let added_in_unicode_17 = |c: char| {
+        matches!(u32::from(c),
+        0x1acf..=0x1add | 0x1ae0..=0x1aeb | 0x10efa..=0x10efb
+        | 0x1e6e3 | 0x1e6e6 | 0x1e6ee..=0x1e6ef | 0x1e6f5)
+    };
+    let mut marks = name.match_indices(added_in_unicode_17).peekable();
+    if marks.peek().is_none() {
+        return canonical(name);
+    }
+    let mut key = String::with_capacity(name.len());
+    let mut start = 0;
+    for (offset, mark) in marks {
+        key.push_str(&canonical(&name[start..offset]));
+        key.push_str(mark);
+        start = offset + mark.len();
+    }
+    key.push_str(&canonical(&name[start..]));
+    Cow::Owned(key)
+}
+
+#[test]
+fn clip_keys_follow_the_swift_unicode_version() {
+    assert_eq!(clip_key("e\u{301}\u{1acf}A\u{30a}"), clip_key("é\u{1acf}Å"));
+    assert_eq!(
+        clip_key("z\u{1acf}\u{334}") == clip_key("z\u{334}\u{1acf}"),
+        cfg!(target_vendor = "apple")
+    );
 }
 
 pub(super) fn valid_name(name: &str) -> bool {
@@ -129,7 +168,7 @@ pub(super) fn clips<'a>(
             return Err(LimitExceeded);
         }
         reader.check_size(&[(track_count, 16), (event_count, 9)])?;
-        *valid &= valid_name(name) && names.insert(canonical(name));
+        *valid &= valid_name(name) && names.insert(clip_key(name));
         let mut tracks = Vec::with_capacity(track_count);
         let mut seen = vec![false; joints];
         for _ in 0..track_count {

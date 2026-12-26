@@ -1,9 +1,8 @@
-use loom_strings::canonical;
 use std::collections::HashSet;
 
 use super::{
     Error, Limits, Mesh, Reader, Words,
-    animation::{valid_name, valid_times},
+    animation::{clip_key, valid_name, valid_times},
     consume,
 };
 use Error::{LimitExceeded, Malformed};
@@ -132,7 +131,7 @@ pub(super) fn validate(
     let mut names = HashSet::new();
     for clip in clips {
         if !valid_name(clip.name)
-            || !names.insert(canonical(clip.name))
+            || !names.insert(clip_key(clip.name))
             || !(0.0..=limits.duration).contains(&clip.duration)
             || clip.tracks.is_empty()
         {
