@@ -3308,9 +3308,14 @@ name = "loom-runtime"
 version = "0.1.0"
 dependencies = [
  "loom-regex",
+ "loom-text-tools",
  "loom-vectors",
  "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-text-tools"
+version = "0.1.0"
 
 [[package]]
 name = "loom-vectors"
