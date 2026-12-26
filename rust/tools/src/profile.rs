@@ -1,3 +1,5 @@
+mod manifest;
+use crate::Value;
 use crate::{check::Environment, files, json, protocol::Fields};
 use loom_compiler::{Prelude, libraries::Library};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -18,6 +20,7 @@ pub struct Profile {
 impl Profile {
     pub fn load(dir: &Path) -> Result<Self, String> {
         let body = files::bytes(&dir.join("profile.json"), 2 << 20, false)?;
+        std::str::from_utf8(&body).map_err(|_| "Invalid JSON")?;
         let value = json::read(&body, 65_536, 24, true).ok_or("Invalid JSON")?;
         let name = value
             .string("name")
@@ -108,11 +111,16 @@ impl Profile {
     }
 }
 
-pub fn library(path: &Path) -> Result<Library, String> {
+pub(crate) fn manifest(path: &Path) -> Result<(Library, Value), String> {
     let data = files::bytes(path, 2 << 20, false)?;
     let source = std::str::from_utf8(&data).map_err(|_| "Invalid JSON")?;
-    json::read(&data, 65_536, 24, true).ok_or("Invalid JSON")?;
-    Library::from_json(source)
+    let value = json::read(&data, 65_536, 24, true).ok_or("Invalid JSON")?;
+    manifest::validate(&value, source)?;
+    Ok((Library::from_json(source)?, value))
+}
+
+pub fn library(path: &Path) -> Result<Library, String> {
+    manifest(path).map(|(lib, _)| lib)
 }
 
 pub fn icon_table(path: &Path) -> Result<loom_vectors::table::Table, String> {
@@ -132,4 +140,125 @@ pub fn icon_table(path: &Path) -> Result<loom_vectors::table::Table, String> {
         return Err("Too many icons".into());
     }
     Ok(table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const WHOLE: &str = r#"{"name":"shop","summary":"S","binding":null,"extra":[1],"functions":[{"name":"shop.buy","parameters":["item","count"],"parameterDetails":[{"name":"item","type":"string","nullable":false},{"name":"count","type":"int","nullable":true}],"optional":1,"kind":"action","access":"app","summary":"Buys","permission":"shop.buy","returnType":null,"examples":["shop.buy(1)","x"],"sensitive":"money"}]}"#;
+
+    #[test]
+    fn manifest_types_and_sensitivity() {
+        let read = |s: &str| {
+            let value = json::read(s.as_bytes(), 65_536, 24, true).ok_or("Invalid JSON")?;
+            manifest::validate(&value, s)?;
+            Ok::<_, String>(value)
+        };
+        for (old, new) in [
+            ("", ""),
+            (r#""extra":[1]"#, r#""extra":[1,]"#),
+            (r#""binding":null,"#, ""),
+            ("null,\"extra\"", "\"Shop\",\"extra\""),
+            (r#""optional":1"#, r#""optional":1.0"#),
+            (r#""summary":"S""#, r#""summary":"😀""#),
+            (r#""examples":["shop.buy(1)","x"]"#, r#""examples":[]"#),
+        ] {
+            read(&WHOLE.replace(old, new)).unwrap();
+        }
+        for (old, new) in [
+            (r#""binding":null"#, r#""binding":1"#),
+            (r#""optional":1"#, r#""optional":1.5"#),
+            (r#""optional":1"#, r#""optional":true"#),
+            (r#""optional":1"#, r#""optional":99999999999999999999"#),
+            (r#""optional":1"#, r#""optional":01"#),
+            (r#""optional":1"#, r#""optional":null"#),
+            (r#""optional":1,"#, ""),
+            (r#""nullable":true"#, r#""nullable":1"#),
+            (r#""nullable":true"#, r#""nullable":null"#),
+            (r#","nullable":true"#, ""),
+            (r#""summary":"S""#, r#""summary":null"#),
+            (r#""summary":"S""#, r#""summary":"\ud800""#),
+            (r#""summary":"S""#, "\"summary\":\"\u{1}\""),
+            (
+                r#""parameters":["item","count"]"#,
+                r#""parameters":["item",2]"#,
+            ),
+            (r#""parameters":["item","count"]"#, r#""parameters":{}"#),
+            (r#""examples":["shop.buy(1)","x"]"#, r#""examples":[null]"#),
+            (r#""functions":["#, r#""functions":[null,"#),
+            (r#""functions":["#, r#""functions":[[],"#),
+            (r#""extra":[1]"#, r#""name":"twice""#),
+            (r#""sensitive":"money""#, r#""sensitive":7"#),
+            ("}]}", "}]"),
+        ] {
+            assert!(read(&WHOLE.replace(old, new)).is_err(), "{new}");
+        }
+        for tag in [
+            "signIn",
+            "security",
+            "sessions",
+            "account",
+            "secrets",
+            "money",
+            "developer",
+            "connection",
+        ] {
+            let value = read(&WHOLE.replace("money", tag)).unwrap();
+            let f = &value.field("functions").as_list().unwrap()[0];
+            assert_eq!(f.string("sensitive"), Some(tag));
+            let types = f
+                .field("parameterDetails")
+                .as_list()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{}{}",
+                        p.string("type").unwrap(),
+                        if p.field("nullable") == &Value::Bool(true) {
+                            "?"
+                        } else {
+                            ""
+                        }
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(types, ["string", "int?"]);
+        }
+        assert_eq!(
+            read(&WHOLE.replace("money", "cash")).unwrap_err(),
+            "invalid function sensitivity cash"
+        );
+    }
+
+    #[test]
+    fn profile_rejects_invalid_paths_utf8_and_repeated_keys() {
+        let root =
+            std::env::temp_dir().join(format!("loom-invalid-profile-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let path = root.join("profile.json");
+        for raw in [
+            "../outside.json",
+            "/etc/passwd",
+            r"\outside.json",
+            r"C:\outside.json",
+        ] {
+            fs::write(
+                &path,
+                format!(
+                    r#"{{"name":"Escape","libraries":[{}]}}"#,
+                    crate::docs::quote(raw)
+                ),
+            )
+            .unwrap();
+            assert!(Profile::load(&root).is_err())
+        }
+        let mut bytes = br#"{"name":"Shop","libraries":[]}"#.to_vec();
+        bytes[10] = 255;
+        fs::write(&path, bytes).unwrap();
+        assert!(Profile::load(&root).is_err());
+        fs::write(&path, r#"{"name":"A","name":"B","libraries":[]}"#).unwrap();
+        assert!(Profile::load(&root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

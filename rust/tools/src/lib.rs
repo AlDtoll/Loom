@@ -22,6 +22,7 @@ pub mod budget;
 pub mod catalog;
 pub mod diff;
 pub mod elements;
+pub mod export;
 pub mod files;
 pub mod find;
 pub mod mcp;

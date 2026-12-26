@@ -70,6 +70,9 @@ fn main() -> ExitCode {
         };
     }
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "export-profile" => {
+            command_result(args, loom_tools::export::command(args))
+        }
         [cmd, args @ ..] if cmd == "find" => match loom_tools::find::command(args) {
             Ok((text, ok)) => {
                 if !ok && cfg!(target_os = "macos") && !args.iter().any(|v| v == "--json") {
