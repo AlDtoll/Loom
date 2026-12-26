@@ -369,6 +369,29 @@ impl LayoutStyle {
         self.set(flag & !flag::DERIVED, on);
     }
 
+    pub fn parent_change(&self, next: &Self, vertical_parent: bool) -> super::tree::ParentChange {
+        use super::tree::ParentChange;
+        let differs = |a: f64, b: f64| a != b && !(a.is_nan() && b.is_nan());
+        let flags = self.flags ^ next.flags;
+        if flags & flag::HIDDEN != 0 {
+            return ParentChange::Visibility;
+        }
+        let read_above = flags & (flag::MASK | flag::FRACTIONAL | flag::COUNTER) != 0
+            || self.align_self != next.align_self
+            || self.margin != next.margin
+            || differs(self.grow, next.grow)
+            || differs(self.priority, next.priority)
+            || differs(self.max_width, next.max_width)
+            || differs(self.max_height, next.max_height)
+            || differs(self.width, next.width)
+            || differs(self.width_share, next.width_share)
+            || differs(self.height, next.height)
+            || differs(self.height_share, next.height_share)
+            || differs(self.min_height, next.min_height)
+            || !vertical_parent && differs(self.min_width, next.min_width);
+        if read_above { ParentChange::Placement } else { ParentChange::None }
+    }
+
     fn words(&self) -> [u64; WORDS] {
         let codes = [self.align.0, self.align_self.0, self.justify as u8, self.columns];
         let bits = |v: f64| if v.is_nan() { u64::MAX } else { v.to_bits() };
@@ -503,7 +526,7 @@ impl LayoutStyle {
         true
     }
 
-    fn derived(mut self) -> Self {
+    pub(super) fn derived(mut self) -> Self {
         let margin = self.margin != Insets::default();
         let infinite = |a: f64, b: f64| a == f64::INFINITY || b == f64::INFINITY;
         self.set(flag::BASELINE, self.align.baseline());
