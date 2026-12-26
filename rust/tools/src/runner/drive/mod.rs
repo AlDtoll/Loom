@@ -140,11 +140,7 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
         } else {
             ("@0".to_string(), 0, false)
         };
-        let hidden = hidden
-            || screen.flag(i, PropKey::Hidden)
-            || screen
-                .property(i, PropKey::Opacity)
-                .is_some_and(|v| v.as_double().is_some_and(|f| f <= 0.));
+        let hidden = hidden || screen.hidden(i);
         let Some(kind) = NodeKind::ALL
             .iter()
             .find(|k| **k as u8 == node.kind)

@@ -678,6 +678,13 @@ impl Screen<'_> {
         self.prop(index, key)
             .is_some_and(|p| self.runtime.values().truth(p.value).unwrap_or(false))
     }
+    pub fn hidden(&self, index: usize) -> bool {
+        self.flag(index, PropKey::Hidden)
+            || self
+                .prop(index, PropKey::Opacity)
+                .and_then(|prop| self.runtime.values().double(prop.value))
+                .is_some_and(|v| v <= 0.)
+    }
     pub fn ancestors(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(index), |i| self.parent(*i))
     }
@@ -689,7 +696,7 @@ impl Screen<'_> {
             ]);
         };
         let (frame, intersects) = self.viewport.bounds(i);
-        let visible = intersects && !self.ancestors(i).any(|n| self.flag(n, PropKey::Hidden));
+        let visible = intersects && !self.ancestors(i).any(|n| self.hidden(n));
         let text = |index| {
             self.property(index, PropKey::Text)
                 .map(|s| s.text())

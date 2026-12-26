@@ -195,3 +195,36 @@ test "mock" { scenario("fixed") advance(1000) handle("read") expect(instant == 7
     fs::remove_dir_all(&dir).unwrap();
     assert_eq!(report.summary(), "2 passed, 0 failed", "{}", report.json());
 }
+
+#[test]
+fn typing_extends_the_shown_text_and_opacity_hides_descendants() {
+    let dir = std::env::temp_dir().join(format!("loom-field-opacity-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"state title = "Ada"
+state alpha = 0
+VStack {
+    TextField("Name", text: $title).id("name")
+    VStack { Text(title).id("preview") }.opacity(alpha)
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "append and reveal" {
+    type("name", "Again")
+    expect(title == "AdaAgain")
+    expect(!element("preview").visible)
+    set(alpha: 1)
+    expect(element("preview").visible)
+}
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report.summary(), "1 passed, 0 failed", "{}", report.json());
+}
