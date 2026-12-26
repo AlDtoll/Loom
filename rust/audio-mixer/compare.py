@@ -198,8 +198,11 @@ def build():
         subprocess.run([swiftc, *flags, *extra, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", name,
                         "-emit-module-path", out / (name + ".swiftmodule"), *inputs, "-o", objects[-1]], check=True, cwd=out)
 
+    exported = out / "LoomSIMD.swift"
+    exported.write_text("@_exported import LoomPortableSIMD\n")
     for name in ("LoomWireBytes", "LoomPortableSIMD", "LoomSIMD", "LoomAudioPayload"):
-        module(name, sorted((sources / name).glob("*.swift")), "-package-name", "Loom")
+        files = [exported if path.name == exported.name else path for path in sorted((sources / name).glob("*.swift"))]
+        module(name, files, "-package-name", "Loom")
     for name, text in STUBS.items():
         stub = out / (name + ".swift")
         stub.write_text(text)
