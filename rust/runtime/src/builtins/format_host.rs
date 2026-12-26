@@ -45,6 +45,26 @@ pub(crate) fn finish(
         _ => Err(Error::InvalidReference),
     };
     match (op, facts) {
+        (
+            75,
+            [
+                Double(l),
+                Double(m),
+                Double(s),
+                Double(x),
+                Double(y),
+                Double(z),
+            ],
+        ) => {
+            let input = super::color::cube_root_inputs(v, first)?;
+            let roots = [*x, *y, *z];
+            if input.map(f64::to_bits) != [*l, *m, *s].map(f64::to_bits)
+                || !roots.iter().all(|r| (0.0..=1.01).contains(r))
+            {
+                return Err(Error::InvalidReference);
+            }
+            arena.list(&super::color::oklch(roots).map(Double))
+        }
         (59, [Double(count), Int(exponent), label @ String(_)]) => {
             let (scaled, unit) = file_size(v.double(first).ok_or(Error::InvalidReference)?);
             if unit as i64 != *exponent || scaled.to_bits() != count.to_bits() {
@@ -74,6 +94,47 @@ pub(crate) fn finish(
                 return Ok(Null);
             };
             arena.string(label)
+        }
+        (
+            81,
+            [
+                Int(offset),
+                Int(year),
+                Int(month),
+                Int(day),
+                Int(ordinal),
+                Int(weekday),
+                Int(hour),
+                Int(minute),
+                Int(second),
+            ],
+        ) => {
+            if offset.unsigned_abs() > 86400
+                || !(1..=12).contains(month)
+                || !(1..=31).contains(day)
+                || !(1..=7).contains(weekday)
+                || !(1..=366).contains(ordinal)
+                || !(0..24).contains(hour)
+                || !(0..60).contains(minute)
+                || !(0..60).contains(second)
+            {
+                return Err(Error::InvalidReference);
+            }
+            locale::record(
+                c,
+                arena,
+                &[
+                    ("year", Int(*year)),
+                    ("month", Int(*month)),
+                    ("day", Int(*day)),
+                    ("dayOfYear", Int(*ordinal)),
+                    ("weekday", Int(*weekday)),
+                    ("hour", Int(*hour)),
+                    ("minute", Int(*minute)),
+                    ("second", Int(*second)),
+                    ("tzOffset", Int(*offset)),
+                ],
+            )
         }
         (81, [Int(offset)]) => {
             let Some(seconds) = v.double(first) else {
@@ -162,7 +223,7 @@ pub(crate) fn finish(
             let hi = locale::record(c, arena, &[("seconds", Double(*end))])?;
             arena.list(&[lo, hi])
         }
-        (55..=60 | 66 | 82 | 84 | 85 | 103, [s @ String(_)]) => {
+        (55..=60 | 66 | 82 | 84 | 85 | 103 | 105 | 108, [s @ String(_)]) => {
             string(*s)?;
             Ok(*s)
         }

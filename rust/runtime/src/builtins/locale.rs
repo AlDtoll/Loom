@@ -139,6 +139,59 @@ pub(crate) fn date_parts(
     )
 }
 
+fn template(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 48
+        && s.bytes()
+            .all(|b| b"GyYuUQqMLwWdDFgEecabBhHKkjJmsSAzZOvVXx ',-./:".contains(&b))
+}
+fn style(s: &str) -> bool {
+    matches!(
+        s,
+        "short"
+            | "medium"
+            | "long"
+            | "full"
+            | "time"
+            | "dateTime"
+            | "shortDateTime"
+            | "longDateTime"
+            | "mediumDateTime"
+            | "dateTimeSeconds"
+    )
+}
+fn date_option(v: Values<'_>, option: Value) -> Result<bool> {
+    Ok(match option {
+        Null => true,
+        String(id) => {
+            let name = v.string(id)?;
+            style(name) || template(name)
+        }
+        Record(id) => {
+            let (keys, fields) = v.record(id)?;
+            if keys.len() > 3 {
+                return Ok(false);
+            }
+            let mut specified = false;
+            for (&key, &field) in keys.iter().zip(fields) {
+                match (v.string(key)?, field) {
+                    ("pattern" | "style" | "calendar", Null) => (),
+                    ("calendar", String(id)) if v.string(id)? == "gregorian" => (),
+                    ("pattern", String(id))
+                        if !specified && (1..=64).contains(&v.string(id)?.len()) =>
+                    {
+                        specified = true
+                    }
+                    ("style", String(id)) if !specified && style(v.string(id)?) => specified = true,
+                    _ => return Ok(false),
+                }
+            }
+            true
+        }
+        _ => false,
+    })
+}
+
 pub(super) fn call(
     constants: &Constants<'_>,
     arena: &mut Arena,
@@ -194,7 +247,7 @@ pub(super) fn call(
     let system = match op {
         55 => num(0).is_some_and(f64::is_finite),
         56 => num(0).is_some_and(f64::is_finite) && currency(1, true)?,
-        57 => date(0) && locale(2)? && zone(3)?,
+        57 => date(0) && date_option(v, a(1))? && locale(2)? && zone(3)?,
         58 => date(0) && date(1),
         59 => num(0).is_some_and(|n| n.is_finite() && n >= 0.0),
         60 => num(0).is_some_and(|n| (0.0..=253_402_300_799.0).contains(&n)),
@@ -243,14 +296,7 @@ pub(super) fn call(
                 && locale(2)?
         }
         83 => locale(0)?,
-        84 => {
-            string(0)?.is_some_and(|s| {
-                !s.is_empty()
-                    && s.len() <= 48
-                    && s.bytes()
-                        .all(|b| b"GyYuUQqMLwWdDFgEecabBhHKkjJmsSAzZOvVXx ',-./:".contains(&b))
-            }) && locale(1)?
-        }
+        84 => string(0)?.is_some_and(template) && locale(1)?,
         85 => {
             num(0).is_some_and(f64::is_finite)
                 && (a(1) == Null || integer(1).is_some())

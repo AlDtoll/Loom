@@ -1,7 +1,7 @@
 pub(crate) mod batch;
 pub(crate) mod canonical;
 pub(crate) mod collection;
-mod color;
+pub(crate) mod color;
 mod disc;
 pub(crate) mod emoji;
 pub(crate) mod format_host;

@@ -21,18 +21,19 @@ fn parts(body: &str) -> Vec<&str> {
     }
     parts
 }
+fn unhex(tail: &str) -> Text {
+    let bytes = (0..tail.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&tail[i..i + 2], 16).unwrap())
+        .collect();
+    Text::from_utf8(bytes).unwrap()
+}
 fn decode(input: &str, arena: &mut Arena) -> Value {
     let (tag, tail) = input.split_at(1);
     match tag {
         "i" => Int(tail.parse().unwrap()),
         "d" => Double(f64::from_bits(u64::from_str_radix(tail, 16).unwrap())),
-        "s" => {
-            let bytes = (0..tail.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&tail[i..i + 2], 16).unwrap())
-                .collect();
-            arena.string(Text::from_utf8(bytes).unwrap()).unwrap()
-        }
+        "s" => arena.string(unhex(tail)).unwrap(),
         "[" => {
             let text = tail.strip_suffix(']').unwrap();
             let values: Vec<_> = parts(text)
@@ -152,19 +153,46 @@ fn replay(
     )?;
     Ok(output[0])
 }
-fn compare(corpus: &str) {
+fn compare(corpus: &str, overrides: &str) {
+    let mut variants = overrides
+        .lines()
+        .map(|row| {
+            let (index, line) = row.split_once('\t').unwrap();
+            (index.parse::<usize>().unwrap(), line)
+        })
+        .peekable();
     assert!(!corpus.is_empty());
     let constants = Constants::default();
     let mut mismatch = 0;
     for (i, line) in corpus.lines().enumerate() {
         let mut arena = Arena::default();
-        let (input, expected) = line.rsplit_once('\t').unwrap();
+        let (input, mut expected) = line.rsplit_once('\t').unwrap();
+        if let Some((_, native)) = variants.next_if(|(n, _)| *n == i + 1) {
+            let (source, result) = native.rsplit_once('\t').unwrap();
+            assert_eq!(input, source);
+            expected = result;
+        }
         let mut fields = input.split('\t');
         let op = fields.next().unwrap().parse().unwrap();
-        let args: Vec<_> = fields.map(|arg| decode(arg, &mut arena)).collect();
+        let oversized = if matches!(op, 2 | 3 | 24) {
+            fields
+                .clone()
+                .next()
+                .and_then(|arg| arg.strip_prefix('s'))
+                .filter(|s| s.len() > 2 * STRING_BYTES)
+        } else {
+            None
+        };
+        let args: Vec<_> = if oversized.is_some() {
+            Vec::new()
+        } else {
+            fields.map(|arg| decode(arg, &mut arena)).collect()
+        };
         let mut facts = expected.split('|');
         let expected = facts.next().unwrap();
-        let result = if op == 207 {
+        let result = if let Some(large) = oversized {
+            text::transform(op, &unhex(large)).and_then(|out| arena.string(out.into_owned()))
+        } else if op == 207 {
             let name = Values {
                 constants: &constants,
                 arena: &arena,
@@ -391,13 +419,20 @@ fn compare(corpus: &str) {
             mismatch += 1;
         }
     }
+    assert!(variants.next().is_none());
     assert_eq!(mismatch, 0);
 }
 #[test]
 fn swift_reference() {
-    compare(include_str!("reference.tsv"));
+    let native = if cfg!(target_os = "linux") {
+        include_str!("reference-linux.tsv")
+    } else {
+        ""
+    };
+    compare(include_str!("reference.tsv"), native);
+    compare(include_str!("sorting.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
-        compare(&std::fs::read_to_string(path).unwrap())
+        compare(&std::fs::read_to_string(path).unwrap(), "")
     }
 }
 

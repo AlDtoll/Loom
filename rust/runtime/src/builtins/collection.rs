@@ -111,7 +111,15 @@ fn sort(
     let case =
         matches!(field, Some("upper" | "lower")) && items.iter().any(|i| matches!(i, String(_)));
     if case && !items.iter().all(|i| matches!(i, String(_))) {
-        return Err(Error::Unsupported("Swift mixed case sort"));
+        let mode = field.unwrap_or_default();
+        let keys = items
+            .iter()
+            .map(|&item| match item {
+                String(_) => Ok(item),
+                _ => v.lookup(item, mode),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        return ordered(forms, v, items, &keys, Some(mode));
     }
     if case || field.is_none() {
         return ordered(
@@ -129,6 +137,95 @@ fn sort(
         .collect::<Result<Vec<_>>>()?;
     ordered(forms, v, items, &keys, None)
 }
+fn sort_partial(order: &mut [usize], precedes: impl Fn(usize, usize) -> bool) {
+    let mut minimum = order.len();
+    let mut remainder = 0;
+    while minimum >= 64 {
+        remainder |= minimum & 1;
+        minimum >>= 1;
+    }
+    minimum += remainder;
+    let mut runs: Vec<usize> = Vec::new();
+    let mut scratch = Vec::new();
+    let mut start = 0;
+    while start < order.len() {
+        let mut end = start + 1;
+        if order.len() >= 64 && end < order.len() {
+            let descending = precedes(order[end], order[start]);
+            end += 1;
+            while end < order.len() && precedes(order[end], order[end - 1]) == descending {
+                end += 1;
+            }
+            if descending {
+                order[start..end].reverse();
+            }
+        }
+        while end < (start + minimum).min(order.len()) {
+            let mut i = end;
+            while i > start && precedes(order[i], order[i - 1]) {
+                order.swap(i, i - 1);
+                i -= 1;
+            }
+            end += 1;
+        }
+        runs.push(start);
+        start = end;
+        while runs.len() > 1 {
+            let n = runs.len();
+            let last = end - runs[n - 1];
+            let middle = runs[n - 1] - runs[n - 2];
+            let merge = if n >= 3 && runs[n - 2] - runs[n - 3] <= middle + last
+                || n >= 4 && runs[n - 3] - runs[n - 4] <= runs[n - 1] - runs[n - 3]
+            {
+                if runs[n - 2] - runs[n - 3] < last {
+                    n - 2
+                } else {
+                    n - 1
+                }
+            } else if middle <= last || end == order.len() {
+                n - 1
+            } else {
+                break;
+            };
+            let lo = runs[merge - 1];
+            let hi = runs.get(merge + 1).copied().unwrap_or(end);
+            let mid = runs.remove(merge);
+            scratch.clear();
+            if mid - lo < hi - mid {
+                scratch.extend_from_slice(&order[lo..mid]);
+                let (mut left, mut right) = (0, mid);
+                for dst in lo..hi {
+                    if left == scratch.len() {
+                        break;
+                    }
+                    order[dst] = if right < hi && precedes(order[right], scratch[left]) {
+                        right += 1;
+                        order[right - 1]
+                    } else {
+                        left += 1;
+                        scratch[left - 1]
+                    };
+                }
+            } else {
+                scratch.extend_from_slice(&order[mid..hi]);
+                let (mut left, mut right) = (mid, scratch.len());
+                for dst in (lo..hi).rev() {
+                    if right == 0 {
+                        break;
+                    }
+                    order[dst] = if left > lo && precedes(scratch[right - 1], order[left - 1]) {
+                        left -= 1;
+                        order[left]
+                    } else {
+                        right -= 1;
+                        scratch[right]
+                    };
+                }
+            }
+        }
+    }
+}
+
 fn ordered(
     forms: &super::canonical::Forms,
     v: Values<'_>,
@@ -141,38 +238,41 @@ fn ordered(
     }
     let mut strings = false;
     let mut numbers = false;
+    let mut partial = false;
     for &key in keys {
         match key {
-            String(id) => {
-                forms.key(v.string(id)?)?;
-                strings = true
-            }
+            String(_) => strings = true,
             Int(_) | Bool(_) => numbers = true,
             Double(d) if !d.is_nan() => numbers = true,
             Null => (),
-            _ => return Err(Error::Unsupported("Swift partial sort order")),
+            _ => partial = true,
         }
     }
-    if numbers && strings {
-        return Err(Error::Unsupported("Swift mixed sort order"));
-    }
+    partial |= numbers && strings;
     let spellings = if strings {
         let mut keys_normalized = Vec::with_capacity(keys.len());
-        for &key in keys {
+        for (i, &key) in keys.iter().enumerate() {
             let spelling = if let String(id) = key {
                 let s = v.string(id)?;
-                if let Some(mode) = case {
+                if let Some(mode) = case.filter(|_| matches!(items[i], String(_))) {
                     let converted: std::string::String = if mode == "upper" {
                         s.to_uppercase()
                     } else {
                         s.chars().flat_map(char::to_lowercase).collect()
                     };
-                    std::borrow::Cow::Owned(forms.key(&converted)?.to_owned())
+                    let normalized = forms.key(&converted)?;
+                    partial |= normalized.len() != converted.len();
+                    (
+                        std::borrow::Cow::Owned(normalized.to_owned()),
+                        converted.len(),
+                    )
                 } else {
-                    std::borrow::Cow::Borrowed(forms.key(s)?)
+                    let normalized = forms.key(s)?;
+                    partial |= normalized.len() != s.len();
+                    (std::borrow::Cow::Borrowed(normalized), s.len())
                 }
             } else {
-                std::borrow::Cow::Borrowed("")
+                (std::borrow::Cow::Borrowed(""), 0)
             };
             keys_normalized.push(spelling);
         }
@@ -186,7 +286,18 @@ fn ordered(
             (Null, Null) => Ordering::Equal,
             (Null, _) => Ordering::Greater,
             (_, Null) => Ordering::Less,
-            (String(_), String(_)) => spellings[i].cmp(&spellings[j]),
+            (String(_), String(_)) => {
+                let (a, alen) = &spellings[i];
+                let (b, blen) = &spellings[j];
+                if a.len() != b.len()
+                    && (a.len() != *alen || b.len() != *blen)
+                    && (a.starts_with(b.as_ref()) || b.starts_with(a.as_ref()))
+                {
+                    alen.cmp(blen)
+                } else {
+                    a.cmp(b)
+                }
+            }
             _ => v.compare(x, y).ok().flatten().unwrap_or(Ordering::Equal),
         }
     };
@@ -194,7 +305,11 @@ fn ordered(
         return Ok(None);
     }
     let mut order: Vec<_> = (0..items.len()).collect();
-    order.sort_by(compare);
+    if partial {
+        sort_partial(&mut order, |i, j| compare(&i, &j).is_lt());
+    } else {
+        order.sort_by(compare);
+    }
     Ok(Some(order.into_iter().map(|i| items[i]).collect()))
 }
 pub(super) fn call(

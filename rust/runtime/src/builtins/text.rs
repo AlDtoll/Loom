@@ -86,6 +86,23 @@ pub(super) fn find(text: &str, needle: &str, start: usize) -> Result<i64> {
     Ok(-1)
 }
 
+pub(super) fn transform(op: u8, source: &str) -> Result<Cow<'_, str>> {
+    Ok(match op {
+        2 if source.is_ascii() && !source.bytes().any(|b| b.is_ascii_lowercase()) => {
+            Cow::Borrowed(source)
+        }
+        3 if source.is_ascii() && !source.bytes().any(|b| b.is_ascii_uppercase()) => {
+            Cow::Borrowed(source)
+        }
+        2 => Cow::Owned(source.to_uppercase()),
+        3 => Cow::Owned(source.chars().flat_map(char::to_lowercase).collect()),
+        24 => {
+            plain(source)?;
+            Cow::Borrowed(source.trim_matches(|c| matches!(c, ' ' | '\t'..='\r')))
+        }
+        _ => return Err(Error::Builtin(op)),
+    })
+}
 pub(super) fn call(
     constants: &Constants<'_>,
     arena: &mut Arena,
@@ -120,29 +137,20 @@ pub(super) fn call(
         }
     }
     let source = text(v, a)?;
+    if matches!(op, 2 | 3 | 24) {
+        let result = transform(op, &source)?;
+        if matches!(a, String(_))
+            && matches!(result, Cow::Borrowed(_))
+            && result.len() == source.len()
+        {
+            return Ok(a);
+        }
+        return arena.string(result.into_owned());
+    }
     if source.len() > STRING_BYTES {
         return Ok(Null);
     }
     let result = match op {
-        2 | 3 => {
-            if op == 2 {
-                if matches!(a, String(_))
-                    && source.is_ascii()
-                    && !source.bytes().any(|b| b.is_ascii_lowercase())
-                {
-                    return Ok(a);
-                }
-                source.to_uppercase()
-            } else {
-                if matches!(a, String(_))
-                    && source.is_ascii()
-                    && !source.bytes().any(|b| b.is_ascii_uppercase())
-                {
-                    return Ok(a);
-                }
-                source.chars().flat_map(char::to_lowercase).collect()
-            }
-        }
         20 => {
             plain(&source)?;
             let mut out = std::string::String::with_capacity(source.len());
@@ -157,14 +165,6 @@ pub(super) fn call(
                 end = start;
             }
             out
-        }
-        24 => {
-            plain(&source)?;
-            let trimmed = source.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'));
-            if trimmed.len() == source.len() && matches!(a, String(_)) {
-                return Ok(a);
-            }
-            trimmed.to_owned()
         }
         31 => {
             plain(&source)?;
