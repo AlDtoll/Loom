@@ -19,6 +19,13 @@ pub struct Profile {
 
 impl Profile {
     pub fn load(dir: &Path) -> Result<Self, String> {
+        Self::load_with(dir, &mut |_, _| {})
+    }
+
+    pub(crate) fn load_with(
+        dir: &Path,
+        observe: &mut impl FnMut(&Library, &Value),
+    ) -> Result<Self, String> {
         let body = files::bytes(&dir.join("profile.json"), 2 << 20, false)?;
         std::str::from_utf8(&body).map_err(|_| "Invalid JSON")?;
         let value = json::read(&body, 65_536, 24, true).ok_or("Invalid JSON")?;
@@ -55,7 +62,9 @@ impl Profile {
             .ok_or("profile libraries must be a list")?
         {
             let path = files::profile_path(dir, lib.as_str().ok_or("library path must be text")?)?;
-            libraries.push(library(&path)?);
+            let (lib, raw) = manifest(&path)?;
+            observe(&lib, &raw);
+            libraries.push(lib);
         }
         let icons = value
             .string("icons")

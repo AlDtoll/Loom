@@ -142,6 +142,13 @@ fn excerpt<'a>(line: &'a str, needle: &str) -> Cow<'a, str> {
 }
 
 pub fn grep(query: &str, libraries: &str) -> Option<String> {
+    grep_with(query, libraries, std::iter::empty())
+}
+pub fn grep_with<'a>(
+    query: &str,
+    libraries: &'a str,
+    extra: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<String> {
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     let first = *words.first()?;
@@ -150,6 +157,7 @@ pub fn grep(query: &str, libraries: &str) -> Option<String> {
         .iter()
         .filter_map(|&id| page(id).map(|text| (id, text)))
         .chain([("libraries", libraries)])
+        .chain(extra)
         .collect();
     let mut hits = Vec::new();
     let mut total = 0;

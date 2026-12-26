@@ -5,16 +5,29 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn posix(error: std::io::Error) -> String {
+    if cfg!(unix)
+        && let Some(code) = error.raw_os_error()
+    {
+        let description = error.to_string();
+        let text = description
+            .split_once(" (os error ")
+            .map_or(description.as_str(), |(s, _)| s);
+        return format!("Error Domain=NSPOSIXErrorDomain Code={code} \"{text}\"");
+    }
+    error.to_string()
+}
+
 pub fn bytes(path: &Path, limit: usize, allow_empty: bool) -> Result<Vec<u8>, String> {
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    let meta = fs::metadata(path).map_err(posix)?;
     if !meta.is_file() || (!allow_empty && meta.len() == 0) || meta.len() > limit as u64 {
         return Err("Invalid file size or type".into());
     }
-    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = fs::File::open(path).map_err(posix)?;
     let mut data = Vec::with_capacity(meta.len() as usize);
     file.take(limit as u64 + 1)
         .read_to_end(&mut data)
-        .map_err(|e| e.to_string())?;
+        .map_err(posix)?;
     if data.len() > limit {
         return Err("File exceeds its size limit".into());
     }

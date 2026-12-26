@@ -1,6 +1,6 @@
 use crate::{
     check::Environment,
-    profile::{Profile, library},
+    profile::{Profile, manifest},
 };
 use loom_compiler::{Prelude, Trust};
 use std::{
@@ -81,6 +81,12 @@ impl<'a> Arguments<'a> {
         Ok(configured)
     }
     pub fn environment(&self) -> Result<Configured, String> {
+        self.environment_with(|_, _| {})
+    }
+    pub(crate) fn environment_with(
+        &self,
+        mut observe: impl FnMut(&loom_compiler::libraries::Library, &crate::Value),
+    ) -> Result<Configured, String> {
         let trust = match self.values.get("--trust").copied().unwrap_or("app") {
             "app" => Trust::App,
             "user" => Trust::User,
@@ -94,7 +100,8 @@ impl<'a> Arguments<'a> {
         let mut profile = None;
         let mut prelude = None;
         if let Some(&dir) = self.values.get("--profile") {
-            let mut p = Profile::load(Path::new(dir)).map_err(|e| format!("{dir}: {e}"))?;
+            let mut p = Profile::load_with(Path::new(dir), &mut observe)
+                .map_err(|e| format!("{dir}: {e}"))?;
             if let Some(source) = &p.prelude {
                 prelude = Some((p.prelude_path.clone(), source.clone()));
             }
@@ -117,8 +124,9 @@ impl<'a> Arguments<'a> {
             env.prelude = Some(Prelude::parse(source).map_err(|e| e.to_string())?)
         }
         for &path in &self.libraries {
-            let lib = library(Path::new(path)).map_err(|e| format!("{path}: {e}"))?;
+            let (lib, raw) = manifest(Path::new(path)).map_err(|e| format!("{path}: {e}"))?;
             if !env.libraries.has_library(&lib.name) {
+                observe(&lib, &raw);
                 env.libraries.declare(lib)
             }
         }

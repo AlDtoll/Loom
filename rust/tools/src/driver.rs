@@ -270,58 +270,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
 
         [cmd, args @ ..] if cmd == "check" => check_command::run(args),
-        [cmd, args @ ..] if cmd == "docs" => {
-            use crate::docs::{lookup, quote, topics};
-            let json = args.iter().any(|s| s == "--json");
-            let topic = args
-                .iter()
-                .filter(|s| *s != "--json")
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join(" ");
-            if topic.is_empty() {
-                let topics = topics();
-                if json {
-                    println!(
-                        "{{\"ok\":true,\"topics\":[{}]}}",
-                        topics
-                            .iter()
-                            .map(|t| quote(t))
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    );
-                } else {
-                    println!("topics: {}", topics.join(", "));
-                }
-                return ExitCode::SUCCESS;
-            }
-            if let Some(text) = lookup(&topic, cfg!(target_os = "macos") && !json) {
-                if json {
-                    println!(
-                        "{{\"ok\":true,\"text\":{},\"topic\":{}}}",
-                        quote(&text),
-                        quote(&topic)
-                    );
-                } else {
-                    print!("{text}");
-                    if !text.is_empty() && !text.ends_with('\n') {
-                        println!();
-                    }
-                }
-                ExitCode::SUCCESS
-            } else {
-                let error = format!(
-                    "nothing named {topic} in the docs; \"search {topic}\" finds lines that mention it. Topics: {}; also a view, modifier or function name, \"<topic> <heading>\" or \"search <words>\"",
-                    topics().join(", ")
-                );
-                if json {
-                    println!("{{\"error\":{},\"ok\":false}}", quote(&error));
-                } else {
-                    eprintln!("{error}");
-                }
-                ExitCode::FAILURE
-            }
-        }
+        [cmd, args @ ..] if cmd == "docs" => command_result(args, crate::docs::run(args)),
         [cmd, path] if cmd == "fmt" => match fs::read_to_string(path).and_then(|source| {
             io::stdout()
                 .lock()

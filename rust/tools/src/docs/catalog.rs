@@ -54,6 +54,7 @@ const SECONDARY: &[&str] = &[
 pub struct Catalog {
     pub entries: Vec<Value>,
     pub libraries: Vec<Value>,
+    host: Vec<Section>,
     index: OnceCell<Index>,
     reference: OnceCell<String>,
 }
@@ -82,6 +83,24 @@ impl Catalog {
         Self {
             entries: items(include_str!("../../resources/entries.jsonl")),
             libraries: items(include_str!("../../resources/libraries.jsonl")),
+            host: Vec::new(),
+            index: OnceCell::new(),
+            reference: OnceCell::new(),
+        }
+    }
+    pub(super) fn extending(&self, libraries: &[Value], host: Vec<Section>) -> Self {
+        let mut libs = self.libraries.clone();
+        for lib in libraries {
+            let name = get(lib, "name");
+            match libs.binary_search_by_key(&name, |v| get(v, "name")) {
+                Ok(index) => libs[index] = lib.clone(),
+                Err(index) => libs.insert(index, lib.clone()),
+            }
+        }
+        Self {
+            entries: self.entries.clone(),
+            libraries: libs,
+            host,
             index: OnceCell::new(),
             reference: OnceCell::new(),
         }
@@ -213,6 +232,7 @@ impl Catalog {
                 });
             }
         }
+        out.extend_from_slice(&self.host);
         out
     }
 }
@@ -280,6 +300,16 @@ pub fn symbol(raw: &str) -> Option<String> {
                 .filter(|(_, s)| sections::names(s.heading).any(|v| v == p.1.name())),
         );
     }
+    if exact.is_empty()
+        && !with(|c| {
+            c.entries.iter().any(|e| {
+                matches!(get(e, "kind"), "function" | "keyword" | "timer") && get(e, "name") == name
+            })
+        })
+        && let Some(hit) = definitions(name)
+    {
+        return Some(hit);
+    }
     if exact.is_empty() {
         let forms = [
             format!("`{name}`"),
@@ -317,5 +347,122 @@ pub fn symbol(raw: &str) -> Option<String> {
             })
             .collect();
         (!found.is_empty()).then(|| sections::clip(&found.join("\n\n"), 4000))
+    })
+}
+
+fn definitions(term: &str) -> Option<String> {
+    let lower = term.to_lowercase();
+    let word = !lower.is_empty() && lower.chars().all(char::is_alphanumeric);
+    let variant = lower
+        .strip_suffix('s')
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{lower}s"));
+    let mentions = |s: &str| {
+        word && s
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| !w.is_empty() && (w == lower || w == variant))
+    };
+    let code = [
+        format!("`{term}("),
+        format!("`{term}`"),
+        format!("`{term} "),
+        format!("`.{term}("),
+        format!("`.{term}`"),
+    ];
+    let has_code = |s: &str| code.iter().any(|x| s.contains(x));
+    let mut hits = Vec::new();
+    for topic in super::topics() {
+        let Some(text) = super::page(topic) else {
+            continue;
+        };
+        let penalty = if SECONDARY.contains(&topic) { 40 } else { 0 };
+        for section in sections::sections(text) {
+            let place = || format!("{topic} topic, {}\n\n", section.heading);
+            if section.heading.replace('`', "").to_lowercase() == lower || mentions(section.heading)
+            {
+                hits.push((
+                    100 - penalty,
+                    place() + &sections::clip(&section.text(), 1500),
+                ));
+                continue;
+            }
+            let mut fence = false;
+            let mut header = None;
+            let mut best = (0, String::new());
+            for line in section.body {
+                if line.starts_with("```") {
+                    fence = !fence
+                }
+                if fence {
+                    continue;
+                }
+                if !line.starts_with('|') {
+                    header = None
+                } else if header.is_none() {
+                    header = Some(line);
+                    continue;
+                }
+                let lead = line.trim().trim_start_matches(['-', ' ']);
+                let score = if header.is_some() {
+                    if !line.starts_with("| ") {
+                        continue;
+                    }
+                    let first = line[1..].split('|').next().unwrap_or_default().trim_start();
+                    if code.iter().any(|s| first.starts_with(s)) {
+                        85
+                    } else if has_code(first) {
+                        72
+                    } else if mentions(first) {
+                        70
+                    } else {
+                        0
+                    }
+                } else if let Some((bold, _)) =
+                    lead.strip_prefix("**").and_then(|s| s.split_once("**"))
+                {
+                    if has_code(bold) {
+                        90
+                    } else if mentions(bold) {
+                        85
+                    } else if has_code(lead) {
+                        78
+                    } else {
+                        0
+                    }
+                } else if code.iter().take(3).any(|s| lead.starts_with(s)) {
+                    75
+                } else if penalty == 0 && has_code(lead) {
+                    50
+                } else {
+                    0
+                };
+                let score = score - penalty;
+                if score >= 50 && score > best.0 {
+                    best = (
+                        score,
+                        match header {
+                            Some(h) => format!("{h}\n|---|---|\n{line}"),
+                            None => line.trim().to_owned(),
+                        },
+                    )
+                }
+            }
+            if best.0 > 0 {
+                hits.push((best.0, place() + &best.1))
+            }
+        }
+    }
+    hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+    (!hits.is_empty()).then(|| {
+        sections::clip(
+            &hits
+                .into_iter()
+                .take(4)
+                .map(|(_, s)| s)
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            4000,
+        )
     })
 }

@@ -350,3 +350,6 @@ pub mod reference;
 pub mod search;
 mod sections;
 mod vocabulary;
+
+mod command;
+pub(crate) use command::run;
