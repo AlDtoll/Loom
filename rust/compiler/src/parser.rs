@@ -627,6 +627,28 @@ impl Parser {
         let pure_failure = match self.pure_function_block() {
             Ok((bindings, body)) => {
                 if !bindings.is_empty() {
+                    if generics.is_empty()
+                        && let Expr::Call(callee, _, _) = &body
+                        && Builtin::named(callee).is_none()
+                        && EachOp::named(callee).is_none()
+                    {
+                        let saved = (self.p, self.depth, self.warnings.len(), self.found_unclosed_brace);
+                        self.p = saved_p;
+                        if let Ok(stmts) = self.action_block() {
+                            f.action_readings.insert(
+                                name.clone(),
+                                ActionFunction {
+                                    name: name.clone(),
+                                    params: params.clone(),
+                                    body: stmts,
+                                    is_async: false,
+                                    loc: l,
+                                },
+                            );
+                        }
+                        (self.p, self.depth, _, self.found_unclosed_brace) = saved;
+                        self.warnings.truncate(saved.2);
+                    }
                     f.func_bindings.insert(name.clone(), bindings);
                 }
                 f.functions.push(PureFunction { name, params, body, loc: l });

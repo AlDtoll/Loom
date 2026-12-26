@@ -504,6 +504,10 @@ fn swift_wire_format() {
             "Text { Span(\"x\").pill(\"red\", padding: 4).kerning(2) }\n",
             "4c4f4f4d060008000a6261636b67726f756e64116261636b67726f756e6450616464696e67046b65726e0470696c6c0474657874037265640178010501020304050000000000010300017d000601080005060308030402050700000000070000",
         ),
+        (
+            "state items = [\"a\"]\nfunc add(title) {\n    let item = trim(title)\n    items.append(item)\n}\nfunc addTwice(title) {\n    let doubled = title + title\n    add(doubled)\n}\nfunc addOnce(title) { addTwice(title) }\nText(\"ok\").onTap { addOnce(\"b\") }\n",
+            "4c4f4f4d07000500056974656d7301610162026f6b00000101060105020006010005030102000302010201060001020202020309180101020403020a00000f01020a01010f02040a02020a03030a0404010005010300020000050423030000000000070000",
+        ),
     ];
     for (source, expected) in cases {
         let result = compile(source, &options).unwrap();

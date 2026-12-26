@@ -163,6 +163,12 @@ pub struct ActionFunction {
     pub loc: Location,
 }
 
+impl ActionFunction {
+    pub fn is_single_call(&self) -> bool {
+        !self.is_async && matches!(self.body.as_slice(), [Stmt::Host(..) | Stmt::CallAction { .. }])
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PureBinding {
     pub name: String,
@@ -330,6 +336,7 @@ pub struct FileAst {
     pub state: Vec<(String, Expr, Location)>,
     pub components: BTreeMap<String, std::rc::Rc<Component>>,
     pub functions: Vec<PureFunction>,
+    pub action_readings: BTreeMap<String, ActionFunction>,
     pub action_functions: BTreeMap<String, ActionFunction>,
     pub voxels: Vec<Asset>,
     pub game_assets: Vec<Asset>,

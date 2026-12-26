@@ -1083,16 +1083,65 @@ impl<'a> Codegen<'a> {
         Ok(document)
     }
 
+    fn calls_action<'f>(&'f self, first: &'f str, known: &mut HashMap<&'f str, bool>) -> bool {
+        use crate::syntax::Stmt;
+        let mut chain = Vec::new();
+        let mut name = first;
+        let result = loop {
+            if let Some(value) = known.get(name) {
+                break *value;
+            }
+            known.insert(name, false);
+            chain.push(name);
+            let reading = self.file.action_readings.get(name);
+            let Some(function) = reading.or_else(|| self.file.action_functions.get(name)) else {
+                break false;
+            };
+            if reading.is_none() && !function.is_single_call() {
+                break true;
+            }
+            match function.body.last() {
+                Some(Stmt::Host(callee, _, _)) => {
+                    break self.libraries.function_of_kind(callee, FunctionKind::Action).is_some();
+                }
+                Some(Stmt::CallAction { name: callee, .. }) if !function.params.contains(callee) => name = callee,
+                Some(
+                    Stmt::Emit(..) | Stmt::Append(..) | Stmt::Remove(..) | Stmt::Toggle(..) | Stmt::CancelTimer(..),
+                ) => {
+                    if let Some(Ast::Call(callee, _, _)) = self.pure_declaration(name).map(|f| &f.body) {
+                        break self.pure_declaration(&self.symbol(callee, 0)).is_none()
+                            && self.enum_constructor(callee, &Scope::root(0)).is_none();
+                    }
+                    break true;
+                }
+                _ => break false,
+            }
+        };
+        for name in chain {
+            known.insert(name, result);
+        }
+        result
+    }
+
     fn compile_functions(&mut self) -> Result<()> {
         let file = self.file.clone();
         let mut promoted = Vec::new();
-        self.resolved_action_functions = file.action_functions.clone();
+        let mut actions = file.action_functions.clone();
+        let mut known = HashMap::new();
+        for (name, action) in &file.action_readings {
+            if self.calls_action(name, &mut known) {
+                actions.insert(name.clone(), action.clone());
+            }
+        }
+        self.resolved_action_functions = actions;
+        let mut pure_functions: Vec<_> =
+            file.functions.iter().filter(|f| !self.resolved_action_functions.contains_key(&f.name)).collect();
         if !self.resolved_action_functions.is_empty() {
-            let known_pure: HashSet<&str> = file.functions.iter().map(|f| f.name.as_str()).collect();
+            let known_pure: HashSet<&str> = pure_functions.iter().map(|f| f.name.as_str()).collect();
             let mut waiting: HashMap<String, Vec<String>> = HashMap::new();
             let mut ready: Vec<String> = Vec::new();
             for (name, action) in &file.action_functions {
-                if action.is_async || action.body.len() != 1 {
+                if !action.is_single_call() {
                     continue;
                 }
                 match &action.body[0] {
@@ -1106,7 +1155,7 @@ impl<'a> Codegen<'a> {
                     crate::syntax::Stmt::CallAction { name: callee, .. } => {
                         if Builtin::named(callee).is_some()
                             || EachOp::named(callee).is_some()
-                            || known_pure.contains(callee.as_str())
+                            || known_pure.contains(self.symbol(callee, self.origin(name)).as_str())
                         {
                             ready.push(name.clone());
                         } else if file.action_functions.contains_key(callee) {
@@ -1135,7 +1184,7 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
-        let mut pure_functions: Vec<_> = file.functions.iter().chain(&promoted).collect();
+        pure_functions.extend(&promoted);
         pure_functions.sort_by_key(|f| (f.loc.offset >= PRELUDE_BASE, f.loc.offset % PRELUDE_BASE));
         for af in self.resolved_action_functions.values() {
             if Builtin::named(&af.name).is_some() || EachOp::named(&af.name).is_some() {
