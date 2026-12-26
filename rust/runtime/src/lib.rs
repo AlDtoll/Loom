@@ -4,3 +4,8 @@ pub mod binary;
 pub mod document;
 pub mod model;
 pub mod number;
+pub mod values;
+mod operations;
+mod builtins;
+mod vm;
+pub mod session;
