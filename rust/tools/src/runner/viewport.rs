@@ -28,7 +28,7 @@ impl TextHost for Fallback {
         }
         TextAnswer {
             size: Size {
-                width: width as f64 * 7.,
+                width: (width as f64 * 7.).min(max_width.max(0.)),
                 height: lines as f64 * 16.,
             },
             reusable: true,

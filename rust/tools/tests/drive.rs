@@ -137,6 +137,14 @@ fn reports_small_targets_and_nonstandard_spacing() {
     )
     .unwrap();
     let findings = replies[0].field("findings").as_list().unwrap();
+    let label = replies[0]
+        .field("rows")
+        .as_list()
+        .unwrap()
+        .iter()
+        .find(|r| r.string("text") == Some("Small"))
+        .unwrap();
+    assert!(!label.field("visible").is_truthy());
     assert_eq!(findings[0].string("rule"), Some("spacing"));
     assert_eq!(findings[1].string("rule"), Some("target"));
     assert_eq!(findings[1].string("detail"), Some("18.0 × 16.0 pt"));
