@@ -587,7 +587,7 @@ impl Codegen<'_> {
         if self.lints {
             let imported = self.imported_file(scope);
             if loc.offset < PRELUDE_BASE || imported.is_some() {
-                if is_dynamic && !has_static_repeat_bound(items) {
+                if self.performance_checks && is_dynamic && !has_static_repeat_bound(items) {
                     let collection = if let Ast::Ident(name, _) = items { name.as_str() } else { "items" };
                     let mut warning = error(
                         format!(

@@ -327,6 +327,7 @@ pub(crate) struct Codegen<'a> {
     json_schemas: HashMap<String, Value>,
     warnings: Vec<CompileError>,
     lints: bool,
+    performance_checks: bool,
     dynamic_repeat_warnings: HashMap<i32, CompileError>,
     constant_repeat_slots: HashMap<i32, i32>,
     linted_padding: HashSet<u64>,
@@ -384,7 +385,12 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
     if kind == Kind::Modifier
         && matches!(
             name,
-            "dropKinds"
+            "onZoom"
+                | "onZoomOut"
+                | "onDrop"
+                | "onDropHover"
+                | "holdsFirst"
+                | "dropKinds"
                 | "lineWidth"
                 | "longPressDelay"
                 | "pixelSnap"
@@ -468,8 +474,9 @@ pub use prelude::Prelude;
 
 pub type Resolver<'r> = &'r dyn Fn(&str, Option<&str>) -> std::result::Result<ModuleSource, String>;
 
-pub(crate) fn compile(source: &str, options: &crate::Options) -> Result<Compiled> {
+pub(crate) fn compile(source: &str, options: &crate::Options, performance_checks: bool) -> Result<Compiled> {
     let mut codegen = codegen(source, options, options.lints)?;
+    codegen.performance_checks = performance_checks && options.lints;
     let result = codegen.run();
     codegen.spend(0, None)?;
     let document = result.map_err(|e| codegen.placed(e))?;
@@ -629,6 +636,7 @@ impl<'a> Codegen<'a> {
             json_schemas: HashMap::new(),
             warnings: Vec::new(),
             lints,
+            performance_checks: false,
             dynamic_repeat_warnings: HashMap::new(),
             constant_repeat_slots: HashMap::new(),
             linted_padding: HashSet::new(),
@@ -909,7 +917,7 @@ impl<'a> Codegen<'a> {
             }
             handlers.push(crate::Handler { name: h.name.as_str().into(), parameters: h.params.len(), action });
         }
-        if !self.dynamic_repeat_warnings.is_empty() {
+        if self.performance_checks && !self.dynamic_repeat_warnings.is_empty() {
             let written = written_slots(&self.actions);
             self.warn_about_eager_repeats(root, &written);
         }
