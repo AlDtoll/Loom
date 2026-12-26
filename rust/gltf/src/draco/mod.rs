@@ -117,13 +117,13 @@ impl Mesh {
             }
             1 => {
                 let conn = Connectivity::read(&mut r, faces, points, max)?;
-                m.indices = conn.points;
                 let count = r.byte()?;
                 let mut layouts = Vec::with_capacity(count);
                 for _ in 0..count {
                     layouts.push((r.byte()? as i8, r.byte()?, r.byte()?))
                 }
                 let groups = descriptions(&mut r, count)?;
+                m.indices = conn.points?;
                 let mut known: [Option<Mapping>; 2] = [None, None];
                 for ((table, kind, order), group) in layouts.into_iter().zip(groups) {
                     if (table >= 0 && table as usize >= conn.tables.len()) || kind > 1 || order > 1

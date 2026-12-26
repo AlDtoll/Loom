@@ -78,6 +78,9 @@ def fixtures():
         for value in re.findall(r'webp: "([^"]+)"',sample):
             image=base64.b64decode(value)
             yield from textured(image)
+        sample=(pkg.parents[1]/"Tests/LoomGLTFTests/GLTFJPEGTests.swift").read_text()
+        for value in re.findall(r'jpeg: "([^"]+)"',sample):
+            yield from textured(base64.b64decode(value))
         for codec in (71,74,77,80,83,98):
             for size in (1,4,11,48):
                 header=bytearray(148)
@@ -97,6 +100,9 @@ def fixtures():
         yield seeds[0]
         draco=base64.b64decode(seeds[4])
         assert b'"NORMAL":2,"POSITION":0' in draco
+        damaged=bytearray(draco)
+        damaged[damaged.index(b"DRACO")+30]^=32
+        yield base64.b64encode(damaged)
         yield base64.b64encode(draco.replace(b'"NORMAL":2,"POSITION":0',b'"NORMAL":2,"POSITION":2'))
         for mode in ("STEP","LINEAR","CUBICSPLINE"):
             for count in (1,2,4,6):

@@ -123,7 +123,7 @@ impl Corners {
 pub(super) struct Connectivity {
     pub corners: Arc<Corners>,
     pub tables: Vec<Option<Arc<Corners>>>,
-    pub points: Vec<u32>,
+    pub points: Result<Vec<u32>>,
 }
 struct Builder {
     t: Corners,
@@ -277,7 +277,7 @@ impl Connectivity {
             .iter_mut()
             .map(|flags| b.t.split(flags).map(Arc::new))
             .collect();
-        let indices = b.points(&tables, points)?;
+        let indices = b.points(&tables, points);
         Ok(Self {
             corners: Arc::new(b.t),
             tables,

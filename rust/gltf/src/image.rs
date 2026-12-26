@@ -80,6 +80,9 @@ pub(super) fn decode(data: &[u8], options: Options, alpha: bool) -> Option<Image
     if options.limits.texture_dimension == 0 {
         return None;
     }
+    if data.starts_with(&[255, 216, 255]) {
+        return jpeg::decode(data, options);
+    }
     if data.starts_with(b"RIFF") {
         return webp::decode(data, options, alpha);
     }
@@ -311,6 +314,7 @@ fn png(data: &[u8], options: Options, alpha: bool) -> Option<Image> {
 mod dds;
 mod etc;
 mod huffman;
+mod jpeg;
 mod ktx;
 mod lossless;
 mod vp8;
