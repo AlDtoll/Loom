@@ -110,6 +110,63 @@ fn string_reply(v: Values<'_>, facts: &[Value]) -> Result<Value> {
     }
 }
 
+fn named_day(c: &Constants<'_>, a: &mut Arena, seconds: f64, facts: &[Value]) -> Result<Value> {
+    let v = Values {
+        constants: c,
+        arena: a,
+    };
+    let [
+        original @ String(full),
+        now,
+        Int(offset),
+        Int(current),
+        String(name),
+        Bool(numeric),
+        Int(start),
+        Int(end),
+    ] = facts
+    else {
+        return string_reply(v, facts);
+    };
+    let text = v.string(*full)?;
+    let name = v.string(*name)?;
+    let now = v
+        .double(*now)
+        .filter(|n| n.abs() < 1e12)
+        .ok_or(Error::InvalidReference)?;
+    if offset.unsigned_abs() > 64800 || current.unsigned_abs() > 64800 {
+        return Err(Error::InvalidReference);
+    }
+    let day = |s: f64, offset: i64| {
+        let instant = (s - super::locale::EPOCH).floor() as i64;
+        (instant + offset).div_euclid(86400)
+    };
+    if *numeric
+        || (*start, *end) == (-1, -1)
+        || day(seconds, *offset).abs_diff(day(now, *current)) > 2
+    {
+        return Ok(*original);
+    }
+    let first = usize::try_from(*start).map_err(|_| Error::InvalidReference)?;
+    let last = usize::try_from(*end).map_err(|_| Error::InvalidReference)?;
+    let written = text
+        .get(first..last)
+        .filter(|s| !s.is_empty())
+        .ok_or(Error::InvalidReference)?;
+    if written == name {
+        return Ok(*original);
+    }
+    let length = text.len() - written.len() + name.len();
+    if length > crate::values::STRING_BYTES {
+        return Ok(Null);
+    }
+    let mut result = Text::with_capacity(length);
+    result.push_str(&text[..first]);
+    result.push_str(name);
+    result.push_str(&text[last..]);
+    a.string(result)
+}
+
 enum MatchResult {
     Missing,
     Original,
@@ -431,9 +488,8 @@ pub(crate) fn resolve(
                     }
                     return string_reply(v, rest);
                 }
-                "format.time" | "format.dateTime" if n.abs() < 1e12 => {
-                    return string_reply(v, facts);
-                }
+                "format.time" if n.abs() < 1e12 => return string_reply(v, facts),
+                "format.dateTime" if n.abs() < 1e12 => return named_day(c, a, n, facts),
                 _ => return Ok(Null),
             }
         }

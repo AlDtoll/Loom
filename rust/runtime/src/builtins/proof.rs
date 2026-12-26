@@ -754,6 +754,8 @@ fn swift_reference() {
     compare(include_str!("work.tsv"), "");
     compare(include_str!("json-keys.tsv"), "");
     compare(include_str!("providers.tsv"), "");
+    compare(include_str!("span-edges.tsv"), "");
+    compare(include_str!("near-days.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }
@@ -1161,6 +1163,35 @@ fn malformed_helper_facts_are_rejected() {
     let text = a.push_text("é🙂").unwrap();
     let target = a.push_text("é").unwrap();
     let replacement = a.push_text("x").unwrap();
+    for (offset, from, to) in [
+        (64801, 0, 2),
+        (i64::MIN, 0, 2),
+        (0, 1, 2),
+        (0, 2, 5),
+        (0, 2, 1),
+        (0, -1, 0),
+        (0, 2, 7),
+    ] {
+        assert_eq!(
+            standard::resolve(
+                &c,
+                &mut a,
+                "format.dateTime",
+                &[Int(0)],
+                &[
+                    text,
+                    Int(0),
+                    Int(offset),
+                    Int(0),
+                    replacement,
+                    Bool(false),
+                    Int(from),
+                    Int(to)
+                ]
+            ),
+            Err(Error::InvalidReference)
+        );
+    }
     for bounds in [
         &[Int(1), Int(2)][..],
         &[Int(0), Int(4)],

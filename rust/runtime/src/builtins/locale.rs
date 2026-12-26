@@ -29,7 +29,7 @@ pub(super) fn record(
         arena.record(constants, &keys, &values)
     }
 }
-const EPOCH: f64 = 978_307_200.0;
+pub(super) const EPOCH: f64 = 978_307_200.0;
 const FIRST: f64 = -62_135_596_800.0;
 const LAST: f64 = 253_402_300_799.999;
 const OFFSETS: [i64; 13] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365];
