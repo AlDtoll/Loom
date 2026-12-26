@@ -102,6 +102,33 @@ fn own(page: &PageLayout, session: &Session<'_>, e: u32, path: String, rows: &mu
     );
 }
 
+fn first_scrollable(page: &PageLayout, e: u32, x: f64, y: f64, view: Size) -> Option<u32> {
+    use loom_runtime::layout::style::flag;
+    use loom_runtime::layout::tree::Kind;
+    let node = page.layout.n(e);
+    if page.layout.style(e).has(flag::HIDDEN) {
+        return None;
+    }
+    let (x, y) = (x + node.frame.x, y + node.frame.y);
+    let furthest = match node.kind {
+        Kind::Scroll => page.layout.max_offset(e),
+        Kind::HScroll => page.layout.content(e).width - node.frame.width,
+        _ => 0.0,
+    };
+    let shown = x < view.width
+        && y < view.height
+        && x + node.frame.width > 0.0
+        && y + node.frame.height > 0.0;
+    if furthest > 0.0 && shown {
+        return Some(e);
+    }
+    let offset = page.layout.offset(e);
+    let children = page.layout.children(e).iter();
+    children
+        .copied()
+        .find_map(|child| first_scrollable(page, child, x - offset.x, y - offset.y, view))
+}
+
 fn difference(want: &Rows, got: &Rows) -> Option<String> {
     let mut paths: Vec<&String> = want.keys().chain(got.keys()).collect();
     paths.sort();
@@ -150,7 +177,23 @@ fn main() {
             page.layout.scale = 1.0;
         }
         let want = &steps[index];
-        match proof::step(&mut session, &bytes, frame) {
+        let sides: Vec<f64> = steps[index].get("@0").map_or(vec![0.0; 4], |root| {
+            root.frame.trim_matches(['[', ']']).split(',').map(number).collect()
+        });
+        let viewport = Size { width: sides[2], height: sides[3] };
+        let scrolls = frame.get(5..).is_some_and(|f| f.starts_with(b"scrollIfPresent"));
+        if scrolls && session.is_some() {
+            let target = first_scrollable(&page, page.root(), 0.0, 0.0, viewport);
+            if let Some(target) = target {
+                page.scroll_by(target, 240.0);
+            }
+        }
+        let step = if scrolls {
+            Ok(session.is_some())
+        } else {
+            proof::step(&mut session, &bytes, frame)
+        };
+        match step {
             Ok(true) => {}
             Ok(false) => {
                 blocked += 1;
@@ -167,10 +210,6 @@ fn main() {
         }
         let open = session.as_ref().unwrap();
         let outcome = (|| {
-            let root = want.get("@0").ok_or("no root in the transcript")?;
-            let sides: Vec<f64> =
-                root.frame.trim_matches(['[', ']']).split(',').map(number).collect();
-            let viewport = Size { width: sides[2], height: sides[3] };
             page.layout(open, &mut page_layout::Cells, viewport).map_err(|e| format!("{e:?}"))?;
             let mut got = Rows::new();
             own(&page, open, page.root(), "@0".to_owned(), &mut got);

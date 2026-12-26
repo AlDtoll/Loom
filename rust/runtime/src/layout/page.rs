@@ -397,6 +397,31 @@ impl PageLayout {
         self.layout.tree.recycle();
     }
 
+    pub fn scroll_by(&mut self, e: u32, distance: f64) -> bool {
+        let tree = &mut self.layout.tree;
+        let node = tree.n(e);
+        let (kind, width) = (node.kind, node.frame.width);
+        if !distance.is_finite() || !matches!(kind, Kind::Scroll | Kind::HScroll) {
+            return false;
+        }
+        let offset = tree.offset(e);
+        if kind == Kind::HScroll {
+            let furthest = (tree.content(e).width - width).max(0.0);
+            let x = (offset.x + distance).max(0.0).min(furthest);
+            tree.own_scroll(e).offset.x = x;
+            return x != offset.x;
+        }
+        let furthest = tree.max_offset(e);
+        let y = (offset.y + distance).max(0.0).min(furthest);
+        let bottom = tree.anchors_bottom(e);
+        let scroll = tree.own_scroll(e);
+        scroll.offset.y = y;
+        if bottom {
+            scroll.sticks_to_bottom = y >= furthest - 0.5;
+        }
+        y != offset.y
+    }
+
     pub fn layout<H: TextHost>(
         &mut self,
         session: &Session<'_>,
