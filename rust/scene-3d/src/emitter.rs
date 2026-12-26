@@ -161,7 +161,31 @@ impl EmitterSpec {
         let mut s = Self {
             image: self.image.chars().take(200).collect(),
             fields: self.fields.iter().take(4).copied().collect(),
-            ..self.clone()
+            frames: self.frames,
+            fps: self.fps,
+            rate: self.rate,
+            life: self.life,
+            velocity: self.velocity,
+            direction: self.direction,
+            across: self.across,
+            spread: self.spread,
+            area: self.area,
+            volume: self.volume,
+            gravity: self.gravity,
+            size: self.size,
+            color: self.color,
+            variation: self.variation,
+            size_curve: self.size_curve.clone(),
+            color_curve: self.color_curve.clone(),
+            opacity_curve: self.opacity_curve.clone(),
+            intensity: self.intensity,
+            angle: self.angle,
+            stretch: self.stretch,
+            facing: self.facing,
+            additive: self.additive,
+            warm_up: self.warm_up,
+            speed: self.speed,
+            seed: self.seed,
         };
         s.frames = s.frames.map(|v| v.clamp(1, 64));
         s.fps = bounded(s.fps, 0., 0., 120.);
@@ -175,6 +199,17 @@ impl EmitterSpec {
         s.size = s.size.map(|x| bounded(x, 0.1, 0., 100.));
         s.intensity = s.intensity.map(|x| bounded(x, 1., 0., 100.));
         s.angle = s.angle.map(|x| bounded(x, 0., -3600., 3600.) * (PI / 180.));
+        for range in [
+            &mut s.life,
+            &mut s.velocity,
+            &mut s.size,
+            &mut s.intensity,
+            &mut s.angle,
+        ] {
+            if range[0] > range[1] {
+                range.swap(0, 1)
+            }
+        }
         s.stretch = bounded(s.stretch, 0., 0., 10.);
         s.facing = s.facing.filter(|v| length(*v) > 1e-4).map(normalized);
         s.warm_up = bounded(s.warm_up, 0., 0., 30.);

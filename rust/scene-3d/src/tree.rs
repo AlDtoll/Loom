@@ -96,6 +96,7 @@ impl Default for Placed {
 }
 #[derive(Clone, Copy)]
 pub enum Command<'a> {
+    Tag(Id, Option<u32>),
     Model(Id, Option<u32>),
     Surface(Id, Option<Surface>),
     Emitter(Id, Option<&'a EmitterSpec>),
@@ -154,6 +155,7 @@ struct Tween {
 }
 #[derive(Default)]
 struct Tables {
+    tags: Vec<Option<u32>>,
     models: Vec<(Id, u32)>,
     model_changes: Vec<(Id, Bounds)>,
     surfaces: Vec<Option<Surface>>,
@@ -200,6 +202,24 @@ impl Snapshot<'_> {
     }
     pub fn models(&self) -> &[(Id, u32)] {
         &self.data.models
+    }
+    pub fn hit(&self, id: Id, tag: u32, margin: f32) -> Option<Id> {
+        if !(margin.abs() <= 1e6) {
+            return None;
+        }
+        let a = self.get(id)?.bounds?;
+        let padding = [margin, 0., margin];
+        let lo = add(a.lo, padding);
+        let hi = sub(a.hi, padding);
+        self.data.tags.iter().enumerate().find_map(|(i, t)| {
+            if *t != Some(tag) || i == id.index as usize {
+                return None;
+            }
+            let (candidate, p) = self.at(i)?;
+            let b = p.bounds?;
+            (p.shown && (0..3).all(|axis| lo[axis] < b.hi[axis] && hi[axis] > b.lo[axis]))
+                .then_some(candidate)
+        })
     }
     pub fn pick(&self, o: V, d: V, mut accepts: impl FnMut(Id) -> bool) -> Option<(Id, V)> {
         if !o.iter().all(|x| x.abs() <= 1e9) || !d.iter().all(|x| x.abs() <= 1e6) {
@@ -405,6 +425,13 @@ impl Tables {
     }
     fn command(&mut self, c: Command, time: f64, limit: usize) -> Option<()> {
         match c {
+            Command::Tag(id, tag) => {
+                let i = self.resolve(id)?;
+                if self.tags.len() <= i {
+                    self.tags.resize(i + 1, None)
+                }
+                self.tags[i] = tag;
+            }
             Command::Surface(id, surface) => {
                 let i = self.resolve(id)?;
                 if self.surfaces.len() <= i {
@@ -488,6 +515,9 @@ impl Tables {
                     self.removed.push(self.id(j));
                     if let Some(surface) = self.surfaces.get_mut(j) {
                         *surface = None
+                    }
+                    if let Some(t) = self.tags.get_mut(j) {
+                        *t = None
                     }
                     self.links[j].alive = false;
                     if self.links[j].generation != u32::MAX {

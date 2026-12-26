@@ -1,6 +1,6 @@
 use super::*;
 use loom_game::{CameraRig, NavMesh};
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct TickBudget {
     pub budget_ms: f64,
     pub last_ms: f64,
@@ -9,6 +9,19 @@ pub struct TickBudget {
     pub overruns: u64,
     pub frozen: bool,
     pub diagnostic: String,
+}
+impl Default for TickBudget {
+    fn default() -> Self {
+        Self {
+            budget_ms: 4.,
+            last_ms: 0.,
+            max_ms: 0.,
+            ticks: 0,
+            overruns: 0,
+            frozen: false,
+            diagnostic: String::new(),
+        }
+    }
 }
 impl TickBudget {
     pub fn new(trust: Trust, requested: f64) -> Self {

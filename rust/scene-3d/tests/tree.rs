@@ -187,3 +187,37 @@ fn admission() {
         assert_eq!((f.added.len(), f.rejected), (n, 1));
     }
 }
+#[test]
+fn tag_overlap_respects_open_edges_visibility_and_generation() {
+    let mut scene = Scene::new(Trust::Untrusted);
+    let n = mesh();
+    let f = scene.frame(
+        0.,
+        0.,
+        &[
+            Command::Add(None, n),
+            Command::Add(None, n),
+            Command::Tag(CHILD, Some(28)),
+        ],
+        &mut NoPhysics,
+    );
+    assert_eq!(f.hit(ROOT, 28, 0.), Some(CHILD));
+    assert!(f.hit(ROOT, 28, f32::NAN).is_none());
+    let f = scene.frame(
+        0.,
+        0.,
+        &[Command::Set(CHILD, Node { pose: pos(2.), ..n })],
+        &mut NoPhysics,
+    );
+    assert!(f.hit(ROOT, 28, 0.).is_none());
+    assert_eq!(f.hit(ROOT, 28, -0.1), Some(CHILD));
+    let f = scene.frame(0., 0., &[Command::Show(CHILD, false)], &mut NoPhysics);
+    assert!(f.hit(ROOT, 28, -0.1).is_none());
+    let f = scene.frame(
+        0.,
+        0.,
+        &[Command::Remove(CHILD), Command::Add(None, n)],
+        &mut NoPhysics,
+    );
+    assert!(f.hit(ROOT, 28, 0.).is_none());
+}
