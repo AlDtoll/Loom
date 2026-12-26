@@ -53,7 +53,7 @@ impl Codec {
     }
 }
 
-fn decode(
+pub(crate) fn decode(
     rate: u32,
     channels: usize,
     packets: Vec<&[u8]>,

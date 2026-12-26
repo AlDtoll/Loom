@@ -11,7 +11,9 @@ mod movie;
 mod pcmfile;
 mod track;
 mod transform;
+mod vorbis;
 mod wave;
+pub use vorbis::decode_ogg;
 
 pub use aac::decode_adts;
 pub use caf::decode_caf;

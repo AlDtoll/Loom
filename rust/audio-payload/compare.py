@@ -67,6 +67,10 @@ while let line = readLine() {
         switch parts[0] {
         case "p": result = try LoomAudioPayload.decode(data, limits: limits)
         case "w": result = try LoomAudioPayload.decodeWave(data, limits: limits)
+        case "o":
+            guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
+            guard Array(data.prefix(4)) == Array("OggS".utf8) else { throw LoomAudioPayloadError.badMagic }
+            result = try LoomAudioPayload.decodeFile(data, limits: limits)
         case "a":
             guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
             guard LoomAudioContainer.sniff(data) == .aac else { throw LoomAudioPayloadError.badMagic }
@@ -196,6 +200,13 @@ for seed in alac_seeds:
         add_aac("m",seed)
     elif seed[0] == 0xff and (seed[1] & 0xf6) == 0xf0:
         add_aac("a",seed)
+
+for seed in alac_seeds:
+    if seed.startswith(b"OggS"):
+        add_aac("o",seed)
+vorbis_samples = (swift_tests / "VorbisSamples.swift").read_text()
+for value in re.findall(r'static let (?:joint|low) = decode\("""(.*?)"""\)',vorbis_samples,re.S):
+    add_aac("o",base64.b64decode(value))
 
 generated = subprocess.run([swift_program, "--aac-fixtures"], text=True, capture_output=True, check=True)
 for line in generated.stdout.splitlines():
