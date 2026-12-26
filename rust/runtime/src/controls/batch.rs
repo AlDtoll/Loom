@@ -127,7 +127,7 @@ pub enum Change {
     },
     Hold {
         instance: u32,
-        action: i32,
+        action: ActionId,
     },
     Hover {
         instance: u32,
@@ -425,6 +425,14 @@ impl Controls {
                         .and_then(|t| t.scroll.as_mut())
                         && s.move_by(distance)
                     {
+                        if let Some(node) = scene.tree.nodes.get_mut(instance as usize) {
+                            let offset = node.scroll_offset.get_or_insert_default();
+                            if s.horizontal {
+                                offset.x = s.value;
+                            } else {
+                                offset.y = s.value;
+                            }
+                        }
                         self.changes.push(Change::Scroll {
                             instance,
                             offset: s.value,

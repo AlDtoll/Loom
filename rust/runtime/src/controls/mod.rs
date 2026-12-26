@@ -10,6 +10,7 @@ pub mod input_keys;
 pub mod keyboard;
 pub mod menu;
 pub mod menu_events;
+pub mod page;
 pub mod pickers;
 pub mod pointer;
 pub mod scroll;

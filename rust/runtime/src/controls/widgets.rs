@@ -25,7 +25,7 @@ pub struct Control {
     pub tap: bool,
     pub change: bool,
     pub binding: bool,
-    pub long_press: Option<i32>,
+    pub long_press: Option<crate::model::ActionId>,
     pub delay: Option<f64>,
     pub mirrored: bool,
     pub vertical: bool,
