@@ -65,6 +65,11 @@ fn read_properties(
 ) -> Result<f64> {
     let control = &mut target.control;
     let mut z = 0.;
+    let color = |value| -> Result<bool> {
+        Ok(
+            matches!(value,Value::String(id) if crate::builtins::color::Color::parse(values.string(id)?).is_some()),
+        )
+    };
     for p in props {
         let v = p.value;
         match p.key {
@@ -78,10 +83,22 @@ fn read_properties(
             62 => control.tap_on_press = values.truth(v)?,
             69 => focus.silent = matches!(v, Value::String(s) if values.string(s)? == "none"),
             74 => target.on_drag = p.action,
-            117 => control.long_press = p.action,
-            115 => {
-                target.hover_color = matches!(v,Value::String(id) if crate::builtins::color::Color::parse(values.string(id)?).is_some())
+            59 | 288 => target.press_feedback |= color(v)?,
+            81 => {
+                target.press_feedback |= values.double(v).is_some_and(|v| v.is_finite() && v != 1.)
             }
+            115 => target.hover_color = color(v)?,
+            116 => {
+                target.press_feedback |= values.double(v).is_some_and(|v| v.is_finite() && v < 1.)
+            }
+            117 => control.long_press = p.action,
+            177 | 178 => {
+                target.state_content |= match v {
+                    Value::String(id) => !values.string(id)?.is_empty(),
+                    _ => !values.text(v)?.is_empty(),
+                }
+            }
+            179 | 180 => target.state_content |= color(v)?,
             160 => target.on_hover = p.action,
             171 => target.scrub_hover = p.action.is_some(),
             174 => {
@@ -353,6 +370,11 @@ impl ControlPage {
             .rebuild(&self.focus, &self.logical, 0, None, false)
             .ok_or(Error::InvalidReference)?;
         self.revision = session.revision();
+        if hover_questions & 4 != 0
+            && !super::appearance::content_targets(&self.nodes, &self.edges, &mut self.targets)?
+        {
+            hover_questions &= !4;
+        }
         if let Some(root) = self.targets.first_mut() {
             root.swallows_in_tree = swallows;
             root.hover_questions = Some(hover_questions);

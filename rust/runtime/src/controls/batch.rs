@@ -25,6 +25,8 @@ pub struct Target {
     pub on_hover: Option<ActionId>,
     pub hover_point: bool,
     pub hover_color: bool,
+    pub state_content: bool,
+    pub press_feedback: bool,
     pub swallows_scroll: bool,
     pub swallows_in_tree: bool,
     pub hover_questions: Option<u8>,
@@ -259,6 +261,8 @@ pub enum Change {
     },
     SearchHoverAgain,
     HoverColor(Option<u32>),
+    HoverContent(Option<u32>),
+    PressLook(Option<u32>),
     Finger(FingerStep),
     Scroll {
         instance: u32,
@@ -307,6 +311,8 @@ pub struct Controls {
     hover: Option<u32>,
     hover_point: Point,
     hover_color: Option<u32>,
+    hover_content: Option<u32>,
+    press_look: Option<u32>,
     scroll: ScrollRoute,
     wheel_router: super::chain::Router,
     wheel_chain: Vec<super::chain::Target>,
@@ -325,6 +331,7 @@ impl Target {
     pub(super) fn hover_mask(self) -> u8 {
         u8::from(self.on_hover.is_some())
             | (u8::from(self.hover_color) << 1)
+            | (u8::from(self.state_content) << 2)
             | (u8::from(self.scrub_hover) << 3)
     }
 }
@@ -336,6 +343,17 @@ impl Controls {
 
     pub fn hovered(&self) -> Option<u32> {
         self.hover
+    }
+
+    pub fn press_look(&self) -> Option<u32> {
+        self.press_look
+    }
+
+    fn set_press_look(&mut self, id: Option<u32>) {
+        if self.press_look != id {
+            self.press_look = id;
+            self.changes.push(Change::PressLook(id));
+        }
     }
 
     pub fn needs_hover_search(&self) -> bool {
@@ -445,6 +463,12 @@ impl Controls {
                             state,
                             due: t.control.hold_delay(0.35).map(|delay| input.time + delay),
                         });
+                        if (t.press_feedback || t.state_content)
+                            && !t.control.disabled
+                            && !t.control.busy
+                        {
+                            self.set_press_look(Some(hit.instance));
+                        }
                         if state.activates_on_press && t.control.can_activate() {
                             self.changes.push(Change::Activate {
                                 instance: hit.instance,
@@ -454,6 +478,15 @@ impl Controls {
                     }
                 }
                 Input::MovePress { point, threshold } => {
+                    if let Some(id) = self.press.as_ref().map(|p| p.instance)
+                        && let Some(t) = scene.targets.get(id as usize)
+                        && (t.press_feedback || t.state_content)
+                    {
+                        let shown = !t.control.busy
+                            && !t.control.disabled
+                            && self.hit(scene, point, |i, _| i == id).is_some();
+                        self.set_press_look(shown.then_some(id));
+                    }
                     if let Some(press) = &mut self.press {
                         press.state.travel.move_to(point, threshold);
                         let id = press.instance;
@@ -532,6 +565,7 @@ impl Controls {
                     window_local,
                     cancelled,
                 } => {
+                    self.set_press_look(None);
                     let Some(press) = self.press.take() else {
                         continue;
                     };
@@ -949,6 +983,13 @@ impl Controls {
                     {
                         self.press = None;
                     }
+                    if self.press_look == Some(id) {
+                        self.set_press_look(None);
+                    }
+                    if self.hover_content == Some(id) {
+                        self.hover_content = None;
+                        self.changes.push(Change::HoverContent(None));
+                    }
                     if self.hover_color == Some(id) {
                         self.hover_color = None;
                         self.changes.push(Change::HoverColor(None));
@@ -1041,6 +1082,7 @@ impl Controls {
     }
 
     fn cancel_tracking(&mut self, scene: &mut Scene<'_>) {
+        self.set_press_look(None);
         if let Some(Press {
             instance,
             tracking: Tracking::Switch(d),
@@ -1335,6 +1377,7 @@ impl Controls {
                         disabled: t.control.disabled,
                         action: t.on_hover.is_some(),
                         color: t.hover_color,
+                        content: t.state_content,
                         scrub: t.scrub_hover && t.control.kind == Kind::Slider,
                         ..Default::default()
                     });
@@ -1353,6 +1396,11 @@ impl Controls {
         if color != self.hover_color {
             self.hover_color = color;
             self.changes.push(Change::HoverColor(color));
+        }
+        let content_target = hit_for(2).map(|h| h.instance);
+        if content_target != self.hover_content {
+            self.hover_content = content_target;
+            self.changes.push(Change::HoverContent(content_target));
         }
         self.scrub_hover(scene, hit_for(3));
         let hit = hit_for(0);
@@ -1383,7 +1431,7 @@ impl Controls {
 
 #[derive(Default)]
 pub struct CapturedInstances {
-    ids: [Option<crate::identity::InstanceId>; 11],
+    ids: [Option<crate::identity::InstanceId>; 13],
 }
 
 impl Controls {
@@ -1401,6 +1449,8 @@ impl Controls {
             self.pinches[1].instance,
             self.hover_color,
             self.wheel_owner,
+            self.hover_content,
+            self.press_look,
         ];
         CapturedInstances {
             ids: active.map(|id| {
@@ -1415,7 +1465,7 @@ impl Controls {
         captured: CapturedInstances,
         instances: &[crate::session::Instance],
     ) {
-        let mut indices = [None; 11];
+        let mut indices = [None; 13];
         let mut unresolved = captured.ids.iter().filter(|i| i.is_some()).count();
         if unresolved != 0 {
             for (index, instance) in instances.iter().enumerate() {
@@ -1442,7 +1492,11 @@ impl Controls {
             rotate,
             color,
             wheel_owner,
+            hover_content,
+            press_look,
         ] = indices;
+        self.hover_content = hover_content;
+        self.press_look = press_look;
         self.wheel_owner = wheel_owner;
         self.hover_color = color;
         self.pinches[0].instance = magnify;
