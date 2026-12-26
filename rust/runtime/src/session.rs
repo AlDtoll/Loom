@@ -104,6 +104,11 @@ pub enum Event<'a> {
         value: Input<'a>,
     },
     Handler(&'a str, &'a [Input<'a>]),
+    ActivateWith {
+        instance: u32,
+        property: u16,
+        arguments: &'a [Input<'a>],
+    },
     Activate {
         instance: u32,
         property: u16,
@@ -891,7 +896,10 @@ impl<'a> Session<'a> {
                     locals.resize(h.parameters as usize, Value::Null);
                     turn.action(h.action, &mut locals, 0)?;
                 }
-                Event::Activate { instance, property } => {
+                Event::Activate { instance, property }
+                | Event::ActivateWith {
+                    instance, property, ..
+                } => {
                     let instance = self
                         .instances()
                         .get(instance as usize)
@@ -914,6 +922,26 @@ impl<'a> Session<'a> {
                         .iter()
                         .map(|&v| self.values().transfer(v, &mut turn.state.arena, 0))
                         .collect::<Result<Vec<_>>>()?;
+                    if let Event::ActivateWith { arguments, .. } = event {
+                        let plain_tap = props
+                            .iter()
+                            .any(|p| p.key == 35 && p.action == Some(action))
+                            && !props.iter().any(|p| {
+                                (p.key == 36 && p.action == Some(action))
+                                    || (p.key == 231 && p.value == Value::Bool(true))
+                            });
+                        if !plain_tap {
+                            if arguments.len() > 255usize.saturating_sub(locals.len()) {
+                                return Err(Error::Limit("action locals"));
+                            }
+                            turn.budget.charge(arguments.len())?;
+                            for input in *arguments {
+                                locals.push(
+                                    input.value(&self.document.constants, &mut turn.state.arena)?,
+                                );
+                            }
+                        }
+                    }
                     turn.action(action, &mut locals, 0)?;
                 }
             }

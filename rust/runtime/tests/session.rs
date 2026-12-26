@@ -419,3 +419,58 @@ fn standard_pure_functions_obey_arity_and_explicit_host_overrides() {
         Err(Error::InvalidReference)
     ));
 }
+
+#[test]
+fn control_arguments_follow_row_scope_and_share_a_turn_with_binding_writes() {
+    let data = bytes(
+        "4c4f4f4d0400050007656e61626c6564047365656e036f6e650374776f0002010102060000050102000101000502000201020201000b0401000312040200020102020b030201000102020903000104040800021e01012403000003000200010023030100100002270006020503050428010002000100000001020300000700",
+    );
+    let mut p = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let target = |p: &Session<'_>, key| {
+        p.instances()
+            .iter()
+            .rposition(|i| {
+                i.properties
+                    .slice(p.properties())
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.key == key)
+            })
+            .unwrap() as u32
+    };
+    let toggle = target(&p, 36);
+    p.step(&[
+        Event::Set(SlotId(0), Input::Bool(true)),
+        Event::ActivateWith {
+            instance: toggle,
+            property: 36,
+            arguments: &[Input::Bool(true)],
+        },
+    ])
+    .unwrap();
+    assert_eq!(
+        p.values().text(p.state()[1]).unwrap(),
+        "[two, 1, true, true]"
+    );
+    p.step(&[Event::ActivateWith {
+        instance: target(&p, 35),
+        property: 35,
+        arguments: &[Input::Int(33), Input::Int(42)],
+    }])
+    .unwrap();
+    assert_eq!(p.values().text(p.state()[1]).unwrap(), "[two, 1, 9]");
+    let revision = p.revision();
+    assert_eq!(
+        p.step(&[
+            Event::Set(SlotId(0), Input::Bool(false)),
+            Event::ActivateWith {
+                instance: toggle,
+                property: 36,
+                arguments: &[Input::Null; 254]
+            }
+        ]),
+        Err(Error::Limit("action locals"))
+    );
+    assert_eq!(p.revision(), revision);
+    assert_eq!(p.state()[0], Value::Bool(true));
+}
