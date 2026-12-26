@@ -20,6 +20,7 @@ pub struct WheelAxis {
 }
 
 impl WheelAxis {
+    #[inline]
     pub fn advance(&mut self, dx: f64, dy: f64, ended: bool) -> Option<Move> {
         if let Some(axis) = self.axis {
             return Some(Move {

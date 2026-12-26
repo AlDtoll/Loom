@@ -298,3 +298,74 @@ impl SegmentSelection {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+pub struct ToggleChoice {
+    pub id: crate::identity::InstanceId,
+    pub side: bool,
+    stamp: Option<u32>,
+}
+impl ToggleChoice {
+    pub fn new(
+        id: crate::identity::InstanceId,
+        side: bool,
+        controlled: bool,
+        disabled: bool,
+        pressed_disabled: bool,
+    ) -> Option<Self> {
+        (!controlled && !disabled && !pressed_disabled).then_some(Self {
+            id,
+            side,
+            stamp: None,
+        })
+    }
+    pub fn outlives_render(&mut self, stamp: u32, value: bool) -> bool {
+        if let Some(last) = self.stamp {
+            return last == stamp;
+        }
+        self.stamp = Some(stamp);
+        self.side != value
+    }
+}
+
+#[cfg(test)]
+mod toggle_choice_tests {
+    use super::ToggleChoice;
+    use crate::identity::InstanceId;
+
+    fn choice(side: bool) -> ToggleChoice {
+        ToggleChoice::new(InstanceId(7), side, false, false, false).unwrap()
+    }
+
+    #[test]
+    fn choice_lasts_until_next_render_even_if_only_tint_changed() {
+        for value in [false, true] {
+            let mut choice = choice(true);
+            assert!(choice.outlives_render(7, false));
+            assert!(choice.outlives_render(7, false));
+            assert!(!choice.outlives_render(8, value));
+        }
+    }
+
+    #[test]
+    fn choice_already_rendered_ends_immediately() {
+        assert!(!choice(false).outlives_render(7, false));
+        assert!(!choice(true).outlives_render(8, true));
+        assert!(choice(false).outlives_render(9, true));
+    }
+
+    #[test]
+    fn controlled_and_disabled_switches_keep_no_choice() {
+        for (controlled, disabled, pressed, keep) in [
+            (false, false, false, true),
+            (false, false, true, false),
+            (false, true, false, false),
+            (true, false, false, false),
+        ] {
+            assert_eq!(
+                ToggleChoice::new(InstanceId(7), true, controlled, disabled, pressed).is_some(),
+                keep
+            );
+        }
+    }
+}

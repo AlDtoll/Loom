@@ -17,14 +17,17 @@ impl PressTravel {
         }
     }
 
+    #[inline]
     pub fn reaches(point: Point, start: Point, threshold: f64) -> bool {
         point != start && (point.x - start.x).hypot(point.y - start.y) >= threshold
     }
 
+    #[inline]
     pub fn move_to(&mut self, point: Point, threshold: f64) {
         self.is_drag = self.is_drag || Self::reaches(point, self.start, threshold);
     }
 
+    #[inline]
     pub fn allows_long_press(&self, point: Point) -> bool {
         !self.is_drag
             && (point.x - self.start.x).abs() <= Self::LONG_PRESS_TOLERANCE

@@ -122,6 +122,7 @@ impl DragSamples {
         self.count.checked_sub(1).map(|index| self.at(index).point)
     }
 
+    #[inline]
     pub fn add(&mut self, point: Point, time: f64) {
         let first = (0..self.count)
             .find(|&i| time - self.at(i).time <= 0.08)
@@ -133,6 +134,7 @@ impl DragSamples {
         self.count += 1;
     }
 
+    #[inline]
     pub fn velocity(&self, time: f64) -> Point {
         let Some(last) = self.count.checked_sub(1).map(|i| self.at(i)) else {
             return Point::default();

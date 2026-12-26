@@ -228,3 +228,294 @@ impl Default for MenuContext {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use MenuEvent::*;
+
+    #[test]
+    fn window_dismissal_restoration_priority() {
+        let candidate = WindowCandidate {
+            is_self: false,
+            visible: true,
+            can_become_main: true,
+        };
+        let eligible = Some(candidate);
+        let own = Some(WindowCandidate {
+            is_self: true,
+            ..candidate
+        });
+        let hidden = Some(WindowCandidate {
+            visible: false,
+            ..candidate
+        });
+        let panel = Some(WindowCandidate {
+            can_become_main: false,
+            ..candidate
+        });
+        for (took, active, current, visible, previous, key, expected) in [
+            (
+                false,
+                true,
+                true,
+                true,
+                eligible,
+                eligible,
+                RestoreMain::None,
+            ),
+            (
+                true,
+                false,
+                true,
+                true,
+                eligible,
+                eligible,
+                RestoreMain::None,
+            ),
+            (
+                true,
+                true,
+                false,
+                true,
+                eligible,
+                eligible,
+                RestoreMain::None,
+            ),
+            (
+                true,
+                true,
+                true,
+                true,
+                eligible,
+                eligible,
+                RestoreMain::Previous,
+            ),
+            (true, true, false, false, hidden, eligible, RestoreMain::Key),
+            (true, true, true, true, own, eligible, RestoreMain::Key),
+            (true, true, true, true, panel, panel, RestoreMain::None),
+            (true, true, false, false, None, own, RestoreMain::None),
+        ] {
+            assert_eq!(
+                restore_main(took, active, current, visible, previous, key),
+                expected
+            );
+        }
+    }
+    #[test]
+    fn last_matching_owner_can_consume_once() {
+        let mut token = KeepOpen::default();
+        token.arm(&[1, 2, 3], |id| id != 3);
+        assert!(!token.consume(1));
+        token.arm(&[3], |_| false);
+        assert!(token.consume(2));
+        assert!(!token.consume(2));
+        token.arm(&[4], |_| true);
+        token.forget(4);
+        assert!(!token.consume(1));
+    }
+    #[test]
+    fn hands_off_top_panel_input_matrix() {
+        assert!(!hands_off(false, true, true, true, LeftDown));
+        assert!(!hands_off(true, false, true, true, LeftDown));
+        for event in [LeftDown, Moved, Wheel, Key(0), OtherDown, Other] {
+            assert!(hands_off(true, true, true, false, event));
+        }
+        assert!(!hands_off(true, true, false, false, LeftDown));
+        for event in [LeftDown, LeftUp, RightDown, RightUp, Key(53)] {
+            assert!(hands_off(true, true, false, true, event));
+        }
+        for event in [Key(36), OtherDown, Moved, Entered, Exited, Wheel, Other] {
+            assert!(!hands_off(true, true, false, true, event));
+        }
+    }
+    #[test]
+    fn route_click_hover_and_keyboard() {
+        let plain = MenuContext::default();
+        let click = MenuContext {
+            parent_event: true,
+            ..plain
+        };
+        let blocked = MenuContext {
+            blocks_parent: true,
+            ..click
+        };
+        let expanded = MenuContext {
+            expanded: true,
+            ..blocked
+        };
+        let window = MenuContext {
+            window_keyboard: true,
+            ..plain
+        };
+        let consuming = MenuContext {
+            consume_outside: true,
+            ..plain
+        };
+        let mut interacted = false;
+        for (event, context, expected, after) in [
+            (
+                LeftDown,
+                MenuContext {
+                    side_panel: true,
+                    ..consuming
+                },
+                MenuRoute::Pass,
+                false,
+            ),
+            (Key(53), expanded, MenuRoute::Pass, false),
+            (
+                Key(36),
+                expanded,
+                MenuRoute::Key {
+                    swallow_if_unhandled: true,
+                },
+                false,
+            ),
+            (
+                Key(53),
+                MenuContext {
+                    parent_event: true,
+                    ..window
+                },
+                MenuRoute::Pass,
+                false,
+            ),
+            (
+                Key(53),
+                MenuContext {
+                    in_menu: true,
+                    ..window
+                },
+                MenuRoute::Key {
+                    swallow_if_unhandled: false,
+                },
+                false,
+            ),
+            (
+                LeftDown,
+                MenuContext {
+                    in_menu: true,
+                    ..consuming
+                },
+                MenuRoute::Pass,
+                false,
+            ),
+            (
+                LeftDown,
+                MenuContext {
+                    parent_event: true,
+                    ..consuming
+                },
+                MenuRoute::OutsideDrag,
+                false,
+            ),
+            (
+                RightDown,
+                click,
+                MenuRoute::CloseUnanimated { swallow: false },
+                false,
+            ),
+            (
+                OtherDown,
+                click,
+                MenuRoute::CloseUnanimated { swallow: false },
+                false,
+            ),
+            (
+                OtherDown,
+                blocked,
+                MenuRoute::CloseUnanimated { swallow: true },
+                false,
+            ),
+            (RightDown, blocked, MenuRoute::Swallow, true),
+        ] {
+            assert_eq!(route(event, context, &mut interacted, || false), expected);
+            assert_eq!(interacted, after);
+        }
+        interacted = false;
+        assert_eq!(
+            route(LeftDown, click, &mut interacted, || false),
+            MenuRoute::Pass
+        );
+        assert!(interacted);
+        interacted = false;
+        assert_eq!(
+            route(
+                LeftDown,
+                MenuContext {
+                    hover: true,
+                    ..blocked
+                },
+                &mut interacted,
+                || false
+            ),
+            MenuRoute::Close { swallow: true }
+        );
+        assert!(!interacted);
+    }
+    #[test]
+    fn mouse_up_keep_open_and_monitor() {
+        let mut token = KeepOpen::default();
+        token.arm(&[1], |_| true);
+        let mut interacted = false;
+        let top = MenuContext {
+            in_menu: true,
+            top: true,
+            ..Default::default()
+        };
+        for expected in [MenuRoute::Pass, MenuRoute::CloseAsync] {
+            assert_eq!(
+                route(LeftUp, top, &mut interacted, || token.consume(1)),
+                expected
+            );
+        }
+        assert!(!interacted);
+        let click = MenuContext {
+            parent_event: true,
+            ..Default::default()
+        };
+        token.arm(&[1], |_| true);
+        assert_eq!(
+            route(RightUp, click, &mut interacted, || token.consume(1)),
+            MenuRoute::Pass
+        );
+        assert!(interacted);
+        assert!(token.consume(1));
+        token.arm(&[1], |_| true);
+        assert_eq!(
+            route(LeftUp, click, &mut interacted, || token.consume(1)),
+            MenuRoute::Close { swallow: false }
+        );
+        assert!(!token.consume(1));
+        let hover = MenuContext {
+            hover: true,
+            blocks_parent: true,
+            ..click
+        };
+        for (event, c, expected) in [
+            (LeftUp, hover, MenuRoute::Swallow),
+            (Moved, hover, MenuRoute::CheckHover { swallow: true }),
+            (
+                Moved,
+                MenuContext {
+                    hover: true,
+                    in_menu: true,
+                    ..Default::default()
+                },
+                MenuRoute::Pass,
+            ),
+            (Moved, click, MenuRoute::Pass),
+            (Wheel, hover, MenuRoute::Swallow),
+            (Entered, hover, MenuRoute::Swallow),
+            (Exited, click, MenuRoute::Pass),
+            (Other, hover, MenuRoute::Pass),
+        ] {
+            assert_eq!(route(event, c, &mut interacted, || false), expected);
+        }
+        assert_eq!(outside_monitor(false, true, false), (false, false));
+        assert_eq!(outside_monitor(true, true, false), (true, false));
+        assert_eq!(outside_monitor(true, false, true), (true, true));
+        assert_eq!(outside_monitor(true, false, false), (false, true));
+    }
+}
