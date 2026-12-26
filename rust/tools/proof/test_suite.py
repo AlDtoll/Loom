@@ -65,6 +65,25 @@ test "handler" { expect(changeAmount() == nil) }
     yield [main]
     yield [main, '--filter', 'arguments']
     yield [main, '--filter', 'state after action']
+    main.write_text('''state chosen = ""
+state last = ""
+on key(name, modifiers, repeated) { last = name }
+VStack {
+    Button("One") { chosen = "one" }.id("one")
+    Button("Two") { chosen = "two" }.id("two")
+}
+''')
+    tests.write_text('''test "button" { focus("one") key("space") expect(chosen == "one") }
+test "next" { focus("one") key("tab") key("return") expect(chosen == "two") }
+test "previous" { focus("two") key("shift+tab") key("space") expect(chosen == "one") }
+test "navigation" { key("left") expect(last == "left") key("pageDown") expect(last == "pageDown") }
+test "escape" { focus("one") key("escape") key("space") expect(chosen == "") }
+test "unknown key" { key("not-a-key") }
+test "absent control" { focus("no") }
+''')
+    yield [main]
+    for probe in ("button","next","previous","navigation","escape","unknown key","absent control"):
+        yield [main,"--filter",probe]
     tests.write_text('test "compile" { expect(true) }')
     main.write_text('Text(unknown)\n')
     yield [main]

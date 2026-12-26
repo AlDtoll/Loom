@@ -12,6 +12,13 @@ use crate::{
 use loom_compiler::{Document, PropKey, Trust as Access, libraries::FunctionKind};
 use loom_runtime::{
     binary::DecodeProfile,
+    controls::{
+        actions::{Actions, Tap},
+        batch::{Controls, Input as ControlInput, TimedInput},
+        input_keys,
+        keyboard::{KeyChord, SHIFT},
+        page::ControlPage,
+    },
     document::decode,
     environment::{Answer, Environment, FactHost, Query},
     host::{Binding, Effect, Kind},
@@ -123,6 +130,13 @@ struct Pending {
     value: Value,
 }
 
+#[derive(Default)]
+struct Keyboard {
+    page: ControlPage,
+    controls: Controls,
+    actions: Actions,
+}
+
 pub(super) struct Screen<'a> {
     pub sites: &'a [Option<Value>],
     functions: &'a super::functions::Functions,
@@ -135,6 +149,7 @@ pub(super) struct Screen<'a> {
     mocks: &'a Mocks<'a>,
     cursors: BTreeMap<String, usize>,
     pending: Vec<Pending>,
+    keyboard: Option<Box<Keyboard>>,
     appeared: Option<std::collections::HashSet<loom_runtime::identity::InstanceId>>,
     time: f64,
 }
@@ -250,6 +265,7 @@ impl Screen<'_> {
                 mocks: &mocks,
                 cursors: BTreeMap::new(),
                 pending: vec![],
+                keyboard: None,
                 appeared: doc
                     .nodes
                     .iter()
@@ -515,6 +531,88 @@ impl Screen<'_> {
         }
         Err("too many mock responses".into())
     }
+    pub(super) fn focused(&self) -> Option<usize> {
+        self.keyboard.as_ref()?.controls.focus.map(|i| i as usize)
+    }
+    fn controls(&mut self, event: ControlInput<'_>) -> Result<bool, String> {
+        let previous = self.focused();
+        let keyboard = self.keyboard.get_or_insert_with(Default::default);
+        let page = &mut self.viewport.page;
+        keyboard.page.sync(&self.runtime, page).map_err(reason)?;
+        let before = self.runtime.revision();
+        let changes = keyboard
+            .page
+            .step(
+                &mut keyboard.controls,
+                &mut keyboard.actions,
+                &mut self.runtime,
+                page,
+                &[TimedInput {
+                    time: self.time,
+                    event,
+                }],
+                |_, local, _| {
+                    let point = local.unwrap_or_default();
+                    Tap {
+                        local: point,
+                        window: point,
+                        modifiers: 0,
+                    }
+                },
+            )
+            .map_err(reason)?;
+        let handled = !changes.is_empty();
+        if self.runtime.revision() != before {
+            self.record()?;
+            self.advance(0.)?
+        }
+        let current = self.focused();
+        if current != previous {
+            for (index, focused) in [(previous, false), (current, true)] {
+                if let Some(i) = index
+                    && self
+                        .prop(i, PropKey::OnFocus)
+                        .is_some_and(|p| p.action.is_some())
+                {
+                    self.activate(i, PropKey::OnFocus, &[Value::Bool(focused)])?
+                }
+            }
+        }
+        Ok(handled)
+    }
+    pub(super) fn focus(&mut self, i: usize) -> Result<(), String> {
+        self.controls(ControlInput::Focus(Some(i as u32)))
+            .map(|_| ())
+    }
+    pub(super) fn key(&mut self, key: &str) -> Result<(), String> {
+        let chord = KeyChord::parse(key).ok_or_else(|| format!("unsupported key {key}"))?;
+        if chord.code == 48 {
+            return self
+                .controls(ControlInput::Traverse {
+                    forward: chord.modifiers & SHIFT == 0,
+                })
+                .map(|_| ());
+        }
+        let Some(name) = input_keys::navigation(chord.code) else {
+            return Ok(());
+        };
+        if self.focused().is_some() && self.controls(ControlInput::Key(name))? {
+            return Ok(());
+        }
+        if let Some(h) = self.doc.handlers.iter().find(|h| &*h.name == "key") {
+            let modifiers = input_keys::modifier_names(chord.modifiers)
+                .map(Input::Text)
+                .collect::<Vec<_>>();
+            let args = [
+                Input::Text(name),
+                Input::List(&modifiers),
+                Input::Bool(false),
+            ];
+            self.step(&[Event::Handler("key", &args[..h.parameters.min(args.len())])])?;
+        }
+        Ok(())
+    }
+
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<(), String> {
         self.runtime.step(events).map_err(|e| error(self.doc, e))?;
         self.record()?;

@@ -399,18 +399,14 @@ impl Screen<'_> {
                     Some(i) => i,
                     None => self.existing(args.string(0)?, "focus")?,
                 };
-                if self
-                    .prop(i, PropKey::OnFocus)
-                    .is_some_and(|p| p.action.is_some())
-                {
-                    self.activate(i, PropKey::OnFocus, &[Value::Bool(true)])
-                } else {
-                    Err("focus requires the controls host".into())
+                if self.ancestors(i).any(|j| self.flag(j, PropKey::Hidden)) {
+                    return Err(format!("cannot focus #{}: it is hidden", args.string(0)?));
                 }
+                self.focus(i)
             }
             "key" => {
                 args.validate(1, &[])?;
-                Err(format!("unsupported key {}", args.string(0)?))
+                self.key(args.string(0)?)
             }
             "scroll" => {
                 let absolute = args.named.get("to");
