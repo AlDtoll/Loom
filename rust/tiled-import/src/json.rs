@@ -94,7 +94,13 @@ fn parse_json(bytes: &[u8]) -> Option<Value<'_>> {
                 && let Some(i) = raw.iter().position(|b| matches!(b, b'e' | b'E'))
             {
                 let short = raw[..i].iter().filter(|b| b.is_ascii_digit()).count() <= 17;
-                if short && raw.len() - i > 5 {
+                if raw.len() - i > 5
+                    || (!short
+                        && std::str::from_utf8(&raw[i + 1..])
+                            .ok()?
+                            .parse::<i8>()
+                            .is_err())
+                {
                     return None;
                 }
                 token.or_else(|| {

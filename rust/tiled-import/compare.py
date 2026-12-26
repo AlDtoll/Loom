@@ -67,7 +67,7 @@ def fixtures():
         return encoded(dict(width=2,height=1,tilewidth=16,tileheight=16,**fields))
     for raw in (b"",b"{}",b"[]",b"null",b'{"width":true}',b'{"a":1,}',b'{"width":1,"height":1,"tilewidth":1,"tileheight":1}'):
         yield base64.b64encode(raw)
-    for token in (b"-NaN", b"NaN", b"-11e3002", b"1e309", b"-1e99999", b"-1e309"):
+    for token in (b"-9223372036854775808.5e-92233720368547758088", b"-NaN", b"NaN", b"-11e3002", b"1e309", b"-1e99999", b"-1e309"):
         yield base64.b64encode(b'{"width":1,"data":[' + token + b']}')
     yield tilemap()
     for key in ("compression","parallaxx","opacity","visible","data","properties","name"):

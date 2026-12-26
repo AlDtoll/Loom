@@ -38,3 +38,25 @@ fn checks_dimensions_before_cell_storage() {
         "tile layer data holds an invalid gid"
     );
 }
+
+#[test]
+fn packed_cell_lists_use_the_same_number_and_count_checks() {
+    let map = |values: &str| {
+        parse(format!(r#"{{"width":10,"height":1,"tilewidth":8,"tileheight":8,"layers":[{{"type":"tilelayer","data":[{values}]}}]}}"#).as_bytes())
+    };
+    let input = "0,1,2,3,4,5,6,7, 4294967295, 0";
+    assert_eq!(
+        map(input).unwrap().layers[0].gids,
+        [0, 1, 2, 3, 4, 5, 6, 7, u32::MAX, 0]
+    );
+    for bad in ["01", "4294967296", "-1", "0.25", "true"] {
+        assert!(map(&input.replace("4294967295", bad)).is_err())
+    }
+    assert!(map("0,1,2,3,4,5,6,7,8").is_err());
+    if cfg!(target_vendor = "apple") {
+        assert_eq!(
+            map("0,1,2,3,4,5,6,7,8,-9223372036854775808.5e-92233720368547758088").unwrap_err(),
+            "map is not valid JSON"
+        );
+    }
+}
