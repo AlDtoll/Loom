@@ -362,3 +362,60 @@ fn record_loop_builds_key_value_pairs_in_swift_field_order() {
         .collect::<Vec<_>>();
     assert_eq!(keys, ["a", "b"]);
 }
+
+#[test]
+fn standard_pure_functions_obey_arity_and_explicit_host_overrides() {
+    use loom_runtime::host::{Binding, Kind, Reply};
+    let data = bytes(
+        "4c4f4f4d0400060005636f756e740c666f726d61742e62797465730f666f726d61742e6475726174696f6e0b746578742e646967697473046132623300010103801803020304030201000d00010201000d0101020005050d02010004030001000100000300010001010003000100010200000000030001020300000700",
+    );
+    let document = || decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut p = Session::open(document(), Trust::App).unwrap();
+    let strings = |s: &Session<'_>| {
+        s.properties()
+            .iter()
+            .map(|p| s.values().text(p.value).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(strings(&p), ["1.5 KB", "25:36", "23"]);
+    p.step(&[Event::Set(SlotId(0), Input::Int(65))]).unwrap();
+    assert_eq!(strings(&p), ["65 B", "1:05", "23"]);
+    let host = Binding {
+        name: "format.bytes",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 1,
+        max_arguments: 1,
+        replies: &[Reply {
+            arguments: &[Input::Int(1536)],
+            value: Input::Text("custom"),
+        }],
+    };
+    let p = Session::open_with_host(document(), Trust::App, &[], &[host]).unwrap();
+    assert_eq!(strings(&p)[0], "custom");
+    assert!(matches!(
+        Session::open_with_host(
+            document(),
+            Trust::App,
+            &[],
+            &[Binding {
+                kind: Kind::Action,
+                ..host
+            }]
+        ),
+        Err(Error::AccessDenied)
+    ));
+    assert!(matches!(
+        Session::open_with_host(
+            document(),
+            Trust::App,
+            &[],
+            &[Binding {
+                min_arguments: 2,
+                max_arguments: 2,
+                ..host
+            }]
+        ),
+        Err(Error::InvalidReference)
+    ));
+}
