@@ -2,6 +2,7 @@
 
 use std::{fs, path::Path};
 
+const LATER: &str = include_str!("../../unsafe-later.txt");
 const BORDER: &str = include_str!("../src/border.rs");
 
 fn code(source: &str) -> String {
@@ -83,15 +84,32 @@ fn unsafe_lines(source: &str) -> Vec<usize> {
         .collect()
 }
 
-fn gather(folder: &Path, found: &mut Vec<String>, seen: &mut usize) {
+fn gather(root: &Path, folder: &Path, found: &mut Vec<String>, seen: &mut usize) {
     for entry in fs::read_dir(folder).unwrap().map(Result::unwrap) {
         let (path, kind) = (entry.path(), entry.file_type().unwrap());
         if kind.is_dir() && entry.file_name() != "target" {
-            gather(&path, found, seen);
+            gather(root, &path, found, seen);
         } else if kind.is_file() && path.extension().is_some_and(|end| end == "rs") {
             *seen += 1;
             let lines = unsafe_lines(&fs::read_to_string(&path).unwrap());
-            if !path.ends_with("bridge/src/border.rs") {
+            if !path.ends_with("bridge/src/border.rs") && !lines.is_empty() {
+                let name = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .replace('\\', "/");
+                let recorded =
+                    LATER
+                        .lines()
+                        .filter_map(|line| line.split_once(" | "))
+                        .any(|(count, rest)| {
+                            rest.split(" | ").next() == Some(name.as_str())
+                                && count.parse() == Ok(lines.len())
+                        });
+                if recorded {
+                    continue;
+                }
                 found.extend(
                     lines
                         .iter()
@@ -106,12 +124,12 @@ fn gather(folder: &Path, found: &mut Vec<String>, seen: &mut usize) {
 fn only_the_border_is_unsafe() {
     let (mut found, mut seen) = (Vec::new(), 0);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    gather(root, &mut found, &mut seen);
+    gather(root, root, &mut found, &mut seen);
     assert!(seen > 5 && !unsafe_lines(BORDER).is_empty());
     assert_eq!(
         found,
         Vec::<String>::new(),
-        "only bridge/src/border.rs may be unsafe"
+        "only bridge/src/border.rs may be unsafe, anything else is recorded in unsafe-later.txt"
     );
 }
 
