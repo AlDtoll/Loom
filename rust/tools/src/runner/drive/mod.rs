@@ -1,9 +1,12 @@
+mod command;
+mod report;
 use super::{Environment, Screen, prepare, registry, values::export};
 use crate::{
     Record, Value, files, json,
     protocol::{Fields, encode, object},
     scenario::{Scenario, Scenarios},
 };
+pub use command::{Request, command, run};
 use loom_compiler::{NodeKind, Options, PropKey};
 use std::{
     io::{BufRead, Read, Write},

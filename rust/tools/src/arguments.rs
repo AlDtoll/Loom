@@ -62,6 +62,24 @@ impl<'a> Arguments<'a> {
             ))
         }
     }
+    pub fn runtime_environment(&self) -> Result<Configured, String> {
+        let mut configured = self.environment()?;
+        if configured
+            .profile
+            .as_ref()
+            .is_some_and(|p| p.name == "Telegram")
+        {
+            let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+            if let Some(root) = configured
+                .root
+                .as_deref()
+                .or_else(|| cwd.ancestors().find(|p| p.join("Telegram-Mac").is_dir()))
+            {
+                configured.env.strings = crate::runner::strings::telegram(root);
+            }
+        }
+        Ok(configured)
+    }
     pub fn environment(&self) -> Result<Configured, String> {
         let trust = match self.values.get("--trust").copied().unwrap_or("app") {
             "app" => Trust::App,

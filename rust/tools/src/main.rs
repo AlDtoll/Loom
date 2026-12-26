@@ -45,6 +45,16 @@ fn main() -> ExitCode {
         };
     }
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "drive" => match loom_tools::runner::drive::command(args) {
+            Ok(report) => {
+                println!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        },
         [cmd, args @ ..] if cmd == "test" => {
             use loom_tools::{
                 arguments::{Arguments, OPTIONS},
@@ -57,24 +67,10 @@ fn main() -> ExitCode {
                 options.extend(["--filter", "--scenario"]);
                 let parsed = Arguments::parse("test", args, &options, &[])?;
                 parsed.require("test", 1..=1)?;
-                let mut configured = parsed.environment()?;
-                if configured
-                    .profile
-                    .as_ref()
-                    .is_some_and(|p| p.name == "Telegram")
-                {
-                    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-                    if let Some(root) = configured
-                        .root
-                        .as_deref()
-                        .or_else(|| cwd.ancestors().find(|p| p.join("Telegram-Mac").is_dir()))
-                    {
-                        configured.env.strings = runner::strings::telegram(root);
-                    }
-                }
-                let path = std::path::Path::new(parsed.words[0])
-                    .canonicalize()
-                    .map_err(|_| format!("screen or path not found: {}", parsed.words[0]))?;
+                let configured = parsed.runtime_environment()?;
+                let path =
+                    loom_tools::files::screen(configured.root.as_deref(), parsed.words[0])
+                        .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
                 runner::run(
                     &path,
                     &configured.env,
