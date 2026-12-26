@@ -289,3 +289,43 @@ Scene3D(camera: .ortho) {
         .count();
     assert!((1..=120).contains(&count));
 }
+
+#[test]
+fn navigation_mesh_tracks_the_authored_bridge() {
+    use loom_runtime::model::Value;
+    use loom_scene_3d::GameAnswer;
+    let bytes = compile(
+        r#"state gap = 0
+Scene3D(camera: .ortho) {
+    Mesh(.box).size([6,1,6]).position([0,-0.5,0]).navmesh()
+    Mesh(.box).size([2,1,6]).position([4,-0.5-gap,0]).navmesh()
+    Mesh(.box).size([6,1,6]).position([8,-0.5,0]).navmesh()
+}"#,
+    );
+    let mut session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let root = DocumentScene::containers(&session, 0, None, 4)[0];
+    let args = [0, 0, 0, 9, 0, 2].map(Value::Int);
+    scene
+        .frame_session(&session, 1, root, 0., [96.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let Some(GameAnswer::Path(route)) = scene.query(&session, 1, "g3d.navPath", &args, 0.) else {
+        panic!("missing bridge")
+    };
+    assert_eq!(route.last(), Some(&[9., 0., 2.]));
+    assert_eq!(
+        scene.query(&session, 1, "g3d.navNearest", &args[3..], 0.),
+        Some(GameAnswer::Point([9., 0., 2.]))
+    );
+    session
+        .step(&[Event::Set(SlotId(0), Input::Int(5))])
+        .unwrap();
+    scene
+        .frame_session(&session, 1, root, 0., [96.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(scene.query(&session, 1, "g3d.navPath", &args, 0.), None);
+}

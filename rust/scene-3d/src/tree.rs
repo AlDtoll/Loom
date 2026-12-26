@@ -103,6 +103,7 @@ pub struct AuthoredNode {
     pub surface: Option<Surface>,
     pub model: Option<u32>,
     pub emitter: bool,
+    pub navigation_order: Option<usize>,
     pub light: Option<Lamp>,
 }
 
@@ -195,6 +196,8 @@ struct Tables {
     changed: Vec<usize>,
     groups: Vec<usize>,
     stack: Vec<usize>,
+    navigation_faces: std::collections::HashMap<usize, usize>,
+    navigation_dirty: bool,
     emitters: Vec<(Id, Emitter)>,
     lamps: Vec<(Id, Lamp)>,
     added: Vec<Id>,
@@ -305,6 +308,42 @@ impl Snapshot<'_> {
     }
 }
 impl Scene {
+    pub(crate) fn update_navigation(&mut self, nav: &mut Navigation) {
+        let d = &mut self.data;
+        if !std::mem::take(&mut d.navigation_dirty) {
+            return;
+        }
+        nav.polygons.clear();
+        for (&i, &order) in &d.navigation_faces {
+            let Some(placed) = d.placed.get(i) else {
+                continue;
+            };
+            let Some(b) = placed.bounds else { continue };
+            let mesh = d.surfaces.get(i).copied().flatten().map(|s| s.mesh);
+            let polygon = if matches!(mesh, Some(0 | 2)) {
+                let y = if mesh == Some(0) { 0.5 } else { 0. };
+                [
+                    [-0.5, y, 0.5],
+                    [0.5, y, 0.5],
+                    [0.5, y, -0.5],
+                    [-0.5, y, -0.5],
+                ]
+                .map(|v| xyz(transform(placed.instance, point(v))))
+            } else {
+                [
+                    [b.lo[0], b.hi[1], b.hi[2]],
+                    [b.hi[0], b.hi[1], b.hi[2]],
+                    [b.hi[0], b.hi[1], b.lo[2]],
+                    [b.lo[0], b.hi[1], b.lo[2]],
+                ]
+            };
+            nav.polygons.push(crate::game::WalkableFace(order, polygon));
+        }
+        nav.polygons.sort_unstable_by_key(|p| p.0);
+        nav.polygons.truncate(loom_game::MAX_POLYGONS);
+        nav.mesh =
+            (!nav.polygons.is_empty()).then(|| loom_game::NavMesh::new(&nav.polygons, 0.35, 0.05));
+    }
     pub fn authored(&self, key: u64) -> Option<Id> {
         self.data.authored.get(&key).copied()
     }
@@ -380,6 +419,9 @@ impl Scene {
         }
         d.advance(time);
         d.update(time as f32);
+        if !d.navigation_faces.is_empty() {
+            d.navigation_dirty |= d.changed.iter().any(|i| d.navigation_faces.contains_key(i));
+        }
         let mut left = self.trust.particles();
         for (id, e) in &mut d.emitters {
             let p = &d.placed[id.index as usize];
@@ -508,6 +550,13 @@ impl Tables {
                     self.authored.insert(authored.key, id);
                     id
                 };
+                let index = id.index as usize;
+                if let Some(order) = authored.navigation_order {
+                    self.navigation_dirty |=
+                        self.navigation_faces.insert(index, order) != Some(order);
+                } else {
+                    self.navigation_dirty |= self.navigation_faces.remove(&index).is_some();
+                }
                 self.command(Command::Move(id, authored.motion), time, limit)?;
                 self.command(Command::Surface(id, authored.surface), time, limit)?;
                 self.command(Command::Lamp(id, authored.light), time, limit)?;
@@ -632,6 +681,7 @@ impl Tables {
                     self.stop_tween(j);
                     self.stop_motion(j);
                     self.removed.push(self.id(j));
+                    self.navigation_dirty |= self.navigation_faces.remove(&j).is_some();
                     if let Some(s) = self.model_slots.get_mut(j) {
                         *s = None;
                     }

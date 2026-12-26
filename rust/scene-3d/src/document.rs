@@ -219,6 +219,7 @@ pub enum DocumentError {
 }
 #[derive(Clone, Copy)]
 struct Element {
+    index: usize,
     key: u64,
     parent: Option<u64>,
     shown: bool,
@@ -453,6 +454,7 @@ impl DocumentScene {
             motion: None,
             surface: None,
             model: None,
+            navigation_order: r.boolean("navmesh", false).then_some(element.index),
             emitter: r.text("kind") == Some("emitter"),
             light: None,
         };
@@ -802,6 +804,7 @@ impl DocumentScene {
                     && !values.truth(property(props, key::HIDDEN)).unwrap_or(false)
                     && self.updates.len() < cap;
                 let element = Element {
+                    index,
                     key: instance.identity.0,
                     parent,
                     shown,

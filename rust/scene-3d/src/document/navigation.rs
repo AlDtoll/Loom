@@ -103,6 +103,11 @@ impl DocumentScene {
         if s != session_id || rev != session.revision() {
             return None;
         }
+        if matches!(name, "g3d.navPath" | "g3d.navNearest") {
+            self.driver
+                .scene
+                .update_navigation(&mut self.driver.navigation);
+        }
         let values = session.values();
         let n = |i| args.get(i).and_then(|&v| number(values, v));
         let pos = |i| Some([n(i)?, n(i + 1)?, n(i + 2)?]);

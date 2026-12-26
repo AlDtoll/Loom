@@ -102,6 +102,7 @@ impl Driver {
                         target,
                         speed,
                     } => {
+                        self.scene.update_navigation(&mut self.navigation);
                         if let Some((_, from)) = physics.characters().iter().find(|c| c.0 == body) {
                             if let Some(walk) = self.navigation.navigate(body, *from, target, speed)
                             {

@@ -260,8 +260,15 @@ struct Agent {
     index: usize,
     speed: f32,
 }
+pub(crate) struct WalkableFace(pub usize, pub [V; 4]);
+impl AsRef<[V]> for WalkableFace {
+    fn as_ref(&self) -> &[V] {
+        &self.1
+    }
+}
 #[derive(Default)]
 pub struct Navigation {
+    pub(crate) polygons: Vec<WalkableFace>,
     pub mesh: Option<NavMesh>,
     agents: Vec<Agent>,
     path: Vec<V>,
