@@ -10,6 +10,9 @@ use loom_render::clip::RoundedRect;
 #[path = "cut.rs"]
 mod cut;
 
+#[path = "rings.rs"]
+mod rings;
+
 #[path = "transform.rs"]
 mod transform;
 

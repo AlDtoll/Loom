@@ -2,7 +2,7 @@ use super::super::{self as host, Step};
 use super::{Batch, Command, Error, PathStyle, Quad, faded, stage};
 use loom_render::geometry::Affine;
 
-fn contour(q: Quad, inset: f64, transform: Affine) {
+pub(super) fn contour(q: Quad, inset: f64, transform: Affine) {
     let frame = q.shape.frame;
     let left = frame.x + inset;
     let top = frame.y + inset;
@@ -87,10 +87,18 @@ impl Batch<'_> {
         let Some(placed) = p.placement(transform, opacity) else {
             return Ok(());
         };
+        if placed.transformed && p.radius.is_some() {
+            let scale = stage(|s| f64::from(s.scale));
+            if placed.area.width * placed.area.height * scale * scale > 65_536.
+                && p.contained_ellipse()
+            {
+                return self.rings(p, transform, opacity);
+            }
+        }
         self.brush(p.gradient, if p.radius.is_some() { 1. } else { opacity })?;
         if !host::conic::placed(placed) {
             if p.radius.is_some() {
-                return Err(Error::Effect);
+                return self.rings(p, transform, opacity);
             }
             if let Some(stop) = p
                 .gradient
