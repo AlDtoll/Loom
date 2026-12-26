@@ -136,10 +136,10 @@ static SIGN_BITS: [[[u32; 4]; 16]; 16] = {
     }
     table
 };
-fn tuple(bits: &mut Bits<'_>, book: usize) -> Result<[f32; 4], Error> {
+fn tuple(bits: &mut Bits<'_>, book: &Book, symbols: &[Symbol]) -> Result<[f32; 4], Error> {
     let window = bits.window();
-    let (symbol, length) = codeword(&INDEX[book], window);
-    let entry = SYMBOLS[book][symbol];
+    let (symbol, length) = codeword(book, window);
+    let entry = symbols[symbol];
     let count = entry.signs.count_ones() as usize;
     bits.skip(length + count);
     if count == 0 {
@@ -170,11 +170,15 @@ fn tuple(bits: &mut Bits<'_>, book: usize) -> Result<[f32; 4], Error> {
     Ok(out)
 }
 
-pub(super) fn lines(bits: &mut Bits<'_>, number: usize) -> Result<[f32; 4], Error> {
-    let mut result = tuple(bits, number)?;
-    if number >= 5 {
-        let second = tuple(bits, number)?;
-        result[2..].copy_from_slice(&second[..2]);
+pub(super) fn decode_lines(number: usize) -> impl Fn(&mut Bits<'_>) -> Result<[f32; 4], Error> {
+    let book = &INDEX[number];
+    let symbols = &SYMBOLS[number];
+    move |bits| {
+        let mut result = tuple(bits, book, symbols)?;
+        if number >= 5 {
+            let second = tuple(bits, book, symbols)?;
+            result[2..].copy_from_slice(&second[..2]);
+        }
+        Ok(result)
     }
-    Ok(result)
 }

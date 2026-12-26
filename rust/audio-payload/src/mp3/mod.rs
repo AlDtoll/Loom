@@ -230,6 +230,9 @@ impl Channel {
         intensity: bool,
         bands: &[Band],
     ) -> Result<(), Error> {
+        let books = &*BOOKS;
+        let gains = &*GAINS;
+        let powers = &*POWERS;
         if frame.version == 0 {
             let (f, s) = tables::LENGTHS[g.code];
             if g.kind == 2 {
@@ -286,7 +289,7 @@ impl Channel {
                 [1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8, 9, 11, 13][name - 16]
             };
             while line < stop && b.position < end {
-                let n = BOOKS[book].read(b);
+                let n = books[book].read(b);
                 for v in [n >> 4, n & 15] {
                     let v = if v == 15 {
                         v + b.read(extra) as usize
@@ -302,7 +305,7 @@ impl Channel {
             let n = if g.quads {
                 15 - b.read(4) as usize
             } else {
-                BOOKS[0].read(b)
+                books[0].read(b)
             };
             for i in 0..4 {
                 self.values[line + i] = if n >> (3 - i) & 1 == 0 {
@@ -331,11 +334,11 @@ impl Channel {
             } {
                 gain -= g.step * tables::RAISED[band.factor] as i32;
             }
-            let scale = *GAINS.get((gain + 400) as usize).ok_or(Error::BadFormat)?;
+            let scale = *gains.get((gain + 400) as usize).ok_or(Error::BadFormat)?;
             for i in band.start..(band.start + band.width).min(line) {
                 let v = self.values[i];
                 if v != 0 {
-                    let power = POWERS[v.unsigned_abs() as usize];
+                    let power = powers[v.unsigned_abs() as usize];
                     self.spectrum[i] = (if v < 0 { -power } else { power }) * scale;
                 }
             }

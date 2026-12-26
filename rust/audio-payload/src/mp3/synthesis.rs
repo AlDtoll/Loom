@@ -180,6 +180,9 @@ impl Default for Synth {
 }
 impl Synth {
     pub fn render(&mut self, spec: &[f32; 576], kind: usize, mixed: bool, out: &mut Vec<f32>) {
+        let shapes = &*SHAPES;
+        let window = &*WINDOW;
+        let long_rotation = &*LONG_ROT;
         let mut block = [[0.0; 32]; 36];
         for base in (0..32).step_by(8) {
             let lines: [Lanes; 18] = std::array::from_fn(|line| {
@@ -190,7 +193,7 @@ impl Synth {
                     let tmp = dct6(std::array::from_fn(|i| lines[w + 3 * i]));
                     for (p, sum) in tmp.iter().enumerate() {
                         for j in [if p < 3 { 9 + p } else { p - 3 }, 8 - p] {
-                            let factor = SHAPES[2][j] * if j < 3 { 1.0 } else { -1.0 };
+                            let factor = shapes[2][j] * if j < 3 { 1.0 } else { -1.0 };
                             for lane in 0..8 {
                                 let fold = if mixed && base + lane < 2 {
                                     0.0
@@ -216,7 +219,7 @@ impl Synth {
                 }
             }));
             for q in 0..6 {
-                let [c, s] = LONG_ROT[q];
+                let [c, s] = long_rotation[q];
                 let p = a[q] * c + b[5 - q] * s;
                 let r = b[5 - q] * c - a[q] * s;
                 let d = p * 0.5 - t[q];
@@ -224,10 +227,10 @@ impl Synth {
                 for (place, sum) in [(q, t[q] + p), (11 - q, d + e), (12 + q, d - e)] {
                     for j in [if place < 9 { 27 + place } else { place - 9 }, 26 - place] {
                         let sign = if j < 9 { 1.0 } else { -1.0 };
-                        let fold = (if kind == 2 { 0.0 } else { SHAPES[kind][j] }) * sign;
+                        let fold = (if kind == 2 { 0.0 } else { shapes[kind][j] }) * sign;
                         if mixed && base == 0 {
                             for lane in 0..8 {
-                                let gain = if lane < 2 { SHAPES[0][j] * sign } else { fold };
+                                let gain = if lane < 2 { shapes[0][j] * sign } else { fold };
                                 let sample = sum.0[lane] * gain;
                                 if kind == 2 {
                                     block[j][lane] += sample;
@@ -274,16 +277,20 @@ impl Synth {
             for p in (0..16).step_by(2) {
                 let s0 = (n + 4 * p) & 63;
                 let s1 = ((n + 4 * p + 4) & 63) + 2;
-                for i in 0..16 {
-                    for (k, slot) in [s0, s0 + 1, s1, s1 + 1].into_iter().enumerate() {
-                        sums[k][i] += self.history[slot][i] * WINDOW[2 * p + k][i];
+                for (k, slot) in [s0, s0 + 1, s1, s1 + 1].into_iter().enumerate() {
+                    let history = &self.history[slot];
+                    let coefficients = &window[2 * p + k];
+                    for i in 0..16 {
+                        sums[k][i] += history[i] * coefficients[i];
                     }
                 }
             }
-            for i in 0..16 {
-                out.push(sums[0][i] + sums[2][i]);
-                out.push(sums[1][i] + sums[3][i]);
-            }
+            let frame: [f32; 32] = std::array::from_fn(|i| {
+                let lane = i / 2;
+                let parity = i % 2;
+                sums[parity][lane] + sums[parity + 2][lane]
+            });
+            out.extend_from_slice(&frame);
         }
     }
 }

@@ -121,11 +121,16 @@ pub(crate) fn decode(
     for plane in iter {
         samples.extend_from_slice(&plane[..frames]);
     }
-    for sample in &mut samples {
-        if !sample.is_finite() {
+    let peak = samples.iter().fold(0u32, |peak, sample| {
+        peak.max(sample.to_bits() & 0x7fff_ffff)
+    });
+    if peak > 4.0f32.to_bits() {
+        if peak >= f32::INFINITY.to_bits() {
             return Err(Error::BadSamples);
         }
-        *sample = sample.clamp(-4.0, 4.0);
+        for sample in &mut samples {
+            *sample = sample.clamp(-4.0, 4.0);
+        }
     }
     Ok(crate::Payload {
         rate,
