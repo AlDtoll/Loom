@@ -7,9 +7,11 @@ use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Trust, Value};
 use loom_runtime::session::{Event, Session};
+use loom_runtime::values::Values;
 
 const PAGE: &[u8] = include_bytes!("../../../Tests/Fixtures/format/format.v6.loomb");
 const STRIP: &str = "4c4f4f4d040003000178047365656e0002010300020300000201020103010100030206000101000101041100020a00038c010b000328001000022700060903000302030403060308030a030c030e031028010001000100010100030001011e0004e40003000a000390030b00032824030001020300000700";
+const CHAT: &str = "4c4f4f4d040006000167056669727374016e06626f74746f6d076561726c696572000301000203000303900300040301010102090f02010200090200000306060400030006050808000378070900032803010100033c06010101000103041100010b01020010000227010028010101000d00010100030001010c000255000504e500030001020301050000000700";
 const TAP: u16 = 35;
 
 #[derive(Default)]
@@ -127,4 +129,43 @@ fn a_strip_from_right_to_left_tells_the_page_how_far_it_is_from_the_right() {
     page.show(&mut session, &mut host, viewport).unwrap();
     assert_eq!(page.layout.offset(strip).x, 230.0);
     assert_eq!(session.state()[..2], [Value::Int(100), Value::Int(1)]);
+}
+
+fn field(values: Values<'_>, record: Value, name: &str) -> i64 {
+    let Value::Record(id) = record else { panic!("no geometry") };
+    let (keys, fields) = values.record(id).unwrap();
+    let at = keys.iter().position(|&k| values.string(k).unwrap() == name).unwrap();
+    values.integer(fields[at]).unwrap()
+}
+
+#[test]
+fn shown_rows_keep_their_place_when_rows_are_added_above_and_far_rows_are_measured() {
+    let data = bytes(CHAT);
+    let document = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    page.layout.scale = 2.0;
+    page.row_keep = Some(4.0);
+    let mut host = Cells::default();
+    let viewport = Size { width: 300.0, height: 400.0 };
+    let mut seen = Vec::new();
+    for step in 0..4 {
+        match step {
+            1 | 3 => {
+                let list = scroll_of(&page, &session);
+                page.scroll_by(list, if step == 1 { -1500.0 } else { -1000.0 });
+            }
+            2 => session.step(&[Event::Handler("earlier", &[])]).unwrap(),
+            _ => {}
+        }
+        for _ in 0..2 {
+            page.show(&mut session, &mut host, viewport).unwrap();
+        }
+        let geometry = session.state()[0];
+        seen.push(["contentHeight", "fromBottom", "y"].map(|f| field(session.values(), geometry, f)));
+    }
+    assert_eq!(
+        seen,
+        [[11520, 0, 11120], [10840, 940, 9500], [12640, 940, 11300], [12120, 1580, 10140]]
+    );
 }

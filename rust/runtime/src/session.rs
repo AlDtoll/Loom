@@ -1273,7 +1273,7 @@ impl<'a> Session<'a> {
                 .frame
                 .lists
                 .iter()
-                .map(|(&id, l)| (id, l.window.clone()))
+                .map(|(&id, l)| (id, l.window.carried(l.count)))
                 .collect(),
             animation_ms: 0,
             action_steps: 0,

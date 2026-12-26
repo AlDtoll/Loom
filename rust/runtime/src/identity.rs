@@ -175,6 +175,34 @@ impl Identities {
         self.next
     }
 
+    pub(crate) fn claims(
+        &self,
+        taken: &mut HashMap<Vec<u8>, usize>,
+        parent: InstanceId,
+        node: NodeId,
+        key: Value,
+        values: Values<'_>,
+    ) -> bool {
+        let (mut row, mut left) = (Vec::new(), STATE_BYTES);
+        if self.old.is_empty() || encode(values, key, &mut row, &mut left, 0).is_err() {
+            return false;
+        }
+        let address = Address {
+            parent: Some(parent),
+            node,
+            row: Some(row),
+        };
+        let waiting = self.old.get(&address).map_or(0, |o| {
+            usize::from(o.first.is_some()) + o.duplicates.len()
+        });
+        let used = match address.row {
+            Some(row) if waiting > 0 => taken.entry(row).or_default(),
+            _ => return false,
+        };
+        *used += 1;
+        *used <= waiting
+    }
+
     pub(crate) fn assign(
         &mut self,
         instances: &[Instance],

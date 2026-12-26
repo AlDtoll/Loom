@@ -4,6 +4,7 @@ use super::*;
 pub(super) struct Window {
     pub range: Range<u32>,
     pub retained: Vec<u32>,
+    pub before: Option<u32>,
 }
 
 impl Window {
@@ -22,7 +23,39 @@ impl Window {
             .collect();
         retained.sort_unstable();
         retained.dedup();
-        Ok(Self { range, retained })
+        Ok(Self {
+            range,
+            retained,
+            before: None,
+        })
+    }
+
+    pub fn carried(&self, count: u32) -> Self {
+        Self {
+            before: Some(count),
+            ..self.clone()
+        }
+    }
+
+    fn of(rows: Vec<u32>) -> Self {
+        let mut best = 0..0;
+        let mut start = 0;
+        for at in 1..=rows.len() {
+            if at == rows.len() || rows[at] != rows[at - 1] + 1 {
+                if at - start > best.len() {
+                    best = start..at;
+                }
+                start = at;
+            }
+        }
+        let range = rows.get(best.start).map_or(0..0, |&first| first..first + best.len() as u32);
+        let mut retained = rows;
+        retained.drain(best);
+        Self {
+            range,
+            retained,
+            before: None,
+        }
     }
 
     fn clamp(mut self, count: u32) -> Self {
@@ -186,6 +219,64 @@ impl Turn<'_, '_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn follow(
+        &mut self,
+        list: u32,
+        node: Node,
+        items: Value,
+        scope: &[Value],
+        window: Window,
+        before: u32,
+        count: u32,
+    ) -> Result<Window> {
+        let parent = self.state.instances[list as usize].identity;
+        let id = self.state.instances[list as usize].node;
+        let mut scope = scope.to_vec();
+        let built = window.range.len() + window.retained.len();
+        let mut taken = HashMap::new();
+        let mut waits = |turn: &mut Self, taken: &mut HashMap<_, _>, row: u32| -> Result<bool> {
+            turn.state.reads.clear();
+            let key = turn.row(node, items, row, &mut scope)?;
+            turn.state.dependencies.require_rebuild(&turn.state.reads);
+            Ok(turn.ids.claims(taken, parent, id, key, turn.values()))
+        };
+        let moved = i64::from(count) - i64::from(before);
+        for by in [0, moved] {
+            taken.clear();
+            let mut same = true;
+            for row in window.indices() {
+                let place = u32::try_from(i64::from(row) + by).ok().filter(|&at| at < count);
+                same = match place {
+                    Some(at) => waits(self, &mut taken, at)?,
+                    None => false,
+                };
+                if !same {
+                    break;
+                }
+            }
+            if same {
+                let shifted = |row: u32| (i64::from(row) + by) as u32;
+                return Ok(Window {
+                    range: shifted(window.range.start)..shifted(window.range.end),
+                    retained: window.retained.iter().map(|&row| shifted(row)).collect(),
+                    before: None,
+                });
+            }
+        }
+        taken.clear();
+        let mut kept = Vec::with_capacity(built);
+        for row in 0..count {
+            if kept.len() == built {
+                break;
+            }
+            if waits(self, &mut taken, row)? {
+                kept.push(row);
+            }
+        }
+        Ok(Window::of(kept))
+    }
+
     pub(super) fn build_rows(
         &mut self,
         id: u32,
@@ -213,7 +304,10 @@ impl Turn<'_, '_> {
         let window = if self.in_list(id) {
             let key = instance.identity;
             let requested = self.windows.remove(&key).unwrap_or_default();
-            let window = requested.clamp(count);
+            let window = match requested.before {
+                Some(before) => self.follow(id, node, items, &scope, requested, before, count)?,
+                None => requested.clamp(count),
+            };
             self.state.lists.insert(
                 key,
                 List {
@@ -227,7 +321,7 @@ impl Turn<'_, '_> {
         } else {
             Window {
                 range: 0..count,
-                retained: Vec::new(),
+                ..Window::default()
             }
         };
         let children = node
