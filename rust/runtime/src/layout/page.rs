@@ -77,6 +77,8 @@ pub(super) struct Rest {
 struct Dirty {
     revision: u64,
     some: Vec<u32>,
+    elements: Vec<u32>,
+    rows: bool,
     all: bool,
 }
 
@@ -566,8 +568,14 @@ impl PageLayout {
         if dirty.revision == revision {
             return;
         }
+        let next = dirty.revision + 1 == revision && self.revision != 0;
         match session.changed() {
-            Some(changed) if dirty.revision + 1 == revision => dirty.some.extend_from_slice(changed),
+            Some(changed) if next && !dirty.rows => dirty.some.extend_from_slice(changed),
+            None if next && session.changed_only_rows() => {
+                let known = dirty.some.drain(..).map(|index| self.elements[index as usize]);
+                dirty.elements.extend(known);
+                dirty.rows = true;
+            }
             _ => dirty.all = true,
         }
         dirty.revision = revision;
@@ -582,7 +590,7 @@ impl PageLayout {
         if self.learned == session.revision() {
             return Ok(());
         }
-        let lists: Vec<InstanceId> = if self.dirty.all {
+        let lists: Vec<InstanceId> = if self.dirty.all || self.dirty.rows {
             let instances = session.instances().iter();
             instances
                 .filter(|i| i.kind == Kind::ForEach as u8)
@@ -644,8 +652,9 @@ impl PageLayout {
         }
         let instances = session.instances();
         let all = self.dirty.all;
-        let same = !self.relearned && (!all || self.matches(instances));
-        if all && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
+        let moved = all || self.dirty.rows;
+        let same = !self.relearned && (!moved || self.matches(instances));
+        if moved && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
         self.layout.tree.begin_marks();
@@ -660,6 +669,12 @@ impl PageLayout {
             for at in 0..self.dirty.some.len() {
                 self.refresh(session, self.dirty.some[at] as usize)?;
             }
+            for at in 0..self.dirty.elements.len() {
+                let index = self.bound[self.dirty.elements[at] as usize].instance;
+                if index != u32::MAX {
+                    self.refresh(session, index as usize)?;
+                }
+            }
         }
         if !same {
             self.connect(session)?;
@@ -667,6 +682,8 @@ impl PageLayout {
         }
         self.layout.tree.end_marks();
         self.dirty.some.clear();
+        self.dirty.elements.clear();
+        self.dirty.rows = false;
         self.dirty.all = false;
         self.relearned = false;
         self.revision = session.revision();
@@ -699,6 +716,7 @@ impl PageLayout {
                         self.bound[e as usize] = bound;
                     }
                     self.by_identity.insert(instance.identity, e);
+                    self.dirty.elements.push(e);
                     e
                 }
             };

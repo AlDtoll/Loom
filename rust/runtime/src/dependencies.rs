@@ -15,30 +15,29 @@ pub(crate) struct Dependencies {
 }
 
 impl Dependencies {
-    pub(crate) fn keep_structural_reads(&mut self, previous: &Self) {
-        self.rebuild.clone_from(&previous.rebuild);
+    pub(crate) fn len(&self) -> usize {
+        self.consumers.len()
     }
 
-    pub(crate) fn retain_range(
-        &mut self,
-        previous: &Self,
-        range: std::ops::Range<u32>,
-        new_start: u32,
-        instances: &[crate::session::Instance],
-        old: &[crate::session::Instance],
-    ) {
-        let first = previous
-            .consumers
-            .partition_point(|c| c.instance < range.start);
-        for consumer in &previous.consumers[first..] {
-            if consumer.instance >= range.end {
-                break;
+    pub(crate) fn truncate(&mut self, count: usize) {
+        self.consumers.truncate(count);
+        for consumers in &mut self.by_slot {
+            consumers.retain(|&consumer| consumer < count);
+        }
+    }
+
+    pub(crate) fn follow(&mut self, to: impl Fn(u32, usize) -> Option<(u32, usize)>) {
+        self.consumers.retain_mut(|consumer| {
+            let to = to(consumer.instance, consumer.property);
+            (consumer.instance, consumer.property) = to.unwrap_or_default();
+            to.is_some()
+        });
+        self.consumers.sort_by_key(|consumer| consumer.property);
+        self.by_slot.iter_mut().for_each(Vec::clear);
+        for (index, consumer) in self.consumers.iter().enumerate() {
+            for slot in &consumer.reads {
+                self.by_slot[slot.0 as usize].push(index);
             }
-            let instance = new_start + (consumer.instance - range.start);
-            let offset =
-                consumer.property - old[consumer.instance as usize].properties.start as usize;
-            let property = instances[instance as usize].properties.start as usize + offset;
-            self.insert(instance, property, consumer.source, &consumer.reads);
         }
     }
 

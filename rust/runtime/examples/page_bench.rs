@@ -5,10 +5,13 @@ mod page_layout;
 #[allow(dead_code)]
 #[path = "../../runtime-proof/session.rs"]
 mod proof;
+#[path = "support/letters.rs"]
+mod letters;
 
 use loom_runtime::binary::DecodeProfile;
 use loom_runtime::display::{Display, Grid};
-use loom_runtime::document::decode;
+use loom_runtime::document::{Document, decode};
+use loom_runtime::environment::Environment;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::page::PageLayout;
 use loom_runtime::layout::style::flag;
@@ -27,10 +30,17 @@ struct Open<'a> {
     drawn: u128,
 }
 
+const LETTER_CALLS: [u8; 11] = [0, 11, 20, 24, 31, 32, 33, 46, 47, 74, 96];
+
+fn opened<'a>(document: Document<'a>, state: &[(SlotId, Input<'_>)]) -> Session<'a> {
+    let environment = Environment::default().with_fact_host(&LETTER_CALLS, &*letters::LETTERS);
+    Session::open_with_environment(document, Trust::App, state, &[], environment).unwrap()
+}
+
 impl<'a> Open<'a> {
     fn new(bytes: &'a [u8], state: &[(SlotId, Input<'_>)], viewport: Size) -> Self {
         let document = decode(bytes, DecodeProfile::Bundled).unwrap();
-        let session = Session::open_with_state(document, Trust::App, state).unwrap();
+        let session = opened(document, state);
         let mut page = PageLayout::default();
         page.layout.scale = 1.0;
         page.row_keep = Some(4.0);
@@ -133,7 +143,7 @@ fn main() {
             report("open.decode", timed(15, |_| drop(black_box(decode(&bytes, DecodeProfile::Bundled).unwrap()))));
             report("open.session", timed(15, |_| {
                 let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
-                black_box(Session::open_with_state(document, Trust::App, state).unwrap());
+                black_box(opened(document, state));
             }));
             let mut display = Vec::new();
             timed(15, |_| display.push(Open::new(&bytes, state, viewport).drawn));

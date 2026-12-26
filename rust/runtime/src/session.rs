@@ -8,6 +8,7 @@ pub use list_ops::ListOp;
 mod row_facts;
 mod row_inputs;
 mod row_search;
+mod row_windows;
 pub use row_edit::Edit;
 pub use row_facts::RowFacts;
 pub use row_inputs::RowInputs;
@@ -172,7 +173,7 @@ pub enum Event<'a> {
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Instance {
     pub identity: crate::identity::InstanceId,
     pub row_key: Option<Value>,
@@ -201,6 +202,8 @@ struct FrameState {
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
+    only_rows: bool,
+    leaving: usize,
     reused: Vec<Range<u32>>,
     lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
@@ -235,7 +238,6 @@ pub struct Session<'a> {
 }
 
 struct Turn<'a, 'd> {
-    reuse: Option<rows::Reuse<'a>>,
     ids: Identities,
     windows: HashMap<InstanceId, rows::Window>,
     animation_ms: u32,
@@ -471,7 +473,7 @@ impl Turn<'_, '_> {
         row: Option<(u32, Value)>,
     ) -> Result<u32> {
         self.budget.charge(1 + locals.len())?;
-        if self.state.instances.len() >= 100_000 {
+        if self.state.instances.len() >= 100_000 + self.state.leaving {
             return Err(Error::Limit("element count"));
         }
         let id = self.state.instances.len() as u32;
@@ -904,7 +906,6 @@ impl<'a> Session<'a> {
             )?;
         }
         let mut turn = Turn {
-            reuse: None,
             ids: Identities::new(1),
             windows: HashMap::new(),
             animation_ms: 0,
@@ -1015,6 +1016,10 @@ impl<'a> Session<'a> {
         self.frame.changed.as_deref()
     }
 
+    pub fn changed_only_rows(&self) -> bool {
+        self.frame.only_rows
+    }
+
     pub fn reused_instances(&self) -> &[Range<u32>] {
         &self.frame.reused
     }
@@ -1040,7 +1045,6 @@ impl<'a> Session<'a> {
         let mut rebuild = false;
         let result = (|| {
             let mut turn = Turn {
-                reuse: None,
                 ids: Identities::new(1),
                 windows: HashMap::new(),
                 animation_ms: 0,
@@ -1410,7 +1414,6 @@ impl<'a> Session<'a> {
         prior: Option<Values<'_>>,
     ) -> Result<u64> {
         let mut turn = Turn {
-            reuse: None,
             ids,
             windows: self
                 .frame
