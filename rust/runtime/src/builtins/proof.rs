@@ -785,6 +785,9 @@ fn swift_reference() {
     compare(include_str!("unicode-records.tsv"), "");
     compare(include_str!("colors.tsv"), "");
     compare(include_str!("numbers.tsv"), "");
+    if cfg!(target_os = "windows") {
+        compare(include_str!("fixed-windows.tsv"), "");
+    }
     compare(include_str!("work.tsv"), "");
     compare(include_str!("json-keys.tsv"), "");
     compare(include_str!("providers.tsv"), "");
