@@ -658,3 +658,17 @@ impl Findings for Report {
         self.issues.iter().filter_map(|i| i.fix.as_ref()).collect()
     }
 }
+
+pub(crate) fn locations(
+    file: &Path,
+    source: &str,
+    doc: &loom_compiler::Document,
+    resolve: loom_compiler::Resolver<'_>,
+) -> Vec<Option<crate::Value>> {
+    sites::collect_paths(file, source, doc, &mut vec![], resolve, true)
+        .into_iter()
+        .map(|site| {
+            site.map(|s| crate::Value::string(&format!("{}:{}:{}", s.file, s.line, s.column)))
+        })
+        .collect()
+}

@@ -98,6 +98,7 @@ struct Pending {
 }
 
 pub(super) struct Screen<'a> {
+    pub sites: &'a [Option<Value>],
     functions: &'a super::functions::Functions,
     pub viewport: super::viewport::Viewport,
     pub doc: &'a Document,
@@ -202,6 +203,7 @@ impl Screen<'_> {
             )
             .map_err(|e| error(doc, e))?;
             let mut screen = Screen {
+                sites: &p.sites,
                 functions: &p.functions,
                 viewport: super::viewport::Viewport::new(doc, scenario),
                 doc,

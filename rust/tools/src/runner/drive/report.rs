@@ -305,7 +305,31 @@ pub struct Finding {
     pub detail: String,
 }
 impl Finding {
+    pub fn value(&self) -> Value {
+        let mut result = crate::Record::empty();
+        result.set("detail", Value::string(&self.detail));
+        if let Some(source) = &self.source {
+            result.set("source", Value::string(source))
+        }
+        result.set("rule", Value::string(self.rule));
+        result.set("element", Value::string(&self.element));
+        Value::Record(result)
+    }
     pub fn json(&self) -> String {
+        if self.rule != "rowInsets" {
+            let source = self
+                .source
+                .as_deref()
+                .map(|s| format!(r#", "source": {}"#, quote(s)))
+                .unwrap_or_default();
+            return format!(
+                r#"{{"detail": {}{}, "rule": {}, "element": {}}}"#,
+                quote(&self.detail),
+                source,
+                quote(self.rule),
+                quote(&self.element)
+            );
+        }
         format!(
             "{{\"rule\": {}, \"element\": {}, \"source\": {}, \"detail\": {}}}",
             quote(self.rule),

@@ -17,7 +17,18 @@ pub(super) fn collect(
     issues: &mut Vec<Issue>,
     resolve: loom_compiler::Resolver<'_>,
 ) -> Vec<Option<Site>> {
+    collect_paths(file, source, doc, issues, resolve, false)
+}
+pub(super) fn collect_paths(
+    file: &Path,
+    source: &str,
+    doc: &Document,
+    issues: &mut Vec<Issue>,
+    resolve: loom_compiler::Resolver<'_>,
+    full_paths: bool,
+) -> Vec<Option<Site>> {
     let mut map = SourceMap {
+        full_paths,
         doc,
         sites: vec![None; doc.nodes.len()],
         issues,
@@ -59,6 +70,7 @@ pub(super) fn collect(
 use loom_compiler::syntax::Component;
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc};
 struct SourceMap<'a> {
+    full_paths: bool,
     doc: &'a Document,
     sites: Vec<Option<Site>>,
     issues: &'a mut Vec<Issue>,
@@ -197,11 +209,14 @@ impl SourceMap<'_> {
                         continue;
                     }
                     self.sites[i as usize] = Some(Site {
-                        file: file
-                            .file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned(),
+                        file: if self.full_paths {
+                            file.to_string_lossy().into_owned()
+                        } else {
+                            file.file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned()
+                        },
                         line: loc.line,
                         column: loc.column,
                     });

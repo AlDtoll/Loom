@@ -87,3 +87,57 @@ fn malformed_setup_and_stale_targets_fail() {
         );
     }
 }
+
+#[test]
+fn findings_refer_to_the_source_and_change_with_scrolling() {
+    let replies = drive(
+        "clips",
+        r#"meta width = 300
+meta height = 200
+Scroll {
+    VStack(spacing: 0) {
+        Rect().width(80).height(120).id("one")
+        Rect().width(120).height(200).id("two")
+        Rect().width(80).height(120).id("three")
+    }.id("content")
+}.id("scroll")"#,
+        r#"{}
+{"action":"scroll","target":"@0","value":90}
+"#,
+    )
+    .unwrap();
+    let clipped = |i: usize| {
+        replies[i]
+            .field("findings")
+            .as_list()
+            .unwrap()
+            .iter()
+            .filter(|f| f.string("rule") == Some("clipping"))
+            .map(|f| f.string("element").unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(clipped(0), ["content", "two", "three"]);
+    assert_eq!(clipped(1), ["content", "one", "two", "three"]);
+    assert!(
+        replies[1].field("findings").as_list().unwrap()[1]
+            .string("source")
+            .unwrap()
+            .ends_with(":5:9")
+    );
+}
+
+#[test]
+fn reports_small_targets_and_nonstandard_spacing() {
+    let replies = drive(
+        "spacing",
+        r#"VStack(spacing: 11) {
+    Button("Small") { emit("x") }.frame(width: 18,height: 16).id("ok")
+}"#,
+        "{}",
+    )
+    .unwrap();
+    let findings = replies[0].field("findings").as_list().unwrap();
+    assert_eq!(findings[0].string("rule"), Some("spacing"));
+    assert_eq!(findings[1].string("rule"), Some("target"));
+    assert_eq!(findings[1].string("detail"), Some("18.0 × 16.0 pt"));
+}

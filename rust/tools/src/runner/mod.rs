@@ -108,6 +108,7 @@ fn test_files(path: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 struct Prepared<'a> {
+    sites: Vec<Option<Value>>,
     compiled: Document,
     functions: functions::Functions,
     strings: Vec<(&'a str, &'a str)>,
@@ -312,6 +313,7 @@ fn prepare<'a>(
         }
     }
     Ok(Prepared {
+        sites: vec![],
         strings,
         bytes,
         compiled: doc,

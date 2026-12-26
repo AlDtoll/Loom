@@ -1,5 +1,6 @@
 mod command;
 mod report;
+mod validation;
 use super::{Environment, Screen, prepare, registry, values::export};
 use crate::{
     Record, Value, files, json,
@@ -65,7 +66,13 @@ fn with_prepared<T>(
     let doc = loom_compiler::compile(source.trim_start_matches('\u{feff}'), &options)
         .map_err(|e| e.to_string())?
         .document;
-    let prepared = prepare(doc, &libraries, env, Default::default())?;
+    let mut prepared = prepare(doc, &libraries, env, Default::default())?;
+    prepared.sites = crate::check::locations(
+        file,
+        source.trim_start_matches('\u{feff}'),
+        &prepared.compiled,
+        &resolve,
+    );
     run(&prepared, &Scenarios::load(file)?)
 }
 
@@ -133,7 +140,11 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
         } else {
             ("@0".to_string(), 0, false)
         };
-        let hidden = hidden || screen.flag(i, PropKey::Hidden);
+        let hidden = hidden
+            || screen.flag(i, PropKey::Hidden)
+            || screen
+                .property(i, PropKey::Opacity)
+                .is_some_and(|v| v.as_double().is_some_and(|f| f <= 0.));
         let Some(kind) = NodeKind::ALL
             .iter()
             .find(|k| **k as u8 == node.kind)
@@ -149,7 +160,7 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
         if transparent {
             continue;
         }
-        let (frame, visible) = screen.viewport.bounds(i);
+        let (frame, mut visible) = screen.viewport.bounds(i);
         let mut fields = Record::empty();
         fields.set("path", Value::string(&path));
         fields.set("kind", Value::string(kind.name()));
@@ -162,6 +173,53 @@ fn rows(screen: &Screen<'_>) -> Vec<Row> {
                     .to_vec(),
             ),
         );
+        if let Some(Some(source)) = screen.sites.get(node.node.0 as usize) {
+            fields.set("source", source.clone())
+        }
+        let mut clips = vec![];
+        let contained = |x: f64, y: f64, w: f64, h: f64| {
+            frame.x >= x
+                && frame.y >= y
+                && frame.x + frame.width <= x + w
+                && frame.y + frame.height <= y + h
+        };
+        if !contained(
+            0.,
+            0.,
+            screen.viewport.size.width,
+            screen.viewport.size.height,
+        ) {
+            clips.push(Value::string("viewport"))
+        }
+        for parent in screen.ancestors(i).skip(1) {
+            let p = &nodes[parent];
+            if p.kind != NodeKind::Scroll as u8
+                && p.kind != NodeKind::List as u8
+                && !screen.flag(parent, PropKey::Clip)
+            {
+                continue;
+            }
+            let (f, _) = screen.viewport.bounds(parent);
+            if !contained(f.x, f.y, f.width, f.height) {
+                let mut name = string(screen, parent, PropKey::Id);
+                if name.is_empty() {
+                    let kind = NodeKind::ALL
+                        .iter()
+                        .find(|k| **k as u8 == p.kind)
+                        .map(|k| k.name())
+                        .unwrap_or("");
+                    name = format!("{kind}@{}", p.node.0)
+                }
+                clips.push(Value::string(&name));
+                visible &= frame.x < f.x + f.width
+                    && frame.y < f.y + f.height
+                    && frame.x + frame.width > f.x
+                    && frame.y + frame.height > f.y;
+            }
+        }
+        if !clips.is_empty() {
+            fields.set("clippedBy", Value::list(clips))
+        }
         fields.set("visible", Value::Bool(visible && !hidden));
         if frame.x + frame.width <= 0.
             || frame.y + frame.height <= 0.
@@ -410,7 +468,15 @@ pub fn serve(
                 ("events", names(&screen.events[events..])),
                 ("frames", Value::list(vec![])),
                 ("sample", Value::Record(Record::empty())),
-                ("findings", Value::list(vec![])),
+                (
+                    "findings",
+                    Value::list(
+                        validation::validate(screen, &rows)
+                            .iter()
+                            .map(|f| f.value())
+                            .collect(),
+                    ),
+                ),
             ]);
             writeln!(output, "{}", encode(&report))
                 .and_then(|_| output.flush())

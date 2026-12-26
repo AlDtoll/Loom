@@ -55,9 +55,13 @@ VStack {
 }''', [{"press":"next"},{"press":"next"}]
 
 
+    yield 'VStack(spacing: 11) { Text("Hi") }', []
+    yield 'VStack { Button("Small") { emit("x") }.frame(width: 18,height: 16).id("ok") }', []
+
+
 def compare(desktop, rust, output):
     cli = Path(__file__).resolve().parents[3] / "tools/drive/drive.py"
-    env = dict(os.environ, LOOM_DESKTOP=str(desktop.resolve()))
+    env = dict(os.environ, SWIFT_DETERMINISTIC_HASHING="1", LOOM_DESKTOP=str(desktop.resolve()))
     total = equal = 0
     with tempfile.TemporaryDirectory() as temp, output.open("w") as log:
         path = Path(temp).resolve() / "page.loom"

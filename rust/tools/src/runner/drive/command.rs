@@ -222,7 +222,7 @@ pub fn run(
             if missing.is_truthy() {
                 lines.push(format!("Missing mock data {}", json(&missing)))
             }
-            let initial = super::report::insets(&session.rows);
+            let initial = super::validation::all(session.screen, &session.rows);
             let mut records = Vec::new();
             let key = if request.steps.is_empty() {
                 for item in session.controls.iter().filter(|c| c.shown()) {
@@ -275,13 +275,21 @@ pub fn run(
             let findings = if request.steps.is_empty() {
                 initial
             } else {
-                super::report::insets(&session.rows)
+                super::validation::all(session.screen, &session.rows)
                     .into_iter()
                     .filter(|f| !initial.contains(f))
                     .collect()
             };
             if !findings.is_empty() {
-                lines.push(format!("Review {{\"rowInsets\": {}}}", findings.len()));
+                let mut counts = Record::empty();
+                for issue in &findings {
+                    let count = counts
+                        .get(issue.rule)
+                        .and_then(Value::as_double)
+                        .unwrap_or_default() as i64;
+                    counts.set(issue.rule, Value::Int(count + 1))
+                }
+                lines.push(format!("Review {}", json(&Value::Record(counts))));
                 lines.extend(findings.iter().take(3).map(|f| f.json()));
             }
             let findings = list_string(findings.iter().map(|f| f.json()));

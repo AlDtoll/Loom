@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     check::Environment,
-    runner::drive::{report, with_prepared},
+    runner::drive::{validation, with_prepared},
     scenario::{Scenario, Scenarios},
 };
 use std::{
@@ -67,7 +67,7 @@ impl Visit<'_> {
         )
     }
     fn review(&mut self, session: &Trace) {
-        for issue in report::insets(&session.rows) {
+        for issue in validation::all(session.screen, &session.rows) {
             self.note(
                 format!("{} {}", issue.rule, issue.detail),
                 &issue.element,
