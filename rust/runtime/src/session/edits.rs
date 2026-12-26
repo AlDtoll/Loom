@@ -132,14 +132,11 @@ impl Turn<'_, '_> {
             return Ok(());
         }
         if self.trust != Trust::App {
-            let mut remaining = crate::values::STATE_BYTES;
-            for (i, &v) in self.state.slots.iter().enumerate() {
-                self.values().charge_state(
-                    if i == slot.0 as usize { value } else { v },
-                    &mut remaining,
-                    0,
-                )?;
-            }
+            let values = Values {
+                constants: &self.doc.constants,
+                arena: &self.state.arena,
+            };
+            self.state.usage.replace(values, slot, value)?;
         }
         self.state.written.push(slot);
         self.state.slots[slot.0 as usize] = value;

@@ -273,7 +273,10 @@ impl Session<'_> {
             trust: self.trust,
             state: &mut next,
         };
-        if let Err(error) = turn.build(self.document.root, None, &[], 0) {
+        if let Err(error) = turn
+            .build(self.document.root, None, &[], 0)
+            .and_then(|_| turn.budget.check_time())
+        {
             next.arena.rewind(mark);
             self.frame.slots = next.slots;
             self.frame.arena = next.arena;
@@ -282,6 +285,7 @@ impl Session<'_> {
             return Err(error);
         }
         self.next_identity = turn.ids.next();
+        next.usage = std::mem::take(&mut self.frame.usage);
         next.pending = std::mem::take(&mut self.frame.pending);
         next.timers = std::mem::take(&mut self.frame.timers);
         next.subscriptions = std::mem::take(&mut self.frame.subscriptions);

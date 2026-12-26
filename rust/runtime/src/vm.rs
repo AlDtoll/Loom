@@ -13,6 +13,7 @@ const DEPTH_UNIT: usize = 128;
 pub(crate) struct Budget {
     deadline: Instant,
     work: usize,
+    action_floor: Option<usize>,
     expression: usize,
 }
 
@@ -21,14 +22,37 @@ impl Budget {
         Self {
             deadline: Instant::now() + Duration::from_secs(2),
             work: 4_000_000,
+            action_floor: None,
             expression: 0,
         }
     }
 
+    pub(crate) fn in_action(&self) -> bool {
+        self.action_floor.is_some()
+    }
+
+    pub(crate) fn begin_action(&mut self) {
+        self.action_floor = Some(self.work.saturating_sub(1_000_000));
+    }
+
+    pub(crate) fn end_action(&mut self) {
+        self.action_floor = None;
+    }
+
+    pub(crate) fn check_time(&self) -> Result<()> {
+        if Instant::now() > self.deadline {
+            return Err(Error::Limit("evaluation time"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn charge(&mut self, n: usize) -> Result<()> {
         self.work = self.work.checked_sub(n).ok_or(Error::Limit("frame work"))?;
-        if self.work % 256 < n && Instant::now() > self.deadline {
-            return Err(Error::Limit("evaluation time"));
+        if self.action_floor.is_some_and(|floor| self.work < floor) {
+            return Err(Error::Limit("action work"));
+        }
+        if self.work % 256 < n {
+            self.check_time()?;
         }
         Ok(())
     }
@@ -513,5 +537,33 @@ impl Machine<'_, '_> {
             8 => Int(-1),
             _ => return Err(Error::Unsupported("collection operation")),
         })
+    }
+}
+
+#[cfg(test)]
+mod limits {
+    use super::*;
+
+    #[test]
+    fn an_action_has_its_own_work_limit_inside_a_frame() {
+        let mut budget = Budget::frame();
+        budget.begin_action();
+        budget.charge(1_000_000).unwrap();
+        assert_eq!(budget.charge(1), Err(Error::Limit("action work")));
+        let mut budget = Budget::frame();
+        for _ in 0..4 {
+            budget.begin_action();
+            budget.charge(1_000_000).unwrap();
+            budget.end_action();
+        }
+        assert_eq!(budget.charge(1), Err(Error::Limit("frame work")));
+    }
+
+    #[test]
+    fn expired_turns_stop_at_the_next_work_checkpoint() {
+        let mut budget = Budget::frame();
+        budget.deadline = Instant::now() - Duration::from_secs(1);
+        assert_eq!(budget.charge(256), Err(Error::Limit("evaluation time")));
+        assert_eq!(budget.check_time(), Err(Error::Limit("evaluation time")));
     }
 }

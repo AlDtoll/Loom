@@ -8,6 +8,8 @@ use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;
 use std::ops::Range;
 mod pending;
+mod restricted;
+pub use restricted::OpenError;
 mod timers;
 use crate::document::{ActionOp, Document};
 use crate::environment::Environment;
@@ -143,6 +145,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    usage: restricted::StateUsage,
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
@@ -460,6 +463,16 @@ impl Turn<'_, '_> {
     }
 
     fn ops(&mut self, range: TableRange, locals: &mut Vec<Value>, depth: usize) -> Result<()> {
+        if self.trust == Trust::App || self.budget.in_action() {
+            return self.execute(range, locals, depth);
+        }
+        self.budget.begin_action();
+        let result = self.execute(range, locals, depth);
+        self.budget.end_action();
+        result
+    }
+
+    fn execute(&mut self, range: TableRange, locals: &mut Vec<Value>, depth: usize) -> Result<()> {
         if depth >= 64 {
             return Err(Error::Limit("action depth"));
         }
@@ -646,11 +659,29 @@ impl<'a> Session<'a> {
         live_sources: bool,
         environment: Option<Box<Environment<'a>>>,
     ) -> Result<Self> {
-        let mut hosts = Hosts::resolve(&document, bindings)?;
-        hosts.environment = environment;
         if trust != Trust::App {
             return Err(Error::AccessDenied);
         }
+        Self::start(
+            document,
+            trust,
+            initial,
+            bindings,
+            live_sources,
+            environment,
+        )
+    }
+
+    fn start(
+        document: Document<'a>,
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[Binding<'a>],
+        live_sources: bool,
+        environment: Option<Box<Environment<'a>>>,
+    ) -> Result<Self> {
+        let mut hosts = Hosts::resolve(&document, bindings)?;
+        hosts.environment = environment;
         if !live_sources
             && document
                 .sources
@@ -670,6 +701,15 @@ impl<'a> Session<'a> {
                 .get_mut(slot.0 as usize)
                 .ok_or(Error::InvalidReference)? = value;
         }
+        if trust != Trust::App {
+            frame.usage = restricted::StateUsage::admit(
+                Values {
+                    constants: &document.constants,
+                    arena: &frame.arena,
+                },
+                &frame.slots,
+            )?;
+        }
         let mut turn = Turn {
             ids: Identities::new(1),
             windows: HashMap::new(),
@@ -687,6 +727,7 @@ impl<'a> Session<'a> {
             turn.sources(None)?;
         }
         turn.build(document.root, None, &[], 0)?;
+        turn.budget.check_time()?;
         let next_identity = turn.ids.next();
         Ok(Self {
             environment_revision: 1,
@@ -880,6 +921,7 @@ impl<'a> Session<'a> {
             }
         }
         let mut next = FrameState::default();
+        next.usage = self.frame.usage.clone();
         next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
         next.pending = self
             .frame
@@ -1027,6 +1069,7 @@ impl<'a> Session<'a> {
             .revision
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
+        turn.budget.check_time()?;
         self.next_identity = turn.ids.next();
         for slot in next.written.drain(..) {
             self.slot_revisions[slot.0 as usize] = revision;
