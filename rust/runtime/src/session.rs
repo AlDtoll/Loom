@@ -188,6 +188,19 @@ impl Turn<'_, '_> {
         }
     }
 
+    fn capture_fits(&self, locals: &[Value], maximum: usize) -> Result<bool> {
+        let mut remaining = maximum
+            .checked_sub(16)
+            .ok_or(Error::Limit("capture size"))?;
+        for &v in locals {
+            match self.values().charge_state(v, &mut remaining, 1) {
+                Err(Error::Limit(_)) => return Ok(false),
+                other => other?,
+            }
+        }
+        Ok(true)
+    }
+
     fn eval(&mut self, expr: ExprId, locals: &[Value]) -> Result<Value> {
         Machine {
             hosts: self.hosts,
