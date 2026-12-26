@@ -137,7 +137,7 @@ static SIGN_BITS: [[[u32; 4]; 16]; 16] = {
     }
     table
 };
-#[inline(always)]
+#[inline(never)]
 fn tuple(bits: &mut Bits<'_>, book: &Book, symbols: &[Symbol]) -> Result<[f32; 4], Error> {
     let window = bits.window();
     let (symbol, length) = codeword(book, window);
@@ -172,15 +172,115 @@ fn tuple(bits: &mut Bits<'_>, book: &Book, symbols: &[Symbol]) -> Result<[f32; 4
     Ok(out)
 }
 
+#[derive(Clone, Copy, Default)]
+struct Prefix {
+    offset: u16,
+    signs: u8,
+    length: u8,
+}
+struct SpectralBook {
+    prefix: [Prefix; 1 << WIDTH],
+    variants: Vec<[f32; 4]>,
+}
+const WIDTH: usize = 9;
+static SPECTRAL_BOOKS: [std::sync::OnceLock<SpectralBook>; 12] =
+    [const { std::sync::OnceLock::new() }; 12];
+impl SpectralBook {
+    fn new(book: &Book, symbols: &[Symbol]) -> Self {
+        let mut prefix = [Prefix::default(); 1 << WIDTH];
+        let mut variants = Vec::new();
+        let mut next = 0;
+        let mut pos = 0;
+        for (i, &n) in book.counts.iter().take(WIDTH).enumerate() {
+            for &index in &book.symbols[next..next + n as usize] {
+                let symbol = symbols[index as usize];
+                let signs = symbol.signs.count_ones() as usize;
+                let end = pos + (1 << (WIDTH - 1 - i));
+                if symbol.escapes == 0
+                    && let Ok(offset) = u16::try_from(variants.len())
+                {
+                    prefix[pos..end].fill(Prefix {
+                        offset,
+                        signs: ((1 << signs) - 1) as u8,
+                        length: (i + 1 + signs) as u8,
+                    });
+                    for flips in &SIGN_BITS[symbol.signs as usize][..1 << signs] {
+                        variants.push(std::array::from_fn(|k| {
+                            f32::from_bits(symbol.values[k].to_bits() ^ flips[k])
+                        }));
+                    }
+                }
+                pos = end;
+            }
+            next += n as usize;
+        }
+        Self { prefix, variants }
+    }
+}
 pub(super) fn decode_lines(number: usize) -> impl Fn(&mut Bits<'_>) -> Result<[f32; 4], Error> {
     let book = &INDEX[number];
     let symbols = &SYMBOLS[number];
+    let table = SPECTRAL_BOOKS[number].get_or_init(|| SpectralBook::new(book, symbols));
     move |bits| {
+        let window = bits.window();
+        let prefix = table.prefix[(window >> (64 - WIDTH)) as usize];
+        let values = |v: Prefix, bits: u64| {
+            let signs = (bits >> (64 - v.length)) as usize & usize::from(v.signs);
+            table.variants[usize::from(v.offset) + signs]
+        };
+        if prefix.length > 0 {
+            if number < 5 {
+                bits.skip(usize::from(prefix.length));
+                return Ok(values(prefix, window));
+            }
+            let tail = window << prefix.length;
+            let second = table.prefix[(tail >> (64 - WIDTH)) as usize];
+            if second.length > 0 {
+                bits.skip(usize::from(prefix.length + second.length));
+                let [a, b, _, _] = values(prefix, window);
+                let [c, d, _, _] = values(second, tail);
+                return Ok([a, b, c, d]);
+            }
+        }
         let mut result = tuple(bits, book, symbols)?;
         if number >= 5 {
             let second = tuple(bits, book, symbols)?;
             result[2..].copy_from_slice(&second[..2]);
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spectral_prefixes_preserve_all_lanes_and_consumed_bits() {
+        for number in 1..=11 {
+            let fast = decode_lines(number);
+            let slow = |bits: &mut Bits<'_>| -> Result<[f32; 4], Error> {
+                let mut result = tuple(bits, &INDEX[number], &SYMBOLS[number])?;
+                if number >= 5 {
+                    let second = tuple(bits, &INDEX[number], &SYMBOLS[number])?;
+                    result[2..].copy_from_slice(&second[..2]);
+                }
+                Ok(result)
+            };
+            for code in 0..1u64 << (WIDTH + 4) {
+                let word = (code << (64 - WIDTH - 4))
+                    | (code.wrapping_mul(0x14b73385) & ((1 << (64 - WIDTH - 4)) - 1));
+                let bytes = word.to_be_bytes();
+                for len in [1, 2, 8] {
+                    let mut a = Bits::new(&bytes[..len]).unwrap();
+                    let mut b = Bits::new(&bytes[..len]).unwrap();
+                    assert_eq!(
+                        fast(&mut a).map(|v| v.map(f32::to_bits)),
+                        slow(&mut b).map(|v| v.map(f32::to_bits))
+                    );
+                    assert_eq!(a.position, b.position);
+                }
+            }
+        }
     }
 }
