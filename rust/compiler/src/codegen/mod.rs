@@ -982,7 +982,9 @@ impl<'a> Codegen<'a> {
         }
         self.refuse_file_features()?;
         let mut meta = Record::empty();
-        let pending_metal = if file.shaders.is_empty() { None } else { self.shader_table(&mut meta)? };
+        if !file.shaders.is_empty() {
+            self.shader_table(&mut meta)?;
+        }
         let mut opening = Vec::new();
         let mut initial = None;
         for m in &file.meta {
@@ -1026,7 +1028,6 @@ impl<'a> Codegen<'a> {
         if !bound.is_empty() {
             meta.set("libraries", Value::list(bound));
         }
-        self.textures.layers(&self.nodes, &mut meta);
         if self.nodes.iter().any(|node| node.prop(crate::PropKey::PixelSnap).is_some()) {
             meta.set("pixelSnap", Value::Bool(true));
         }
@@ -1108,13 +1109,11 @@ impl<'a> Codegen<'a> {
         if self.trust != crate::Trust::App && document.sources.len() > 32 {
             return Err(CompileError::new("too many source subscriptions", 1, 1));
         }
-        if let Some(loc) = pending_metal {
-            return Err(error("portable shader Metal translation isn't supported yet", Some(loc)));
-        }
         if self.lints && !document.sources.is_empty() {
             self.lint_idle_clocks(&mut document, source_text);
         }
         document.prune();
+        self.textures.layers(&document.nodes, &mut document.meta);
         Expr::link(&mut document.exprs);
         Ok(document)
     }

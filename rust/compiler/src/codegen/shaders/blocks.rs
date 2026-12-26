@@ -121,9 +121,8 @@ impl Codegen<'_> {
         self.shader_info.get(name).is_some_and(|block| block.program(&self.file).is_ok())
     }
 
-    pub(in crate::codegen) fn shader_table(&self, meta: &mut Record) -> Result<Option<Location>> {
+    pub(in crate::codegen) fn shader_table(&self, meta: &mut Record) -> Result<()> {
         let mut table = Vec::with_capacity(self.file.shaders.len());
-        let mut needs_translation = None;
         for s in &self.file.shaders {
             let name = &s.name;
             let block = &self.shader_info[name];
@@ -158,14 +157,15 @@ impl Codegen<'_> {
             entry.set("line", Value::Int(s.loc.line as i64));
             if let Ok(program) = portable {
                 entry.set("program", shader::program_value(program).map_err(|e| error(e, Some(s.loc)))?);
-                needs_translation.get_or_insert(s.loc);
+                let source = program.metal_source(name).map_err(|e| error(e, Some(s.loc)))?;
+                entry.set("source", Value::String(source.into()));
             } else {
                 entry.set("source", Value::string(&s.source));
             }
             table.push((name.as_str().into(), Value::Record(entry)));
         }
         meta.set("shaders", Value::Record(Record::from_pairs(table)));
-        Ok(needs_translation)
+        Ok(())
     }
 
     pub(super) fn check_shader(&self, call: Call) -> Result<()> {

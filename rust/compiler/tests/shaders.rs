@@ -175,3 +175,35 @@ fn shader_records_match_the_swift_document_writer() {
         assert_eq!(hex, expected, "{source}");
     }
 }
+
+#[test]
+fn shader_layers_follow_reachable_nodes_and_portable_shaders_carry_both_forms() {
+    use loom_compiler::{NodeKind, Options, PropKey, PropValue, Trust, Value, compile, libraries::Libraries};
+    let libs = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libs,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let source = r#"HStack {
+  if false { VStack { Text("hidden") }.id("amount") }
+  VStack { Text("1") }.id("amount")
+  Media("diamond").snapshotSource(["amount"], padding: 2).frame(width: 40, height: 40)
+}"#;
+    let doc = compile(source, &options).unwrap().document;
+    let layers = doc.meta.get("shaderTextureLayers").unwrap().as_list().unwrap();
+    assert_eq!(layers.len(), 1);
+    let node = &doc.nodes[layers[0].as_int().unwrap() as usize];
+    assert_eq!(node.kind, NodeKind::Vstack);
+    assert_eq!(node.prop(PropKey::Id), Some(&PropValue::Constant(Value::string("amount"))));
+    let code = "LOOM_FILL(f) { return half4(1.0); }";
+    let doc = compile(&format!("shader f \"\"\"\n{code}\n\"\"\"\nMetalView(\"f\")"), &options).unwrap().document;
+    let shader = doc.meta.get("shaders").unwrap().as_record().unwrap().get("f").unwrap().as_record().unwrap();
+    let program = loom_compiler::shader::compile(code, "f").unwrap();
+    assert_eq!(shader.get("source").unwrap().as_str().unwrap(), program.metal_source("f").unwrap());
+    assert_eq!(shader.get("program"), Some(&loom_compiler::shader::program_value(&program).unwrap()));
+}
