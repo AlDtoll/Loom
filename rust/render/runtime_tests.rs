@@ -316,3 +316,83 @@ fn dense_batches_only_damage_the_changed_run() {
         }
     );
 }
+
+#[test]
+fn flat_instance_tables_match_all_six_operations() {
+    use loom_render::bindings::{Content, Instance, Prepared};
+    let _guard = media::tests::exclusive();
+    let mut window = Capture::open(96., 72., 1.5).unwrap();
+    let mut fixture = Fixture::read_at(RUNTIME, 1.5);
+    fixture.prepare_resources().unwrap();
+    let clip = [fixture.quads[1].shape];
+    let mut instances = [Instance::default(); 7];
+    instances[1].content = Content::Text(TableRange { start: 0, count: 1 });
+    instances[2].content = Content::Picture(0);
+    instances[3].content = Content::Picture(1);
+    instances[4].corners = Some(0);
+    instances[6].content = Content::Vector {
+        picture: 0,
+        drawing: 0,
+    };
+    let drawings = [DisplayList {
+        commands: &fixture.commands[6..],
+        ..fixture.list()
+    }];
+    let prepared = Prepared {
+        instances: &instances,
+        corners: &clip,
+        lines: &fixture.text,
+        pictures: &fixture.pictures,
+        drawings: &drawings,
+        ..Default::default()
+    };
+    let display = fixture.runtime.as_ref().unwrap();
+    let revision = Revision {
+        session: 7,
+        display: 1,
+        resources: 2,
+    };
+    let image = window
+        .render(
+            revision,
+            RuntimeFrame {
+                display,
+                resources: &prepared,
+            },
+        )
+        .unwrap()
+        .unwrap();
+    let mut reference = Capture::open(96., 72., 1.5).unwrap();
+    let direct = reference.render(revision, fixture.list()).unwrap().unwrap();
+    assert_eq!(image, direct);
+    assert!(
+        window
+            .render(
+                revision,
+                RuntimeFrame {
+                    display,
+                    resources: &prepared
+                }
+            )
+            .unwrap()
+            .is_none()
+    );
+    let empty = Prepared {
+        drawings: &[],
+        ..prepared
+    };
+    assert!(matches!(
+        window.render(
+            Revision {
+                resources: 3,
+                ..revision
+            },
+            RuntimeFrame {
+                display,
+                resources: &empty
+            }
+        ),
+        Err(Error::Index)
+    ));
+    assert_eq!(window.expose().unwrap(), image);
+}

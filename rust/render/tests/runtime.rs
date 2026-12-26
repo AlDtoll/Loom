@@ -180,3 +180,88 @@ fn solid_batches_validate_every_layer_and_operation() {
     display.layers[1].ops = 40;
     assert_eq!(solid(&display), Err(Error::Index));
 }
+
+#[test]
+fn prepared_rows_are_borrowed_by_instance_and_failed_placement_is_atomic() {
+    use loom_render::{
+        TableRange,
+        bindings::{Content, Instance as Binding, Prepared},
+        text::*,
+    };
+    use loom_runtime::layout::text::{FirstLineIndent, LineGrid};
+    let measured = [
+        MeasuredLine {
+            width: 30.,
+            right_to_left: false,
+        },
+        MeasuredLine {
+            width: 10.,
+            right_to_left: true,
+        },
+    ];
+    let flow = TextFlow::measure(
+        &measured,
+        LineGrid::field_line(15., 10.),
+        50.,
+        FirstLineIndent::new(0., 50., false),
+        false,
+    );
+    let mut rows = vec![];
+    let range = place_lines(&mut rows, 27, &flow, [3., 5.], TextAlignment::Start, true).unwrap();
+    assert_eq!(range.start, 0);
+    assert_eq!(range.count, 2);
+    assert_eq!(
+        place_lines(
+            &mut rows,
+            27,
+            &flow,
+            [f64::NAN, 5.],
+            TextAlignment::Start,
+            true
+        ),
+        Err(Error::Geometry)
+    );
+    assert_eq!(rows.len(), 2);
+    let bindings = [
+        Binding {
+            content: Content::Text(TableRange {
+                start: u32::MAX,
+                count: 2,
+            }),
+            ..Default::default()
+        },
+        Binding {
+            content: Content::Text(range),
+            ..Default::default()
+        },
+    ];
+    let table = Prepared {
+        instances: &bindings,
+        lines: &rows,
+        ..Default::default()
+    };
+    let frame = Frame::default();
+    let mut layer = DisplayLayer {
+        element: 777,
+        instance: 1,
+        frame,
+        clip: frame,
+        opacity: 1.,
+        ops: 0,
+    };
+    let placed = table.text(&layer, frame, [0.; 4], Align::Start).unwrap();
+    assert_eq!(placed.as_ptr(), rows.as_ptr());
+    assert_eq!(placed[0].block, 27);
+    assert_eq!([placed[0].baseline, placed[1].baseline], [15., 30.]);
+    assert_eq!(placed[1].line, 1);
+    assert_eq!(table.picture(&layer, frame).unwrap_err(), Error::Resource);
+    for index in [0, u32::MAX] {
+        layer.instance = index;
+        assert_eq!(
+            table
+                .text(&layer, frame, [0.; 4], Align::Start)
+                .unwrap_err(),
+            Error::Index
+        );
+    }
+}

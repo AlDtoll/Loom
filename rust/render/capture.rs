@@ -34,13 +34,7 @@ impl Capture {
             effects: false,
         };
         surface.validate()?;
-        let fonts = gpui_platform::current_text_system();
-        text::install_platform(fonts.clone());
-        let context = TestAppContext::builder()
-            .with_text_system(fonts)
-            .with_renderer_factory(gpui_platform::current_headless_renderer)
-            .build();
-        context.update(crate::desktop::window::load_fonts);
+        let context = crate::desktop::window::capture_context();
         text::install(Rc::new(gpui::WindowTextSystem::new(
             context.text_system().clone(),
         )));
