@@ -315,3 +315,16 @@ fn recorded_chatlist_pane_positions_and_clips_the_hosted_rows() {
         );
     }
 }
+
+#[test]
+fn released_page_handle_refuses_before_preparing_window_resources() {
+    assert!(matches!(
+        with_page_scene(
+            0,
+            &mut Default::default(),
+            |_| panic!("missing handle was prepared"),
+            |_| Ok(())
+        ),
+        Err(Error::Resource)
+    ));
+}

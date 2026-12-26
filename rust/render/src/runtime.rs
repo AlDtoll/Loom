@@ -8,7 +8,7 @@ pub use loom_runtime::{
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,
-    page::{Page, Surface as PageSurface},
+    page::{Page, Snapshot, Surface as PageSurface},
     session::{Event as PageEvent, Input as StateInput},
 };
 

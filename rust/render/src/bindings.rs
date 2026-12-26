@@ -251,6 +251,7 @@ impl<'a> PageScene<'a> {
         if let Some((_, expected)) = &mut bindings.image_rows {
             *expected = snapshot.into();
         }
+        bindings.vector_trust = Some(snapshot.session.trust());
         bindings.layout = Some(snapshot.layout);
         bindings.page = Some(crate::page_paint::PagePaint::new(snapshot.session));
         Self {
