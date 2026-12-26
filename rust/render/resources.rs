@@ -39,7 +39,12 @@ fn valid_face(face: Face<'_>) -> bool {
     face.size.is_finite() && face.weight.is_finite() && face.family.len() <= 1 << 20
 }
 
+#[path = "blocks.rs"]
+mod blocks;
+pub use blocks::TextBlocks;
+
 pub struct ShapedText {
+    rows: usize,
     handle: u32,
     owner: PhantomData<Rc<()>>,
 }
@@ -105,6 +110,7 @@ impl ShapedText {
         }
         Ok(Self {
             handle,
+            rows: rows.len(),
             owner: PhantomData,
         })
     }
