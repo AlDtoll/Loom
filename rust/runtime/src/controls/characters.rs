@@ -2,6 +2,10 @@ use super::field::{FieldError, Grapheme};
 use std::{borrow::Cow, ops::Range};
 
 pub trait Characters {
+    fn equal_content(&self, a: (&str, Grapheme), b: (&str, Grapheme)) -> bool {
+        super::caret::same_content(a, b)
+    }
+
     fn dictionary_breaks(&self, _text: &str) -> Cow<'_, [usize]> {
         Cow::Borrowed(&[])
     }

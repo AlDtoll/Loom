@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod batch;
+pub mod caret;
 pub mod characters;
 pub mod clipboard;
 pub mod code_entry;
@@ -21,6 +22,7 @@ pub mod pointer;
 mod pose;
 pub mod reveal;
 pub mod scroll;
+pub mod search;
 pub mod seek;
 pub mod segments_wheel;
 pub mod step_slider;
