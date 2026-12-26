@@ -10,5 +10,6 @@ pub mod list;
 mod path;
 pub mod radial;
 pub mod runtime;
+pub mod sampling;
 pub mod text;
 pub mod vector;

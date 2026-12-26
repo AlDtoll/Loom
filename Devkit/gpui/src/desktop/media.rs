@@ -2376,3 +2376,7 @@ pub mod tests {
         assert_eq!(retired_ptrs, expected_ptrs);
     }
 }
+
+#[cfg(feature = "runtime-render")]
+#[path = "../../../../rust/render/samples.rs"]
+pub mod runtime_samples;
