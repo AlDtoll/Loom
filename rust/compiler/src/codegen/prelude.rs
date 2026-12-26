@@ -1,9 +1,6 @@
 use super::{PRELUDE_BASE, Result, error};
 use crate::{Lexer, Parser, syntax::FileAst};
-use std::{
-    cell::OnceCell,
-    collections::{BTreeSet, HashMap, HashSet},
-};
+use std::{cell::OnceCell, collections::HashMap};
 
 struct Section {
     name: String,
@@ -12,11 +9,16 @@ struct Section {
     parsed: OnceCell<Result<FileAst>>,
 }
 
+struct Declaration {
+    section: usize,
+    dependencies: Vec<usize>,
+}
+
 pub struct Prelude {
     pub(super) modules: super::modules::ModuleCache,
     sections: Vec<Section>,
     owners: HashMap<String, usize>,
-    references: HashMap<String, Vec<String>>,
+    declarations: Vec<Declaration>,
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -63,7 +65,7 @@ impl Prelude {
     pub fn parse(source: &str) -> Result<Self> {
         let mut sections = vec![Section::new("prelude")];
         let mut owners = HashMap::new();
-        let mut references = HashMap::<String, Vec<String>>::new();
+        let mut declarations = Vec::new();
         for line in source.split_inclusive('\n') {
             if let Some(name) = line.strip_prefix("//@family ") {
                 if sections.len() >= 256 {
@@ -73,61 +75,80 @@ impl Prelude {
                 continue;
             }
             if let Some(name) = declaration(line) {
-                owners.insert(name.to_owned(), sections.len() - 1);
+                let index = *owners.entry(name.to_owned()).or_insert_with(|| {
+                    let index = declarations.len();
+                    declarations.push(Declaration { section: 0, dependencies: Vec::new() });
+                    index
+                });
+                declarations[index].section = sections.len() - 1;
             }
             sections.last_mut().unwrap().source.push_str(line);
         }
-        let declared: HashSet<_> = owners.keys().map(String::as_str).collect();
+        let mut used = vec![false; sections.len()];
         for section in &mut sections {
+            used.fill(false);
             let mut current = None;
-            let mut dependencies = BTreeSet::new();
             for line in section.source.lines() {
                 if let Some(name) = declaration(line) {
-                    references.insert(name.to_owned(), Vec::new());
-                    current = Some(name.to_owned());
+                    current = owners.get(name).copied();
+                    if let Some(index) = current {
+                        declarations[index].dependencies.clear();
+                    }
                 }
-                for word in words(line).filter(|word| declared.contains(word)) {
-                    dependencies.insert(owners[word]);
-                    if let Some(name) = &current {
-                        references.get_mut(name).unwrap().push(word.to_owned());
+                for index in words(line).filter_map(|word| owners.get(word).copied()) {
+                    used[declarations[index].section] = true;
+                    if let Some(at) = current
+                        && at != index
+                    {
+                        declarations[at].dependencies.push(index);
                     }
                 }
             }
-            section.dependencies = dependencies.into_iter().collect();
+            section.dependencies.extend(used.iter().enumerate().filter_map(|(id, &present)| present.then_some(id)));
+        }
+        for declaration in &mut declarations {
+            declaration.dependencies.sort_unstable();
+            declaration.dependencies.dedup();
         }
         sections[0].ast(0)?;
-        Ok(Self { sections, owners, references, modules: Default::default() })
+        Ok(Self { sections, owners, declarations, modules: Default::default() })
     }
 
     pub(super) fn resolve(&self, source: &str, modules: &[String]) -> Result<FileAst> {
         let mut pending = vec![0];
         let mut queue = Vec::new();
+        let mut reached = vec![false; self.declarations.len()];
         for text in std::iter::once(source).chain(modules.iter().map(String::as_str)) {
-            for word in words(text) {
-                if let Some(&id) = self.owners.get(word) {
-                    pending.push(id);
-                    queue.push(word);
+            for &index in words(text).filter_map(|word| self.owners.get(word)) {
+                if !reached[index] {
+                    reached[index] = true;
+                    pending.push(self.declarations[index].section);
+                    queue.push(index);
                 }
             }
         }
-        let mut reached = HashSet::new();
-        while let Some(word) = queue.pop() {
-            if reached.insert(word)
-                && let Some(more) = self.references.get(word)
-            {
-                queue.extend(more.iter().map(String::as_str));
+        while let Some(index) = queue.pop() {
+            for &next in &self.declarations[index].dependencies {
+                if !reached[next] {
+                    reached[next] = true;
+                    queue.push(next);
+                }
             }
         }
-        let mut selected = BTreeSet::new();
+        let mut selected = vec![false; self.sections.len()];
         while let Some(id) = pending.pop() {
-            if selected.insert(id) {
+            if !selected[id] {
+                selected[id] = true;
                 pending.extend(&self.sections[id].dependencies);
             }
         }
         let mut result = FileAst::default();
-        for id in selected {
+        for (id, active) in selected.into_iter().enumerate() {
+            if !active {
+                continue;
+            }
             let file = self.sections[id].ast(id)?;
-            result.components.extend(file.components.clone());
+            result.components.extend(file.components.iter().map(|(name, c)| (name.clone(), c.clone())));
             for shader in &file.shaders {
                 result.shaders.retain(|other| other.name != shader.name);
                 result.shaders.push(shader.clone());
@@ -136,7 +157,7 @@ impl Prelude {
             result.state.extend(file.state.iter().filter(|s| file.constant_names.contains(&s.0)).cloned());
             for function in &file.functions {
                 let name = &function.name;
-                if self.owners.get(name) != Some(&id) || !reached.contains(name.as_str()) {
+                if !self.owners.get(name).is_some_and(|&i| self.declarations[i].section == id && reached[i]) {
                     continue;
                 }
                 result.functions.push(function.clone());
