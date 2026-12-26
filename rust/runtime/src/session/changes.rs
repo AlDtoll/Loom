@@ -160,6 +160,9 @@ impl Turn<'_, '_> {
                 .collect();
             self.state.watches.clear();
             self.state.instances.clear();
+            for order in self.state.orders.values_mut() {
+                order.seen = false;
+            }
             self.state.locals.clear();
             self.state.properties.clear();
             self.state.dependencies = Default::default();

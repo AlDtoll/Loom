@@ -19,6 +19,7 @@ use std::ops::Range;
 mod pending;
 mod restricted;
 pub use restricted::OpenError;
+mod reorder;
 mod timers;
 mod updates;
 use crate::document::{ActionOp, Document};
@@ -141,6 +142,11 @@ pub enum Event<'a> {
         branch: u8,
         answer: std::result::Result<Input<'a>, Input<'a>>,
     },
+    Move {
+        instance: u32,
+        from: u32,
+        to: u32,
+    },
     Rows(InstanceId, Range<u32>),
     RowsWith(InstanceId, Range<u32>, &'a [u32]),
     Set(SlotId, Input<'a>),
@@ -199,6 +205,7 @@ struct FrameState {
     local_plan: Option<locals::Plan>,
     usage: restricted::StateUsage,
     list_nodes: HashMap<SlotId, usize>,
+    orders: HashMap<InstanceId, reorder::Order>,
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
@@ -1357,6 +1364,9 @@ impl<'a> Session<'a> {
             if reuse {
                 next.compare_tree(&mut self.frame, &self.document.constants);
             }
+            if events.iter().any(|e| matches!(e, Event::Move { .. })) {
+                self.environment_revision = revision;
+            }
             for slot in next.written.drain(..) {
                 self.slot_revisions[slot.0 as usize] = revision;
             }
@@ -1433,6 +1443,7 @@ impl<'a> Session<'a> {
             state: next,
             budget: Budget::frame(),
         };
+        turn.prepare_moves(&self.frame, events)?;
         for view in leaving {
             let action = view.leave.ok_or(Error::InvalidReference)?;
             let mut removed = match prior {
@@ -1455,6 +1466,41 @@ impl<'a> Session<'a> {
                     turn.budget.charge(retained.len())?;
                     let window = rows::Window::checked(list.count, range.clone(), retained)?;
                     turn.windows.insert(id, window);
+                }
+                Event::Move { instance, from, to } => {
+                    let list = self
+                        .instances()
+                        .get(instance as usize)
+                        .ok_or(Error::InvalidReference)?;
+                    let props = list
+                        .properties
+                        .slice(self.properties())
+                        .ok_or(Error::InvalidReference)?;
+                    if let Some(action) = props.iter().find(|p| p.key == 114).and_then(|p| p.action)
+                    {
+                        let node = self
+                            .document
+                            .tree
+                            .node(list.node)
+                            .ok_or(Error::InvalidReference)?;
+                        let mut locals = Vec::with_capacity(node.locals as usize + 2);
+                        for &value in list
+                            .locals
+                            .slice(&self.frame.locals)
+                            .ok_or(Error::InvalidReference)?
+                            .iter()
+                            .take(node.locals as usize)
+                        {
+                            locals.push(match prior {
+                                Some(v) => v.transfer(value, &mut turn.state.arena, 0)?,
+                                None => value,
+                            });
+                        }
+                        locals.resize(node.locals as usize, Value::Null);
+                        locals.extend([Value::Int(i64::from(from)), Value::Int(i64::from(to))]);
+                        turn.target = Some(list.identity);
+                        turn.action(action, &mut locals, 0)?;
+                    }
                 }
                 Event::Refresh => (),
                 Event::Clock(time) => turn.advance(time)?,
@@ -1581,6 +1627,7 @@ impl<'a> Session<'a> {
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
         let identity = turn.ids.next();
+        next.orders.retain(|_, order| order.seen);
         next.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
         Ok(identity)
     }
