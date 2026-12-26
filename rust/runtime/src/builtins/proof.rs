@@ -738,7 +738,10 @@ fn compare(corpus: &str, overrides: &str) {
 }
 #[test]
 fn swift_case_versions() {
-    for row in include_str!("casing.tsv").lines() {
+    for row in include_str!("casing.tsv")
+        .lines()
+        .chain(include_str!("color-boundaries.tsv").lines())
+    {
         let (input, portable) = row.rsplit_once('\t').unwrap();
         let (source, apple) = input.rsplit_once('\t').unwrap();
         let expected = if cfg!(target_vendor = "apple") {

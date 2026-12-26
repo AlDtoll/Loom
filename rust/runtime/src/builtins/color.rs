@@ -25,13 +25,44 @@ pub(crate) enum Blend {
     Hsb,
 }
 
+fn joins_marker(c: char) -> bool {
+    if c.is_ascii() {
+        return false;
+    }
+    match u32::from(c) {
+        0xe33 | 0xeb3 | 0x200c => true,
+        0x1acf..=0x1add
+        | 0x1ae0..=0x1aeb
+        | 0x10efa..=0x10efb
+        | 0x11b60..=0x11b67
+        | 0x1e6e3
+        | 0x1e6e6
+        | 0x1e6ee..=0x1e6ef
+        | 0x1e6f5 => cfg!(target_vendor = "apple"),
+        0x102b..=0x102c
+        | 0x1038
+        | 0x1062..=0x1064
+        | 0x1067..=0x106d
+        | 0x1083
+        | 0x1087..=0x108c
+        | 0x108f
+        | 0x109a..=0x109c
+        | 0x1a61
+        | 0x1a63..=0x1a64
+        | 0xaa7b
+        | 0xaa7d
+        | 0xf870..=0xf87f
+        | 0x11720..=0x11721 => false,
+        _ => {
+            let mut units = [b'#' as u16, 0, 0];
+            let end = 1 + c.encode_utf16(&mut units[1..]).len();
+            loom_text_tools::clusters(&units[..end], 0..end).len() == 1
+        }
+    }
+}
 fn prefix<'a>(s: &'a str, marker: &str) -> Option<&'a str> {
-    s.strip_prefix(marker).filter(|tail| {
-        !tail
-            .chars()
-            .next()
-            .is_some_and(super::unicode::joins_letter_before)
-    })
+    s.strip_prefix(marker)
+        .filter(|tail| !tail.chars().next().is_some_and(joins_marker))
 }
 fn fits(s: &str) -> bool {
     s.len() <= 64 || s.len() <= 160 && (prefix(s, "mix").is_some() || s.contains("|mix"))

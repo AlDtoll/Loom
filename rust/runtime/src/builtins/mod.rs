@@ -14,8 +14,6 @@ pub(crate) mod numeric;
 pub(crate) mod spans;
 pub(crate) mod standard;
 pub(crate) mod text;
-#[path = "../../../text-tools/src/unicode.rs"]
-mod unicode;
 mod wire;
 
 use crate::binary::Constants;
