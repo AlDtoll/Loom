@@ -72,15 +72,15 @@ pub fn gids(layer: &Object<'_>, count: usize) -> Result<Vec<u32>> {
     let encoding = layer.text("encoding")?.unwrap_or("csv");
     if encoding == "csv" {
         let len = match data {
-            Value::Cells(v) => v.len(),
+            Value::Cells(n, _) => *n,
             Value::Array(v) => v.len(),
             _ => return Err("tile layer data must be an array".into()),
         };
         if len != count {
             return Err(format!("tile layer data has {len} cells, expected {count}"));
         }
-        if let Value::Cells(v) = data {
-            return Ok(v.clone());
+        if let Value::Cells(_, v) = data {
+            return Ok(v.take());
         }
         return layer
             .list("data")?

@@ -4,7 +4,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 pub type Object<'a> = HashMap<Cow<'a, str>, Value<'a>>;
-#[derive(Debug)]
 pub enum Value<'a> {
     Null,
     Bool(bool),
@@ -12,23 +11,62 @@ pub enum Value<'a> {
     Text(Cow<'a, str>),
     Array(Vec<Value<'a>>),
     Object(Object<'a>),
-    Cells(Vec<u32>),
+    Cells(usize, std::cell::Cell<Vec<u32>>),
 }
 
-fn cells(reader: &mut Scanner<'_>) -> Option<Vec<u32>> {
-    let mut trial = reader.clone();
+fn cells(reader: &mut Scanner<'_>, bytes: &[u8]) -> Option<Vec<u32>> {
+    let tail = bytes.get(reader.cursor()..)?;
     let mut values = Vec::new();
+    let mut i = 0;
+    if let Some(end) = tail.iter().take(4096).position(|b| *b == b']') {
+        values.reserve((end + 1) / 2);
+    } else {
+        values.reserve(2048);
+    }
     loop {
-        let Number::Int(n) = trial.read_number(NumberMode::Exact)? else {
+        while let Some(chunk) = tail.get(i..)?.first_chunk::<16>() {
+            let mut batch = [0u32; 8];
+            let mut invalid = false;
+            for (v, pair) in batch.iter_mut().zip(chunk.as_chunks::<2>().0) {
+                let digit = pair[0].wrapping_sub(b'0');
+                invalid |= digit > 9 || pair[1] != b',';
+                *v = u32::from(digit)
+            }
+            if invalid {
+                break;
+            }
+            values.extend_from_slice(&batch);
+            i += 16;
+        }
+        let first = tail.get(i)?.wrapping_sub(b'0');
+        if first > 9 {
             return None;
-        };
-        values.push(u32::try_from(n).ok()?);
-        if trial.take_container_end(b']', true)? {
+        }
+        let mut n = u32::from(first);
+        i += 1;
+        if first != 0 {
+            while let Some(d @ b'0'..=b'9') = tail.get(i) {
+                n = n.checked_mul(10)?.checked_add(u32::from(*d - b'0'))?;
+                i += 1;
+            }
+        }
+        values.push(n);
+        while matches!(tail.get(i), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            i += 1
+        }
+        match tail.get(i)? {
+            b']' => break,
+            b',' => i += 1,
+            _ => return None,
+        }
+        while matches!(tail.get(i), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            i += 1
+        }
+        if tail.get(i) == Some(&b']') {
             break;
         }
     }
-    *reader = trial;
-    Some(values)
+    reader.take_all(&tail[..=i]).then_some(values)
 }
 
 enum Container<'a> {
@@ -86,9 +124,9 @@ fn parse_json(bytes: &[u8]) -> Option<Value<'_>> {
             ValueStart::Array if reader.take(b']') => Value::Array(Vec::new()),
             ValueStart::Array => {
                 if matches!(stack.last(),Some(Container::Object(_,k)) if k=="data")
-                    && let Some(values) = cells(&mut reader)
+                    && let Some(values) = cells(&mut reader, bytes)
                 {
-                    Value::Cells(values)
+                    Value::Cells(values.len(), std::cell::Cell::new(values))
                 } else {
                     stack.push(Container::Array(Vec::new()));
                     continue;
