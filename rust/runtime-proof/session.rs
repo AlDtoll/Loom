@@ -224,6 +224,24 @@ fn step<'a>(session: &mut Option<Session<'a>>, bytes: &'a [u8], frame: &[u8]) ->
     step_with(session, bytes, frame, false, |_| Ok(()))
 }
 
+pub fn with_state(
+    bytes: &[u8],
+    frame: &[u8],
+    run: &mut dyn FnMut(&[(SlotId, Input<'_>)]) -> Result<()>,
+) -> Result<()> {
+    let mut r = Reader {
+        bytes: frame,
+        nodes: Vec::new(),
+    };
+    r.parse(0)?;
+    let arg = r.parse(0)?;
+    let count = r.nodes.len();
+    let doc = decode(bytes, DecodeProfile::Bundled).map_err(|e| e.to_string())?;
+    inputs(&r.nodes[..count], 0, &vec![Input::Null; count], &mut |items| {
+        run(&slots(&doc, r.record(arg)?, items)?)
+    })
+}
+
 pub fn step_with<'a>(
     session: &mut Option<Session<'a>>,
     bytes: &'a [u8],
