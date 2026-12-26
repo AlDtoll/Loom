@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn pretty(value: &Value) -> String {
+pub(crate) fn pretty(value: &Value) -> String {
     fn write(out: &mut String, value: &Value, depth: usize) {
         let (start, end) = match value {
             Value::Record(_) => ('{', '}'),

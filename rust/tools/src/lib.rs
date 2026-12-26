@@ -20,6 +20,7 @@ pub mod json;
 #[rustfmt::skip]
 #[path = "../../compiler/src/number.rs"]
 pub mod number;
+pub mod agent;
 pub mod arguments;
 pub mod budget;
 pub mod catalog;

@@ -130,7 +130,9 @@ pub fn screens(root: &Path, exclude_modules: bool) -> std::collections::BTreeMap
                             {
                                 if exclude_modules
                                     && !path.with_extension("loomb").exists()
-                                    && fs::read_to_string(&path).is_ok_and(|s| is_module(&s))
+                                    && !path.is_symlink()
+                                    && bytes(&path, 1 << 20, true)
+                                        .is_ok_and(|v| std::str::from_utf8(&v).is_ok_and(is_module))
                                 {
                                     continue;
                                 }

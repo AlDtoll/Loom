@@ -299,18 +299,49 @@ fn run(args: &[String], workers: usize, batch: usize) -> Result<String, String> 
     let offset = integer("--offset", "0")?;
     let config = parsed.environment()?;
     let root = config.root.as_deref().ok_or("A project root is required")?;
+    let files = files::screens(root, true);
+    let page = Page {
+        query,
+        limit,
+        offset,
+        workers,
+        batch,
+    };
+    slice(&parsed, &config, &files, page).map(|v| encode(&v))
+}
+
+pub(crate) struct Page<'a> {
+    pub query: &'a str,
+    pub limit: i64,
+    pub offset: i64,
+    pub workers: usize,
+    pub batch: usize,
+}
+
+pub(crate) fn slice(
+    parsed: &Arguments,
+    config: &Configured,
+    files: &BTreeMap<String, std::path::PathBuf>,
+    page: Page,
+) -> Result<Value, String> {
+    let Page {
+        query,
+        limit,
+        offset,
+        workers,
+        batch,
+    } = page;
     if query.is_empty() || limit <= 0 || !(0..=1_000_000).contains(&offset) {
         return Err("Expected a graph query, a positive limit and a nonnegative offset".into());
     }
     let limit = limit as usize;
     let offset = offset as usize;
-    let files = files::screens(root, true);
     let mut output = Record::empty();
     if parsed.json {
         output.set("ok", Value::Bool(true))
     }
     if let Some(file) = files.get(query) {
-        let edges = compile(file, &config, &definitions(&config))?;
+        let edges = compile(file, config, &definitions(config))?;
         output.set("screen", Value::string(query));
         output.set("symbols", Value::Bool(!edges["components"].is_empty()));
         for (key, values) in edges {
@@ -340,7 +371,7 @@ fn run(args: &[String], workers: usize, batch: usize) -> Result<String, String> 
             .take(batch)
             .map(|p| p.as_path())
             .collect::<Vec<_>>();
-        let scanned_pages = scan(&parsed, &config, &pages, query, limit, workers)?;
+        let scanned_pages = scan(parsed, config, &pages, query, limit, workers)?;
         for (name, usage) in files.keys().skip(offset).zip(scanned_pages) {
             scanned += 1;
             let Some(used) = usage else {
@@ -374,7 +405,7 @@ fn run(args: &[String], workers: usize, batch: usize) -> Result<String, String> 
             output.set("next", Value::Int((offset + scanned) as i64))
         }
     }
-    Ok(encode(&Value::Record(output)))
+    Ok(Value::Record(output))
 }
 
 #[cfg(test)]

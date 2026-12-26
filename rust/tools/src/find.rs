@@ -60,7 +60,7 @@ impl Quoted {
     }
 }
 
-fn matching<'a>(
+pub(crate) fn matching<'a>(
     query: &str,
     table: &'a HashMap<String, String>,
     limit: usize,

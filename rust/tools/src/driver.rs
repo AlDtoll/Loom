@@ -12,6 +12,8 @@ pub fn handles(args: &[String]) -> bool {
             args.first().map(String::as_str),
             Some(
                 "export-profile"
+                    | "tools"
+                    | "tool"
                     | "find"
                     | "contract-test"
                     | "ast"
@@ -92,6 +94,19 @@ pub fn run(args: &[String]) -> ExitCode {
         };
     }
     match args {
+        [cmd, args @ ..] if cmd == "tool" || cmd == "tools" => {
+            match crate::agent::command(cmd, args) {
+                Ok((text, ok)) => {
+                    println!("{text}");
+                    if ok {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(e) => command_result(&[], Err(e)),
+            }
+        }
         [cmd, args @ ..] if cmd == "export-profile" => {
             command_result(args, crate::export::command(args))
         }
