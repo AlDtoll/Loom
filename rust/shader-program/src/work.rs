@@ -24,6 +24,7 @@ fn block(body: &[Stmt], costs: &[f64]) -> f64 {
                 })
         }
         Stmt::Branch(c, a, b) => sum + 1. + expr(c, costs) + larger(block(a, costs), block(b, costs)),
+        Stmt::Loop { count: 0, .. } => sum + 1.,
         Stmt::Loop { count, body, .. } => sum + 1. + *count as f64 * (1. + block(body, costs)),
         Stmt::Result(e) => sum + 1. + e.as_ref().map_or(0., |e| expr(e, costs)),
         Stmt::Exit | Stmt::Skip => sum + 1.,

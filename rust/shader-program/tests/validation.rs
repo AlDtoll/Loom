@@ -260,7 +260,7 @@ fn a_byte_order_mark_is_dropped_from_texts() {
 }
 
 #[test]
-fn an_endless_branch_keeps_the_order_of_swift() {
+fn a_loop_of_no_rounds_never_hides_the_work_of_the_other_branch() {
     let call = |i| Stmt::Result(Some(Expr::Call(i, vec![])));
     let run = |count, body| Stmt::Loop { slot: 0, start: 0, count, step: 1, body };
     let cost = |yes: Vec<Stmt>, no: Vec<Stmt>| {
@@ -282,6 +282,6 @@ fn an_endless_branch_keeps_the_order_of_swift() {
         p.work().unwrap()
     };
     let never = || vec![run(0, vec![call(126)])];
-    assert_eq!(cost(never(), vec![Stmt::Result(Some(Expr::Call(0, vec![])))]), 1.);
+    assert!(cost(never(), vec![Stmt::Result(Some(Expr::Call(0, vec![])))]) > 1000.);
     assert!(cost(vec![Stmt::Result(Some(Expr::Call(0, vec![])))], never()) > 1000.);
 }

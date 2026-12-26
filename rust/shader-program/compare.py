@@ -5,28 +5,41 @@ import itertools
 import os
 from pathlib import Path
 import random
-import sys
+import struct
 import subprocess
-from corpus import documents, fixtures, root, sources
+import sys
+from corpus import documents, fixtures, root, sources, operations, sprite_programs
 
 crate = Path(__file__).resolve().parent
 exe = ".exe" if os.name == "nt" else ""
 
 
-def build(out, scratch):
-    env = dict(os.environ, LOOM_PORTABLE="1")
-    cmd = ["swift", "build", "-c", "release", "--build-system", "native", "--disable-automatic-resolution",
-           "-j", "8", "-Xswiftc", "-enable-testing", "--scratch-path", scratch, "--target", "LoomCompiler"]
-    if sys.platform == "linux":
-        cmd += ["-Xswiftc", "-use-ld=lld"]
-    subprocess.run(cmd, cwd=root, env=env, check=True)
-    products = Path(subprocess.check_output(cmd + ["--show-bin-path"], cwd=root, env=env).decode().strip())
+def build(out, scratch, tools):
+    linker = ["-use-ld=lld"] if sys.platform == "linux" else []
+    if tools:
+        products = tools.resolve()
+        suffix = "-tool"
+    else:
+        env = dict(os.environ, LOOM_PORTABLE="1")
+        cmd = ["swift", "build", "-c", "release", "--build-system", "native", "--disable-automatic-resolution",
+               "-j", "8", "-Xswiftc", "-enable-testing", "--scratch-path", scratch, "--target", "LoomCompiler"]
+        if linker:
+            cmd += ["-Xswiftc", *linker]
+        subprocess.run(cmd, cwd=root, env=env, check=True)
+        path = subprocess.check_output(cmd + ["--show-bin-path"], cwd=root, env=env)
+        products = Path(path.decode().strip())
+        suffix = ""
     code = (crate / "reference.swift").read_text(encoding="utf-8") + "\n" + fixtures()
     (out / "main.swift").write_text(code, encoding="utf-8")
     modules = ["LoomCompiler", "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomGame", "LoomSIMD",
                "LoomPortableSIMD", "LoomWireBytes", "LoomTiledImport", "LoomAsepriteImport"]
-    objects = [p for name in modules for p in (products / (name + ".build")).glob("*.o")]
-    subprocess.run(["swiftc", "-O", "-wmo", "-package-name", "loom", "-I", products / "Modules",
+    objects = [p for name in modules for p in (products / (name + suffix + ".build")).glob("*.o")]
+    testing = []
+    if sys.platform == "darwin":
+        platform = Path(subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-platform-path"], text=True).strip()) / "Developer"
+        frameworks, libraries = platform / "Library/Frameworks", platform / "usr/lib"
+        testing = ["-F", frameworks, "-I", libraries, "-L", libraries, "-Xlinker", "-rpath", "-Xlinker", frameworks, "-Xlinker", "-rpath", "-Xlinker", libraries]
+    subprocess.run(["swiftc", "-O", *linker, *testing, "-wmo", "-package-name", "loom", "-I", products / ("Modules" + suffix),
                     out / "main.swift", *objects, "-o", out / ("swift" + exe)], cwd=root, check=True)
     subprocess.run(["cargo", "build", "-j", "8", "--release", "--example", "compare", "--target-dir", out / "target"], cwd=crate, check=True)
 
@@ -71,6 +84,7 @@ def compare(swift, rust, cases):
     counts = Counter()
     accepted = Counter()
     start = 0
+    valid = []
     while batch := list(itertools.islice(cases, 1024)):
         left = subprocess.check_output([swift, "decode"], input=b"".join(base64.b64encode(p) + b"\n" for _, p in batch))
         right = subprocess.check_output([rust, "decode"], input=b"".join(p.hex().encode() + b"\n" for _, p in batch))
@@ -81,6 +95,8 @@ def compare(swift, rust, cases):
                 canonical = base64.b64decode(encoded)
                 if tag in ("test", "random", "document") and data != canonical:
                     raise ValueError(f"noncanonical {tag} {start+i}")
+                if tag in ("test", "random", "document"):
+                    valid.append((data, struct.unpack("d", struct.pack("Q", int(work)))[0]))
                 a = work + b" " + canonical.hex().encode()
                 accepted[tag] += 1
             if a != b:
@@ -90,24 +106,184 @@ def compare(swift, rust, cases):
                                  f"Swift {a[around]!r}, Rust {b[around]!r}")
         start += len(batch)
     print("Decode, validation, work and bytes", sum(counts.values()), dict(counts), "accepted", dict(accepted))
-    if accepted["random"] < 1000 or accepted["test"] < 75 or accepted["document"] < 25:
+    if counts["random"] != 3200 or accepted["random"] < 2353 or accepted["test"] < 272 or accepted["document"] < 175:
         raise ValueError("missing shader fixtures")
+    return valid
+
+
+def compiled(swift, items):
+    programs = []
+    for item, data in sources(swift, items):
+        if not data:
+            raise ValueError(f"could not compile {item}")
+        programs.append(data)
+    return programs
+
+
+def undefined(word):
+    return word.isdigit() and 0x7f800000 < int(word) & 0x7fffffff <= 0x7fffffff and int(word) < 1 << 32
+
+
+def same(a, b):
+    return a == b or (undefined(a) and undefined(b))
+
+
+def run_pair(swift, rust, args, programs):
+    left = subprocess.check_output([swift, *args], input=b"".join(base64.b64encode(p) + b"\n" for p in programs))
+    right = subprocess.check_output([rust, *args], input=b"".join(p.hex().encode() + b"\n" for p in programs))
+    return zip(left.splitlines(), right.splitlines(), strict=True)
+
+
+def check_cpu(swift, rust, programs, rounds):
+    results = 0
+    words = 0
+    for i, (left, right) in enumerate(run_pair(swift, rust, ["cpu", str(rounds)], programs)):
+        if left != right:
+            for k, (a, b) in enumerate(zip(left.split(), right.split(), strict=True)):
+                if not same(a, b):
+                    raise ValueError(f"CPU program {i} word {k}, Swift {a!r}, Rust {b!r}, {programs[i][:100].hex()}")
+        if left.startswith(b"!"):
+            raise ValueError(f"Unexpected CPU error {i} {left!r}")
+        results += 1
+        words += len(left.split()) - 2
+    if results != len(programs) or not results:
+        raise ValueError("missing CPU results")
+    print("CPU", results, "programs,", rounds, "rounds,", words, "component bit patterns", flush=True)
+
+
+def check_placed(swift, rust):
+    programs = compiled(swift, sprite_programs())
+    lines = 0
+    for i, (left, right) in enumerate(run_pair(swift, rust, ["placed"], programs)):
+        if left != right:
+            raise ValueError(f"Placed sprite result {i}, Swift {left!r}, Rust {right!r}")
+        lines += 1
+    if lines < 5 * 67 * 35:
+        raise ValueError("missing placed sprite pixels")
+    print("Dense and sparse placed sprites", lines - 5, "pixels, 5 coverage and allocation checks", flush=True)
+
+
+def floats(swift):
+    template, = compiled(swift, [("float", "s", "LOOM_FILL(s) { return half4(1.25); }")])
+    marker = struct.pack("<d", 1.25)
+    if template.count(marker) != 1:
+        raise ValueError("missing float in stored program")
+    rng = random.Random(0xA710)
+    bits = [0, 0x80000000, 1, 0x80000001, 0x7f7fffff, 0xff7fffff, 0x800000, 0x7fffff, 0x4b800000, 0x4b800001]
+    for n in range(-45, 39):
+        value, = struct.unpack("<I", struct.pack("<f", 10. ** n))
+        bits.extend([value-1, value, value+1])
+    while len(bits) < 4096:
+        x = rng.getrandbits(32)
+        if (x & 0x7f800000) != 0x7f800000:
+            bits.append(x)
+    for x in bits:
+        f, = struct.unpack("<f", struct.pack("<I", x))
+        yield template.replace(marker, struct.pack("<d", f))
+
+
+def check_memory(swift, rust):
+    rows = subprocess.check_output([swift, "memory"], cwd=root).splitlines()
+    inputs = []
+    for row in rows:
+        data = base64.b64decode(row.split(b" ", 1)[0])
+        for i, value in enumerate((float("nan"), float("inf"), float("-inf"))):
+            marker, = struct.unpack("<f", struct.pack("<I", 0x7f100001 + i))
+            data = data.replace(b"\x04" + struct.pack("<d", value), b"\x04" + struct.pack("<d", marker))
+        inputs.append(data.hex().encode() + b"\n")
+    results = subprocess.check_output([rust, "memory"], input=b"".join(inputs)).splitlines()
+    words = 0
+    for i, (left, right) in enumerate(zip(rows, results, strict=True)):
+        expected, actual = left.split(b" ", 3), right.split(b" ", 3)
+        for name, a, b in zip(("bytes", "Metal", "WGSL"), expected[:3], actual[:3], strict=True):
+            if base64.b64decode(a) != bytes.fromhex(b.decode()):
+                raise ValueError(f"in-memory shader {i} {name}")
+        for j, (a, b) in enumerate(zip(expected[3].split(), actual[3].split(), strict=True)):
+            if not same(a, b):
+                raise ValueError(f"in-memory shader {i} word {j} Swift {a!r}, Rust {b!r}")
+        words += len(expected[3].split()) - 2
+    if len(rows) != 847:
+        raise ValueError("unexpected nonfinite literal corpus")
+    print(len(rows), "typed programs with nonfinite literals, matched bytes and source pairs,", words, "component bit patterns", flush=True)
+
+
+def check_limits(swift, rust):
+    records = subprocess.check_output([swift, "limits"], cwd=root).splitlines()
+    programs = [base64.b64decode(line.split()[1]) for line in records]
+    expected = [line.split()[0] == b"accepted" for line in records]
+    if expected != [False, True, False, True, False, True]:
+        raise ValueError("unexpected Swift limits")
+    for i, (p, (a, b)) in enumerate(zip(programs, run_pair(swift, rust, ["decode", "--bundled"], programs), strict=True)):
+        work, canonical = a.split()
+        if base64.b64decode(canonical) != p or b != work + b" " + p.hex().encode():
+            raise ValueError(f"bundled program {i}")
+    for i, (ok, (a, b)) in enumerate(zip(expected, run_pair(swift, rust, ["cpu", "4", "--bundled"], programs), strict=True)):
+        if a != b or a.startswith(b"!") == ok:
+            raise ValueError(f"CPU limit {i} Swift {a[:80]!r}, Rust {b[:80]!r}")
+    print("Bundled programs", len(programs), "matched at CPU limits", flush=True)
+    check_gpu(swift, rust, programs, bundled=True)
+
+
+def check_gpu(swift, rust, programs, bundled=False):
+    sizes = Counter()
+    for start in range(0, len(programs), 128):
+        batch = programs[start:start+128]
+        pairs = run_pair(swift, rust, ["gpu"] + (["--bundled"] if bundled else []), batch)
+        for i, (data, (a, b)) in enumerate(zip(batch, pairs, strict=True)):
+            for target, x, y in zip(("Metal", "WGSL"), a.split(), b.split(), strict=True):
+                left = base64.b64decode(x, validate=True)
+                right = bytes.fromhex(y.decode())
+                if left != right:
+                    pos = next((j for j, (u, v) in enumerate(zip(left, right)) if u != v), min(len(left), len(right)))
+                    around = slice(max(0, pos-35), pos+85)
+                    raise ValueError(f"{target} shader {start+i} at byte {pos}, {data[:80].hex()}\n"
+                                     f"Swift {left[around]!r}\nRust  {right[around]!r}")
+                sizes[target] += len(left)
+    print("Sources", len(programs), "pairs in bytes", dict(sizes), flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--scratch", type=Path)
-    parser.add_argument("--no-build", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tool-products", type=Path, help="existing release directory containing Modules-tool")
+    mode.add_argument("--no-build", action="store_true")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(exist_ok=True, parents=True)
     if not args.no_build:
-        build(out, (args.scratch or out / "build").resolve())
+        build(out, (args.scratch or out / "build").resolve(), args.tool_products)
     swift, rust = out / ("swift" + exe), out / "target/release/examples" / ("compare" + exe)
+    edge = subprocess.check_output([swift, "edge"], cwd=root).splitlines()
+    for suffix, reference in zip(("metal", "wgsl"), edge, strict=True):
+        if base64.b64decode(reference) != (crate / "tests/fixtures" / ("edge." + suffix)).read_bytes():
+            raise ValueError("shared emitter fixture changed in Swift")
     cases = list(corpus(swift))
     programs = [p for tag, p in cases if tag in ("test", "document", "random")]
-    compare(swift, rust, itertools.chain(cases, marked(programs), damaged(programs)))
+    valid = compare(swift, rust, itertools.chain(cases, marked(programs), damaged(programs)))
+    check_placed(swift, rust)
+    check_limits(swift, rust)
+    check_memory(swift, rust)
+    probes = compiled(swift, list(operations()))
+    condition = "abs(position.x) > 2"
+    values = ["position.x", "sin(position.x)", "float(int(position.x))", f"{condition} ? position.x : 22.0"]
+    partial = [("partial return", "s", f"LOOM_FILL(s) {{ if ({condition}) {{ return half4({e}); }} }}") for e in values]
+    probes.extend(compiled(swift, partial))
+    helpers = []
+    for i in range(6):
+        bound = 16 if i == 0 else 1024
+        rhs = "1" if i == 0 else f"f{i-1}()"
+        helpers.append(f"int f{i}() {{ return 0; for (int j=0; j<{bound}; j++) {{ int a={rhs}; }} }}")
+    helpers.append("LOOM_FILL(s) { float4 v = float4(0); v[f5()] = position.x; return half4(v); }")
+    probes.extend(compiled(swift, [("index cost", "s", "\n".join(helpers))]))
+    check_cpu(swift, rust, probes, 148)
+    check_cpu(swift, rust, [data for data, work in valid if work <= 1e6], 12)
+    large = [data for data, work in valid if 1e6 < work < float("inf")]
+    if large:
+        check_cpu(swift, rust, large, 1)
+    check_cpu(swift, rust, [data for data, work in valid if not work < float("inf")], 0)
+    check_gpu(swift, rust, [data for data, _ in valid] + probes + list(floats(swift)))
 
 
 if __name__ == "__main__":
