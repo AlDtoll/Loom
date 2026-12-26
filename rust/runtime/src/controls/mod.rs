@@ -15,6 +15,7 @@ pub mod keyboard;
 pub mod menu;
 pub mod menu_events;
 pub mod page;
+pub mod paging;
 pub mod pickers;
 pub mod pointer;
 mod pose;
