@@ -81,7 +81,7 @@ impl FormatBatch {
         let mut start = 0;
         let mut values = [Value::Null; 9];
         for ((req, &at), &end) in requests.iter().zip(positions).zip(&self.ends) {
-            if !matches!(req.opcode, 55..=60 | 66 | 67 | 81..=87 | 102 | 103) {
+            if !matches!(req.opcode, 55..=60 | 66 | 67 | 81..=87 | 102 | 103 | 106) {
                 return Err(Error::InvalidReference);
             }
             let row = &self.fields[start..end as usize];
