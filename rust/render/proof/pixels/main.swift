@@ -48,8 +48,8 @@ func draw(_ range: Range<Int>, _ canvas: Canvas) {
                 precondition(loom_image_show(handle,2,2,rgba,rgba.count))
                 pictures[key] = handle
             }
-            let x = Float(n(1)), y = Float(n(2)), w = Float(n(3)), h = Float(n(4)), r = Float(n(5))
-            precondition(loom_image_paint(pictures[key]!,0,x,y,w,h,x,y,w,h,r,r,r,r,0,Float(canvas.alpha),1))
+            let tint = row.count > 10 ? color(10) : nil
+            precondition(canvas.image(pictures[key]!, rect(), picture: rect(), Radii(n(5)), time: 0, tint: tint))
         case "radial", "conic":
             var gradient = Gradient(stops: stride(from: 11, to: row.count, by: 2).map { (n($0), color($0+1)) }, angle: n(10))
             if row[0] == "radial" {

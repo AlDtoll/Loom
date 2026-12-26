@@ -375,7 +375,15 @@ impl<'a> Batch<'a> {
         Ok(())
     }
 
-    fn picture(&self, p: Picture, opacity: f64) -> Result<(), Error> {
+    fn picture(&self, mut p: Picture, opacity: f64) -> Result<(), Error> {
+        if self.depth != 0 {
+            let scale = stage(|s| f64::from(s.scale));
+            p.shape = p.shape.clipped(&self.clips[..self.depth], scale);
+        }
+        if p.shape.frame.width <= 0. || p.shape.frame.height <= 0. {
+            return Ok(());
+        }
+        let unseen = p.tint.is_some_and(|color| color & 255 == 0);
         let [x, y, w, h] = placement(p.shape.frame);
         let [ix, iy, iw, ih] = placement(p.image);
         let [a, b, c, d] = p.shape.radii;
@@ -395,12 +403,16 @@ impl<'a> Batch<'a> {
             b,
             c,
             d,
-            p.tint,
-            (f64::from(p.opacity) * opacity) as f32,
+            p.tint.unwrap_or(0),
+            if unseen {
+                0.
+            } else {
+                (f64::from(p.opacity) * opacity) as f32
+            },
             p.grows,
         );
         super::loom_smooth_corners(false);
-        if !drawn {
+        if !drawn && !unseen {
             return Err(Error::Resource);
         }
         Ok(())

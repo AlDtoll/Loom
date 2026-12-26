@@ -125,3 +125,27 @@ fn moving_growing_or_fading_a_gradient_keeps_its_picture() {
         .is_none()
     );
 }
+
+#[test]
+fn slice_edges_lie_on_whole_pixels_of_the_screen() {
+    let t = Affine {
+        tx: 0.25,
+        ty: 0.5,
+        ..Affine::IDENTITY
+    };
+    for (scale, x, y) in [(1., 3., 6.), (1.5, 5., 8.), (2., 7., 11.)] {
+        assert_eq!(
+            t.snapped(3., 5., scale),
+            (x / scale - 0.25, y / scale - 0.5)
+        );
+    }
+    let (sin, cos) = 0.3_f64.sin_cos();
+    let turn = Affine {
+        a: cos,
+        b: sin,
+        c: -sin,
+        d: cos,
+        ..Affine::IDENTITY
+    };
+    assert_eq!(turn.snapped(3., 5., 2.), (3., 5.));
+}

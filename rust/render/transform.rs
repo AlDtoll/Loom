@@ -185,11 +185,10 @@ impl Batch<'_> {
                 }
                 Command::GradientPicture(i) => self.gradient_picture(i, transform, opacity)?,
                 Command::Picture(i) if straight => {
-                    let mut p = self.list.pictures[i as usize];
-                    p.shape.frame = transform.bounds(p.shape.frame);
-                    p.image = transform.bounds(p.image);
-                    p.shape.radii = p.shape.radii.map(|r| (f64::from(r) * scale) as f32);
-                    self.picture(p, opacity)?;
+                    self.picture(
+                        self.list.pictures[i as usize].transformed(transform),
+                        opacity,
+                    )?;
                 }
                 _ => return Err(Error::Effect),
             }

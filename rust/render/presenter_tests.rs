@@ -278,3 +278,16 @@ fn shifted_rows_and_nested_cards_keep_the_containers_corners() {
         }
     }
 }
+
+#[test]
+fn a_transparent_tint_hides_a_bitmap() {
+    let picture = "picture 5 5 40 40 0 ff5533ff 55ccffcc 2244ffff ffffff80";
+    let empty = shot("");
+    assert_ne!(shot(picture), empty);
+    for blur in ["", "blur 4 1\n"] {
+        assert_ne!(shot(&format!("{blur}{picture} ff0000ff")), empty);
+        for transparent in ["00000000", "ff000000"] {
+            assert_eq!(shot(&format!("{blur}{picture} {transparent}")), empty);
+        }
+    }
+}

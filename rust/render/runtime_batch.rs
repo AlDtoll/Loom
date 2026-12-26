@@ -153,12 +153,7 @@ fn draw(
                     if !t.straight() {
                         return Err(Error::Effect);
                     }
-                    image.shape.frame = t.bounds(frame);
-                    image.shape.radii = image
-                        .shape
-                        .radii
-                        .map(|r| (f64::from(r) * t.magnitude()) as f32);
-                    image.image = t.bounds(image.image);
+                    image = image.transformed(t);
                 }
                 let list = DisplayList {
                     commands: &[Command::Picture(0)],

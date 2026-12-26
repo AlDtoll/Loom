@@ -249,3 +249,25 @@ impl RoundedRect {
         Ok(())
     }
 }
+
+impl BoxShape {
+    pub fn clipped(self, clips: &[RoundedRect], scale: f64) -> Self {
+        if clips.is_empty() {
+            return self;
+        }
+        let whole = Edges::frame(self.frame).device(scale, false);
+        let mut view = RoundedRect {
+            rect: whole,
+            radii: self.radii.map(|v| f64::from(v) * scale),
+            smooth: self.smooth,
+        };
+        for clip in clips {
+            view = clip.quad(view).0;
+        }
+        let mut shape = view.points(scale);
+        if view.rect == whole {
+            shape.frame = self.frame;
+        }
+        shape
+    }
+}

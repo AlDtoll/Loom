@@ -294,7 +294,7 @@ impl Fixture {
                         time: 0.,
                         shape: shape(),
                         image: frame(),
-                        tint: 0,
+                        tint: (values.len() > 10).then(|| color(10)),
                         opacity: 1.,
                         grows: 1.,
                     });
@@ -422,6 +422,7 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
     std::fs::create_dir_all(&out).unwrap();
     for (name, source) in [
         ("runtime", RUNTIME),
+        ("tints", include_str!("proof/pixels/tints.tsv")),
         ("tiles", include_str!("proof/pixels/tiles.tsv")),
         ("masks", include_str!("proof/pixels/masks.tsv")),
         ("rings", include_str!("proof/pixels/rings.tsv")),

@@ -218,3 +218,28 @@ impl crate::list::GradientPicture {
         })
     }
 }
+
+impl crate::list::Picture {
+    pub fn transformed(mut self, transform: Affine) -> Self {
+        let scale = transform.magnitude();
+        self.shape.frame = transform.bounds(self.shape.frame);
+        self.image = transform.bounds(self.image);
+        self.shape.radii = self.shape.radii.map(|r| (f64::from(r) * scale) as f32);
+        self.grows = self.grows.max((1. / scale).max(1.) as f32);
+        self
+    }
+}
+
+impl Affine {
+    pub fn snapped(self, x: f64, y: f64, scale: f64) -> (f64, f64) {
+        if self.straight()
+            && scale > 0.
+            && let Some(back) = self.inverse()
+        {
+            let (x, y) = self.apply(x, y);
+            back.apply((x * scale).round() / scale, (y * scale).round() / scale)
+        } else {
+            (x, y)
+        }
+    }
+}

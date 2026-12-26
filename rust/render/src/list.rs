@@ -83,7 +83,7 @@ pub struct Picture {
     pub time: f64,
     pub shape: BoxShape,
     pub image: Frame,
-    pub tint: u32,
+    pub tint: Option<u32>,
     pub opacity: f32,
     pub grows: f32,
 }
