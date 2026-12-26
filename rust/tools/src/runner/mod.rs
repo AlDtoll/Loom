@@ -1,5 +1,6 @@
 mod commands;
 pub mod expression;
+mod functions;
 mod mocks;
 mod screen;
 pub mod strings;
@@ -106,6 +107,7 @@ fn test_files(path: &Path) -> Result<Vec<PathBuf>, String> {
 
 struct Prepared<'a> {
     compiled: Document,
+    functions: functions::Functions,
     strings: Vec<(&'a str, &'a str)>,
     bytes: Vec<u8>,
     registry: &'a Libraries,
@@ -187,16 +189,22 @@ fn run_file(
         lints: false,
         pixels: false,
     };
-    let mut result = loom_compiler::compile(text, &options);
+    let (functions, prepared) = functions::prepare(text, &blocks, &options);
+    let mut result = if let Some(doc) = prepared {
+        Ok(doc)
+    } else {
+        loom_compiler::compile(text, &options).map(|c| c.document)
+    };
     if result
         .as_ref()
         .is_err_and(|e| e.message == "no views" && e.file.is_none())
         && files::is_module(text)
     {
-        result = loom_compiler::compile(&format!("{text}\nSpacer()\n"), &options);
+        result =
+            loom_compiler::compile(&format!("{text}\nSpacer()\n"), &options).map(|c| c.document);
     }
     let doc = match result {
-        Ok(c) => c.document,
+        Ok(c) => c,
         Err(e) => {
             report.0.push(Test {
                 file: e
@@ -247,6 +255,7 @@ fn run_file(
         strings,
         bytes,
         compiled: doc,
+        functions,
         registry,
         trust: env.trust,
     };

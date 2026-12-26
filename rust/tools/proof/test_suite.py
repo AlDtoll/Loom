@@ -43,6 +43,29 @@ test "action" { expectCall("something", count: 0) }
         yield [main, "--filter", name]
     for name in ("large", "missing"):
         yield [main, "--scenario", name]
+    main.write_text('''state counter = 5
+func tally(a,b) = a + b + counter
+func percent(amount) = str(amount) + "%"
+func stateNumber() = counter
+func clear() { counter = 0 }
+on changeAmount(amount) { counter = amount }
+Text(counter)
+''')
+    tests.write_text('''test "two arguments" { expect(tally(2,3)==10) }
+test "read state after action" {
+    handle("changeAmount", args:[11])
+    expect(call("tally",[3,1])==15)
+}
+test "zero arguments" { expect(stateNumber() == 5) }
+test "string" { expect(percent(50) == "50%") }
+test "no side effects" { expect(clear() == nil) }
+test "wrong arity" { expect(tally(1) == 6) }
+test "handler" { expect(changeAmount() == nil) }
+''')
+    yield [main]
+    yield [main, '--filter', 'arguments']
+    yield [main, '--filter', 'state after action']
+    tests.write_text('test "compile" { expect(true) }')
     main.write_text('Text(unknown)\n')
     yield [main]
     tests.write_text('')

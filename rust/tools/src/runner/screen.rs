@@ -98,6 +98,7 @@ struct Pending {
 }
 
 pub(super) struct Screen<'a> {
+    functions: &'a super::functions::Functions,
     pub doc: &'a Document,
     pub runtime: Session<'a>,
     pub events: Vec<(String, Vec<Value>)>,
@@ -199,6 +200,7 @@ impl Screen<'_> {
             )
             .map_err(|e| error(doc, e))?;
             let mut screen = Screen {
+                functions: &p.functions,
                 doc,
                 runtime,
                 events: vec![],
@@ -510,8 +512,59 @@ impl Screen<'_> {
     }
 }
 
-impl Resolver for Screen<'_> {
+impl Resolver for std::cell::RefCell<&mut Screen<'_>> {
+    fn document_function(&self, name: &str) -> bool {
+        self.borrow().functions.contains_key(name)
+    }
     fn resolve(&self, name: &str, args: &[Value]) -> Result<Value, String> {
+        self.borrow_mut().resolve(name, args)
+    }
+}
+
+impl Screen<'_> {
+    fn invoke(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
+        use super::functions::Function;
+        match self.functions.get(name).copied() {
+            Some(Function::Pure(expr, arity)) => {
+                if args.len() != arity {
+                    let plural = if arity == 1 { "" } else { "s" };
+                    return Err(format!(
+                        "{name} takes {arity} argument{plural}, the test passes {}",
+                        args.len()
+                    ));
+                }
+                let value = with_inputs(&args.iter().collect::<Vec<_>>(), |a| {
+                    self.runtime
+                        .evaluate(expr, a, |values, v| Ok(export(values, v)))
+                        .map_err(|_| format!("{name} could not run in this test"))?
+                })?;
+                self.mocks.take(&mut self.calls)?;
+                Ok(value)
+            }
+            Some(Function::Action(true)) => Err(format!(
+                "{name} is an async func, and a test expression calls only pure functions; mock its library calls in the mock file, run the on handler that awaits it with handle(…), advance(ms), then expect the state it sets"
+            )),
+            Some(Function::Action(false)) => Err(format!(
+                "{name} is an action function (it assigns state, emits or calls actions), and a test expression calls only pure functions; run it through its on handler with handle(…) and expect the state it sets, or move the value it computes into a pure func"
+            )),
+            Some(Function::HigherOrder) => Err(format!(
+                "{name} takes a function argument, which a test expression cannot hold; test the pure function that calls it"
+            )),
+            None => match name {
+                _ if self.doc.handlers.iter().any(|h| &*h.name == name) => Err(format!(
+                    "{name} is an on handler, and a test expression calls only pure functions; run it with handle(\"{name}\", args: […]) and expect the state it sets"
+                )),
+                _ if name.contains('.') => Err(format!(
+                    "{name} is a library function, and a test expression calls only the document's pure functions; mock it under \"libraries\" in the mock file and call the document function that uses it"
+                )),
+                _ => Err(format!(
+                    "unknown function {name} in a test: the document has no func {name}. {ALLOWED}"
+                )),
+            },
+        }
+    }
+
+    fn resolve(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
         match name {
             "element" | "state" => {
                 if args.len() != 1 {
@@ -541,21 +594,10 @@ impl Resolver for Screen<'_> {
                 } else {
                     args[1].as_list().ok_or_else(||format!("the arguments of call(\"{function}\", …) must be a list: call(\"{function}\", [first, second])"))?
                 };
-                if function == "call" {
-                    return Err("unknown function call".into());
-                }
-                self.resolve(function, values)
+                self.invoke(function, values)
             }
             "imageSize" if args.len() != 1 => Err("imageSize takes one image name".into()),
-            _ if self.doc.handlers.iter().any(|h| &*h.name == name) => Err(format!(
-                "{name} is an on handler, and a test expression calls only pure functions; run it with handle(\"{name}\", args: […]) and expect the state it sets"
-            )),
-            _ if name.contains('.') => Err(format!(
-                "{name} is a library function, and a test expression calls only the document's pure functions; mock it under \"libraries\" in the mock file and call the document function that uses it"
-            )),
-            _ => Err(format!(
-                "unknown function {name} in a test: the document has no func {name}. {ALLOWED}"
-            )),
+            _ => self.invoke(name, args),
         }
     }
 }

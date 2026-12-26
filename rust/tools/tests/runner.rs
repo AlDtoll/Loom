@@ -53,3 +53,42 @@ test "query" { expect(!element("absent").exists) }
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn fixture_only_calls_keep_local_and_imported_functions_without_exposing_handlers() {
+    let dir = std::env::temp_dir().join(format!("loom-test-functions-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("math.loom"), "func product(a,b) = a*b").unwrap();
+    fs::write(
+        dir.join("test.loom"),
+        r#"import "./math.loom"
+state amount = 2
+func tally(a,b) = amount + a + b
+func name() = "user"
+func clear() { amount = 0 }
+on changeAmount(x) { amount = x }
+Text(amount)"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("test.test.loom"),
+        r#"test "document" {
+        expect(tally(1,2) == 5)
+        handle("changeAmount",args:[8])
+        expect(call("tally",[1,2]) == 11)
+        expect(product(3,4) == 12)
+        expect(name() == "user")
+    }
+    test "action" { expect(clear() == nil) }
+    test "arity" { expect(tally(1) == 3) }
+    "#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(report.starts_with("1 passed, 2 failed"), "{report}");
+    assert!(report.contains("tally takes 2 arguments, the test passes 1"));
+    assert!(report.contains("clear is an action function"));
+}

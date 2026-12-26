@@ -75,12 +75,13 @@ impl<'a> Args<'a> {
 }
 
 impl Screen<'_> {
-    fn expect(&self, e: &Expr) -> Result<(), String> {
-        let value = evaluate(e, self)?;
+    fn expect(&mut self, e: &Expr) -> Result<(), String> {
+        let resolver = std::cell::RefCell::new(self);
+        let value = evaluate(e, &resolver)?;
         if value.is_truthy() {
             return Ok(());
         }
-        let message = expression::failure(e, self)
+        let message = expression::failure(e, &resolver)
             .unwrap_or_else(|_| format!("{} is {}", expression::source(e), value.text()));
         Err(format!("expectation failed: {message}"))
     }
@@ -90,7 +91,8 @@ impl Screen<'_> {
         {
             return self.expect(e);
         }
-        self.execute(Args::read(step, self)?)
+        let args = Args::read(step, &std::cell::RefCell::new(&mut *self))?;
+        self.execute(args)
     }
     pub fn action(&mut self, v: &Value) -> Result<(), String> {
         let Some((name, value)) = v
