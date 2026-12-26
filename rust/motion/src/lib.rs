@@ -53,3 +53,4 @@ pub use swipe_layout::{
 };
 
 pub mod modal;
+pub mod pages;
