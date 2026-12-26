@@ -70,6 +70,21 @@ fn main() -> ExitCode {
         };
     }
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "find" => match loom_tools::find::command(args) {
+            Ok((text, ok)) => {
+                if !ok && cfg!(target_os = "macos") && !args.iter().any(|v| v == "--json") {
+                    eprintln!("{text}")
+                } else {
+                    println!("{text}")
+                }
+                if ok {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(e) => command_result(args, Err(e)),
+        },
         [cmd, args @ ..] if cmd == "diff" => {
             command_result(args, loom_tools::elements::command(args))
         }

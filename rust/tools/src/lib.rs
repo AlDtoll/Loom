@@ -23,6 +23,7 @@ pub mod catalog;
 pub mod diff;
 pub mod elements;
 pub mod files;
+pub mod find;
 pub mod mcp;
 pub mod profile;
 pub mod protocol;
