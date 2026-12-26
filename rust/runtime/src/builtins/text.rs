@@ -259,6 +259,44 @@ pub(super) fn call(
             if needle.is_empty() || replacement == needle {
                 return Ok(a);
             }
+            if needle.len() == 1 {
+                let byte = needle.as_bytes()[0];
+                let count = source.bytes().filter(|&b| b == byte).count();
+                if count == 0 {
+                    return Ok(a);
+                }
+                let size = source.len() - count + count * replacement.len();
+                if size > STRING_BYTES {
+                    return Ok(Null);
+                }
+                let mut out = Vec::with_capacity(size);
+                match replacement.as_bytes() {
+                    [one, two] => {
+                        for b in source.bytes() {
+                            if b == byte {
+                                out.push(*one);
+                                out.push(*two);
+                            } else {
+                                out.push(b);
+                            }
+                        }
+                    }
+                    [one] => out.extend(source.bytes().map(|b| if b == byte { *one } else { b })),
+                    [] => out.extend(source.bytes().filter(|&b| b != byte)),
+                    bytes => {
+                        for b in source.bytes() {
+                            if b == byte {
+                                out.extend_from_slice(bytes);
+                            } else {
+                                out.push(b);
+                            }
+                        }
+                    }
+                }
+                return arena.string(
+                    std::string::String::from_utf8(out).map_err(|_| Error::InvalidReference)?,
+                );
+            }
             let count = source.matches(needle).count();
             if count == 0 {
                 return Ok(a);

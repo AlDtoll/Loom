@@ -99,6 +99,46 @@ fn parse(s: &str) -> Result<Option<f64>> {
     Ok((FIRST..=LAST).contains(&value).then_some(value))
 }
 
+pub(crate) fn date_parts(
+    c: &Constants<'_>,
+    arena: &mut Arena,
+    seconds: f64,
+    offset: i32,
+) -> Result<Value> {
+    let local = (seconds - EPOCH).floor() + EPOCH + f64::from(offset);
+    if !(-12_212_553_600.0..=LAST + 86_400.0).contains(&local) {
+        return Err(Error::Unsupported("Foundation historical calendar"));
+    }
+    let day = (local / 86400.0).floor() as i64;
+    let second = local as i64 - day * 86400;
+    let mut year = 1970 + (day as f64 / 365.2425).floor() as i64;
+    if day < days(year) {
+        year -= 1;
+    } else if day >= days(year + 1) {
+        year += 1;
+    }
+    let ordinal = day - days(year) + 1;
+    let month = (1..=12)
+        .rev()
+        .find(|&m| month_days(year, m) < ordinal)
+        .unwrap_or(1);
+    record(
+        c,
+        arena,
+        &[
+            ("year", Int(year)),
+            ("month", Int(month as i64)),
+            ("day", Int(ordinal - month_days(year, month))),
+            ("dayOfYear", Int(ordinal)),
+            ("weekday", Int((day + 4).rem_euclid(7) + 1)),
+            ("hour", Int(second / 3600)),
+            ("minute", Int(second / 60 % 60)),
+            ("second", Int(second % 60)),
+            ("tzOffset", Int(i64::from(offset))),
+        ],
+    )
+}
+
 pub(super) fn call(
     constants: &Constants<'_>,
     arena: &mut Arena,
@@ -169,13 +209,34 @@ pub(super) fn call(
         }
         66 | 67 => {
             let Record(id) = a(0) else { return Ok(Null) };
-            v.record(id)?.0.len() == 1
+            let valid = v.record(id)?.0.len() == 1
                 && matches!(v.lookup(a(0), "seconds")?, Int(_) | Double(_))
                 && v.double(v.lookup(a(0), "seconds")?)
                     .is_some_and(|n| (FIRST..=LAST).contains(&n))
-                && zone(1)?
+                && zone(1)?;
+            let utc =
+                a(1) == Null || matches!(string(1)?, Some("UTC" | "GMT" | "Etc/UTC" | "Etc/GMT"));
+            if valid && utc && op == 67 {
+                let seconds = v.double(v.lookup(a(0), "seconds")?).unwrap();
+                let start = (((seconds - EPOCH).floor() + EPOCH) / 86400.0).floor() * 86400.0;
+                let end = start + 86400.0;
+                if start >= -12_212_553_600.0 {
+                    if end > LAST {
+                        return Ok(Null);
+                    }
+                    let lo = record(constants, arena, &[("seconds", Double(start))])?;
+                    let hi = record(constants, arena, &[("seconds", Double(end))])?;
+                    return arena.list(&[lo, hi]);
+                }
+            }
+            valid
         }
-        81 => date(0) && zone(1)?,
+        81 => {
+            if date(0) && matches!(string(1)?, Some("UTC" | "GMT" | "Etc/UTC" | "Etc/GMT")) {
+                return date_parts(constants, arena, num(0).unwrap(), 0);
+            }
+            date(0) && zone(1)?
+        }
         82 => {
             integer(0).is_some_and(|h| (0..24).contains(&h))
                 && integer(1).is_some_and(|m| (0..60).contains(&m))

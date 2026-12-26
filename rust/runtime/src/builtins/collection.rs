@@ -40,7 +40,12 @@ pub(crate) fn admit(v: Values<'_>, value: Value) -> Result<Value> {
     })
 }
 
-fn hash(v: Values<'_>, value: Value, state: &mut impl Hasher) -> Result<()> {
+fn hash(
+    forms: &super::canonical::Forms,
+    v: Values<'_>,
+    value: Value,
+    state: &mut impl Hasher,
+) -> Result<()> {
     std::mem::discriminant(&value).hash(state);
     match value {
         Null => (),
@@ -49,30 +54,27 @@ fn hash(v: Values<'_>, value: Value, state: &mut impl Hasher) -> Result<()> {
         Double(d) => (if d == 0.0 { 0 } else { d.to_bits() }).hash(state),
         String(id) => {
             let s = v.string(id)?;
-            if !s.is_ascii() {
-                return Err(Error::Unsupported("canonical string equality"));
-            }
-            s.hash(state)
+            forms.key(s)?.hash(state)
         }
         List(range) => {
             range.count.hash(state);
             for &x in v.list(range)? {
-                hash(v, x, state)?
+                hash(forms, v, x, state)?
             }
         }
         Record(id) => {
             let (keys, items) = v.record(id)?;
             keys.len().hash(state);
             for (&key, &x) in keys.iter().zip(items) {
-                hash(v, String(key), state)?;
-                hash(v, x, state)?
+                hash(forms, v, String(key), state)?;
+                hash(forms, v, x, state)?
             }
         }
         Spans(_) => return Err(Error::Unsupported("rich text equality")),
     }
     Ok(())
 }
-fn unique(v: Values<'_>, items: &[Value]) -> Result<Vec<Value>> {
+fn unique(forms: &super::canonical::Forms, v: Values<'_>, items: &[Value]) -> Result<Vec<Value>> {
     let hasher = std::collections::hash_map::RandomState::new();
     let mut seen = HashMap::<u64, usize>::with_capacity(items.len());
     let mut previous = Vec::with_capacity(items.len());
@@ -80,13 +82,13 @@ fn unique(v: Values<'_>, items: &[Value]) -> Result<Vec<Value>> {
     for &value in items {
         let key = exact_int(value).map_or(value, Int);
         let mut state = hasher.build_hasher();
-        hash(v, key, &mut state)?;
+        hash(forms, v, key, &mut state)?;
         let hash = state.finish();
         let first = seen.get(&hash).copied();
         let mut next = first;
         let mut duplicate = false;
         while let Some(index) = next {
-            if v.equal(key, out[index])? {
+            if forms.equal(v, key, out[index])? {
                 duplicate = true;
                 break;
             }
@@ -100,23 +102,35 @@ fn unique(v: Values<'_>, items: &[Value]) -> Result<Vec<Value>> {
     }
     Ok(out)
 }
-fn sort(v: Values<'_>, items: &[Value], field: Option<&str>) -> Result<Option<Vec<Value>>> {
+fn sort(
+    forms: &super::canonical::Forms,
+    v: Values<'_>,
+    items: &[Value],
+    field: Option<&str>,
+) -> Result<Option<Vec<Value>>> {
     let case =
         matches!(field, Some("upper" | "lower")) && items.iter().any(|i| matches!(i, String(_)));
     if case && !items.iter().all(|i| matches!(i, String(_))) {
         return Err(Error::Unsupported("Swift mixed case sort"));
     }
     if case || field.is_none() {
-        return ordered(v, items, items, case.then_some(field.unwrap_or_default()));
+        return ordered(
+            forms,
+            v,
+            items,
+            items,
+            case.then_some(field.unwrap_or_default()),
+        );
     }
     let field = field.unwrap_or_default();
     let keys = items
         .iter()
         .map(|&item| v.lookup(item, field))
         .collect::<Result<Vec<_>>>()?;
-    ordered(v, items, &keys, None)
+    ordered(forms, v, items, &keys, None)
 }
 fn ordered(
+    forms: &super::canonical::Forms,
     v: Values<'_>,
     items: &[Value],
     keys: &[Value],
@@ -130,9 +144,7 @@ fn ordered(
     for &key in keys {
         match key {
             String(id) => {
-                if !v.string(id)?.is_ascii() {
-                    return Err(Error::Unsupported("Swift canonical sort keys"));
-                }
+                forms.key(v.string(id)?)?;
                 strings = true
             }
             Int(_) | Bool(_) => numbers = true,
@@ -144,27 +156,37 @@ fn ordered(
     if numbers && strings {
         return Err(Error::Unsupported("Swift mixed sort order"));
     }
+    let spellings = if strings {
+        let mut keys_normalized = Vec::with_capacity(keys.len());
+        for &key in keys {
+            let spelling = if let String(id) = key {
+                let s = v.string(id)?;
+                if let Some(mode) = case {
+                    let converted: std::string::String = if mode == "upper" {
+                        s.to_uppercase()
+                    } else {
+                        s.chars().flat_map(char::to_lowercase).collect()
+                    };
+                    std::borrow::Cow::Owned(forms.key(&converted)?.to_owned())
+                } else {
+                    std::borrow::Cow::Borrowed(forms.key(s)?)
+                }
+            } else {
+                std::borrow::Cow::Borrowed("")
+            };
+            keys_normalized.push(spelling);
+        }
+        keys_normalized
+    } else {
+        Vec::new()
+    };
     let compare = |&i: &usize, &j: &usize| {
         let (x, y) = (keys[i], keys[j]);
         match (x, y) {
             (Null, Null) => Ordering::Equal,
             (Null, _) => Ordering::Greater,
             (_, Null) => Ordering::Less,
-            (String(a), String(b)) if case.is_some() => {
-                let upper = case == Some("upper");
-                let convert = |b: u8| {
-                    if upper {
-                        b.to_ascii_uppercase()
-                    } else {
-                        b.to_ascii_lowercase()
-                    }
-                };
-                v.string(a)
-                    .unwrap_or_default()
-                    .bytes()
-                    .map(convert)
-                    .cmp(v.string(b).unwrap_or_default().bytes().map(convert))
-            }
+            (String(_), String(_)) => spellings[i].cmp(&spellings[j]),
             _ => v.compare(x, y).ok().flatten().unwrap_or(Ordering::Equal),
         }
     };
@@ -180,6 +202,21 @@ pub(super) fn call(
     arena: &mut Arena,
     op: u8,
     args: &[Value],
+) -> Result<Value> {
+    with_forms(
+        constants,
+        arena,
+        op,
+        args,
+        &super::canonical::Forms::default(),
+    )
+}
+pub(crate) fn with_forms(
+    constants: &Constants<'_>,
+    arena: &mut Arena,
+    op: u8,
+    args: &[Value],
+    forms: &super::canonical::Forms,
 ) -> Result<Value> {
     let v = Values { constants, arena };
     let a = args.first().copied().unwrap_or(Null);
@@ -207,7 +244,11 @@ pub(super) fn call(
         return admit(Values { constants, arena }, result);
     }
     let List(range) = a else {
-        return Ok(if op == 73 { a } else { Null });
+        return Ok(match op {
+            73 | 22 => a,
+            11 => Bool(false),
+            _ => Null,
+        });
     };
     let items = v.list(range)?;
     Ok(match op {
@@ -217,7 +258,7 @@ pub(super) fn call(
             } else {
                 None
             };
-            if let Some(ordered) = sort(v, items, field.as_deref())? {
+            if let Some(ordered) = sort(forms, v, items, field.as_deref())? {
                 arena.list(&ordered)?
             } else {
                 a
@@ -227,7 +268,7 @@ pub(super) fn call(
             if admit(v, a)? == Null {
                 return Ok(Null);
             }
-            let ordered = unique(v, items)?;
+            let ordered = unique(forms, v, items)?;
             if ordered.len() == items.len() {
                 a
             } else {
@@ -296,6 +337,38 @@ pub(super) fn call(
                 arena.list(&output)?
             }
         }
+        11 => {
+            for &item in items {
+                if forms.equal(v, item, b)? {
+                    return Ok(Bool(true));
+                }
+            }
+            Bool(false)
+        }
+        22 => {
+            let Some(&target) = args.get(2) else {
+                return Ok(a);
+            };
+            let field = super::text::text(v, b)?;
+            let mut filtered = Vec::new();
+            let mut kept = 0;
+            for &item in items {
+                if forms.equal(v, v.lookup(item, &field)?, target)? {
+                    if filtered.capacity() != 0 {
+                        filtered.push(item);
+                    }
+                    kept += 1;
+                } else if filtered.capacity() == 0 {
+                    filtered.reserve(items.len());
+                    filtered.extend_from_slice(&items[..kept]);
+                }
+            }
+            if kept == items.len() {
+                a
+            } else {
+                arena.list(&filtered)?
+            }
+        }
         74 => {
             let start = args
                 .get(2)
@@ -303,7 +376,7 @@ pub(super) fn call(
                 .unwrap_or(0)
                 .max(0) as usize;
             for (i, &item) in items.iter().enumerate().skip(start) {
-                if v.equal(item, b)? {
+                if forms.equal(v, item, b)? {
                     return Ok(Int(i as i64));
                 }
             }
@@ -330,7 +403,7 @@ pub(crate) fn finish_each(
         return Err(Error::InvalidReference);
     }
     if op == 3 {
-        return match ordered(v, items, keys, None)? {
+        return match ordered(&super::canonical::Forms::default(), v, items, keys, None)? {
             Some(result) => arena.list(&result),
             None if matches!(source, List(_)) => Ok(source),
             None => arena.list(&[]),

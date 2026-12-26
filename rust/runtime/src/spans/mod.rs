@@ -1,4 +1,6 @@
 pub(crate) mod highlight;
+pub(crate) mod markdown;
+pub(crate) mod ranges;
 pub(crate) mod rich;
 use crate::binary::Constants;
 use crate::model::{StringId, Value};

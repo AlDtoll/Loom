@@ -1,13 +1,18 @@
 pub(crate) mod batch;
+pub(crate) mod canonical;
 pub(crate) mod collection;
 mod color;
 mod disc;
+pub(crate) mod emoji;
+pub(crate) mod format_host;
 pub(crate) mod graphemes;
 mod json;
+mod keys;
 mod locale;
 mod numeric;
 #[path = "../spans/mod.rs"]
 pub(crate) mod spans;
+pub(crate) mod standard;
 mod text;
 mod wire;
 
@@ -86,7 +91,7 @@ pub(crate) fn join(
 ) -> Result<Option<std::string::String>> {
     let mut text = std::string::String::new();
     for (i, &arg) in args.iter().enumerate() {
-        let item = v.text(arg)?;
+        let item = text::text(v, arg)?;
         let sep = if i == 0 { "" } else { separator };
         if text.len() + sep.len() + item.len() > STRING_BYTES {
             return Ok(None);
@@ -164,16 +169,7 @@ pub(crate) fn call(
                 }
                 Bool(found)
             }
-            _ => {
-                let mut found = false;
-                for &item in list {
-                    if v.equal(item, b)? {
-                        found = true;
-                        break;
-                    }
-                }
-                Bool(found)
-            }
+            _ => return collection::call(constants, arena, op, args),
         },
         12 => {
             let sep = if args.len() > 1 {
@@ -281,12 +277,13 @@ pub(crate) fn call(
             }
             arena.list(&entries)?
         }
-        112 if cfg!(any(target_os = "macos", target_os = "ios")) => {
-            if matches!(a, String(_)) {
-                a
-            } else {
-                Null
-            }
+        112 => {
+            return keys::label(
+                constants,
+                arena,
+                a,
+                cfg!(any(target_os = "macos", target_os = "ios")),
+            );
         }
         15 => {
             let first = v.integer(a).unwrap_or(0);
@@ -307,12 +304,32 @@ pub(crate) fn call(
             } else {
                 None
             };
+            let count = match a {
+                List(range) => range.count as usize,
+                Record(id) if field.is_some() => v.record(id)?.0.len(),
+                _ => 0,
+            };
             let mut sum = Int(0);
-            for item in list.to_vec() {
-                let term = if let Some(key) = &field {
-                    Values { constants, arena }.lookup(item, key)?
-                } else {
-                    item
+            for i in 0..count {
+                let v = Values { constants, arena };
+                let term = match a {
+                    List(range) => {
+                        let item = v.list(range)?[i];
+                        if let Some(key) = &field {
+                            v.lookup(item, key)?
+                        } else {
+                            item
+                        }
+                    }
+                    Record(id) => {
+                        let (keys, items) = v.record(id)?;
+                        match field.as_deref() {
+                            Some("key") => String(keys[i]),
+                            Some("value") => items[i],
+                            _ => Null,
+                        }
+                    }
+                    _ => unreachable!(),
                 };
                 sum = binary(constants, arena, 0, sum, term)?;
             }
@@ -329,17 +346,7 @@ pub(crate) fn call(
             range.count = (end - start) as u32;
             List(range)
         }
-        22 if args.len() < 3 || !matches!(a, List(_)) => a,
-        22 => {
-            let field = v.text(b)?;
-            let mut filtered = Vec::new();
-            for &item in list {
-                if v.equal(v.lookup(item, &field)?, c)? {
-                    filtered.push(item);
-                }
-            }
-            arena.list(&filtered)?
-        }
+        22 => return collection::call(constants, arena, op, args),
         23 => {
             let keys = if let Record(id) = a {
                 v.record(id)?.0
@@ -358,7 +365,7 @@ pub(crate) fn call(
             };
             arena.string(text)?
         }
-        28 => Int(v.text(a)?.encode_utf16().count() as i64),
+        28 => Int(text::text(v, a)?.encode_utf16().count() as i64),
         46 | 47 => {
             let (String(text), String(part)) = (a, b) else {
                 return Ok(Null);
@@ -375,10 +382,7 @@ pub(crate) fn call(
                     && !(part.starts_with('\n') && text[..text.len() - part.len()].ends_with('\r'))
             })
         }
-        101 if !matches!(a, String(_)) => Null,
-        101 => return Err(Error::Unsupported("Unicode emoji properties")),
-        112 if !matches!(a, String(_)) => Null,
-        112 => return Err(Error::Unsupported("platform key labels")),
+        101 => return emoji::normalize(constants, arena, a, None),
         50 | 69 | 70 => {
             let (String(input), String(pattern)) = (a, b) else {
                 return Ok(Null);
