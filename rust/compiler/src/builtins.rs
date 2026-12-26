@@ -552,6 +552,21 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
             Value::Double(unit)
         }
         Color => color(args),
+        Luma => luma(a0).map(Value::Double).unwrap_or_default(),
+        Oklch | OklchToRGB => {
+            let Some(color) = components(a0) else { return Value::Null };
+            let result = if f == Oklch {
+                oklch(color)
+            } else {
+                let steps = args.get(1).map_or(Some(40), Value::as_int).unwrap_or(-1).min(64);
+                let factor = args.get(2).map_or(Some(0.95), Value::as_double).unwrap_or(-1.0);
+                if steps < 0 || !(factor > 0.0 && factor < 1.0) {
+                    return Value::Null;
+                }
+                oklch_rgb(color, steps, factor)
+            };
+            Value::list(result.into_iter().map(Value::Double).collect())
+        }
         Darker | Lighter | Mix | MixColors => {
             let Some(c) = color_operation(f, args) else {
                 return Value::Null;
@@ -672,12 +687,72 @@ fn sort(args: &[Value], a0: &Value, a1: &Value) -> Value {
     Value::list(order.into_iter().map(|i| l[i].clone()).collect())
 }
 
-fn color_operation(f: Builtin, args: &[Value]) -> Option<ColorRef> {
-    use crate::color::BlendMode;
-    let operand = |at: usize| match args.get(at)?.as_str()? {
+fn components(value: &Value) -> Option<[f64; 3]> {
+    let [a, b, c] = value.as_list()? else { return None };
+    Some([a.as_finite_double()?, b.as_finite_double()?, c.as_finite_double()?])
+}
+
+fn luma(value: &Value) -> Option<f64> {
+    let [r, g, b] = if let Some(rgb) = components(value) {
+        rgb.map(|c| c.clamp(0.0, 1.0))
+    } else {
+        let crate::ColorRef::Rgba(c) = color_operand(value)? else { return None };
+        [24, 16, 8].map(|shift| f64::from((c >> shift) & 255u32) / 255.0)
+    };
+    Some(0.2126 * r + 0.7152 * g + 0.0722 * b)
+}
+
+fn oklch(rgb: [f64; 3]) -> [f64; 3] {
+    let [r, g, b] = rgb.map(|v| {
+        let c = v.clamp(0.0, 1.0);
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    });
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    let a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
+    let b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
+    [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, a.hypot(b), b.atan2(a)]
+}
+
+fn oklch_rgb([lightness, mut chroma, hue]: [f64; 3], steps: i64, factor: f64) -> [f64; 3] {
+    let linear = |chroma: f64| {
+        let a = chroma * hue.cos();
+        let b = chroma * hue.sin();
+        let l = lightness + 0.3963377774 * a + 0.2158037573 * b;
+        let m = lightness - 0.1055613458 * a - 0.0638541728 * b;
+        let s = lightness - 0.0894841775 * a - 1.2914855480 * b;
+        let (l, m, s) = (l * l * l, m * m * m, s * s * s);
+        [
+            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+        ]
+    };
+    let mut rgb = linear(chroma);
+    for _ in 0..steps {
+        if !rgb.iter().any(|&c| c < -0.001 || c > 1.001) {
+            break;
+        }
+        chroma *= factor;
+        rgb = linear(chroma);
+    }
+    rgb.map(|v| {
+        let y = v.clamp(0.0, 1.0);
+        if y <= 0.0031308 { 12.92 * y } else { 1.055 * y.powf(1.0 / 2.4) - 0.055 }
+    })
+}
+
+fn color_operand(value: &Value) -> Option<ColorRef> {
+    match value.as_str()? {
         "clear" | "none" => Some(ColorRef::Rgba(0)),
         name => ColorRef::parse(name),
-    };
+    }
+}
+
+fn color_operation(f: Builtin, args: &[Value]) -> Option<ColorRef> {
+    use crate::color::BlendMode;
+    let operand = |at: usize| color_operand(args.get(at)?);
     let a = operand(0)?;
     match f {
         Builtin::Darker | Builtin::Lighter => {

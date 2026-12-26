@@ -205,8 +205,6 @@ impl Builtin {
                 | RelativeDate
                 | FormatFileSize
                 | FormatDuration
-                | Oklch
-                | OklchToRGB
                 | DateParts
                 | ShortTime
                 | Uses12HourClock
@@ -226,7 +224,6 @@ impl Builtin {
                 | ImageSize
                 | PercentEncode
                 | PlaceDisc
-                | Luma
                 | Entries
                 | KeyLabel
         )

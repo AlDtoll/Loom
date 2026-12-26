@@ -633,3 +633,14 @@ fn unknown_labelled_modifiers_keep_their_arguments_and_warn() {
         "unknown modifier .fram (did you mean .frame?); its labels set properties of the view itself"
     );
 }
+
+#[test]
+fn suggestions_and_property_lookup_exclude_compiler_fields() {
+    for name in
+        ["menuPoint", "tapPoint", "hoverPoint", "rowHeight", "changeOf", "onChangeOf", "greyTint", "secretFormat"]
+    {
+        assert!(loom_compiler::PropKey::named(name).is_none(), "{name}");
+    }
+    let warnings = theme_lints("Rect().me(width: 8)");
+    assert_eq!(warnings[0].message, "unknown modifier .me; its labels set properties of the view itself");
+}

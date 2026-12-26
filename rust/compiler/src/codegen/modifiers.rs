@@ -297,6 +297,7 @@ fn similar_modifiers(name: &str) -> String {
     let mut candidates: Vec<_> = PropKey::ALL
         .iter()
         .map(|k| k.name())
+        .filter(|name| PropKey::named(name).is_some())
         .filter(|s| {
             !matches!(
                 *s,
@@ -1011,6 +1012,16 @@ impl Codegen<'_> {
             if m.args.is_empty() {
                 return Ok(());
             }
+        } else if m.name == "border"
+            && !m.args.is_empty()
+            && !m
+                .args
+                .iter()
+                .enumerate()
+                .any(|(i, a)| a.label.as_deref() == Some("width") || (i > 0 && a.label.is_none()))
+            && !props.iter().any(|p| matches!(p.key, PropKey::BorderWidth | PropKey::BorderSides))
+        {
+            props.push(Prop::new(PropKey::BorderWidth, PropValue::Constant(Value::Int(1))));
         }
         let mut exclusive = false;
         if m.args.iter().any(|a| matches!(a.value, ArgValue::Action(_)))

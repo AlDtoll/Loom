@@ -488,6 +488,7 @@ const PROP_ALIASES: &[(&str, PropKey)] = &[
     ("color", PropKey::Foreground),
     ("corner", PropKey::CornerRadius),
     ("design", PropKey::FontDesign),
+    ("direction", PropKey::LayoutDirection),
     ("features", PropKey::FontFeatures),
     ("fill", PropKey::Background),
     ("frameHeight", PropKey::Height),
@@ -514,7 +515,20 @@ impl PropKey {
             return Some(key);
         }
         Self::canonical(name).filter(|k| {
-            !k.is_slot_target() && *k != PropKey::MenuPoint && *k != PropKey::TapPoint && *k != PropKey::AppModifier
+            use PropKey::*;
+            !k.is_slot_target()
+                && !matches!(
+                    k,
+                    MenuPoint
+                        | TapPoint
+                        | HoverPoint
+                        | RowHeight
+                        | ChangeOf
+                        | OnChangeOf
+                        | GreyTint
+                        | SecretFormat
+                        | AppModifier
+                )
         })
     }
 
@@ -524,7 +538,10 @@ impl PropKey {
 
     pub fn is_internal(self) -> bool {
         use PropKey::*;
-        matches!(self, Binding | Condition | Items | Key | MenuPoint | TapPoint | AppModifier) || self.is_slot_target()
+        matches!(
+            self,
+            Binding | Condition | Items | Key | MenuPoint | TapPoint | HoverPoint | ChangeOf | OnChangeOf | AppModifier
+        ) || self.is_slot_target()
     }
 
     pub fn is_slot_target(self) -> bool {
