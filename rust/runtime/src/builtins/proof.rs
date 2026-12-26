@@ -278,6 +278,7 @@ fn expression_benchmark() {
     };
     let mut stack = Vec::new();
     let mut reads = Vec::new();
+    let hosts = crate::host::Hosts::resolve(&doc, &[]).unwrap();
     let mut sum = 0u64;
     let start = std::time::Instant::now();
     for i in 0..count {
@@ -289,6 +290,7 @@ fn expression_benchmark() {
         let mut budget = Budget::frame();
         let mut machine = Machine {
             document: &doc,
+            hosts: &hosts,
             arena: &mut arena,
             trust: Trust::App,
             slots: &args,

@@ -169,15 +169,8 @@ impl Machine<'_, '_> {
                 Call(op, n) => {
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let args = &self.stack[start..];
-                    for &arg in args {
-                        let cost = match arg {
-                            Value::String(id) => self.values().string(id)?.len() >> 5,
-                            Value::List(range) => range.count as usize,
-                            Value::Record(id) => self.values().record(id)?.0.len(),
-                            _ => 0,
-                        };
-                        self.budget.instruction(cost)?;
-                    }
+                    self.budget
+                        .instruction(builtins::cost(self.values(), op, args)?)?;
                     let value = crate::builtin_table::call(&doc.constants, self.arena, op, args)?;
                     self.stack.truncate(start);
                     value
@@ -266,9 +259,13 @@ impl Machine<'_, '_> {
         depth: usize,
     ) -> Result<Value> {
         use Value::*;
+        let source = if matches!(source, Record(_)) {
+            builtins::call(&self.document.constants, self.arena, 111, &[source])?
+        } else {
+            source
+        };
         let count = match source {
             List(range) => self.values().list(range)?.len(),
-            Record(_) => return Err(Error::Unsupported("record iteration")),
             _ => 0,
         };
         let mut acc = if op == 2 { Int(0) } else { initial };
@@ -290,7 +287,13 @@ impl Machine<'_, '_> {
             let result = self.run(f, &scope, depth)?;
             let v = self.values();
             match op {
-                0 => out.push(result),
+                0 | 3 => out.push(result),
+                12 => {
+                    if matches!(result, Null | List(_) | Record(_)) {
+                        return Ok(Null);
+                    }
+                    out.push(result);
+                }
                 1 => {
                     if v.truth(result)? {
                         out.push(item);
@@ -336,6 +339,14 @@ impl Machine<'_, '_> {
         Ok(match op {
             0 | 1 => self.arena.list(&out)?,
             2 | 9..=11 => acc,
+            3 | 12 => builtins::collection::finish_each(
+                &self.document.constants,
+                self.arena,
+                op,
+                source,
+                &out,
+            )?,
+
             4 => Bool(false),
             5 => Bool(true),
             6 => Int(hits),
