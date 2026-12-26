@@ -256,6 +256,7 @@ name = "loom-runtime"
 version = "0.1.0"
 dependencies = [
  "loom-regex",
+ "loom-vectors",
  "loom-wire-bytes",
 ]
 

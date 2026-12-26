@@ -12,4 +12,5 @@ path = "../runtime-proof/session.rs"
 
 [dependencies]
 loom-regex = { path = "../regex" }
+loom-vectors = { path = "../vectors" }
 loom-wire-bytes = { path = "../wire-bytes" }
