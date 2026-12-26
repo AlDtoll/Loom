@@ -38,7 +38,13 @@ pub struct Query<'a> {
     pub arguments: &'a [Value],
 }
 
+pub use crate::builtins::format_batch::FormatBatch;
+
 pub trait FactHost: Sync {
+    fn formats(&self, _: Values<'_>, _: &[Query<'_>]) -> Result<Option<FormatBatch>> {
+        Ok(None)
+    }
+
     fn resolve(&self, values: Values<'_>, queries: &[Query<'_>]) -> Result<Vec<Answer<'_>>>;
 }
 
@@ -424,13 +430,14 @@ impl Host for &Environment<'_> {
         }
         if !missing.is_empty() {
             let (provider, _) = self.provider.as_ref().ok_or(Error::InvalidReference)?;
-            let answers = provider.resolve(
-                Values {
-                    constants: c,
-                    arena: a,
-                },
-                &missing,
-            )?;
+            let values = Values {
+                constants: c,
+                arena: a,
+            };
+            if let Some(formats) = provider.formats(values, &missing)? {
+                return formats.import(c, a, &missing, &positions, out, remaining);
+            }
+            let answers = provider.resolve(values, &missing)?;
             if answers.len() != missing.len() {
                 return Err(Error::InvalidReference);
             }
