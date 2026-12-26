@@ -54,6 +54,43 @@ fn chosen(layout: &mut PageLayout, index: usize) -> Result<bool> {
 }
 
 impl Session<'_> {
+    pub(crate) fn dispatch_scrolls(&mut self, layout: &mut PageLayout) -> Result<()> {
+        if self.frame.effects.is_empty() {
+            return Ok(());
+        }
+        let mut retained = 0;
+        let mut budget = Budget::frame();
+        for index in 0..self.frame.effects.len() {
+            if let Effect::Action { function, args } = &self.frame.effects[index] {
+                let id = self
+                    .document
+                    .functions
+                    .get(*function as usize)
+                    .ok_or(Error::InvalidReference)?;
+                let name = self
+                    .document
+                    .constants
+                    .string(*id)
+                    .ok_or(Error::InvalidReference)?;
+                if crate::host::scroll_arity(name).is_some() {
+                    if let Some(request) =
+                        crate::layout::request::ScrollRequest::read(self.values(), name, args)?
+                    {
+                        budget.charge(1 + self.frame.instances.len() + request.id.len())?;
+                        layout.scroll_to(request);
+                    }
+                    continue;
+                }
+            }
+            if index != retained {
+                self.frame.effects.swap(index, retained);
+            }
+            retained += 1;
+        }
+        self.frame.effects.truncate(retained);
+        Ok(())
+    }
+
     pub fn show(
         &mut self,
         layout: &mut PageLayout,

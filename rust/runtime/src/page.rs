@@ -12,6 +12,7 @@ use crate::{
     host::Binding,
     layout::{
         box_model::Size,
+        flights::{Moment, Turn},
         page::{PageLayout, TextHost},
     },
     model::{SlotId, Trust},
@@ -27,6 +28,8 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Surface {
     pub viewport: Size,
+    pub now: f64,
+    pub reduces_motion: bool,
     pub grid: Grid,
     pub dark: bool,
     pub right_to_left: bool,
@@ -38,7 +41,8 @@ pub struct Surface {
 impl Surface {
     fn validate(self) -> Result<()> {
         let density = self.grid.factor * self.grid.backing;
-        if self.row_keep.is_some_and(|n| !n.is_finite() || n < 0.)
+        if !self.now.is_finite()
+            || self.row_keep.is_some_and(|n| !n.is_finite() || n < 0.)
             || ![self.viewport.width, self.viewport.height]
                 .into_iter()
                 .all(|n| (0.0..=1e7).contains(&n))
@@ -60,6 +64,8 @@ pub struct Scroll {
 
 pub struct Snapshot<'s, 'doc> {
     pub session_id: u64,
+    pub moves_on: bool,
+    pub pager_turns: &'s [Turn],
     pub resources: u64,
     pub revision: u64,
     pub session: &'s Session<'doc>,
@@ -78,6 +84,7 @@ struct Interaction {
 
 pub struct Page<'doc> {
     interaction: Option<Box<Interaction>>,
+    pager_turns: Vec<Turn>,
     session: Session<'doc>,
     layout: PageLayout,
     display: Display,
@@ -119,6 +126,7 @@ impl<'doc> Page<'doc> {
         surface.validate()?;
         let mut page = Self {
             interaction: None,
+            pager_turns: Vec::new(),
             session,
             layout: PageLayout::default(),
             display: Display::default(),
@@ -142,6 +150,8 @@ impl<'doc> Page<'doc> {
         }
         Ok(Snapshot {
             session_id: self.session_id,
+            moves_on: self.layout.is_moving(),
+            pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
             session: &self.session,
@@ -212,6 +222,7 @@ impl<'doc> Page<'doc> {
                 .as_ref()
                 .map(|state| state.controls.capture_instances(self.session.instances()));
             update(&mut self.session)?;
+            self.pager_turns.clear();
             self.present(surface, host, true)?;
             if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
                 state
@@ -265,8 +276,18 @@ impl<'doc> Page<'doc> {
                     inputs,
                     tap,
                 )?;
-                Ok(changes.iter().any(|c| matches!(c, Change::Scroll { .. }))
-                    || before != session.revision())
+                let mut changed = before != session.revision();
+                for &change in changes {
+                    if let Change::Scroll { instance, .. } = change {
+                        let e = self
+                            .layout
+                            .element(instance as usize)
+                            .ok_or(Error::InvalidReference)?;
+                        self.layout.cancel_scroll(e);
+                        changed = true;
+                    }
+                }
+                Ok(changed)
             })?;
             if changed {
                 let captured = interaction
@@ -314,12 +335,19 @@ impl<'doc> Page<'doc> {
             .map(|state| state.controls.capture_instances(self.session.instances()));
         let prior = self.session.revision();
         self.session.step(events)?;
-        let mut changed = prior != self.session.revision() || self.surface != surface;
+        self.pager_turns.clear();
+        let mut changed = prior != self.session.revision()
+            || self.layout.is_moving()
+            || Surface {
+                now: surface.now,
+                ..self.surface
+            } != surface;
         for scroll in scrolls {
             let e = self
                 .layout
                 .element(scroll.instance as usize)
                 .ok_or(Error::InvalidReference)?;
+            self.layout.cancel_scroll(e);
             changed |= self.layout.scroll_by(e, scroll.distance);
         }
         if changed {
@@ -369,6 +397,17 @@ impl<'doc> Page<'doc> {
         }
         self.session
             .show(&mut self.layout, host, surface.viewport)?;
+        self.session.dispatch_scrolls(&mut self.layout)?;
+        let moved = self.layout.move_scrolls(
+            &mut self.session,
+            host,
+            surface.viewport,
+            Moment {
+                now: surface.now,
+                reduces_motion: surface.reduces_motion,
+            },
+        )?;
+        self.pager_turns.extend(moved.turns);
         self.layout
             .display(surface.viewport, surface.grid, &mut self.display);
         if !self.display.is_complete() {

@@ -37,7 +37,29 @@ struct Resolved<'a> {
     standard: bool,
 }
 
+pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
+    match name {
+        "scroll.to" => Some((1, 4)),
+        "scroll.by" | "scroll.toOffset" => Some((2, 3)),
+        "scroll.reveal" => Some((1, 3)),
+        _ => None,
+    }
+}
+
 fn standard(name: &str) -> Option<Resolved<'_>> {
+    if let Some((min_arguments, max_arguments)) = scroll_arity(name) {
+        return Some(Resolved {
+            binding: Binding {
+                name,
+                kind: Kind::Action,
+                access: Trust::Untrusted,
+                min_arguments,
+                max_arguments,
+                replies: &[],
+            },
+            standard: true,
+        });
+    }
     let (min_arguments, max_arguments) = match name {
         "format.bytes"
         | "format.duration"

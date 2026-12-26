@@ -289,3 +289,158 @@ fn ticks_fixed_starts_its_interval_on_appearance_and_keeps_it_through_idle() {
         assert_eq!(view.session.state()[0], Value::Double(now));
     }
 }
+
+fn scrolling_document() -> Vec<u8> {
+    let hex = "4c4f4f4d0400140004726f7773097363726f6c6c2e746f0f7363726f6c6c2e746f4f6666736574097363726f6c6c2e62790d7363726f6c6c2e72657665616c04526f772002722d017303746f70066265666f7265076265747765656e05616674657208696e66696e697479066f666673657402627905676c6964650672657665616c056d6978656403726f77000101060004020304050c0101000102000300050602000a020300050702000a02010005080100050901000101000201000320010003280100031401020107010800030405060108010304010601080203040106010801030401070108030301080605040a00080203040906040b00080203040a06040c0001080003010b06050300040001020b00033c0d00050d3001030010000227010028010101000d000001010c00021000030230000508010200000101000300010304070900000e01010f0102100103110104120005130206000700";
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+fn scroll_place(snapshot: &loom_runtime::page::Snapshot<'_, '_>) -> (u32, f64) {
+    let layout = snapshot.layout;
+    for i in 0..snapshot.session.instances().len() {
+        let Some(element) = layout.element(i) else {
+            continue;
+        };
+        if layout.id(snapshot.session, element) == "s" {
+            return (i as u32, layout.layout.offset(element).y);
+        }
+    }
+    panic!()
+}
+
+#[test]
+fn document_scrolls_apply_once_after_layout_and_reach_lazy_rows() {
+    use loom_runtime::{model::SlotId, session::Input};
+    let data = scrolling_document();
+    let mut host = Host::default();
+    let rows: Vec<_> = (0..300).map(Input::Int).collect();
+    let mut page = Page::open_bytes(
+        &data,
+        Trust::Untrusted,
+        &[(SlotId(0), Input::List(&rows))],
+        &[],
+        surface(),
+        &mut host,
+    )
+    .unwrap();
+    for (name, arguments, expected) in [
+        ("offset", vec![Input::Int(1000)], 1000.),
+        ("by", vec![Input::Int(-40)], 960.),
+        ("top", vec![], 0.),
+        ("row", vec![Input::Text("r-245"), Input::Text("top")], 7350.),
+        ("reveal", vec![Input::Text("r-18")], 524.),
+    ] {
+        let shot = page
+            .step(
+                &[Event::Handler(name, &arguments)],
+                &[],
+                surface(),
+                &mut host,
+            )
+            .unwrap();
+        assert!(!shot.moves_on);
+        assert!(shot.session.effects().is_empty());
+        assert_eq!(scroll_place(&shot).1, expected, "{name}");
+        let revision = shot.revision;
+        let idle = page
+            .step(
+                &[],
+                &[],
+                Surface {
+                    now: 1.,
+                    ..surface()
+                },
+                &mut host,
+            )
+            .unwrap();
+        assert_eq!(idle.revision, revision);
+        assert_eq!(scroll_place(&idle).1, expected);
+    }
+    let shot = page
+        .step(&[Event::Handler("mixed", &[])], &[], surface(), &mut host)
+        .unwrap();
+    assert_eq!(scroll_place(&shot).1, 554.);
+    let names: Vec<_> = shot
+        .session
+        .effects()
+        .iter()
+        .map(|e| {
+            let Effect::Emit { name, .. } = e else {
+                panic!()
+            };
+            shot.session.values().string(*name).unwrap()
+        })
+        .collect();
+    assert_eq!(names, ["before", "between", "after"]);
+}
+
+#[test]
+fn page_scroll_uses_the_frame_clock_and_stops_on_manual_scroll_or_reduced_motion() {
+    use loom_runtime::{model::SlotId, session::Input};
+    let data = scrolling_document();
+    let mut host = Host::default();
+    let rows: Vec<_> = (0..300).map(Input::Int).collect();
+    let mut page = Page::open_bytes(
+        &data,
+        Trust::App,
+        &[(SlotId(0), Input::List(&rows))],
+        &[],
+        surface(),
+        &mut host,
+    )
+    .unwrap();
+    let glide = || Event::Handler("glide", &[Input::Int(600)]);
+    let time = |now| Surface { now, ..surface() };
+    let start = page.step(&[glide()], &[], time(1.), &mut host).unwrap();
+    assert!(start.moves_on);
+    let moving = page.step(&[], &[], time(1.05), &mut host).unwrap();
+    let (instance, y) = scroll_place(&moving);
+    assert!(moving.moves_on && y > 0. && y < 600., "offset {y}");
+    let stopped = page
+        .step(
+            &[],
+            &[Scroll {
+                instance,
+                distance: 10.,
+            }],
+            time(1.06),
+            &mut host,
+        )
+        .unwrap();
+    assert!(!stopped.moves_on);
+    let offset = scroll_place(&stopped).1;
+    assert_eq!(
+        scroll_place(&page.step(&[], &[], time(2.), &mut host).unwrap()).1,
+        offset
+    );
+    assert!(
+        page.step(&[glide()], &[], time(3.), &mut host)
+            .unwrap()
+            .moves_on
+    );
+    let end = page.step(&[], &[], time(4.), &mut host).unwrap();
+    assert!(!end.moves_on);
+    assert_eq!(scroll_place(&end).1, 600.);
+    page.step(&[Event::Handler("top", &[])], &[], time(5.), &mut host)
+        .unwrap();
+    let reduced = page
+        .step(
+            &[glide()],
+            &[],
+            Surface {
+                reduces_motion: true,
+                ..time(6.)
+            },
+            &mut host,
+        )
+        .unwrap();
+    assert!(!reduced.moves_on);
+    assert_eq!(scroll_place(&reduced).1, 600.);
+    assert!(matches!(
+        page.step(&[], &[], time(f64::NAN), &mut host),
+        Err(Error::InvalidReference)
+    ));
+}
