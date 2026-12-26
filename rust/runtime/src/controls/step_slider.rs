@@ -402,8 +402,8 @@ impl Geometry {
     }
     pub fn lifted(rest: Frame) -> Frame {
         frame(
-            rest.x + rest.width / 2. - 23.,
-            rest.y + rest.height / 2. - 14.,
+            super::frame_midpoint(rest.x, rest.width) - 23.,
+            super::frame_midpoint(rest.y, rest.height) - 14.,
             46.,
             28.,
         )

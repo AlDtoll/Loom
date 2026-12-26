@@ -29,6 +29,7 @@ pub mod seek;
 pub mod segments;
 pub mod segments_wheel;
 pub mod step_slider;
+pub mod stretch;
 pub mod submenu;
 pub mod swipe;
 pub mod swipe_wheel;
@@ -48,4 +49,12 @@ fn swift_min(a: f64, b: f64) -> f64 {
 }
 fn swift_max(a: f64, b: f64) -> f64 {
     if b >= a { b } else { a }
+}
+
+fn frame_midpoint(origin: f64, length: f64) -> f64 {
+    if cfg!(target_vendor = "apple") {
+        origin + length / 2.
+    } else {
+        (origin + (origin + length)) / 2.
+    }
 }

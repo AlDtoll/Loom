@@ -226,7 +226,7 @@ fn pixel(value: f64, scale: f64) -> f64 {
 }
 
 fn center(f: &Frame) -> f64 {
-    f.x + f.width / 2.
+    super::frame_midpoint(f.x, f.width)
 }
 
 pub fn position(x: f64, slots: &[Frame]) -> f64 {

@@ -9,7 +9,7 @@ pub struct TabLayout<'a> {
 }
 
 fn center(frame: Frame) -> f64 {
-    frame.x + frame.width / 2.
+    super::frame_midpoint(frame.x, frame.width)
 }
 
 impl TabLayout<'_> {

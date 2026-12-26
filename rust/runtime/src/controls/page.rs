@@ -89,6 +89,25 @@ fn read_properties(
             }
             188 => control.vertical = values.truth(v)?,
             200 => target.on_double_tap = p.action,
+            225 => {
+                let (start, end) = match v {
+                    Value::Bool(yes) => (yes, yes),
+                    Value::String(id) => match values.string(id)? {
+                        "none" | "off" | "false" => (false, false),
+                        "top" | "leading" => (true, false),
+                        "bottom" | "trailing" => (false, true),
+                        _ => (true, true),
+                    },
+                    _ => (true, true),
+                };
+                target.scroll_policy.elastic_start = start;
+                target.scroll_policy.elastic_end = end;
+            }
+            227 => {
+                target.scroll_policy.horizontal_only = values.truth(v)?;
+                target.scroll_policy.passes_wheel =
+                    matches!(v,Value::String(id) if values.string(id)?=="pass");
+            }
             232 => target.on_magnify = p.action,
             233 => target.on_rotate = p.action,
             234 => target.on_press = p.action,
@@ -168,6 +187,7 @@ impl ControlPage {
             };
             let mut focus = FocusNode::default();
             let mut target = Target {
+                identity: item.identity,
                 rtl: n.has(bit::RTL),
                 mirrored_coordinates: n.has(bit::MIRRORED),
                 is_scroll_control: matches!(
@@ -181,6 +201,9 @@ impl ControlPage {
             node.moved_child = true;
             if matches!(n.kind, Element::Scroll | Element::HScroll) {
                 let horizontal = n.kind == Element::HScroll;
+                target.scroll_policy.pager = tree.is_pager(e);
+                target.scroll_policy.elastic_start = !horizontal;
+                target.scroll_policy.elastic_end = !horizontal;
                 let offset = tree.offset(e);
                 node.scroll_offset = Some(Point {
                     x: offset.x,
@@ -661,5 +684,82 @@ mod tests {
         scene.targets[0].control.busy = false;
         scene.targets[0].control.disabled = true;
         assert!(controls.batch(&mut scene, &events).is_empty());
+    }
+
+    #[test]
+    fn clocked_scroll_glide_updates_hit_offsets_and_stops_at_the_edge() {
+        use super::super::stretch::{Motion, Policy};
+        let mut page = ControlPage {
+            ready: true,
+            ..Default::default()
+        };
+        page.nodes.push(HitNode {
+            frame: Frame {
+                x: 0.,
+                y: 0.,
+                width: 120.,
+                height: 50.,
+            },
+            ..Default::default()
+        });
+        page.targets.push(Target {
+            scroll: Some(ScrollPosition {
+                value: 0.,
+                furthest: 250.,
+                page_length: 50.,
+                horizontal: false,
+                sticks_to_bottom: false,
+            }),
+            scroll_policy: Policy {
+                elastic_start: true,
+                elastic_end: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut scene = page.scene().unwrap();
+        let mut controls = Controls::default();
+        let scroll = |time, motion| TimedInput {
+            time,
+            event: Input::ScrollMotion {
+                instance: 0,
+                motion,
+                bounces: true,
+            },
+        };
+        let events = [
+            scroll(1., Motion::Pull(-50.)),
+            scroll(1.01, Motion::Glide(3000.)),
+            scroll(1.05, Motion::Frame),
+        ];
+        let changes = controls.batch(&mut scene, &events);
+        assert_eq!(changes.len(), 2);
+        assert_eq!(
+            changes[0],
+            Change::Scroll {
+                instance: 0,
+                offset: 50.,
+                sticks_to_bottom: false
+            }
+        );
+        let y = scene.tree.nodes[0].scroll_offset.unwrap().y;
+        assert!(y > 50.);
+        assert_eq!(scene.targets[0].scroll.unwrap().value, y);
+        assert_eq!(controls.settling().collect::<Vec<_>>(), [0]);
+        let changes = controls.batch(&mut scene, &[scroll(20., Motion::Frame)]);
+        assert_eq!(
+            changes,
+            &[Change::Scroll {
+                instance: 0,
+                offset: 250.,
+                sticks_to_bottom: true
+            }]
+        );
+        assert_eq!(controls.settling().count(), 0);
+        controls.batch(
+            &mut scene,
+            &[scroll(21., Motion::Glide(-300.)), input(Input::Detached(0))],
+        );
+        assert_eq!(controls.settling().count(), 0);
     }
 }

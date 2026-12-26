@@ -13,6 +13,8 @@ use crate::model::ActionId;
 
 #[derive(Clone, Copy, Default)]
 pub struct Target {
+    pub identity: crate::identity::InstanceId,
+    pub scroll_policy: super::stretch::Policy,
     pub control: Control,
     pub toggled: bool,
     pub scrub_hover: bool,
@@ -149,6 +151,11 @@ pub enum Input<'a> {
         modifiers: u32,
         inverted: bool,
     },
+    ScrollMotion {
+        instance: u32,
+        motion: super::stretch::Motion,
+        bounces: bool,
+    },
     ScrollBy {
         instance: u32,
         distance: f64,
@@ -282,6 +289,7 @@ struct Press {
 
 #[derive(Default)]
 pub struct Controls {
+    dynamics: super::stretch::Dynamics,
     scrub: super::seek::ScrubState,
     walk: HitWalk,
     press: Option<Press>,
@@ -299,6 +307,10 @@ pub struct Controls {
 }
 
 impl Controls {
+    pub fn settling(&self) -> impl Iterator<Item = u32> + '_ {
+        self.dynamics.settling()
+    }
+
     pub fn changes(&self) -> &[Change] {
         &self.changes
     }
@@ -711,13 +723,28 @@ impl Controls {
                     |_| reach,
                     |s| self.changes.push(Change::Finger(s)),
                 ),
-                Input::ScrollBy { instance, distance } => {
-                    if let Some(s) = scene
-                        .targets
-                        .get_mut(instance as usize)
-                        .and_then(|t| t.scroll.as_mut())
-                        && s.move_by(distance)
-                    {
+                Input::ScrollBy { instance, .. } | Input::ScrollMotion { instance, .. } => {
+                    let Some(target) = scene.targets.get_mut(instance as usize) else {
+                        continue;
+                    };
+                    let moved = match input.event {
+                        Input::ScrollBy { distance, .. } => {
+                            self.dynamics.forget(instance);
+                            target.scroll.as_mut().is_some_and(|s| s.move_by(distance))
+                        }
+                        Input::ScrollMotion {
+                            motion, bounces, ..
+                        } => self.dynamics.advance(
+                            instance,
+                            target,
+                            motion,
+                            input.time,
+                            scene.scale,
+                            bounces,
+                        ),
+                        _ => unreachable!(),
+                    };
+                    if moved && let Some(s) = target.scroll {
                         if let Some(node) = scene.tree.nodes.get_mut(instance as usize) {
                             let offset = node.scroll_offset.get_or_insert_default();
                             if s.horizontal {
@@ -821,6 +848,7 @@ impl Controls {
                 }
                 Input::Detached(id) => {
                     self.scroll.forget(id);
+                    self.dynamics.forget(id);
                     for pinch in &mut self.pinches {
                         if pinch.instance == Some(id) {
                             pinch.instance = None;
@@ -1198,6 +1226,7 @@ impl Controls {
             .zip(handler)
             .map(|((_, point), id)| (id, point));
         self.scroll.rebind(scroll, momentum);
+        self.dynamics.rebind(instances);
     }
 }
 
