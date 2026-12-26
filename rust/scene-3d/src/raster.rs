@@ -118,3 +118,72 @@ impl Picture {
         }
     }
 }
+
+pub fn generated_mesh(
+    source: loom_terrain_particles::Mesh,
+    trust: Trust,
+) -> Result<Mesh, raster::Error> {
+    let limit = trust.limits().triangles * 3;
+    if source.vertices.len() > limit || source.indices.len() > limit {
+        return Err(raster::Error::Limit);
+    }
+    let vertices = source
+        .vertices
+        .into_iter()
+        .map(|v| {
+            let [x, y, z, _] = v.normal.to_le_bytes();
+            raster::Vertex {
+                position: v.position,
+                normal: [x, y, z].map(|n| (n as i8) as f32 / 127.),
+                color: v.color,
+                uv: [0.; 2],
+            }
+        })
+        .collect();
+    Mesh::new(vertices, source.indices)
+}
+
+impl super::Submesh<'_> {
+    pub fn into_raster_mesh(self, trust: Trust) -> Result<Mesh, raster::Error> {
+        let count = self.positions.len();
+        let limits = trust.payload_limits();
+        if count > limits.vertices || self.indices.len() > limits.triangles * 3 {
+            return Err(raster::Error::Limit);
+        }
+        if self.normals.len() != count {
+            return Err(raster::Error::InvalidMesh);
+        }
+        let colored = self.colors.len() == count * 4;
+        let textured = self.uv.len() == count;
+        let skinned = self.weights.len() == count && self.joints.len() == count * 4;
+        let mut bindings = Vec::with_capacity(count);
+        let mut vertices = Vec::with_capacity(count);
+        for (i, (position, normal)) in self.positions.into_iter().zip(self.normals).enumerate() {
+            let packed = self.cards.get(i).copied().unwrap_or(0);
+            bindings.push(raster::Binding {
+                joints: if skinned {
+                    std::array::from_fn(|k| u16::from_le_bytes(self.joints[i * 4 + k]))
+                } else {
+                    [0; 4]
+                },
+                weights: if skinned {
+                    self.weights[i]
+                } else {
+                    [1., 0., 0., 0.]
+                },
+                card: [packed as i16, (packed >> 16) as i16],
+            });
+            vertices.push(raster::Vertex {
+                position,
+                normal,
+                color: if colored {
+                    u32::from_le_bytes(std::array::from_fn(|k| self.colors[i * 4 + k]))
+                } else {
+                    u32::MAX
+                },
+                uv: if textured { self.uv[i] } else { [0.; 2] },
+            });
+        }
+        Mesh::model(vertices, self.indices, bindings)
+    }
+}

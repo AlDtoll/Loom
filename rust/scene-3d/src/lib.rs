@@ -166,3 +166,4 @@ pub use sprite::*;
 mod nav_grid;
 pub use nav_grid::*;
 mod raster;
+pub use raster::generated_mesh;

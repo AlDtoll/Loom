@@ -26,3 +26,36 @@ fn damaged_and_over_budget() {
         assert!(Submesh::new(vec![[x; 3]], vec![], vec![], Trust::User).is_err())
     }
 }
+
+#[test]
+fn generated_and_model_meshes_keep_their_render_attributes() {
+    use loom_terrain_particles::{Mesh, primitives::Primitive};
+    let mut mesh = Mesh::default();
+    Primitive::Box.build(&mut mesh).unwrap();
+    let original = mesh.clone();
+    let mesh = generated_mesh(mesh, Trust::App).unwrap();
+    assert_eq!(mesh.indices(), original.indices);
+    for (v, other) in mesh.vertices().iter().zip(original.vertices) {
+        assert_eq!(v.position, other.position);
+        assert_eq!(v.color, other.color);
+        assert_eq!(
+            loom_terrain_particles::Vertex::pack_normal(v.normal),
+            other.normal
+        );
+    }
+    let mut sub = Submesh::new(
+        vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]],
+        vec![],
+        vec![0, 1, 2],
+        Trust::App,
+    )
+    .unwrap();
+    sub.colors = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    sub.uv = vec![[0., 0.], [1., 0.], [0., 1.]];
+    let mesh = sub.into_raster_mesh(Trust::App).unwrap();
+    assert_eq!(mesh.indices(), [0, 1, 2]);
+    let v = mesh.vertices()[2];
+    assert_eq!(v.color.to_le_bytes(), [9, 10, 11, 12]);
+    assert_eq!(v.uv, [0., 1.]);
+    assert_eq!(v.normal, [0., 0., 1.]);
+}
