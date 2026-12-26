@@ -10,6 +10,10 @@ mod presenter_tests;
 #[derive(Default)]
 struct Fixture {
     commands: Vec<Command>,
+    paths: Vec<Path>,
+    verbs: Vec<u8>,
+    coordinates: Vec<f32>,
+    dashes: Vec<f32>,
     quads: Vec<Quad>,
     shadows: Vec<Shadow>,
     layers: Vec<Layer>,
@@ -28,6 +32,10 @@ impl Fixture {
     fn list(&self) -> DisplayList<'_> {
         DisplayList {
             commands: &self.commands,
+            paths: &self.paths,
+            verbs: &self.verbs,
+            coordinates: &self.coordinates,
+            dashes: &self.dashes,
             quads: &self.quads,
             shadows: &self.shadows,
             glass: &self.glass,
@@ -178,6 +186,48 @@ impl Fixture {
                     });
                     Command::GradientPicture(fixture.gradients.len() as u32 - 1)
                 }
+                "pathFill" | "pathStroke" => {
+                    let range = |start: usize, end: usize| TableRange {
+                        start: start as u32,
+                        count: (end - start) as u32,
+                    };
+                    let v = fixture.verbs.len();
+                    fixture.verbs.extend(values[1].bytes().map(|v| v - b'0'));
+                    let (style, first) = if values[0] == "pathFill" {
+                        (
+                            PathStyle::Fill {
+                                even_odd: n(3) != 0.,
+                            },
+                            4,
+                        )
+                    } else {
+                        let d = fixture.dashes.len();
+                        fixture
+                            .dashes
+                            .extend(values[7].split(',').map(|v| v.parse::<f32>().unwrap()));
+                        (
+                            PathStyle::Stroke {
+                                width: f(3),
+                                cap: n(4) as u32,
+                                join: n(5) as u32,
+                                miter: f(6),
+                                dash: range(d, fixture.dashes.len()),
+                            },
+                            8,
+                        )
+                    };
+                    let c = fixture.coordinates.len();
+                    fixture.coordinates.extend((first..values.len()).map(f));
+                    fixture.paths.push(Path {
+                        verbs: range(v, fixture.verbs.len()),
+                        coordinates: range(c, fixture.coordinates.len()),
+                        transform: Affine::IDENTITY,
+                        style,
+                        color: color(2),
+                        gradient: None,
+                    });
+                    Command::Path(fixture.paths.len() as u32 - 1)
+                }
                 "edge" => {
                     let left = (8.5 + n(2) / 2048.) / scale;
                     let right = (20.5 + n(2) / 2048.) / scale;
@@ -245,6 +295,10 @@ impl Fixture {
                 }
                 layer => {
                     fixture.layers.push(match layer {
+                        "blend" => Layer::Blend {
+                            mode: n(1) as u32,
+                            linear: n(2) != 0.,
+                        },
                         "clip" => Layer::Clip(frame()),
                         "rounded" => Layer::RoundedClip(shape()),
                         "opacity" => Layer::Opacity(f(1)),
@@ -310,6 +364,7 @@ fn swift_canvas_and_rust_batch_have_equal_rgba() {
     let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     std::fs::create_dir_all(&out).unwrap();
     for (name, source) in [
+        ("paths", include_str!("proof/pixels/paths.tsv")),
         ("gradients", include_str!("proof/pixels/gradients.tsv")),
         ("edges", include_str!("proof/pixels/edges.tsv")),
         ("paint", PAINT),
@@ -575,4 +630,15 @@ fn replaced_media_sessions_do_not_reuse_an_owned_picture() {
     assert_eq!(prior.replace(1, 1, &pixel), Err(Error::Resource));
     drop(prior);
     assert_eq!(current.replace(1, 1, &pixel), Ok(()));
+}
+
+#[test]
+fn a_retained_window_repaints_the_same_command_pixels_on_exposure() {
+    let image = presenter_tests::capture(
+        "quad 0 0 96 72 0 225588ff 0 00000000\nquad 12 10 15 17 0 dd5533ff 0 00000000",
+        1.,
+    );
+    assert_eq!(image.dimensions(), (96, 72));
+    assert_eq!(image.get_pixel(4, 4).0, [34, 85, 136, 255]);
+    assert_eq!(image.get_pixel(18, 17).0, [221, 85, 51, 255]);
 }

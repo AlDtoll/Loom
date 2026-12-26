@@ -20,6 +20,12 @@ impl Affine {
         ty: 0.0,
     };
 
+    pub fn is_finite(self) -> bool {
+        [self.a, self.b, self.c, self.d, self.tx, self.ty]
+            .iter()
+            .all(|&v| (v as f32).is_finite())
+    }
+
     pub fn apply(self, x: f64, y: f64) -> (f64, f64) {
         (
             self.a * x + self.c * y + self.tx,

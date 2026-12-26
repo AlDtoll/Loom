@@ -199,6 +199,8 @@ impl<'a> Batch<'a> {
             commands = rest;
             match head {
                 Command::Quad(_) => unreachable!(),
+                Command::Path(i) => self.path(self.list.paths[i as usize], opacity)?,
+
                 Command::Group { layer, children } => {
                     let (inside, after) = rest.split_at(children as usize);
                     self.group(self.list.layers[layer as usize], inside, opacity)?;
@@ -285,18 +287,7 @@ impl<'a> Batch<'a> {
                     } else {
                         1.
                     };
-                    let stops = p
-                        .gradient
-                        .stops
-                        .slice(self.list.stops)
-                        .ok_or(Error::Index)?;
-                    stage(|stage| {
-                        stage.stops.clear();
-                        stage.angle = finite(p.gradient.angle);
-                        stage.stops.extend(stops.iter().map(|stop| {
-                            (finite(stop.at), rgba(faded(stop.color, color_alpha)).into())
-                        }));
-                    });
+                    self.brush(p.gradient, color_alpha)?;
                     if !super::conic::aligned(
                         placement(p.shape.frame),
                         p.center.map(steady),
@@ -326,6 +317,62 @@ impl<'a> Batch<'a> {
         Ok(())
     }
 
+    fn brush(&self, gradient: Gradient, opacity: f64) -> Result<(), Error> {
+        let stops = gradient.stops.slice(self.list.stops).ok_or(Error::Index)?;
+        stage(|s| {
+            s.stops.clear();
+            s.angle = finite(gradient.angle);
+            s.stops.extend(
+                stops
+                    .iter()
+                    .map(|stop| (finite(stop.at), rgba(faded(stop.color, opacity)).into())),
+            );
+        });
+        Ok(())
+    }
+
+    fn path(&self, path: Path, opacity: f64) -> Result<(), Error> {
+        let t = path.transform;
+        let verbs = path.verbs.slice(self.list.verbs).ok_or(Error::Index)?;
+        let points = path
+            .coordinates
+            .slice(self.list.coordinates)
+            .ok_or(Error::Index)?;
+        super::loom_path_begin();
+        super::loom_path_trace(
+            verbs.into(),
+            points.into(),
+            super::LoomPathPlace {
+                a: t.a,
+                b: t.b,
+                c: t.c,
+                d: t.d,
+                tx: t.tx,
+                ty: t.ty,
+            },
+        );
+        if let Some(gradient) = path.gradient {
+            self.brush(gradient, opacity)?;
+        }
+        let color = faded(path.color, opacity);
+        match path.style {
+            PathStyle::Fill { even_odd } => super::loom_path_fill(color, even_odd),
+            PathStyle::Stroke {
+                width,
+                miter,
+                cap,
+                join,
+                dash,
+            } => {
+                let dashes = dash.slice(self.list.dashes).ok_or(Error::Index)?;
+                stage(|s| s.dash.extend(dashes.iter().map(|v| v.max(0.01))));
+                super::loom_path_miter(miter);
+                super::loom_path_stroke(color, width, cap, join);
+            }
+        }
+        Ok(())
+    }
+
     fn spend(&mut self, count: usize) -> Result<(), Error> {
         self.remaining = self.remaining.checked_sub(count).ok_or(Error::Limit)?;
         Ok(())
@@ -343,6 +390,16 @@ impl<'a> Batch<'a> {
                     }
                 }
                 self.draw(children, opacity * f64::from(alpha))
+            }
+            Layer::Blend { mode, linear } => {
+                if !layer::loom_fade_begin() {
+                    return Err(Error::Effect);
+                }
+                self.draw(children, 1.)?;
+                if !layer::loom_mix_end(mode, linear, opacity as f32) {
+                    return Err(Error::Effect);
+                }
+                Ok(())
             }
             Layer::Clip(f) => {
                 let [x, y, w, h] = placement(f);

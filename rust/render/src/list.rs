@@ -1,5 +1,7 @@
 use crate::{Frame, TableRange, geometry::Affine};
 
+pub use crate::path::{Path, PathStyle};
+
 pub const MAX_COMMANDS: usize = 200_000;
 pub const MAX_GROUP_DEPTH: usize = 16;
 
@@ -99,11 +101,13 @@ pub enum Layer {
     Opacity(f32),
     Transform(Affine),
     Blur(f32),
+    Blend { mode: u32, linear: bool },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub enum Command {
     Quad(u32),
+    Path(u32),
     Shadow(u32),
     Text(u32),
     Picture(u32),
@@ -115,6 +119,10 @@ pub enum Command {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DisplayList<'a> {
     pub commands: &'a [Command],
+    pub paths: &'a [Path],
+    pub verbs: &'a [u8],
+    pub coordinates: &'a [f32],
+    pub dashes: &'a [f32],
     pub quads: &'a [Quad],
     pub shadows: &'a [Shadow],
     pub text: &'a [TextLine],
@@ -185,6 +193,7 @@ impl DisplayList<'_> {
         let mut ends = [0; MAX_GROUP_DEPTH];
         let mut depth = 0;
         let mut stop_work = 0usize;
+        let mut path_work = 0usize;
         for (index, command) in self.commands.iter().enumerate() {
             while depth > 0 && ends[depth - 1] == index {
                 depth -= 1;
@@ -206,11 +215,15 @@ impl DisplayList<'_> {
                         Layer::Clip(frame) => frame_ok(frame),
                         Layer::RoundedClip(shape) => shape_ok(shape),
                         Layer::Opacity(value) => opacity_ok(value),
-                        Layer::Transform(t) => [t.a, t.b, t.c, t.d, t.tx, t.ty]
-                            .iter()
-                            .all(|&v| (v as f32).is_finite()),
+                        Layer::Transform(t) => t.is_finite(),
+                        Layer::Blend { mode, .. } => (1..=19).contains(&mode),
                         Layer::Blur(sigma) => sigma.is_finite() && sigma >= 0.0,
                     }
+                }
+                Command::Path(i) => {
+                    let path = self.paths.get(i as usize).ok_or(Error::Index)?;
+                    path.validate(self, &mut path_work)?
+                        && self.brush_ok(path.gradient, &mut stop_work)?
                 }
                 Command::Quad(i) => self.quad_ok(
                     *self.quads.get(i as usize).ok_or(Error::Index)?,
@@ -269,7 +282,14 @@ impl DisplayList<'_> {
     }
 
     fn quad_ok(&self, quad: Quad, work: &mut usize) -> Result<bool, Error> {
-        if let Some(g) = quad.gradient {
+        Ok(shape_ok(quad.shape)
+            && quad.border.is_finite()
+            && quad.border >= 0.0
+            && self.brush_ok(quad.gradient, work)?)
+    }
+
+    fn brush_ok(&self, gradient: Option<Gradient>, work: &mut usize) -> Result<bool, Error> {
+        if let Some(g) = gradient {
             if g.stops.count > 256 {
                 return Err(Error::Limit);
             }
@@ -282,6 +302,6 @@ impl DisplayList<'_> {
                 return Ok(false);
             }
         }
-        Ok(shape_ok(quad.shape) && quad.border.is_finite() && quad.border >= 0.0)
+        Ok(true)
     }
 }

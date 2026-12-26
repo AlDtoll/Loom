@@ -57,6 +57,52 @@ func draw(_ range: Range<Int>, _ canvas: Canvas) {
                 gradient.radial = (CGPoint(x: frame.minX + n(6)*frame.width, y: frame.minY + n(7)*frame.height), CGSize(width:n(8)*frame.width,height:n(9)*frame.height))
             } else { gradient.conic = CGPoint(x:n(6),y:n(7)) }
             canvas.fill(rect(), Radii(n(5)), nil, gradient: gradient)
+        case "pathFill", "pathStroke":
+            let fill = row[0] == "pathFill"
+            var cursor = fill ? 4 : 8
+            func point() -> (Double,Double) {
+                defer { cursor += 2 }
+                return (n(cursor), n(cursor+1))
+            }
+            var anchor = (0.0,0.0), last = anchor
+            loom_path_begin()
+            for verb in row[1] {
+                switch verb {
+                case "0":
+                    last = point()
+                    anchor = last
+                    loom_path_move(Float(last.0), Float(last.1))
+                case "1":
+                    last = point()
+                    loom_path_line(Float(last.0), Float(last.1))
+                case "2":
+                    let ctrl = point(), end = point()
+                    let a = (last.0 + (ctrl.0-last.0)*2/3, last.1 + (ctrl.1-last.1)*2/3)
+                    let b = (end.0 + (ctrl.0-end.0)*2/3, end.1 + (ctrl.1-end.1)*2/3)
+                    loom_path_cubic(Float(a.0), Float(a.1), Float(b.0), Float(b.1), Float(end.0), Float(end.1))
+                    last = end
+                case "3":
+                    let a = point(), b = point()
+                    last = point()
+                    loom_path_cubic(Float(a.0), Float(a.1), Float(b.0), Float(b.1), Float(last.0), Float(last.1))
+                case "4":
+                    loom_path_close()
+                    last = anchor
+                default: fatalError("unknown path verb")
+                }
+            }
+            precondition(cursor == row.count)
+            if fill { loom_path_fill(color(2).faded(canvas.alpha).packed, n(3) != 0) }
+            else {
+                for dash in row[7].split(separator: ",") { loom_path_dash(Float(dash)!) }
+                loom_path_miter(Float(n(6)))
+                loom_path_stroke(color(2).faded(canvas.alpha).packed,Float(n(3)),UInt32(n(4)),UInt32(n(5)))
+            }
+        case "blend":
+            let inner = group(Int(row[3])!)
+            precondition(loom_fade_begin())
+            draw(inner, canvas.opaque(1))
+            precondition(loom_mix_end(UInt32(n(1)),n(2) != 0,Float(canvas.alpha)))
         case "edge":
             let left = (8.5 + n(2) / 2048) / canvas.scale
             let right = (20.5 + n(2) / 2048) / canvas.scale
