@@ -83,6 +83,22 @@ def fixtures():
     if args.stage=="static":
         for seed in (1,2,3,5):
             yield seeds[seed]
+        glb=base64.b64decode(seeds[5])
+        size=struct.unpack_from("<I",glb,12)[0]
+        painted=json.loads(glb[20:20+size])
+        for normal in (None,0,1):
+            for shade in (None,0,1):
+                for gloss in (None,0,1):
+                    for strength in (0,0.625,1):
+                        material={"pbrMetallicRoughness":{}}
+                        painted["materials"][0]=material
+                        if normal is not None:
+                            material["normalTexture"]=dict(index=normal,scale=0.33)
+                        if shade is not None:
+                            material["occlusionTexture"]=dict(index=shade,strength=strength)
+                        if gloss is not None:
+                            material["pbrMetallicRoughness"]["metallicRoughnessTexture"]=dict(index=gloss)
+                        yield base64.b64encode(json.dumps(painted).encode())
         case=json.loads(base64.b64decode(seeds[2]))
         for i in range(100):
             case["nodes"][0]["rotation"]=[i*0.136,0.1,1.1,-1]

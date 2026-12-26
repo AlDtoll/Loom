@@ -15,6 +15,9 @@ struct Material {
     lighting: u32,
     double_sided: bool,
     surface: Surface,
+    normal: i32,
+    scale: f32,
+    finish: i32,
     texture: i32,
     mapping: Option<Mapping>,
     optional_uv: bool,
@@ -24,6 +27,9 @@ impl Default for Material {
         Self {
             name: String::new(),
             texture: -1,
+            normal: -1,
+            scale: 1.,
+            finish: -1,
             mapping: None,
             optional_uv: false,
             color: [1.; 4],
@@ -94,13 +100,6 @@ fn material(
         Some("BLEND") => m.surface.coverage = 2,
         _ => {}
     }
-    if o.contains_key("normalTexture")
-        || o.contains_key("occlusionTexture")
-        || o.object("pbrMetallicRoughness")
-            .is_some_and(|p| p.contains_key("metallicRoughnessTexture"))
-    {
-        return Err(Unsupported("surface maps".into()));
-    }
     Ok(m)
 }
 
@@ -154,6 +153,104 @@ fn emission(
         }
         m.surface.emission = factor.map(|v| srgb(v * strength))
     }
+}
+
+fn average(
+    m: &mut Material,
+    o: &Object<'_>,
+    textures: &mut Textures,
+    store: &Store,
+    resolve: Option<&Resolver>,
+) -> Result<()> {
+    if let Some(ti) = o
+        .object("pbrMetallicRoughness")
+        .and_then(|p| p.object("metallicRoughnessTexture"))
+        .and_then(|info| info.index("index"))
+        && let Some((rough, metal)) = textures.average(ti, store, resolve)?
+    {
+        m.rough *= rough;
+        m.metal *= metal;
+    }
+    Ok(())
+}
+fn maps(
+    m: &mut Material,
+    o: &Object<'_>,
+    i: usize,
+    textures: &mut Textures,
+    store: &Store,
+    resolve: Option<&Resolver>,
+) -> Result<()> {
+    if m.lighting != 4 {
+        let mut wrap = (m.texture >= 0).then_some(m.surface.wrap);
+        let mut select =
+            |info: Option<&Object<'_>>, name: &str, tex: &mut Textures| -> Option<usize> {
+                let info = info?;
+                let ti = info.index("index").filter(|&j| j < tex.entries.len())?;
+                let own = Mapping::read(info, &format!("material {i} {name}"))
+                    .ok()?
+                    .unwrap_or_default();
+                if !tex.provides(i, &own.key) {
+                    return None;
+                }
+                let first = m.texture < 0 && !m.optional_uv;
+                let w = tex.wrap(ti);
+                if (!first && own != m.mapping.clone().unwrap_or_default())
+                    || wrap.is_some_and(|n| n != w)
+                {
+                    return None;
+                }
+                wrap = Some(w);
+                if first {
+                    m.mapping = Some(own);
+                    m.optional_uv = true
+                }
+                Some(ti)
+            };
+        let normals = o.object("normalTexture");
+        if let Some(ti) = select(normals, "normalTexture", textures) {
+            m.normal = textures.load(ti, store, resolve, false)?;
+            if m.normal >= 0 && m.normal != m.texture {
+                textures.raise(m.normal as usize)
+            }
+            m.scale = normals
+                .and_then(|n| n.get("scale"))
+                .and_then(Value::number)
+                .unwrap_or(1.) as f32;
+            if !m.scale.is_finite() {
+                m.normal = -1
+            }
+        }
+        let gloss = select(
+            o.object("pbrMetallicRoughness")
+                .and_then(|p| p.object("metallicRoughnessTexture")),
+            "metallicRoughnessTexture",
+            textures,
+        );
+        let ao = o.object("occlusionTexture");
+        let shade = select(ao, "occlusionTexture", textures);
+        let strength = ao
+            .and_then(|a| a.get("strength"))
+            .and_then(Value::number)
+            .unwrap_or(1.)
+            .clamp(0., 1.) as f32;
+        m.finish = textures.finish(
+            shade.filter(|_| strength > 0.),
+            strength,
+            gloss,
+            store,
+            resolve,
+        )?;
+        if let Some(w) = wrap
+            && (m.normal >= 0 || m.finish >= 0)
+        {
+            m.surface.wrap = w
+        }
+        if m.finish >= 0 && gloss.is_some() {
+            return Ok(());
+        }
+    }
+    average(m, o, textures, store, resolve)
 }
 fn colors(values: &[f32], count: usize) -> Vec<u8> {
     if !values.iter().any(|n| *n < 1.) {
@@ -521,7 +618,9 @@ fn encode(
 ) -> Result<Vec<u8>> {
     let has_targets = meshes.iter().any(|m| !m.targets.deltas.is_empty());
     let extended = has_targets
-        || materials.iter().any(|m| m.surface != Surface::default())
+        || materials
+            .iter()
+            .any(|m| m.surface != Surface::default() || m.normal >= 0 || m.finish >= 0)
         || meshes.iter().any(|m| !m.colors.is_empty());
     let version = if extended { 3 } else { 2 };
     let mut out = Vec::new();
@@ -548,7 +647,9 @@ fn encode(
             &mut out,
             u32::from(m.double_sided)
                 | (u32::from(!m.name.is_empty()) << 1)
-                | (u32::from(extra) << 2),
+                | (u32::from(extra) << 2)
+                | (u32::from(m.normal >= 0) << 8)
+                | (u32::from(m.finish >= 0) << 9),
         );
         if !m.name.is_empty() {
             name(&mut out, &m.name)
@@ -560,6 +661,13 @@ fn encode(
             floats(&mut out, &surface.emission);
             word(&mut out, surface.emission_texture as u32);
             word(&mut out, surface.emission_wrap)
+        }
+        if m.normal >= 0 {
+            word(&mut out, m.normal as u32);
+            word(&mut out, m.scale.to_bits())
+        }
+        if m.finish >= 0 {
+            word(&mut out, m.finish as u32)
         }
     }
     for image in textures {
@@ -677,12 +785,9 @@ fn encode(
             }
         }
     }
-    use loom_model_payload::Error as ModelError;
-    loom_model_payload::decode(&out, limits).map_err(|e| match e {
-        ModelError::LimitExceeded => size_error(),
-        ModelError::Empty => Malformed("model has no triangle meshes".into()),
-        ModelError::Malformed => Malformed("model does not form a valid payload".into()),
-    })?;
+    if out.len() > limits.payload_bytes {
+        return Err(size_error());
+    }
     Ok(out)
 }
 pub fn encoded_payload(
@@ -705,8 +810,12 @@ pub fn encoded_payload(
         .enumerate()
         .map(|(i, m)| material(m, i, options, &mut textures, &store, resolve))
         .collect::<Result<Vec<_>>>()?;
-    for (i, (m, o)) in materials.iter_mut().zip(material_list).enumerate() {
+    let paintings = textures.decoded.len();
+    for (i, (m, &o)) in materials.iter_mut().zip(&material_list).enumerate() {
         emission(m, o, i, &mut textures, &store, resolve)
+    }
+    for (i, (m, &o)) in materials.iter_mut().zip(&material_list).enumerate() {
+        maps(m, o, i, &mut textures, &store, resolve)?
     }
     let mut builder = Builder {
         scene: &scene,
@@ -787,14 +896,40 @@ pub fn encoded_payload(
         limits,
         &mut builder.room,
     )?;
-    encode(
-        &materials,
-        &meshes,
-        &textures.decoded,
-        &scene,
-        &skeleton,
-        &clips,
-        &morphs,
-        limits,
-    )
+    let pack = |materials: &[Material], meshes: &[Mesh], textures: &[image::Image]| {
+        encode(
+            materials, meshes, textures, &scene, &skeleton, &clips, &morphs, limits,
+        )
+    };
+    let out = match pack(&materials, &meshes, &textures.decoded) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            for (m, &o) in materials.iter_mut().zip(&material_list) {
+                if m.finish >= paintings as i32 {
+                    average(m, o, &mut textures, &builder.store, resolve)?;
+                    m.finish = -1
+                }
+                if m.normal >= paintings as i32 {
+                    m.normal = -1
+                }
+                if m.surface.emission_texture >= paintings as i32 {
+                    m.surface.emission_texture = -1;
+                    m.surface.emission = [0.; 3];
+                    m.surface.emission_wrap = 0;
+                }
+            }
+            for mesh in &mut meshes {
+                mesh.colors.clear()
+            }
+            textures.decoded.truncate(paintings);
+            pack(&materials, &meshes, &textures.decoded)?
+        }
+    };
+    use loom_model_payload::Error as ModelError;
+    loom_model_payload::decode(&out, limits).map_err(|e| match e {
+        ModelError::LimitExceeded => size_error(),
+        ModelError::Empty => Malformed("model has no triangle meshes".into()),
+        ModelError::Malformed => Malformed("model does not form a valid payload".into()),
+    })?;
+    Ok(out)
 }

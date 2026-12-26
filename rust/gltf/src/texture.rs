@@ -91,6 +91,8 @@ pub(super) struct Textures<'r, 'a> {
     images: Vec<&'r Object<'a>>,
     options: Options,
     cache: HashMap<(usize, bool), i32>,
+    finishes: HashMap<(Option<usize>, u32, Option<usize>), i32>,
+    averages: HashMap<usize, Option<(f32, f32)>>,
     room: usize,
     pub decoded: Vec<Image>,
     coords: Option<HashMap<usize, std::collections::HashSet<&'r str>>>,
@@ -103,6 +105,8 @@ impl<'r, 'a> Textures<'r, 'a> {
             images: root.list("images", options.images)?,
             options,
             cache: HashMap::new(),
+            finishes: HashMap::new(),
+            averages: HashMap::new(),
             room: options.limits.texture_bytes,
             decoded: Vec::new(),
             coords: None,
@@ -177,19 +181,22 @@ impl<'r, 'a> Textures<'r, 'a> {
         store: &Store<'_>,
         resolve: Option<&Resolver<'_>>,
         alpha: bool,
+        dimension: usize,
     ) -> Result<Option<Image>> {
+        let mut options = self.options;
+        options.limits.texture_dimension = dimension;
         let m = self.images[i];
         if let Some(v) = m.optional("bufferView", store.view_count(), &format!("image {i}"))? {
             return Ok(store
                 .view(v)
                 .filter(|d| d.len() <= self.options.image_bytes)
-                .and_then(|d| decode(d, self.options, alpha)));
+                .and_then(|d| decode(d, options, alpha)));
         }
         let Some(uri) = m.string("uri") else {
             return Ok(None);
         };
         match buffers::load(uri, self.options.image_bytes, resolve) {
-            Ok(data) => Ok(decode(&data, self.options, alpha)),
+            Ok(data) => Ok(decode(&data, options, alpha)),
             Err(Unsupported(_) | LimitExceeded(_)) => Ok(None),
             Err(e) => Err(e),
         }
@@ -214,7 +221,14 @@ impl<'r, 'a> Textures<'r, 'a> {
         if full && sibling < 0 {
             return Ok(-1);
         }
-        let Some(image) = self.image(i, store, resolve, alpha)? else {
+        let Some(image) = self.image(
+            i,
+            store,
+            resolve,
+            alpha,
+            self.options.limits.texture_dimension,
+        )?
+        else {
             return Ok(-1);
         };
         let id = if sibling >= 0 && self.decoded[sibling as usize] == image {
@@ -230,5 +244,146 @@ impl<'r, 'a> Textures<'r, 'a> {
         };
         self.cache.insert(key, id);
         Ok(id)
+    }
+
+    pub fn raise(&mut self, idx: usize) {
+        let pixels = &mut self.decoded[idx].pixels;
+        if pixels.chunks_exact(4).all(|p| p[2] == 0) {
+            for p in pixels.chunks_exact_mut(4) {
+                let x = p[0] as f32 / 127.5 - 1.;
+                let y = p[1] as f32 / 127.5 - 1.;
+                p[2] = (((1. - x * x - y * y).max(0.).sqrt() + 1.) * 127.5).round() as u8;
+            }
+        }
+    }
+    pub fn average(
+        &mut self,
+        ti: usize,
+        store: &Store<'_>,
+        resolve: Option<&Resolver<'_>>,
+    ) -> Result<Option<(f32, f32)>> {
+        let Some(i) = self.source(ti) else {
+            return Ok(None);
+        };
+        if let Some(&avg) = self.averages.get(&i) {
+            return Ok(avg);
+        }
+        let Some(img) = self.image(i, store, resolve, false, 32)? else {
+            self.averages.insert(i, None);
+            return Ok(None);
+        };
+        if !(1..=32).contains(&img.width) || !(1..=32).contains(&img.height) {
+            return Ok(None);
+        }
+        let mut g = 0f32;
+        let mut b = 0f32;
+        for p in img.pixels.chunks_exact(4) {
+            g += f32::from(p[1]);
+            b += f32::from(p[2])
+        }
+        let scale = 1. / (255. * (img.width * img.height) as f32);
+        let avg = Some((g * scale, b * scale));
+        let obj = self.images[i];
+        if resolve.is_none()
+            || obj.contains_key("bufferView")
+            || obj.string("uri").is_some_and(|s| s.starts_with("data:"))
+        {
+            self.averages.insert(i, avg);
+        }
+        Ok(avg)
+    }
+    pub fn finish(
+        &mut self,
+        ao: Option<usize>,
+        strength: f32,
+        mr: Option<usize>,
+        store: &Store<'_>,
+        resolve: Option<&Resolver<'_>>,
+    ) -> Result<i32> {
+        let shade = ao.and_then(|i| self.source(i));
+        let gloss = mr.and_then(|i| self.source(i));
+        if shade.is_none() && gloss.is_none() {
+            return Ok(-1);
+        }
+        if let Some(i) = mr
+            && shade == gloss
+            && strength == 1.
+        {
+            return self.load(i, store, resolve, false);
+        }
+        let key = (
+            shade,
+            if strength == 0. {
+                0
+            } else {
+                strength.to_bits()
+            },
+            gloss,
+        );
+        if let Some(&id) = self.finishes.get(&key) {
+            return Ok(id);
+        }
+        self.finishes.insert(key, -1);
+        if self.decoded.len() >= self.options.limits.textures {
+            return Ok(-1);
+        }
+        let fetch = |i| {
+            self.image(
+                i,
+                store,
+                resolve,
+                false,
+                self.options.limits.texture_dimension,
+            )
+        };
+        let sources = [
+            shade.map(fetch).transpose()?.flatten(),
+            gloss.map(fetch).transpose()?.flatten(),
+        ];
+        if gloss.is_some() && sources[1].is_none() {
+            return Ok(-1);
+        }
+        let Some(width) = sources.iter().flatten().map(|img| img.width).max() else {
+            return Ok(-1);
+        };
+        let height = sources
+            .iter()
+            .flatten()
+            .map(|img| img.height)
+            .max()
+            .unwrap_or(0);
+        let Some(size) = width
+            .checked_mul(height)
+            .and_then(|n| n.checked_mul(4))
+            .filter(|&n| n <= self.room)
+        else {
+            return Ok(-1);
+        };
+        let mut pixels = vec![255; size];
+        for (i, source) in sources.iter().enumerate() {
+            let Some(img) = source else { continue };
+            for y in 0..height {
+                let row = y * img.height / height * img.width;
+                for x in 0..width {
+                    let from = (row + x * img.width / width) * 4;
+                    let to = (y * width + x) * 4;
+                    if i == 0 {
+                        pixels[to] =
+                            (255. - strength * f32::from(255 - img.pixels[from])).round() as u8
+                    } else {
+                        pixels[to + 1..to + 3].copy_from_slice(&img.pixels[from + 1..from + 3])
+                    }
+                }
+            }
+        }
+        self.room -= size;
+        let index = self.decoded.len() as i32;
+        self.decoded.push(Image {
+            width,
+            height,
+            pixels,
+        });
+        self.finishes.insert(key, index);
+        Ok(index)
     }
 }
