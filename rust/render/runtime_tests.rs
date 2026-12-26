@@ -253,3 +253,66 @@ fn retained_plain_boxes_use_less_than_a_quarter_of_the_item_storage() {
     println!("retained items bytes, bridge {old_bytes}, runtime {new_bytes}");
     assert!(new_bytes * 4 < old_bytes);
 }
+
+#[test]
+fn dense_batches_only_damage_the_changed_run() {
+    let mut fixture = Fixture::read(&"quad 1 1 3 3 0 ff0000ff 0 00000000\n".repeat(64));
+    fixture.quads[30].shape.frame = Frame {
+        x: 10.,
+        y: 11.,
+        width: 4.,
+        height: 3.,
+    };
+    let surface = Surface {
+        width: 40.,
+        height: 40.,
+        scale: 2.,
+        effects: false,
+    };
+    let mut presenter = Presenter::default();
+    let mut update = |display, fixture: &Fixture| {
+        presenter
+            .update(
+                surface,
+                Revision {
+                    session: 1,
+                    resources: 1,
+                    display,
+                },
+                &runtime(fixture),
+            )
+            .unwrap()
+    };
+    assert_eq!(update(1, &fixture), Damage::Full);
+    assert_eq!(update(2, &fixture), Damage::None);
+    fixture.quads[30].shape.frame.x = 20.;
+    assert_eq!(
+        update(3, &fixture),
+        Damage::Pixels {
+            left: 19,
+            top: 21,
+            right: 49,
+            bottom: 29
+        }
+    );
+    fixture.commands.remove(30);
+    assert_eq!(
+        update(4, &fixture),
+        Damage::Pixels {
+            left: 39,
+            top: 21,
+            right: 49,
+            bottom: 29
+        }
+    );
+    fixture.commands.insert(30, Command::Quad(30));
+    assert_eq!(
+        update(5, &fixture),
+        Damage::Pixels {
+            left: 39,
+            top: 21,
+            right: 49,
+            bottom: 29
+        }
+    );
+}
