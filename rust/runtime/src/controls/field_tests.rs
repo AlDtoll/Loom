@@ -9,6 +9,7 @@ impl Characters for FixtureCharacters {
         while !remaining.is_empty() {
             let sample = [
                 "👨‍👩‍👧‍👦",
+                "👩‍👩‍👧",
                 "👨‍👩‍👧",
                 "🇩🇪",
                 "🇫🇷",

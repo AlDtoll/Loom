@@ -42,7 +42,7 @@ fn count(chars: &impl Characters, text: &str) -> Result<usize, FieldError> {
     Ok(Clusters::new(chars, text)?.count())
 }
 
-fn position(text: &str, offset: usize) -> (usize, usize) {
+pub(super) fn position(text: &str, offset: usize) -> (usize, usize) {
     if text.is_ascii() {
         let at = offset.min(text.len());
         return (at, at);
