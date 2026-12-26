@@ -266,6 +266,32 @@ impl Turn<'_, '_> {
         args.iter().map(|&e| self.eval(e, locals)).collect()
     }
 
+    fn deliver(&mut self, slot: SlotId, input: Input<'_>) -> Result<()> {
+        let value = input.value(&self.doc.constants, &mut self.state.arena)?;
+        let before = self.state.written.len();
+        self.assign(slot, value)?;
+        if before != self.state.written.len()
+            && let Some(handler) = self
+                .doc
+                .handlers
+                .iter()
+                .find(|h| self.doc.constants.string(h.name) == Some("change"))
+        {
+            let name = self
+                .doc
+                .slots
+                .get(slot.0 as usize)
+                .ok_or(Error::InvalidReference)?
+                .name;
+            let mut locals = vec![Value::Null; handler.parameters as usize];
+            if let Some(first) = locals.first_mut() {
+                *first = Value::String(name);
+            }
+            self.action(handler.action, &mut locals, 0)?;
+        }
+        Ok(())
+    }
+
     fn sources(&mut self, previous: Option<(&[Subscription], Option<Values<'_>>)>) -> Result<()> {
         for (index, source) in self.doc.sources.iter().enumerate() {
             let call = &source.call;
@@ -1244,8 +1270,7 @@ impl<'a> Session<'a> {
                         .zip(&self.frame.subscriptions)
                         .any(|(src, s)| src.slot == slot && s.generation == generation);
                     if valid {
-                        let value = value.value(&self.document.constants, &mut turn.state.arena)?;
-                        turn.assign(slot, value)?;
+                        turn.deliver(slot, value)?;
                     }
                 }
                 Event::Set(slot, input) => {

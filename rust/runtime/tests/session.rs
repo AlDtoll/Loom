@@ -1285,3 +1285,70 @@ fn full_app_turns_share_unchanged_lists_and_recover_after_rollback_and_compactio
     assert_eq!(rows(&page).len(), messages.len());
     assert!(rows(&page).iter().all(|v| *v == Value::Int(7)));
 }
+
+#[test]
+fn changed_source_deliveries_name_the_slot_once_and_ignore_stale_generations() {
+    use loom_runtime::{
+        document::{Action, ActionOp, Handler, HostCall, Instruction, Source},
+        host::{Binding, Effect, Kind},
+        model::{ActionId, ExprId, StringId, TableRange},
+    };
+    let data = bytes(
+        "4c4f4f4d0400040001730c746578742e6d656173757265066368616e676500010105000102010301000d00010901010001030001000100000000000700",
+    );
+    let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    let one = TableRange { start: 0, count: 1 };
+    doc.program.instructions = vec![Instruction::Slot(SlotId(0)), Instruction::Local(0)];
+    doc.program.expressions = vec![one, TableRange { start: 1, count: 1 }];
+    doc.program.arguments = vec![ExprId(1)];
+    doc.program
+        .operations
+        .push(ActionOp::Emit(StringId(1), one));
+    doc.program.actions.push(Action {
+        ops: one,
+        exclusive: false,
+    });
+    doc.handlers.push(Handler {
+        name: StringId(3),
+        parameters: 1,
+        action: ActionId(0),
+    });
+    doc.sources.push(Source {
+        slot: SlotId(0),
+        call: HostCall {
+            function: 0,
+            arguments: TableRange::default(),
+        },
+    });
+    let mut session = Session::open_with_host(
+        doc,
+        Trust::App,
+        &[],
+        &[Binding {
+            name: "text.measure",
+            kind: Kind::Source,
+            access: Trust::App,
+            min_arguments: 0,
+            max_arguments: 0,
+            replies: &[],
+        }],
+    )
+    .unwrap();
+    let send = |generation, value| Event::Source {
+        slot: SlotId(0),
+        generation,
+        value: Input::Text(value),
+    };
+    session
+        .step(&[send(1, "one"), send(1, "one"), send(0, "two")])
+        .unwrap();
+    let [Effect::Emit { args, .. }] = session.effects() else {
+        panic!()
+    };
+    assert_eq!(session.values().text(args[0]).unwrap(), "s");
+    assert_eq!(session.values().text(session.state()[0]).unwrap(), "one");
+    session
+        .step(&[Event::Set(SlotId(0), Input::Text("direct"))])
+        .unwrap();
+    assert!(session.effects().is_empty());
+}
