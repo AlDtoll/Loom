@@ -1,7 +1,7 @@
 use crate::{cost::Cost, docs::quote, fixture};
 use loom_compiler::{
-    CompileError, Options, Prelude, Trust, compile,
-    libraries::{Libraries, Library},
+    CompileError, Options, Prelude, Trust, compile_with_performance_checks as compile,
+    libraries::Libraries,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -318,6 +318,7 @@ impl Environment {
         text: &str,
         all: &HashSet<&Path>,
         report: &mut Report,
+        previous: &mut Option<(PathBuf, loom_compiler::Document)>,
     ) -> Result<(), Issue> {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         if name.ends_with(".test.loom") {
@@ -338,35 +339,17 @@ impl Environment {
             }
             return Ok(());
         }
-        if is_sidecar(file) {
-            let screen = file.with_extension("").with_extension("loom");
-            if all.contains(screen.as_path())
-                && report
-                    .issues
-                    .iter()
-                    .any(|i| i.file == screen && i.severity == "error")
-            {
-                return Err(Issue::new(
-                    file,
-                    "skipped",
-                    format!(
-                        "skipped: {} does not compile",
-                        screen.file_name().unwrap_or_default().to_string_lossy()
-                    ),
-                ));
-            }
-            return Err(Issue::new(
-                file,
-                "error",
-                "mock validation is unavailable in the Rust tools",
-            ));
-        }
-        let manifest = file.with_extension("libraries.json");
+        let is_mock = is_sidecar(file);
+        let screen = if is_mock {
+            file.with_extension("").with_extension("loom")
+        } else {
+            file.into()
+        };
+        let manifest = screen.with_extension("libraries.json");
         let mut local;
         let libraries = if manifest.exists() {
-            let json = fs::read_to_string(&manifest)
-                .map_err(|e| Issue::new(file, "error", e.to_string()))?;
-            let library = Library::from_json(&json).map_err(|e| Issue::new(file, "error", e))?;
+            let library =
+                crate::profile::library(&manifest).map_err(|e| Issue::new(file, "error", e))?;
             if self.libraries.has_library(&library.name) {
                 &self.libraries
             } else {
@@ -377,7 +360,7 @@ impl Environment {
         } else {
             &self.libraries
         };
-        let root = crate::files::module_root(file);
+        let root = crate::files::module_root(&screen);
         let resolve =
             |name: &str, importer: Option<&str>| crate::files::module(root, name, importer);
         let options = Options {
@@ -385,10 +368,37 @@ impl Environment {
             prelude: self.prelude.as_ref(),
             libraries,
             resolver: Some(&resolve),
-            source_id: file.to_str(),
+            source_id: screen.to_str(),
             lints: true,
             pixels: false,
         };
+        if is_mock {
+            if previous.as_ref().is_none_or(|(p, _)| p != &screen) {
+                let source = fs::read_to_string(&screen)
+                    .map_err(|e| Issue::new(file, "error", e.to_string()))?;
+                match compile(source.strip_prefix('\u{feff}').unwrap_or(&source), &options) {
+                    Ok(c) => *previous = Some((screen.clone(), c.document)),
+                    Err(_) if all.contains(screen.as_path()) => {
+                        return Err(Issue::new(
+                            file,
+                            "skipped",
+                            format!(
+                                "skipped: {} does not compile",
+                                screen.file_name().unwrap_or_default().to_string_lossy()
+                            ),
+                        ));
+                    }
+                    Err(e) => return Err(Issue::compiler(&screen, "error", e)),
+                }
+            }
+            let doc = &previous.as_ref().unwrap().1;
+            crate::scenario::Scenarios::load(&screen)
+                .and_then(|s| s.validate(doc, libraries))
+                .map_err(|e| Issue::new(file, "error", e))?;
+            report.checked += 1;
+            return Ok(());
+        }
+        *previous = None;
         let compiled = match compile(text, &options) {
             Ok(c) => c,
             Err(e)
@@ -427,6 +437,7 @@ impl Environment {
             report.budgets.insert(file.into(), budget);
         }
         report.costs.insert(file.into(), cost);
+        *previous = Some((screen, compiled.document));
         report.checked += 1;
         Ok(())
     }
@@ -442,17 +453,23 @@ impl Environment {
             sidecars: paths.iter().filter(|p| is_sidecar(p)).count(),
             ..Default::default()
         };
+        let mut previous = None;
         for file in paths {
-            let result = fs::read_to_string(file)
-                .map_err(|e| Issue::new(file, "error", e.to_string()))
-                .and_then(|s| {
-                    self.examine(
-                        file,
-                        s.strip_prefix('\u{feff}').unwrap_or(&s),
-                        &all,
-                        &mut report,
-                    )
-                });
+            let result = if is_sidecar(file) && !file.to_string_lossy().ends_with(".test.loom") {
+                Ok(String::new())
+            } else {
+                fs::read_to_string(file)
+            }
+            .map_err(|e| Issue::new(file, "error", e.to_string()))
+            .and_then(|s| {
+                self.examine(
+                    file,
+                    s.strip_prefix('\u{feff}').unwrap_or(&s),
+                    &all,
+                    &mut report,
+                    &mut previous,
+                )
+            });
             if let Err(issue) = result {
                 report.issues.push(issue)
             }

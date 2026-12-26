@@ -19,3 +19,4 @@ pub mod budget;
 pub mod files;
 pub mod profile;
 pub mod protocol;
+pub mod scenario;

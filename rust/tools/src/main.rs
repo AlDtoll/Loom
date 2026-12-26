@@ -66,7 +66,7 @@ fn main() -> ExitCode {
                 }
                 return ExitCode::SUCCESS;
             }
-            if let Some(text) = lookup(&topic) {
+            if let Some(text) = lookup(&topic, cfg!(target_os = "macos") && !json) {
                 if json {
                     println!(
                         "{{\"ok\":true,\"text\":{},\"topic\":{}}}",

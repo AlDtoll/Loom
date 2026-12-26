@@ -279,7 +279,7 @@ pub fn quote(text: &str) -> String {
     out
 }
 
-pub fn lookup(query: &str) -> Option<Cow<'static, str>> {
+pub fn lookup(query: &str, desktop: bool) -> Option<Cow<'static, str>> {
     if query == "prelude" {
         return Some(Cow::Borrowed(PRELUDE));
     }
@@ -324,7 +324,7 @@ pub fn lookup(query: &str) -> Option<Cow<'static, str>> {
                 .unwrap_or(1)
                 .max(1) as usize;
             Some(Cow::Owned(
-                bounded("reference", &reference::reference(), part).into_owned(),
+                bounded("reference", &reference::reference(desktop), part).into_owned(),
             ))
         }
         ["grep", terms @ ..] if !terms.is_empty() => {

@@ -105,14 +105,31 @@ pub const KEYWORDS: &[&str] = &[
     "withAnimation",
 ];
 
-pub fn reference() -> String {
+pub fn reference(desktop: bool) -> String {
     let mut out = format!(
         "# Loom reference (generated from the running engine)\n\n## Views\n\n{}\n\n",
         VIEWS.join(", ")
     );
     let mut props: Vec<_> = PropKey::ALL
         .iter()
-        .filter(|p| !p.is_internal())
+        .filter(|p| {
+            !p.is_internal()
+                && !matches!(
+                    p.name(),
+                    "storyRing"
+                        | "pressBorder"
+                        | "bars"
+                        | "hoverPoint"
+                        | "changeOf"
+                        | "borderBackground"
+                        | "revealsSpoilers"
+                        | "onChangeOf"
+                        | "ticks"
+                        | "hoverBorder"
+                        | "peaks"
+                        | "italic"
+                )
+        })
         .map(|p| p.name())
         .collect();
     props.sort_unstable();
@@ -124,15 +141,23 @@ pub fn reference() -> String {
         .iter()
         .map(|(a, p)| format!("{a} → {}", p.name()))
         .collect();
+    aliases.extend([
+        "direction → layoutDirection".into(),
+        "features → fontFeatures".into(),
+    ]);
     aliases.sort();
+    aliases.dedup();
     out.push_str(&format!("Aliases: {}\n\n", aliases.join(", ")));
     out.push_str("Shorthand modifiers: bold(), fillWidth(), fillHeight(), grow(), border(), shadow(), animation(), padding(h:v:top:bottom:leading:trailing:), margin(h:v:top:bottom:leading:trailing:), lineHeight(n)/lineHeight(points:), cornerRadius(topLeading:topTrailing:bottomLeading:bottomTrailing:), border(color, top:bottom:leading:trailing:), border(color, width, dash:), frame(width:height:min…:max…:), offset(x:y:), font(size:weight:)\n\n");
     let functions: Vec<_> = Builtin::ALL
         .iter()
-        .filter(|b| b.name() != "entries")
+        .filter(|b| b.name() != "entries" && !b.name().starts_with('#'))
         .map(|b| b.name())
         .collect();
     out.push_str(&format!("## Functions\n\n{} (aliases: len, string, tr, sorted, reversed, where)\n\nWith a lambda (`x => e`, `(x, i) => e`): map, filter, sum, sortBy, any, all, count, first, findIndex, minBy, maxBy, reduce, groupBy, find\n\n",functions.join(", ")));
     out.push_str(&format!("## Keywords\n\n{}\n\n", KEYWORDS.join(", ")));
+    if desktop {
+        out.push_str("## Theme colour tokens\n\naccent, accentText, background, black, blue, card, clear, gray, green, groupedBackground, indigo, muted, orange, overlay, pink, purple, red, secondary, separator, surface, systemBlue, systemOrange, systemTeal, systemYellow, teal, text, track, white, yellow\n\n## Font styles\n\nbody, callout, caption, footnote, headline, largeTitle, subheadline, title, title2\n\n");
+    }
     out
 }

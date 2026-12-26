@@ -42,6 +42,12 @@ pub fn module_root(file: &Path) -> &Path {
 }
 
 pub fn module(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleSource, String> {
+    if name
+        .split_once(':')
+        .is_some_and(|(prefix, _)| !prefix.contains('/'))
+    {
+        return Err("expected a relative .loom module path or a built-in loom: module".into());
+    }
     let dir = if let Some(importer) = importer {
         let path = Path::new(importer);
         if !path.starts_with(root) {

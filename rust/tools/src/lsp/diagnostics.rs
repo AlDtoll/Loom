@@ -4,7 +4,7 @@ use super::{
     text::Text,
 };
 use crate::{Value, check::Environment, files, fixture, profile};
-use loom_compiler::{CompileError, Options, compile};
+use loom_compiler::{CompileError, Options, compile_with_performance_checks as compile};
 use std::{collections::BTreeMap, path::Path, rc::Rc};
 
 pub(super) type Found = BTreeMap<String, Vec<Value>>;
