@@ -63,9 +63,9 @@ pub(super) struct Learned {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-struct Rest {
+pub(super) struct Rest {
     revision: u64,
-    scroll_edits: u64,
+    edits: [u64; 3],
     numbers: [u64; 6],
     flags: [bool; 5],
 }
@@ -101,7 +101,7 @@ pub struct PageLayout {
     pub theme: Theme,
     worn: u64,
     pub(super) passes: u64,
-    rest: Option<Rest>,
+    pub(super) rested: Option<Rest>,
     serial: u64,
     pub(crate) paints: Vec<Paint>,
     pub(crate) poses: Map<u32, Pose>,
@@ -138,7 +138,7 @@ impl Default for PageLayout {
             theme: Theme::standard(false),
             worn: 0,
             passes: 0,
-            rest: None,
+            rested: None,
             serial: PAGES.fetch_add(1, Ordering::Relaxed),
             paints: Vec::new(),
             poses: Map::default(),
@@ -463,11 +463,11 @@ impl PageLayout {
     }
 
     pub(crate) fn stamp(&self) -> [u64; 5] {
-        let edits = self.layout.tree.scroll_edits;
+        let edits = self.layout.tree.scroll_print();
         [self.serial, self.revision, self.worn, edits, self.passes]
     }
 
-    pub(super) fn resting(&mut self, session: &Session<'_>, viewport: Size) -> bool {
+    pub(super) fn rest(&self, session: &Session<'_>, viewport: Size) -> Rest {
         let layout = &self.layout;
         let flags = [
             layout.fractional_frames,
@@ -484,19 +484,24 @@ impl PageLayout {
             viewport.width,
             viewport.height,
         ];
-        let now = Some(Rest {
+        Rest {
             revision: session.revision(),
-            scroll_edits: layout.tree.scroll_edits,
+            edits: [
+                layout.tree.scroll_print(),
+                layout.arrange_count as u64,
+                layout.move_count as u64,
+            ],
             numbers: numbers.map(f64::to_bits),
             flags,
-        });
-        let calm = self.rest == now
-            && self.root != NIL
+        }
+    }
+
+    pub(super) fn is_calm(&self) -> bool {
+        let layout = &self.layout;
+        self.root != NIL
             && layout.tree.boundaries.is_empty()
             && layout.deferred.is_empty()
-            && layout.tree.n(self.root).bits & bit::PENDING == 0;
-        self.rest = now;
-        calm
+            && layout.tree.n(self.root).bits & bit::PENDING == 0
     }
 
     pub fn pose(&self, e: u32) -> Pose {

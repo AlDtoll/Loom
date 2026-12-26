@@ -1,6 +1,8 @@
 use super::box_model::Size;
 use super::style::{LayoutStyle, StyleTable, flag, max};
+use crate::hashing::WordHasher;
 use crate::model::Frame;
+use std::hash::Hasher;
 
 pub const NIL: u32 = u32::MAX;
 
@@ -346,7 +348,6 @@ pub struct Tree {
     pub lists: Lists,
     pub styles: StyleTable,
     memos: Slab<Memo>,
-    pub(crate) scroll_edits: u64,
     scrolls: Slab<ScrollState>,
     rows: Slab<super::rows::Rows>,
     free: Vec<u32>,
@@ -614,13 +615,22 @@ impl Tree {
     }
 
     pub fn own_scroll(&mut self, e: u32) -> &mut ScrollState {
-        self.scroll_edits += 1;
         if self.n(e).scroll == NIL {
             let state = self.scrolls.insert(ScrollState::default());
             self.m(e).scroll = state;
         }
         let at = self.n(e).scroll as usize;
         &mut self.scrolls.items[at]
+    }
+
+    pub(crate) fn scroll_print(&self) -> u64 {
+        let mut hasher = WordHasher::default();
+        for state in &self.scrolls.items {
+            let sides = [state.offset.x, state.offset.y, state.content.width, state.content.height, state.lead];
+            sides.iter().for_each(|side| hasher.write_u64(side.to_bits()));
+            hasher.write_u64((state.revealed as u64) << 1 | state.sticks_to_bottom as u64);
+        }
+        hasher.finish()
     }
 
     pub fn offset(&self, e: u32) -> Point {
