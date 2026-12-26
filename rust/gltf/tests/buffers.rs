@@ -188,3 +188,16 @@ fn foundation_padding_and_ignored_tail_bits() {
         assert_eq!(store.view(0), Some(expected));
     }
 }
+
+#[test]
+fn repeated_length_follows_foundation_fallback() {
+    let input=br#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"data:application/octet-stream;base64,AAAAAA=="}],"bufferViews":[{"buffer":0,"byteLength":4,"byteLength":2}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"SCALAR"}]}"#;
+    let result = read_buffers(input, opts(), None);
+    if cfg!(target_vendor = "apple") {
+        assert!(result.is_ok())
+    } else {
+        assert!(
+            matches!(result,Err(Error::Malformed(s)) if s=="accessor 0 runs past its bufferView")
+        )
+    }
+}

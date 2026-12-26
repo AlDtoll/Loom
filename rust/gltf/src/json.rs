@@ -122,7 +122,12 @@ fn value<'a>(s: &mut Scanner<'a>, depth: usize) -> Option<Value<'a>> {
                         if !s.take_member_separator() {
                             return None;
                         }
-                        object.insert(k, value(s, depth - 1)?);
+                        let field = value(s, depth - 1)?;
+                        if cfg!(target_vendor = "apple") {
+                            object.entry(k).or_insert(field);
+                        } else {
+                            object.insert(k, field);
+                        }
                         if s.take_container_end(b'}', true)? {
                             break;
                         }
