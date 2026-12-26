@@ -10,6 +10,45 @@ pub fn all(screen: &Screen, rows: &[Row]) -> Vec<Finding> {
     issues
 }
 
+fn channels(color: loom_runtime::display::Rgba) -> [u32; 4] {
+    color.map(|c| (c.clamp(0., 1.) * 255.).round() as u32)
+}
+fn composite(ink: [u32; 4], paper: [u32; 3]) -> [u32; 3] {
+    [0, 1, 2].map(|i| (ink[i] * ink[3] + paper[i] * (255 - ink[3]) + 127) / 255)
+}
+fn luminance(rgb: [u32; 3]) -> f64 {
+    rgb.into_iter()
+        .zip([0.2126, 0.7152, 0.0722])
+        .map(|(byte, weight)| {
+            let c = byte as f64 / 255.;
+            weight
+                * if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+        })
+        .sum()
+}
+fn contrast(screen: &Screen, index: usize, background: [u32; 3]) -> Option<String> {
+    let page = &screen.viewport.page;
+    let paint = page.paint(page.element(index)?);
+    let ink = channels(page.theme.color(paint.foreground, "text"));
+    let a = luminance(composite(ink, background));
+    let b = luminance(background);
+    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    let size = screen
+        .property(index, PropKey::FontSize)
+        .and_then(|v| v.as_double())
+        .unwrap_or(0.);
+    let bold = size >= 18.67
+        && super::string(screen, index, PropKey::FontWeight)
+            .to_lowercase()
+            .contains("bold");
+    let minimum = if size >= 24. || bold { 3. } else { 4.5 };
+    (ratio < minimum).then(|| format!("{ratio:.2} below {minimum:.1}"))
+}
+
 pub fn validate(screen: &Screen, rows: &[Row]) -> Vec<Finding> {
     let mut issues = vec![];
     let name = |i: usize| {
@@ -53,11 +92,21 @@ pub fn validate(screen: &Screen, rows: &[Row]) -> Vec<Finding> {
     }
     let mut stack: Vec<usize> = vec![];
     let mut children = vec![vec![]; rows.len()];
+    let page = &screen.viewport.page;
+    let canvas = if page.theme.dark { [0; 3] } else { [255; 3] };
+    let mut backgrounds = Vec::with_capacity(rows.len());
     for (i, row) in rows.iter().enumerate() {
         stack.truncate(row.fields.integer("depth").unwrap_or(0).max(0) as usize);
         if let Some(&parent) = stack.last() {
             children[parent].push(i)
         }
+        let mut background = stack.last().map_or(canvas, |&parent| backgrounds[parent]);
+        if let Some(element) = page.element(row.index)
+            && let Some(ink) = page.paint(element).background.shown()
+        {
+            background = composite(channels(page.theme.rgba(ink)), background);
+        }
+        backgrounds.push(background);
         stack.push(i)
     }
     for (i, row) in rows.iter().enumerate() {
@@ -97,6 +146,11 @@ pub fn validate(screen: &Screen, rows: &[Row]) -> Vec<Finding> {
         }
         if !visible(i) || w <= 0. || h <= 0. {
             continue;
+        }
+        if kind(i) == "text"
+            && let Some(detail) = contrast(screen, row.index, backgrounds[i])
+        {
+            flag(i, "contrast", detail)
         }
         if fields.field("tappable").is_truthy() && !fields.contains("disabled") && w.min(h) < 24. {
             flag(i, "target", format!("{w:?} × {h:?} pt"))

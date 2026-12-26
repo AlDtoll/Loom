@@ -149,3 +149,15 @@ fn reports_small_targets_and_nonstandard_spacing() {
     assert_eq!(findings[1].string("rule"), Some("target"));
     assert_eq!(findings[1].string("detail"), Some("18.0 × 16.0 pt"));
 }
+
+#[test]
+fn contrast_uses_the_composited_theme_behind_text() {
+    let source = r#"VStack { Button("Save") { emit("saved") }.id("save") }"#;
+    let dark = drive("dark", source, r#"{"theme":"dark"}"#).unwrap();
+    let light = drive("light", source, r#"{"theme":"light"}"#).unwrap();
+    let notices = dark[0].field("findings").as_list().unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].string("rule"), Some("contrast"));
+    assert_eq!(notices[0].string("detail"), Some("3.46 below 4.5"));
+    assert!(light[0].field("findings").as_list().unwrap().is_empty());
+}
