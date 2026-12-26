@@ -37,7 +37,8 @@ impl Input<'_> {
         constants: &crate::binary::Constants<'_>,
         arena: &mut Arena,
     ) -> Result<Value> {
-        self.import(constants, arena, &mut crate::values::STATE_BYTES.clone(), 0)
+        let mut remaining = arena.limit();
+        self.import(constants, arena, &mut remaining, 0)
     }
 
     fn import(
@@ -731,6 +732,7 @@ impl<'a> Session<'a> {
             slots: document.slots.iter().map(|s| s.initial).collect(),
             ..Default::default()
         };
+        frame.arena.app = trust == Trust::App;
         frame.arena.forms = hosts
             .environment
             .as_deref()
@@ -1077,6 +1079,7 @@ impl<'a> Session<'a> {
             }
         }
         let mut next = FrameState::default();
+        next.arena.app = self.trust == Trust::App;
         next.arena.forms = self
             .hosts
             .environment
@@ -1100,7 +1103,7 @@ impl<'a> Session<'a> {
             .frame
             .pending
             .transfer(self.values(), &mut next.arena)?;
-        let mut remaining = crate::values::STATE_BYTES;
+        let mut remaining = next.arena.limit();
         for &v in self.state() {
             self.values().charge_state(v, &mut remaining, 0)?;
             next.slots

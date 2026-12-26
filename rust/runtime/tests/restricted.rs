@@ -95,3 +95,33 @@ fn aliases_pay_the_full_state_cost_and_failed_writes_leave_the_page_usable() {
         assert_eq!(range.count, 15);
     }
 }
+
+#[test]
+fn large_app_inputs_survive_rebuilds_without_changing_restricted_admission() {
+    let data = bytes(
+        "4c4f4f4d04000400056c6172676506636f70696573096475706c696361746500020105000206000002030101090001090101100100010001000100010001000100010001000100010001000100010001000b0f010100010101030001000100000001030000000700",
+    );
+    let text = "x".repeat(1 << 20);
+    let items = [Input::Text(&text); 17];
+    let input = [(SlotId(1), Input::List(&items))];
+    for trust in [Trust::Untrusted, Trust::User] {
+        assert!(matches!(
+            Session::open_restricted(&data, trust, &input, &[]),
+            Err(OpenError::Runtime(Error::Limit("input value")))
+        ));
+    }
+    let doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open_with_state(doc, Trust::App, &input).unwrap();
+    session.step(&[Event::Refresh]).unwrap();
+    let Value::List(range) = session.state()[1] else {
+        panic!()
+    };
+    assert_eq!(range.count, 17);
+    assert_eq!(
+        session
+            .values()
+            .text(session.values().list(range).unwrap()[16])
+            .unwrap(),
+        text
+    );
+}

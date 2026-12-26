@@ -6,6 +6,7 @@ pub const STRING_BYTES: usize = 1 << 20;
 pub const VALUE_NODES: usize = 1 << 20;
 pub const VALUE_DEPTH: usize = 32;
 pub const STATE_BYTES: usize = 16 << 20;
+const APP_ARENA_BYTES: usize = 64 << 20;
 pub const COLLECTION_LIMIT: usize = 100_000;
 pub(crate) const DYNAMIC: u32 = 1 << 31;
 
@@ -25,6 +26,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Default)]
 pub(crate) struct Arena {
+    pub(crate) app: bool,
     pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
     pub(crate) spans: crate::span_storage::SpanStorage,
     text: String,
@@ -36,8 +38,16 @@ pub(crate) struct Arena {
 }
 
 impl Arena {
+    pub(crate) fn limit(&self) -> usize {
+        if self.app {
+            APP_ARENA_BYTES
+        } else {
+            STATE_BYTES
+        }
+    }
+
     pub(crate) fn charge(&mut self, size: usize) -> Result<()> {
-        if size > STATE_BYTES - self.bytes {
+        if size > self.limit() - self.bytes {
             return Err(Error::Limit("value arena"));
         }
         self.bytes += size;
@@ -472,7 +482,7 @@ pub(crate) struct ArenaMark {
 
 impl Arena {
     pub(crate) fn compaction_threshold(&self) -> usize {
-        self.bytes + ((STATE_BYTES - self.bytes) / 2).min(STATE_BYTES / 4)
+        self.bytes + ((self.limit() - self.bytes) / 2).min(STATE_BYTES / 4)
     }
 
     pub(crate) fn used_bytes(&self) -> usize {
