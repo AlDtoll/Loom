@@ -625,3 +625,41 @@ fn unchanged_results_keep_their_indices() {
     }
     assert_eq!(a.used_bytes(), bytes);
 }
+
+#[test]
+fn regex_charges_expansion_before_evaluation() {
+    let constants = Constants::default();
+    let mut arena = Arena::default();
+    let text = arena.string("x".repeat(256)).unwrap();
+    let pattern = arena.string("x{32}".into()).unwrap();
+    let values = Values {
+        constants: &constants,
+        arena: &arena,
+    };
+    for op in [50, 69, 70] {
+        let charge = cost(values, op, &[text, pattern]).unwrap();
+        assert_eq!(charge, loom_regex::evaluation_cost(256, "x{32}"));
+        assert!(charge > 257 * 6);
+    }
+    let all = call(&constants, &mut arena, 70, &[text, pattern]).unwrap();
+    let List(range) = all else { panic!() };
+    assert_eq!(
+        Values {
+            constants: &constants,
+            arena: &arena
+        }
+        .list(range)
+        .unwrap()
+        .len(),
+        8
+    );
+    let rejected = arena
+        .string("x".repeat(loom_regex::INPUT_LIMIT + 1))
+        .unwrap();
+    for op in [50, 69, 70] {
+        assert_eq!(
+            call(&constants, &mut arena, op, &[rejected, pattern]),
+            Ok(Null)
+        );
+    }
+}

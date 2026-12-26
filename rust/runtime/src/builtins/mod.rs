@@ -67,14 +67,7 @@ pub(crate) fn cost(v: Values<'_>, op: u8, args: &[Value]) -> Result<usize> {
             };
             let input = v.string(*input)?;
             let pattern = v.string(*pattern)?;
-            if input.len() > 4096 || pattern.len() > 128 {
-                return Ok(0);
-            }
-            if pattern.contains('{') {
-                return Err(Error::Unsupported("LoomRegex expanded cost"));
-            }
-            let work = (input.len() + 1) * (pattern.len() + 1);
-            if work <= 65536 { work } else { 0 }
+            loom_regex::evaluation_cost(input.len(), pattern)
         }
         _ => args
             .iter()
@@ -387,10 +380,40 @@ pub(crate) fn call(
             let (String(input), String(pattern)) = (a, b) else {
                 return Ok(Null);
             };
-            if v.string(input)?.len() > 4096 || v.string(pattern)?.len() > 128 {
-                return Ok(Null);
+            static PROGRAMS: std::sync::LazyLock<loom_regex::Cache> =
+                std::sync::LazyLock::new(loom_regex::Cache::default);
+            let (text, pattern) = (v.string(input)?, v.string(pattern)?);
+            match op {
+                50 => PROGRAMS.matches(text, pattern).map_or(Null, Bool),
+                69 => {
+                    let group = v.integer(c).unwrap_or(0);
+                    match PROGRAMS.extract(text, pattern, group) {
+                        None => Null,
+                        Some(part) if part.len() == text.len() => a,
+                        Some(part) => arena.string(part.to_owned())?,
+                    }
+                }
+                _ => {
+                    let limit = v.integer(c).unwrap_or(32);
+                    let group = args.get(3).and_then(|&value| v.integer(value)).unwrap_or(0);
+                    let Some(parts) = PROGRAMS.find_all(text, pattern, limit, group) else {
+                        return Ok(Null);
+                    };
+                    let owned: Vec<_> = parts
+                        .into_iter()
+                        .map(|part| (part.len() != text.len()).then(|| part.to_owned()))
+                        .collect();
+                    let mut results = [Null; loom_regex::MAX_MATCHES];
+                    let count = owned.len();
+                    for (slot, item) in results.iter_mut().zip(owned) {
+                        *slot = match item {
+                            Some(item) => arena.string(item)?,
+                            None => a,
+                        };
+                    }
+                    arena.list(&results[..count])?
+                }
             }
-            return Err(Error::Unsupported("LoomRegex provider"));
         }
         63 => return json::encode(constants, arena, a),
         51..=54 | 62 | 64 => return wire::call(constants, arena, op, args),
