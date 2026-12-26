@@ -404,3 +404,16 @@ fn invalid_values_and_constants_have_different_severities() {
         assert_eq!(found[0].strict, strict);
     }
 }
+
+#[test]
+fn component_argument_errors_point_to_the_rejected_argument() {
+    for (args, column, message) in [
+        ("1, 2", 6, "too many arguments for A"),
+        ("x: 1, x: 2", 9, "duplicate argument x"),
+        ("other: 1", 3, "unknown parameter other for A"),
+    ] {
+        let source = format!("component A(x) {{ Text(str(x)) }}\nA({args})");
+        let error = compiled(&source).err().unwrap();
+        assert_eq!((error.line, error.column, error.message.as_str()), (2, column, message));
+    }
+}

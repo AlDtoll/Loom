@@ -987,38 +987,60 @@ impl Codegen<'_> {
         let inner = Scope::component(module);
         inner.set_local_count(scope.local_count());
         let mut positional_index = 0;
-        let positional: Vec<&Arg> = args.iter().filter(|a| a.label.is_none()).collect();
-        let mut labels = HashSet::new();
-        for label in args.iter().filter_map(|a| a.label.as_ref()) {
-            if !comp.params.iter().any(|p| p.0 == *label) {
-                return Err(error(format!("unknown parameter {label} for {}", comp.name), Some(loc)));
-            }
-            if !labels.insert(label.clone()) {
-                return Err(error(format!("duplicate argument {label}"), Some(loc)));
+        let mut positional = Vec::new();
+        let mut named = vec![None; comp.params.len()];
+        for arg in args {
+            let Some(label) = &arg.label else {
+                positional.push(arg);
+                continue;
+            };
+            let site = arg.loc.or(Some(loc));
+            let Some(index) = comp.params.iter().position(|p| p.0 == *label) else {
+                return Err(error(format!("unknown parameter {label} for {}", comp.name), site));
+            };
+            self.charge(index);
+            if named[index].replace(arg).is_some() {
+                return Err(error(format!("duplicate argument {label}"), site));
             }
         }
-        for (pname, default) in &comp.params {
-            let mut value: Option<Ast> = None;
-            if let Some(a) = args.iter().find(|a| a.label.as_deref() == Some(pname)) {
+        inner.0.params.borrow_mut().reserve(comp.params.len());
+        for ((pname, default), argument) in comp.params.iter().zip(named) {
+            let mut site = Some(loc);
+            let value = if let Some(a) = argument {
+                site = a.loc.or(site);
                 let ArgValue::Expr(e) = &a.value else {
-                    return Err(error(format!("parameter {pname} needs a value"), Some(loc)));
+                    return Err(error(format!("parameter {pname} needs a value"), site));
                 };
-                value = Some(e.clone());
-            } else if let Some(Arg { value: ArgValue::Expr(e), .. }) = positional.get(positional_index) {
-                value = Some(e.clone());
+                Some(e)
+            } else if let Some(Arg { value: ArgValue::Expr(e), loc: arg_loc, .. }) = positional.get(positional_index) {
+                site = arg_loc.or(site);
                 positional_index += 1;
-            }
-            if let Some(v) = &value {
+                Some(e)
+            } else {
+                None
+            };
+            if let Some(v) = value {
                 if let Some(ty) = comp.param_types.get(pname) {
-                    self.require_type(v, ty, scope, Some(loc), 0)?;
+                    self.require_type(v, ty, scope, site, 0)?;
                 }
                 inner.set_param(pname, v.clone(), scope.clone());
             } else if let Some(d) = default {
-                let defaults = Scope::root(module);
-                defaults.set_params(inner.params());
-                defaults.set_local_types(inner.local_types());
+                let defaults = match d {
+                    Ast::Literal(_) | Ast::EnumCase(_) => self.constant_scope.clone(),
+                    Ast::List(items) if items.is_empty() => self.constant_scope.clone(),
+                    _ => {
+                        let defaults = Scope::root(module);
+                        defaults.set_local_count(inner.local_count());
+                        defaults.set_params(inner.params());
+                        defaults.set_local_types(inner.local_types());
+                        defaults
+                    }
+                };
                 if let Some(ty) = comp.param_types.get(pname) {
                     self.require_type(d, ty, &defaults, Some(loc), 0)?;
+                }
+                if !defaults.0.params.borrow().is_empty() {
+                    self.spend(comp.params.len(), Some(loc))?;
                 }
                 inner.set_param(pname, d.clone(), defaults);
             } else {
@@ -1026,7 +1048,7 @@ impl Codegen<'_> {
             }
             let ty = match comp.param_types.get(pname) {
                 Some(t) => Some(t.clone()),
-                None if self.checks_types() => value.as_ref().map(|v| self.type_of(v, scope, 0)),
+                None if self.checks_types() => value.map(|v| self.type_of(v, scope, 0)),
                 None => None,
             };
             inner.set_type(pname, ty);
@@ -1034,8 +1056,8 @@ impl Codegen<'_> {
         if module == 0 {
             inner.set_caller(scope.clone());
         }
-        if positional_index != positional.len() {
-            return Err(error(format!("too many arguments for {}", comp.name), Some(loc)));
+        if let Some(arg) = positional.get(positional_index) {
+            return Err(error(format!("too many arguments for {}", comp.name), arg.loc.or(Some(loc))));
         }
         if let Some(children) = children {
             inner.set_slots(Some(Rc::new(slots_for(children, scope, loc)?)));
