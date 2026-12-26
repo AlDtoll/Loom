@@ -196,22 +196,18 @@ public struct LoomPortableCommandLine {
 
     public static func compileDocument(args: [String], profile: LoomHostProfile, usesPrelude: Bool, theme: LoomThemeVocabulary? = nil, currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)) -> Result {
         let outputFlags = args.dropFirst(2).indices.filter { args[$0] == "-o" }
-        let output: URL?
-        if let index = outputFlags.first {
-            guard outputFlags.count == 1, index + 1 < args.count, !args[index + 1].isEmpty,
-                  !args[index + 1].hasPrefix("-") else {
-                return Result(exitCode: 2, stderr: "-o requires exactly one output path\n")
-            }
-            output = resolvePath(args[index + 1], relativeTo: currentDirectory)
-        } else {
-            output = nil
+        let outputArgument = outputFlags.first.flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        if !outputFlags.isEmpty && (outputFlags.count != 1 || outputArgument?.isEmpty != false || outputArgument?.hasPrefix("-") == true) {
+            return Result(exitCode: 2, stderr: "-o requires exactly one output path\n")
         }
 
         let inputArgument = args[1]
         let input = resolvePath(inputArgument, relativeTo: currentDirectory).resolvedFile
         var warningsOutput = ""
         do {
-            let source = try String(contentsOf: input, encoding: .utf8)
+            guard let source = try? String(contentsOf: input, encoding: .utf8) else {
+                return Result(exitCode: 1, stderr: "\(inputArgument): cannot read the source\n")
+            }
             let base = input.deletingLastPathComponent()
             let modules = LoomModules.fileResolver(root: LoomScreenBuild.moduleRoot(from: base))
             var doc: Document
@@ -238,11 +234,13 @@ public struct LoomPortableCommandLine {
             } catch {
                 return Result(exitCode: 1, stderr: warningsOutput + "\(inputArgument): does not decode with the bundled limits (maxDepth \(DecodeLimits.bundled.maxDepth)): \(error)\n")
             }
-            if let output {
+            if let outputArgument {
+                let output = resolvePath(outputArgument, relativeTo: currentDirectory)
                 guard try !wouldOverwriteSource(input, with: output) else {
                     return Result(exitCode: 2, stderr: warningsOutput + "the output path would overwrite the input source\n")
                 }
-                try data.write(to: output)
+                do { try data.write(to: output) }
+                catch { return Result(exitCode: 1, stderr: warningsOutput + "\(outputArgument): cannot write the output\n") }
             }
             var stdout = ""
             if args.contains("--dump") {
