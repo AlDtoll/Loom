@@ -548,12 +548,15 @@ pub fn loom_label_mask(
     y: f32,
     light: bool,
 ) -> LoomLabelMask {
-    let text = text.to_str();
+    label_mask(text.to_str(), family.to_str(), size, weight, flags, scale, [x, y], light)
+}
+
+pub(super) fn label_mask(text: &str, family: &str, size: f32, weight: f32, flags: u32, scale: f32, [x, y]: [f32; 2], light: bool) -> LoomLabelMask {
     let system = text::system();
     SCRATCH.with_borrow_mut(|scratch| match system {
         Some(system) if text.len() <= MAX_LABEL && !text.is_empty() => {
             scratch.bind_system(&system);
-            let mut face = text::text_font(scratch.shared_family(family.to_str()), weight, flags, 0.);
+            let mut face = text::text_font(scratch.shared_family(family), weight, flags, 0.);
             text::add_fallbacks(&mut face, text);
             let label = Label {
                 text,

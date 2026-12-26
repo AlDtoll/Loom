@@ -1,0 +1,188 @@
+use super::{Error, FirstLineIndent, LineGrid, MeasuredLine, ShapedText, TableRange, TextAnswer};
+use loom_render::{
+    inline::Band,
+    list::{MAX_COMMANDS, TextLine},
+    runtime::{Align, Size},
+    text::{TextAlignment, TextFlow, place_lines},
+};
+
+pub struct Measured<'a> {
+    block: &'a ShapedText,
+    flow: TextFlow<'a>,
+    ascent: f64,
+    descent: f64,
+}
+
+impl ShapedText {
+    pub fn layout<'a>(
+        &'a self,
+        storage: &'a mut Vec<MeasuredLine>,
+        max_width: f64,
+        grid: LineGrid,
+        indent: FirstLineIndent,
+        indent_first: bool,
+    ) -> Result<Measured<'a>, Error> {
+        if max_width.is_nan()
+            || max_width < 0.
+            || !grid.advance().is_finite()
+            || !grid.baseline(0).is_finite()
+            || !indent.width().is_finite()
+        {
+            return Err(Error::Geometry);
+        }
+        let [ascent, descent] = self.measure_lines(storage)?;
+        let flow = TextFlow::measure(storage, grid, max_width, indent, indent_first);
+        let (width, height) = flow.size();
+        if !width.is_finite() || !height.is_finite() {
+            return Err(Error::Geometry);
+        }
+        Ok(Measured {
+            block: self,
+            flow,
+            ascent,
+            descent,
+        })
+    }
+}
+
+fn alignment(align: Align) -> TextAlignment {
+    match align {
+        Align::Start | Align::Stretch => TextAlignment::Start,
+        Align::Center => TextAlignment::Centre,
+        Align::End => TextAlignment::End,
+    }
+}
+
+impl Measured<'_> {
+    pub fn answer(&self, reusable: bool) -> TextAnswer {
+        let (width, height) = self.flow.size();
+        TextAnswer {
+            size: Size { width, height },
+            reusable,
+        }
+    }
+    pub fn place(
+        &self,
+        origin: [f64; 2],
+        align: Align,
+        natural: bool,
+        target: &mut Vec<TextLine>,
+    ) -> Result<TableRange, Error> {
+        place_lines(
+            target,
+            self.block.handle(),
+            &self.flow,
+            origin,
+            alignment(align),
+            natural,
+        )
+    }
+    pub fn bands(
+        &self,
+        origin: [f64; 2],
+        align: Align,
+        natural: bool,
+        target: &mut Vec<Band>,
+    ) -> Result<(), Error> {
+        let positions = self.flow.place(alignment(align), natural);
+        if positions.len() > MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        target.clear();
+        target.reserve(positions.len());
+        for line in positions {
+            let xy = [line.x + origin[0], line.baseline + origin[1]];
+            if !xy.iter().all(|v| v.is_finite()) {
+                target.clear();
+                return Err(Error::Geometry);
+            }
+            target.push(Band {
+                origin: xy,
+                ascent: self.ascent,
+                descent: self.descent,
+            });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "capture"))]
+#[test]
+fn layout_and_paint_share_lines_bands_and_block_identity() {
+    use super::{Face, Row, Span, text};
+    text::tests::install_bundled();
+    let face = Face {
+        family: ".SystemUIFont",
+        size: 15.,
+        weight: 400.,
+        flags: 0,
+        color: 0xff88ffff,
+    };
+    let source = "אבcd test";
+    let all = TableRange {
+        start: 0,
+        count: source.len() as u32,
+    };
+    let span = Span {
+        bytes: all,
+        face,
+        gap: 0.,
+        kern: 0.,
+        attachment: None,
+    };
+    let rows = [
+        Row {
+            bytes: TableRange { start: 0, count: 4 },
+            cut: None,
+        },
+        Row {
+            bytes: TableRange {
+                start: 4,
+                count: all.count - 4,
+            },
+            cut: None,
+        },
+    ];
+    let block = ShapedText::prepare(source, face, &[span], &rows).unwrap();
+    let mut widths = vec![];
+    let mut lines = vec![];
+    let mut bands = vec![];
+    let grid = LineGrid::field_line(21., 16.);
+    let indent = FirstLineIndent::new(0., 100., false);
+    let measured = block
+        .layout(&mut widths, 100., grid, indent, false)
+        .unwrap();
+    let answer = measured.answer(true);
+    assert!(answer.reusable);
+    assert_eq!(answer.size.height, 42.);
+    for (align, natural) in [
+        (Align::Start, true),
+        (Align::End, false),
+        (Align::Center, false),
+        (Align::Start, false),
+    ] {
+        let origin = [3.5, 7.25];
+        let range = measured.place(origin, align, natural, &mut lines).unwrap();
+        measured.bands(origin, align, natural, &mut bands).unwrap();
+        let drawn = range.slice(&lines).unwrap();
+        assert_eq!(drawn.len(), 2);
+        assert_eq!(bands.len(), 2);
+        for (i, (line, band)) in drawn.iter().zip(&bands).enumerate() {
+            assert_eq!(line.block, block.handle());
+            assert_eq!(line.line as usize, i);
+            assert_eq!(line.x, band.origin[0] as f32);
+            assert_eq!(line.baseline, band.origin[1] as f32);
+            assert_eq!(line.baseline, 23.25 + 21. * i as f32);
+        }
+        if natural {
+            assert!(drawn[0].x > 3.5);
+            assert_eq!(drawn[1].x, 3.5);
+        }
+    }
+    let before = lines.len();
+    assert!(matches!(
+        measured.place([f64::NAN, 0.], Align::Start, true, &mut lines),
+        Err(Error::Geometry)
+    ));
+    assert_eq!(lines.len(), before);
+}

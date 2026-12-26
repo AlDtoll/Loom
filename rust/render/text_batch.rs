@@ -212,3 +212,35 @@ impl ShapedText {
         })
     }
 }
+
+pub(in crate::desktop) fn breaks(source: &str, out: &mut Vec<u32>) {
+    super::measure_breaks(source);
+    super::STATE.with_borrow(|s| {
+        out.clear();
+        out.extend(s.breaks.iter().map(|v| v.1));
+    });
+}
+
+pub(in crate::desktop) fn levels(source: &str, out: &mut Vec<super::LoomTextLevel>) {
+    super::measure_levels(source);
+    super::STATE.with_borrow(|s| out.clone_from(&s.parts));
+}
+
+pub(in crate::desktop) fn metrics(face: Face<'_>) -> super::LoomTextFace {
+    let family = face.family.split('\0').next().unwrap_or("");
+    let mut made = super::measure_face(family, face.size, face.weight, face.flags);
+    if family == ".SystemUIFont" {
+        made.ascent = (f64::from(face.size) * 1950. / 2048.) as f32;
+        made.descent = (f64::from(face.size) * 494. / 2048.) as f32;
+    }
+    made
+}
+
+pub(in crate::desktop) fn features(set: u16, tags: &[&str]) {
+    super::STATE.with_borrow_mut(|s| {
+        s.features.insert(
+            u32::from(set),
+            tags.iter().map(|t| (*t).to_owned()).collect(),
+        )
+    });
+}

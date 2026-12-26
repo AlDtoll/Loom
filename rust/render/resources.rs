@@ -239,3 +239,14 @@ impl ShapedText {
 }
 
 pub use media::runtime_samples::{Samples, Sampling};
+
+#[path = "glyph.rs"]
+mod glyph;
+pub use glyph::{
+    GlyphMask, GlyphMasks, InkMask, Level, Metrics, line_breaks, reading_parts, set_features,
+};
+
+#[path = "measured.rs"]
+mod measured;
+pub use loom_render::text::{FirstLineIndent, LineGrid, TextAnswer, TextHost, TextItem};
+pub use measured::Measured;

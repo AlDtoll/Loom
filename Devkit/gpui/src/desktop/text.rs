@@ -2329,8 +2329,11 @@ pub fn loom_text_cluster(index: u32) -> LoomTextCluster {
 
 #[ffi_export]
 pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
+    measure_breaks(text.to_str())
+}
+
+fn measure_breaks(text: &str) -> u32 {
     let _stage = stages::enter(stages::Stage::Shaping);
-    let text = text.to_str();
     STATE.with_borrow_mut(|s| {
         let blocks = text.as_bytes().chunks_exact(64).zip(s.broken.as_bytes().chunks_exact(64)).take_while(|(a, b)| a == b).count() * 64;
         let same = blocks + text.bytes().skip(blocks).zip(s.broken.bytes().skip(blocks)).take_while(|(a, b)| a == b).count();
@@ -2365,8 +2368,11 @@ pub struct LoomTextLevel {
 
 #[ffi_export]
 pub fn loom_text_levels(text: char_p::Ref<'_>) -> u32 {
+    measure_levels(text.to_str())
+}
+
+fn measure_levels(text: &str) -> u32 {
     let _stage = stages::enter(stages::Stage::Shaping);
-    let text = text.to_str();
     let parts = ReadingOrder::of(text).map_or_else(Vec::new, |order| order.parts(text));
     STATE.with_borrow_mut(|s| {
         s.parts = parts;
@@ -2387,8 +2393,12 @@ pub fn loom_text_features(set: u32, tags: char_p::Ref<'_>) {
 
 #[ffi_export]
 pub fn loom_text_face(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32) -> LoomTextFace {
+    measure_face(family.to_str(), size, weight, flags)
+}
+
+fn measure_face(family: &str, size: f32, weight: f32, flags: u32) -> LoomTextFace {
     let Some(system) = system() else { return LoomTextFace::default() };
-    let style = text_style(family.to_str(), size, weight, flags, 0, 0., 0.);
+    let style = text_style(family, size, weight, flags, 0, 0., 0.);
     let id = system.resolve_font(&style.font);
     LoomTextFace {
         ascent: system.ascent(id, px(style.size)).into(),

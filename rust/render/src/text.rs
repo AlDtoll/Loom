@@ -114,3 +114,9 @@ pub fn place_lines(
         count: count as u32,
     })
 }
+
+pub use loom_runtime::layout::{
+    engine::TextAnswer,
+    page::{TextHost, TextItem},
+    text::{FirstLineIndent, LineGrid},
+};
