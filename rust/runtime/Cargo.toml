@@ -11,6 +11,7 @@ name = "proof-session"
 path = "../runtime-proof/session.rs"
 
 [dependencies]
+loom-motion = { path = "../motion" }
 loom-regex = { path = "../regex" }
 loom-text-tools = { path = "../text-tools" }
 loom-vectors = { path = "../vectors" }
