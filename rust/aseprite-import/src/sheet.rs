@@ -172,6 +172,7 @@ impl Document<'_> {
         }
         let mut indices = vec![0; width * height];
         let mut colors = HashMap::new();
+        let mut cache = [(0u32, 0usize); 512];
         self.compose_frames(|frame, canvas| {
             let col = frame % columns;
             let row = frame / columns;
@@ -182,8 +183,12 @@ impl Document<'_> {
                     if color & 255 == 0 {
                         continue;
                     }
-                    let next = colors.len() + 1;
-                    let id = *colors.entry(color).or_insert(next);
+                    let slot = &mut cache[(color.wrapping_mul(0x9e3779b1) >> 23) as usize];
+                    if slot.0 != color {
+                        let next = colors.len() + 1;
+                        *slot = (color, *colors.entry(color).or_insert(next));
+                    }
+                    let id = slot.1;
                     if id <= 60 && x < fw && y < fh {
                         indices[(y + oy) * width + x + ox] = id as u8
                     }

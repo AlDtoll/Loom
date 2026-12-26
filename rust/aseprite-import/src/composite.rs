@@ -88,6 +88,17 @@ impl<'a> Compositor<'a> {
         for y in top..bottom {
             let from = y as usize * source.width + left as usize;
             let to = (oy + y) as usize * self.doc.width + (ox + left) as usize;
+            if self.doc.depth == 32 && mode == 0 && opacity == 1.0 {
+                let rgba = bytes[from * 4..(from + columns) * 4].as_chunks::<4>().0;
+                for (dst, &pixel) in canvas[to..to + columns].iter_mut().zip(rgba) {
+                    if pixel[3] == 255 {
+                        *dst = u32::from_be_bytes(pixel);
+                    } else if pixel[3] != 0 {
+                        *dst = over(u32::from_be_bytes(pixel), *dst, 1.0, 0)
+                    }
+                }
+                continue;
+            }
             for (i, dst) in canvas[to..to + columns].iter_mut().enumerate() {
                 let index = from + i;
                 let color = match self.doc.depth {
