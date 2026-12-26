@@ -117,7 +117,7 @@ impl PageLayout {
     }
 
     pub(super) fn header(&self, session: &Session<'_>, rows: u32, seen: &Window) -> Option<u32> {
-        let facts = self.facts.get(&self.identity(rows))?;
+        let facts = &self.facts.get(&self.identity(rows))?.facts;
         let tree = &self.layout.tree;
         let list = tree.host(rows)?;
         if facts.sticky.is_empty() || !seen.scrolled || seen.across || !seen.length.is_finite() {

@@ -6,7 +6,7 @@ const CONDITION: u16 = 38;
 const ROW_HEIGHT: u16 = 290;
 const TEMPLATE_DEPTH: usize = 128;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct RowFacts {
     pub keys: Vec<u64>,
     pub sections: Vec<usize>,

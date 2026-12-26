@@ -480,7 +480,7 @@ impl PageLayout {
                 pin.offset = position(&self.layout.tree, pin.scroll);
             }
         }
-        self.learn(session, false)?;
+        self.learn(session)?;
         self.layout(session, host, viewport)?;
         held.retain_mut(|pin| self.restore(pin));
         let mut releases = true;
@@ -493,9 +493,10 @@ impl PageLayout {
             }
             for Asked { id, range, retained } in asked {
                 session.step(&[Event::RowsWith(id, range, &retained)])?;
+                self.note(session);
             }
             let mut pins = self.pins(viewport, 1, &held);
-            self.learn(session, true)?;
+            self.learn(session)?;
             self.layout(session, host, viewport)?;
             for pin in held.iter_mut().chain(&mut pins) {
                 self.restore(pin);

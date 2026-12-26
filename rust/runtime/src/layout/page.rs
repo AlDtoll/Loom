@@ -49,6 +49,19 @@ fn input<'a>(values: Values<'a>, value: Value) -> Result<Input<'a>> {
     })
 }
 
+pub(super) struct Learned {
+    pub facts: RowFacts,
+    revision: u64,
+    version: u64,
+}
+
+#[derive(Default)]
+struct Dirty {
+    revision: u64,
+    some: Vec<u32>,
+    all: bool,
+}
+
 #[derive(Clone, Copy)]
 struct Bound {
     identity: InstanceId,
@@ -86,9 +99,13 @@ pub struct PageLayout {
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
     pub(super) held: Vec<Pin>,
-    keys: HashMap<u32, Vec<u64>>,
+    keys: HashMap<u32, (u64, Vec<u64>)>,
     pub(super) targets: Vec<Target>,
-    pub(super) facts: HashMap<InstanceId, RowFacts>,
+    pub(super) facts: HashMap<InstanceId, Learned>,
+    learned: u64,
+    versions: u64,
+    relearned: bool,
+    dirty: Dirty,
     revision: u64,
 }
 
@@ -116,6 +133,10 @@ impl Default for PageLayout {
             keys: HashMap::new(),
             targets: Vec::new(),
             facts: HashMap::new(),
+            learned: 0,
+            versions: 0,
+            relearned: false,
+            dirty: Dirty::default(),
             revision: 0,
         }
     }
@@ -399,28 +420,69 @@ impl PageLayout {
         self.bound.get(element as usize).map(|b| b.instance)
     }
 
-    pub(super) fn learn(&mut self, session: &mut Session<'_>, windows_only: bool) -> Result<()> {
-        if self.revision == session.revision() {
+    pub(super) fn note(&mut self, session: &Session<'_>) {
+        let (revision, dirty) = (session.revision(), &mut self.dirty);
+        if dirty.revision == revision {
+            return;
+        }
+        match session.changed() {
+            Some(changed) if dirty.revision + 1 == revision => dirty.some.extend_from_slice(changed),
+            _ => dirty.all = true,
+        }
+        dirty.revision = revision;
+    }
+
+    pub(super) fn learn(&mut self, session: &mut Session<'_>) -> Result<()> {
+        self.note(session);
+        if self.learned == session.revision() {
             return Ok(());
         }
-        let lists: Vec<InstanceId> = session
-            .instances()
-            .iter()
-            .filter(|i| i.kind == Kind::ForEach as u8 && session.lazy_rows(i.identity).is_some())
-            .map(|i| i.identity)
-            .collect();
-        if !windows_only {
-            self.facts.clear();
-        }
-        for id in lists {
-            if !self.facts.contains_key(&id) {
-                self.facts.insert(id, session.row_facts(id)?);
+        let lists: Vec<InstanceId> = if self.dirty.all {
+            let instances = session.instances().iter();
+            instances
+                .filter(|i| i.kind == Kind::ForEach as u8)
+                .map(|i| i.identity)
+                .filter(|&id| session.lazy_rows(id).is_some())
+                .collect()
+        } else {
+            self.lists.iter().map(|&e| self.identity(e)).collect()
+        };
+        for &id in &lists {
+            let revision = session.row_facts_revision(id)?;
+            let known = self.facts.get_mut(&id);
+            if known.as_ref().is_some_and(|known| known.revision == revision) {
+                continue;
             }
+            let facts = session.row_facts(id)?;
+            if let Some(known) = known
+                && known.facts == facts
+            {
+                known.revision = revision;
+                continue;
+            }
+            self.versions += 1;
+            self.relearned = true;
+            let version = self.versions;
+            self.facts.insert(id, Learned { facts, revision, version });
         }
+        if self.facts.len() > lists.len() {
+            self.facts.retain(|id, _| lists.contains(id));
+        }
+        self.learned = session.revision();
         Ok(())
     }
 
+    fn matches(&self, instances: &[Instance]) -> bool {
+        self.elements.len() == instances.len()
+            && self.elements.iter().zip(instances).all(|(&e, i)| {
+                let index = i.row_index.unwrap_or(u32::MAX);
+                self.bound[e as usize].identity == i.identity
+                    && (index == u32::MAX || self.layout.tree.n(e).row == index)
+            })
+    }
+
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
+        self.note(session);
         if self.revision == session.revision() {
             return Ok(());
         }
@@ -429,37 +491,32 @@ impl PageLayout {
             self.pictures = session.document().vectors().len();
         }
         let instances = session.instances();
-        let same = self.elements.len() == instances.len()
-            && self
-                .elements
-                .iter()
-                .zip(instances)
-                .all(|(&e, i)| {
-                    let index = i.row_index.unwrap_or(u32::MAX);
-                    self.bound[e as usize].identity == i.identity
-                        && (index == u32::MAX || self.layout.tree.n(e).row == index)
-                })
-            && self.lists.iter().all(|&list| {
-                let facts = self.facts.get(&self.bound[list as usize].identity);
-                let keys = self.keys.get(&list);
-                facts.map(|f| &f.keys) == keys
-                    && facts.is_none_or(|f| f.sections == self.layout.tree.rows(list).headers)
-            });
-        if instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
+        let all = self.dirty.all;
+        let same = !self.relearned && (!all || self.matches(instances));
+        if all && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
         self.layout.tree.begin_marks();
         if !same {
             self.adopt(instances);
         }
-        for index in 0..instances.len() {
-            self.refresh(session, index)?;
+        if all {
+            for index in 0..instances.len() {
+                self.refresh(session, index)?;
+            }
+        } else {
+            for at in 0..self.dirty.some.len() {
+                self.refresh(session, self.dirty.some[at] as usize)?;
+            }
         }
         if !same {
             self.connect(session)?;
             self.find_targets(session)?;
         }
         self.layout.tree.end_marks();
+        self.dirty.some.clear();
+        self.dirty.all = false;
+        self.relearned = false;
         self.revision = session.revision();
         Ok(())
     }
@@ -605,7 +662,9 @@ impl PageLayout {
         let e = self.elements[index];
         self.lists.push(e);
         let tree = &mut self.layout.tree;
-        let facts = self.facts.get(&session.instances()[index].identity);
+        let learned = self.facts.get(&session.instances()[index].identity);
+        let facts = learned.map(|learned| &learned.facts);
+        let version = learned.map_or(0, |learned| learned.version);
         let hint = |at: usize| {
             facts.and_then(|f| f.heights.get(at)).map_or(0.0, |&h| super::rows::stored(h))
         };
@@ -616,8 +675,8 @@ impl PageLayout {
             tree.mark(e, true, ParentChange::None);
         }
         let keys = facts.map_or(&[][..], |f| &f.keys);
-        let known = self.keys.entry(e).or_default();
-        if tree.rows(e).count() != count || known != keys {
+        let (laid, known) = self.keys.entry(e).or_default();
+        if tree.rows(e).count() != count || (*laid != version && known != keys) {
             tree.forget_laid(e);
             tree.mark(e, true, ParentChange::None);
             let rows = tree.rows_mut(e);
@@ -636,6 +695,7 @@ impl PageLayout {
             known.clear();
             known.extend_from_slice(keys);
         }
+        *laid = version;
         let headers = facts.map_or(&[][..], |f| &f.sections);
         if tree.rows(e).headers != headers {
             let rows = tree.rows_mut(e);

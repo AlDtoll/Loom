@@ -40,6 +40,14 @@ struct Report {
     argument: std::result::Result<f64, [f64; FIELDS]>,
 }
 
+fn holds(session: &Session<'_>, slot: SlotId, v: f64) -> bool {
+    match (session.state().get(slot.0 as usize), number(v)) {
+        (Some(Value::Int(old)), Input::Int(new)) => *old == new,
+        (Some(Value::Double(old)), Input::Double(new)) => *old == new,
+        _ => false,
+    }
+}
+
 fn number(v: f64) -> Input<'static> {
     if !v.is_finite() {
         Input::Int(0)
@@ -157,14 +165,18 @@ impl PageLayout {
         let mut changed = false;
         for report in &reports {
             let before = session.revision();
-            if let Some((slot, position)) = report.offset {
+            if let Some((slot, position)) = report.offset
+                && !holds(session, slot, position)
+            {
                 session.step(&[Event::Set(slot, number(position))])?;
+                self.note(session);
             }
             if let Some((slot, values)) = &report.geometry {
                 let kind = self.layout.tree.n(report.element).kind;
                 let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
                 let record = fields(values, scrolls);
                 session.step(&[Event::Set(*slot, Input::Record(&record))])?;
+                self.note(session);
             }
             if session.revision() == before {
                 continue;
