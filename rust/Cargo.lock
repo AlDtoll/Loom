@@ -264,6 +264,10 @@ name = "loom-runtime-proof"
 version = "0.1.0"
 
 [[package]]
+name = "loom-shader-program"
+version = "0.1.0"
+
+[[package]]
 name = "loom-signatures"
 version = "0.1.0"
 dependencies = [
