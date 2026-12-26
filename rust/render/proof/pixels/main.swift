@@ -114,12 +114,7 @@ func draw(_ range: Range<Int>, _ canvas: Canvas) {
             canvas.clipped(to: Area(rect())) { draw(inner, $0) }
         case "rounded":
             let inner = group(Int(row[6])!)
-            let r = Float(n(5))
-            loom_clip_push(Float(n(1)),Float(n(2)),Float(n(3)),Float(n(4)))
-            loom_round_begin()
-            draw(inner, canvas)
-            loom_round_end(Float(n(1)),Float(n(2)),Float(n(3)),Float(n(4)),r,r,r,r,false)
-            loom_clip_pop()
+            canvas.clipping(rect(), Radii(n(5))) { draw(inner, $0) }
         case "opacity":
             let inner = group(Int(row[2])!)
             let faded = canvas.moved(0, 0, opacity: n(1))

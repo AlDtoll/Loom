@@ -86,7 +86,7 @@ impl Affine {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Edges {
     pub left: f64,
     pub top: f64,

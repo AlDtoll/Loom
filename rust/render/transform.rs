@@ -78,7 +78,7 @@ fn contour(q: Quad, inset: f64, transform: Affine) {
 
 impl Batch<'_> {
     pub(super) fn gradient_picture(
-        &self,
+        &mut self,
         i: u32,
         transform: Affine,
         opacity: f64,
@@ -110,7 +110,7 @@ impl Batch<'_> {
                         .shape
                         .radii
                         .map(|r| (f64::from(r) * transform.magnitude()) as f32);
-                    stage(|s| self.quad(s, quad, opacity));
+                    stage(|s| self.quad(s, quad, opacity))?;
                 } else {
                     contour(q, 0., transform);
                     host::loom_path_fill(faded(q.color, opacity), false);
@@ -138,7 +138,7 @@ impl Batch<'_> {
                         q.shape.radii =
                             q.shape.radii.map(|value| (f64::from(value) * scale) as f32);
                         q.border = (f64::from(q.border) * scale) as f32;
-                        stage(|s| self.quad(s, q, opacity));
+                        stage(|s| self.quad(s, q, opacity))?;
                         continue;
                     }
                     if q.color & 255 != 0 || q.gradient.is_some() {

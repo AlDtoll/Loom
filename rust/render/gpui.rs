@@ -5,6 +5,11 @@ use crate::desktop::{glass, media, text};
 use gpui::{App, CornerCurve, Edges, Window, px, rgba};
 pub use loom_render::{Frame, TableRange, list::*};
 
+use loom_render::clip::RoundedRect;
+
+#[path = "cut.rs"]
+mod cut;
+
 #[path = "transform.rs"]
 mod transform;
 
@@ -124,6 +129,8 @@ struct Batch<'a> {
     list: DisplayList<'a>,
     effects: bool,
     remaining: usize,
+    clips: [RoundedRect; MAX_GROUP_DEPTH],
+    depth: usize,
 }
 
 impl<'a> Batch<'a> {
@@ -132,10 +139,12 @@ impl<'a> Batch<'a> {
             list,
             effects,
             remaining: MAX_COMMANDS * 2,
+            clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
+            depth: 0,
         }
     }
 
-    fn quad(&self, stage: &mut Stage, q: Quad, opacity: f64) {
+    fn emit(&self, stage: &mut Stage, q: Quad, opacity: f64, shift: [f64; 2]) {
         let [x, y, w, h] = placement(q.shape.frame);
         let bounds = rect(x, y, w, h);
         let Some(clip) = stage.visible_clip(Some(bounds)) else {
@@ -151,11 +160,12 @@ impl<'a> Batch<'a> {
             Some((_, [stop])) => Fill::Solid(color(stop.color)),
             Some((angle, stops)) => {
                 let start = stage.frame.stops.len() as u32;
-                stage.frame.stops.extend(
-                    stops
-                        .iter()
-                        .map(|stop| (finite(stop.at), color(stop.color))),
-                );
+                stage.frame.stops.extend(stops.iter().map(|stop| {
+                    (
+                        finite((shift[0] + f64::from(stop.at) * shift[1]) as f32),
+                        color(stop.color),
+                    )
+                }));
                 Fill::Gradient {
                     angle: finite(angle),
                     start,
@@ -193,10 +203,11 @@ impl<'a> Batch<'a> {
                 stage(|s| {
                     for cmd in &commands[..count] {
                         if let Command::Quad(i) = *cmd {
-                            self.quad(s, self.list.quads[i as usize], opacity);
+                            self.quad(s, self.list.quads[i as usize], opacity)?;
                         }
                     }
-                });
+                    Ok::<_, Error>(())
+                })?;
                 commands = &commands[count..];
                 continue;
             }
@@ -266,7 +277,7 @@ impl<'a> Batch<'a> {
                             return Err(Error::Effect);
                         }
                     } else {
-                        stage(|s| self.quad(s, g.panel, opacity));
+                        stage(|s| self.quad(s, g.panel, opacity))?;
                     }
                 }
             }
@@ -397,11 +408,20 @@ impl<'a> Batch<'a> {
                 Ok(())
             }
             Layer::RoundedClip(s) => {
-                let [x, y, w, h] = placement(s.frame);
-                let [a, b, c, d] = s.radii;
+                let scale = stage(|stage| f64::from(stage.scale));
+                let clip = RoundedRect::pixels(s, scale);
+                if !clip.rect.positive() {
+                    return Ok(());
+                }
+                let shape = clip.points(scale);
+                let [x, y, w, h] = placement(shape.frame);
+                let [a, b, c, d] = shape.radii;
                 super::loom_clip_push(x, y, w, h);
                 layer::loom_round_begin();
+                self.clips[self.depth] = clip;
+                self.depth += 1;
                 self.draw(children, opacity)?;
+                self.depth -= 1;
                 layer::loom_round_end(x, y, w, h, a, b, c, d, s.smooth);
                 super::loom_clip_pop();
                 Ok(())

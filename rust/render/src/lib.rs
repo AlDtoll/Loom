@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod clip;
 pub mod geometry;
 
 pub use loom_runtime::model::{Frame, TableRange};

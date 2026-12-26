@@ -221,3 +221,53 @@ fn blur_preserves_clip_radius_and_nested_blur() {
     assert_ne!(square, blurred);
     assert_ne!(square, draw("rounded 18 6 60 60 30 2\nblur 8 1\n"));
 }
+
+#[test]
+fn shifted_rows_and_nested_cards_keep_the_containers_corners() {
+    for scale in [1., 1.5, 2.] {
+        for offset in [0., 0.3, 0.5] {
+            let origin = 20. + offset;
+            let render = |body: &str, count: usize| {
+                let source = format!("rounded {origin} {origin} 80 100 20 {count}\n{body}");
+                capture_fixture(
+                    Fixture::read_at(&source, f64::from(scale)),
+                    scale,
+                    [120., 140.],
+                )
+            };
+            let whole = render(
+                &format!("quad {origin} {origin} 80 100 0 cc222280 0 00000000"),
+                1,
+            );
+            for shift in [0., 8., 17., 20.5, 25.3, 28., 32.] {
+                let y = origin - shift;
+                let rows = (0..5)
+                    .map(|i| {
+                        format!(
+                            "quad {origin} {} 80 33 0 cc222280 0 00000000",
+                            y + f64::from(i) * 33.
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let card = format!(
+                    "rounded {origin} {0} 80 220 8 1\nquad {origin} {0} 80 220 0 cc222280 0 00000000",
+                    y - 40.
+                );
+                for (body, n) in [(rows, 5), (card, 2)] {
+                    let picture = render(&body, n);
+                    assert_eq!(picture.dimensions(), whole.dimensions());
+                    let count = picture
+                        .pixels()
+                        .zip(whole.pixels())
+                        .filter(|(a, b)| a != b)
+                        .count();
+                    assert_eq!(
+                        count, 0,
+                        "{shift} in a list at {offset}, scale {scale}: {body}"
+                    );
+                }
+            }
+        }
+    }
+}
