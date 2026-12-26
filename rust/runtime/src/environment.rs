@@ -49,6 +49,20 @@ pub trait FactHost: Sync {
     fn resolve(&self, values: Values<'_>, queries: &[Query<'_>]) -> Result<Vec<Answer<'_>>>;
 }
 
+enum FactProvider<'a> {
+    Borrowed(&'a dyn FactHost),
+    Owned(std::sync::Arc<dyn FactHost + Send>),
+}
+
+impl FactProvider<'_> {
+    fn host(&self) -> &dyn FactHost {
+        match self {
+            Self::Borrowed(host) => *host,
+            Self::Owned(host) => host.as_ref(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Environment<'a> {
     integers: Option<&'a LocaleInteger>,
@@ -56,7 +70,7 @@ pub struct Environment<'a> {
     pub(crate) library_host: Option<std::sync::Arc<dyn crate::host::LibraryHost>>,
     pub(crate) forms: Option<std::sync::Arc<Forms>>,
     pub(crate) pure: Option<&'a dyn crate::host::PureHost>,
-    provider: Option<(&'a dyn FactHost, [u64; 4])>,
+    provider: Option<(FactProvider<'a>, [u64; 4])>,
     libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
     strings: HashMap<&'a str, &'a str>,
     facts: HashMap<u8, Vec<Fact<'a>>>,
@@ -102,7 +116,19 @@ impl<'a> Environment<'a> {
         Ok(self)
     }
 
-    pub fn with_fact_host(mut self, opcodes: &[u8], host: &'a dyn FactHost) -> Self {
+    pub fn with_fact_host(self, opcodes: &[u8], host: &'a dyn FactHost) -> Self {
+        self.with_provider(opcodes, FactProvider::Borrowed(host))
+    }
+
+    pub fn with_owned_fact_host(
+        self,
+        opcodes: &[u8],
+        host: std::sync::Arc<dyn FactHost + Send>,
+    ) -> Self {
+        self.with_provider(opcodes, FactProvider::Owned(host))
+    }
+
+    fn with_provider(mut self, opcodes: &[u8], host: FactProvider<'a>) -> Self {
         let mut mask = [0; 4];
         for &op in opcodes {
             mask[(op / 64) as usize] |= 1u64 << (op % 64);
@@ -442,6 +468,7 @@ impl Host for &Environment<'_> {
         }
         if !missing.is_empty() {
             let (provider, _) = self.provider.as_ref().ok_or(Error::InvalidReference)?;
+            let provider = provider.host();
             let values = Values {
                 constants: c,
                 arena: a,
