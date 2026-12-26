@@ -22,8 +22,10 @@ obj = out / "geometry.o"
 swift_program = out / "swift-reference"
 rust_program = out / "target" / "release" / "examples" / "compare"
 flags = ["-O", "-wmo", "-package-name", "Loom", "-module-cache-path", str(out / "modules")]
+exports = out / "exports.swift"
+exports.write_text("#if canImport(CoreGraphics)\n@_exported import CoreGraphics\n#endif\n")
 subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomGeometry",
-                "-emit-module-path", module, *sorted((sources / "LoomGeometry").glob("*.swift")), "-o", obj], check=True, cwd=out)
+                "-emit-module-path", module, *sorted((sources / "LoomGeometry").glob("*.swift")), exports, "-o", obj], check=True, cwd=out)
 subprocess.run([swiftc, *flags, "-I", out, *sorted((sources / "LoomCoreAnimation").glob("*.swift")), reference, obj, "-o", swift_program],
                check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
