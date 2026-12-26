@@ -13,7 +13,7 @@ struct Await {
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Pending {
     pub now: f64,
     sequence: u64,

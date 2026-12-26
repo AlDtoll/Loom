@@ -13,7 +13,7 @@ pub(super) struct Timer {
     locals: Vec<Value>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Timers {
     sequence: u64,
     entries: BTreeMap<u64, Timer>,

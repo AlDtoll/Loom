@@ -25,7 +25,11 @@ impl FrameState {
 }
 
 impl Turn<'_, '_> {
-    pub(super) fn changes(&mut self, previous: &FrameState, values: Values<'_>) -> Result<()> {
+    pub(super) fn changes(
+        &mut self,
+        previous: &FrameState,
+        values: Option<Values<'_>>,
+    ) -> Result<()> {
         if previous.watches.is_empty() || self.state.watches.is_empty() {
             return Ok(());
         }
@@ -39,7 +43,9 @@ impl Turn<'_, '_> {
                 let Some(&old) = prior.get(&key) else {
                     continue;
                 };
-                let old = if pass == 0 {
+                let old = if pass == 0
+                    && let Some(values) = values
+                {
                     values.transfer(old, &mut self.state.arena, 0)?
                 } else {
                     old

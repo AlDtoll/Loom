@@ -196,7 +196,7 @@ impl<'a> Hosts<'a> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Effect {
     Await {
         request: u64,

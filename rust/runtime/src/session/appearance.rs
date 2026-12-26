@@ -6,6 +6,7 @@ use crate::layout::{
 };
 use std::collections::HashSet;
 
+#[derive(Clone)]
 pub(super) struct View {
     pub id: InstanceId,
     pub leave: Option<ActionId>,

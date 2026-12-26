@@ -266,7 +266,7 @@ impl Turn<'_, '_> {
         args.iter().map(|&e| self.eval(e, locals)).collect()
     }
 
-    fn sources(&mut self, previous: Option<(&[Subscription], Values<'_>)>) -> Result<()> {
+    fn sources(&mut self, previous: Option<(&[Subscription], Option<Values<'_>>)>) -> Result<()> {
         for (index, source) in self.doc.sources.iter().enumerate() {
             let call = &source.call;
             self.hosts.get(
@@ -284,7 +284,10 @@ impl Turn<'_, '_> {
                 if !changed {
                     let mark = self.state.arena.mark();
                     for (&old, &new) in s.args.iter().zip(&args) {
-                        let old = v.transfer(old, &mut self.state.arena, 0)?;
+                        let old = match v {
+                            Some(values) => values.transfer(old, &mut self.state.arena, 0)?,
+                            None => old,
+                        };
                         if !self.values().equal(old, new)? {
                             changed = true;
                             break;
@@ -1078,6 +1081,65 @@ impl<'a> Session<'a> {
                 result => return result,
             }
         }
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(Error::Limit("revision"))?;
+        let mut reuse = self.trust == Trust::App
+            && self.frame.arena.used_bytes() < self.compact_at
+            && !events.iter().any(|event| matches!(event, Event::Refresh));
+        loop {
+            let ids = Identities::resume(self.next_identity, self.instances(), self.values())?;
+            let mut next = if reuse {
+                let mut next = FrameState {
+                    slots: self.frame.slots.clone(),
+                    views: self.frame.views.clone(),
+                    timers: self.frame.timers.clone(),
+                    pending: self.frame.pending.clone(),
+                    ..Default::default()
+                };
+                if self.projecting {
+                    next.animation_ms = self.frame.animation_ms;
+                    next.effects.clone_from(&self.frame.effects);
+                }
+                next.arena = std::mem::take(&mut self.frame.arena);
+                next
+            } else {
+                self.compact_frame()?
+            };
+            let mark = next.arena.mark();
+            let rebuilt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let prior = (!reuse).then(|| self.values());
+                self.rebuild(events, leaving, &mut next, ids, prior)
+            }))
+            .unwrap_or(Err(Error::PageFault));
+            match rebuilt {
+                Ok(next_identity) => self.next_identity = next_identity,
+                Err(error) => {
+                    if reuse {
+                        next.arena.rewind(mark);
+                        self.frame.arena = next.arena;
+                        if error == Error::Limit("value arena") {
+                            reuse = false;
+                            continue;
+                        }
+                    }
+                    return Err(error);
+                }
+            }
+            for slot in next.written.drain(..) {
+                self.slot_revisions[slot.0 as usize] = revision;
+            }
+            if !reuse {
+                self.compact_at = next.arena.compaction_threshold();
+            }
+            self.frame = next;
+            self.revision = revision;
+            return Ok(());
+        }
+    }
+
+    fn compact_frame(&self) -> Result<FrameState> {
         let mut next = FrameState::default();
         next.arena.app = self.trust == Trust::App;
         next.arena.forms = self
@@ -1109,9 +1171,20 @@ impl<'a> Session<'a> {
             next.slots
                 .push(self.values().transfer(v, &mut next.arena, 0)?);
         }
+        Ok(next)
+    }
+
+    fn rebuild(
+        &self,
+        events: &[Event<'_>],
+        leaving: &[&appearance::View],
+        next: &mut FrameState,
+        ids: Identities,
+        prior: Option<Values<'_>>,
+    ) -> Result<u64> {
         let mut turn = Turn {
             reuse: None,
-            ids: Identities::resume(self.next_identity, self.instances(), self.values())?,
+            ids,
             windows: self
                 .frame
                 .lists
@@ -1126,12 +1199,15 @@ impl<'a> Session<'a> {
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,
-            state: &mut next,
+            state: next,
             budget: Budget::frame(),
         };
         for view in leaving {
             let action = view.leave.ok_or(Error::InvalidReference)?;
-            let mut removed = view.transfer(self.values(), &mut turn.state.arena)?;
+            let mut removed = match prior {
+                Some(values) => view.transfer(values, &mut turn.state.arena)?,
+                None => (**view).clone(),
+            };
             turn.target = Some(removed.id);
             turn.action(action, &mut removed.locals, 0)?;
         }
@@ -1215,10 +1291,13 @@ impl<'a> Session<'a> {
                         .locals
                         .slice(&self.frame.locals)
                         .ok_or(Error::InvalidReference)?;
-                    let mut locals = locals
-                        .iter()
-                        .map(|&v| self.values().transfer(v, &mut turn.state.arena, 0))
-                        .collect::<Result<Vec<_>>>()?;
+                    let mut locals = match prior {
+                        Some(values) => locals
+                            .iter()
+                            .map(|&v| values.transfer(v, &mut turn.state.arena, 0))
+                            .collect::<Result<Vec<_>>>()?,
+                        None => locals.to_vec(),
+                    };
                     if let Event::ActivateWith { arguments, .. } = event {
                         let plain_tap = props
                             .iter()
@@ -1245,22 +1324,11 @@ impl<'a> Session<'a> {
         }
         turn.state.reads.clear();
         turn.build(self.document.root, None, &[], 0)?;
-        turn.changes(&self.frame, self.values())?;
+        turn.changes(&self.frame, prior)?;
         if self.live_sources {
-            turn.sources(Some((&self.frame.subscriptions, self.values())))?;
+            turn.sources(Some((&self.frame.subscriptions, prior)))?;
         }
-        let revision = self
-            .revision
-            .checked_add(1)
-            .ok_or(Error::Limit("revision"))?;
         turn.budget.check_time()?;
-        self.next_identity = turn.ids.next();
-        for slot in next.written.drain(..) {
-            self.slot_revisions[slot.0 as usize] = revision;
-        }
-        self.compact_at = next.arena.compaction_threshold();
-        self.frame = next;
-        self.revision = revision;
-        Ok(())
+        Ok(turn.ids.next())
     }
 }

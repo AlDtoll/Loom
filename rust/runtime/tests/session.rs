@@ -1237,3 +1237,51 @@ fn host_receives_only_unanswered_reads_in_expression_order() {
     );
     assert_eq!(text(&s), "User Alice");
 }
+
+#[test]
+fn full_app_turns_share_unchanged_lists_and_recover_after_rollback_and_compaction() {
+    let data = bytes(
+        "4c4f4f4d0600050001670a66726f6d426f74746f6d0474657874046261636b010102000201080003000305040003030100030209010101010104010003020003900306090005030001000100000300010001010013000001010f00012601020102000000020003040000070000",
+    );
+    let messages = vec![Input::Int(7); 100_000];
+    let mut page = Session::open_with_state(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(SlotId(1), Input::List(&messages))],
+    )
+    .unwrap();
+    fn rows<'a>(page: &'a Session<'_>) -> &'a [Value] {
+        let Value::List(r) = page.state()[1] else {
+            panic!()
+        };
+        page.values().list(r).unwrap()
+    }
+    let start = rows(&page).as_ptr();
+    page.step(&[Event::Clock(0.), Event::Set(SlotId(0), Input::Int(3))])
+        .unwrap();
+    assert_eq!(rows(&page).as_ptr(), start);
+    let chunk = "y".repeat(1 << 20);
+    for _ in 0..8 {
+        assert_eq!(
+            page.step(&[
+                Event::Set(SlotId(0), Input::Text(&chunk)),
+                Event::Set(SlotId(2), Input::Null),
+            ]),
+            Err(Error::InvalidReference)
+        );
+        assert_eq!(page.state()[0], Value::Int(3));
+    }
+    page.step(&[Event::Clock(1.), Event::Set(SlotId(0), Input::Int(4))])
+        .unwrap();
+    assert_eq!(rows(&page).as_ptr(), start);
+    for i in 2..8 {
+        page.step(&[
+            Event::Clock(i as f64),
+            Event::Set(SlotId(0), Input::Text(&chunk)),
+        ])
+        .unwrap();
+    }
+    assert_ne!(rows(&page).as_ptr(), start);
+    assert_eq!(rows(&page).len(), messages.len());
+    assert!(rows(&page).iter().all(|v| *v == Value::Int(7)));
+}
