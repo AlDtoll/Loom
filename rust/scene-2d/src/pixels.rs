@@ -199,7 +199,10 @@ impl Picture<'_> {
         for layer in &m.layers {
             if !layer.visible
                 || !layer.has_valid_extent()
-                || self.draw.is_some_and(|d| !d.contains(&layer.name))
+                || self.draw.is_some_and(|d| {
+                    !d.contains(&layer.name)
+                        && !d.iter().any(|n| loom_strings::equal(n, &layer.name))
+                })
             {
                 continue;
             }

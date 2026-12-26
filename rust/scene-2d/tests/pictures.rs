@@ -283,3 +283,16 @@ fn testALargePictureIsDrawnInTexelsAndThenEnlarged() {
         }
     }
 }
+#[test]
+fn negativeViewportSizeUsesStandardizedEdges() {
+    let map = Tilemap {
+        width: 100,
+        height: 100,
+        tile_width: 1,
+        tile_height: 1,
+        ..Default::default()
+    };
+    let layout = Layout::new(&map, [0.; 2], 1.).unwrap();
+    assert_eq!(layout.chunks([50., 50., -15., -1.]), Some([1, 2, 3, 3]));
+    assert_eq!(layout.chunks([50., 50., -100., 20.]), Some([0, 2, 3, 4]));
+}

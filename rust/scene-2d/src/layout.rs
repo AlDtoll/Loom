@@ -52,8 +52,9 @@ impl Layout {
             if !(size.is_finite() && size > 0.0) {
                 return None;
             }
-            let low = x - origin - size * 0.5;
-            let high = low + (w + size);
+            let start = x - origin;
+            let low = if w < 0. { start + w } else { start } - size * 0.5;
+            let high = low + (w.abs() + size);
             if !low.is_finite() || !high.is_finite() {
                 return None;
             }
@@ -96,7 +97,10 @@ impl Layout {
 
 pub fn layer_index(map: &Tilemap, name: Option<&str>) -> Option<usize> {
     match name {
-        Some(n) => map.layers.iter().position(|l| l.name == n),
+        Some(n) => map
+            .layers
+            .iter()
+            .position(|l| loom_strings::equal(&l.name, n)),
         None => map
             .layers
             .iter()

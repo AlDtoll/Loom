@@ -135,6 +135,7 @@ name = "loom-scene-2d"
 version = "0.1.0"
 dependencies = [
  "loom-game",
+ "loom-strings",
 ]
 
 [[package]]

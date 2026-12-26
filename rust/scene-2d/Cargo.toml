@@ -7,3 +7,4 @@ publish = false
 
 [dependencies]
 loom-game = { path = "../game" }
+loom-strings = { path = "../strings" }

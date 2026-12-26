@@ -155,7 +155,10 @@ fn add_colliders(
         );
     }
     for t in &c.triggers {
-        let index = if let Some(i) = triggers.iter().position(|n| n == &t.name) {
+        let index = if let Some(i) = triggers
+            .iter()
+            .position(|n| loom_strings::equal(n, &t.name))
+        {
             i + 1
         } else if triggers.len() < MAX_TRIGGERS {
             triggers.push(t.name.clone());
@@ -189,6 +192,7 @@ impl Tiles {
             || map.tilesets.len() > MAX_TILESETS
             || map.objects.len() > MAX_OBJECTS
             || !map.layers.iter().all(|l| l.has_valid_extent())
+            || map.layers.iter().map(|l| l.gids.len()).sum::<usize>() > loom_game::MAX_CELLS
             || map.tile_width > MAX_IMAGE_SIDE / CHUNK
             || map.tile_height > MAX_IMAGE_SIDE / CHUNK
         {
@@ -373,7 +377,11 @@ impl Tiles {
         self.map
             .objects
             .iter()
-            .filter(move |o| kind.is_none_or(|n| o.name == n || o.kind == n))
+            .filter(move |o| {
+                kind.is_none_or(|n| {
+                    loom_strings::equal(&o.name, n) || loom_strings::equal(&o.kind, n)
+                })
+            })
             .take(MAX_OBJECTS)
             .map(move |o| {
                 (
@@ -499,7 +507,16 @@ impl Paths {
             .iter()
             .position(|m| m.map.layers.iter().any(|l| l.collides))
             .unwrap_or(0);
-        let t = maps.get_mut(index)?;
+        self.in_map(maps.get_mut(index)?, a, b, diagonal, trust)
+    }
+    pub fn in_map(
+        &mut self,
+        t: &mut Tiles,
+        a: Point,
+        b: Point,
+        diagonal: bool,
+        trust: Trust,
+    ) -> Option<&[Point]> {
         let from = t.layout.cell(a)?;
         let to = t.layout.cell(b)?;
         let grid = t.blocked.get_or_insert_with(|| {
