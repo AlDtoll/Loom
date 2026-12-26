@@ -169,6 +169,139 @@ impl Offer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Choice {
+    pub(crate) instance: u32,
+    pub(crate) identity: crate::identity::InstanceId,
+    pub(crate) revision: u64,
+    pub(crate) option: u32,
+}
+
+pub struct Snapshot<'a> {
+    values: Values<'a>,
+    instance: u32,
+    identity: crate::identity::InstanceId,
+    revision: u64,
+    rtl: bool,
+    offer: Offer,
+}
+
+impl<'a> Snapshot<'a> {
+    fn at(
+        session: &'a crate::session::Session<'_>,
+        instance: u32,
+        rtl: bool,
+    ) -> Result<Option<Self>> {
+        let Some(row) = session.instances().get(instance as usize) else {
+            return Ok(None);
+        };
+        let props = row
+            .properties
+            .slice(session.properties())
+            .ok_or(crate::values::Error::InvalidReference)?;
+        Ok(Offer::read(session.values(), props)?
+            .filter(|offer| offer.offered())
+            .map(|offer| Self {
+                values: session.values(),
+                instance,
+                identity: row.identity,
+                revision: session.revision(),
+                rtl,
+                offer,
+            }))
+    }
+
+    pub fn options(&self, direction: f64, out: &mut Vec<Item>) -> Result<()> {
+        self.offer.options(self.values, direction, self.rtl, out)
+    }
+
+    pub fn choose(&self, direction: f64, index: usize) -> Result<Option<Choice>> {
+        if self.offer.drag {
+            return Ok(None);
+        }
+        let Some(entries) = self.offer.side(direction, self.rtl).entries else {
+            return Ok(None);
+        };
+        let mut records = self.values.list(entries)?.iter().filter_map(|v| match v {
+            Value::Record(id) => Some(*id),
+            _ => None,
+        });
+        let selected = if self.rtl {
+            records.nth_back(index)
+        } else {
+            records.nth(index)
+        };
+        Ok(selected.map(|option| Choice {
+            instance: self.instance,
+            identity: self.identity,
+            revision: self.revision,
+            option,
+        }))
+    }
+}
+
+impl Choice {
+    pub(crate) fn action_id(self, s: &crate::session::Session<'_>) -> Result<Option<String>> {
+        if s.revision() != self.revision
+            || s.instances()
+                .get(self.instance as usize)
+                .is_none_or(|i| i.identity != self.identity)
+        {
+            return Ok(None);
+        }
+        let values = s.values();
+        let (keys, fields) = values.record(self.option)?;
+        for (&key, &value) in keys.iter().zip(fields) {
+            if values.string(key)? == "id" {
+                return values.text(value).map(Some);
+            }
+        }
+        Ok(Some(String::new()))
+    }
+}
+
+impl super::batch::Scene<'_> {
+    pub fn reveal_options<'s>(
+        &self,
+        session: &'s crate::session::Session<'_>,
+        instance: u32,
+    ) -> Result<Option<Snapshot<'s>>> {
+        let Some(t) = self.targets.get(instance as usize) else {
+            return Ok(None);
+        };
+        if t.reveal_edge.is_none()
+            || t.control.disabled
+            || session
+                .instances()
+                .get(instance as usize)
+                .is_none_or(|i| i.identity != t.identity)
+        {
+            return Ok(None);
+        }
+        Snapshot::at(session, instance, t.rtl)
+    }
+
+    pub fn reveal_hit(
+        &self,
+        walk: &mut super::hit::HitWalk,
+        point: super::Point,
+        accepts_drag: bool,
+    ) -> Option<super::hit::Hit> {
+        walk.first(&self.tree, self.root, point, |h| {
+            let Some(t) = self.targets.get(h.instance as usize) else {
+                return false;
+            };
+            t.reveal_edge.is_some_and(|edge| {
+                !t.control.disabled
+                    && (accepts_drag || !t.reveal_drag)
+                    && super::swipe::edge_claims(Some(edge), || {
+                        (h.point.x, self.tree.nodes[h.instance as usize].frame.width)
+                    })
+            })
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Delivery {
     Fill,

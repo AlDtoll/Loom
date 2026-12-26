@@ -32,6 +32,8 @@ pub struct Target {
     pub hover_questions: Option<u8>,
     pub on_scroll: Option<ActionId>,
     pub on_swipe: Option<ActionId>,
+    pub reveal_edge: Option<f64>,
+    pub reveal_drag: bool,
     pub has_swipe_handlers: Option<bool>,
     pub on_drag: Option<ActionId>,
     pub on_press: Option<ActionId>,
@@ -77,6 +79,7 @@ pub struct Scene<'a> {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Input<'a> {
+    RevealOption(super::reveal::Choice),
     Pick {
         instance: u32,
         index: usize,
@@ -190,6 +193,7 @@ pub struct TimedInput<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    RevealOption(super::reveal::Choice),
     Swipe {
         instance: u32,
         action: ActionId,
@@ -394,6 +398,16 @@ impl Controls {
         self.changes.clear();
         for input in events {
             match input.event {
+                Input::RevealOption(choice) => {
+                    if let Some(t) = scene.targets.get(choice.instance as usize)
+                        && t.identity == choice.identity
+                        && !t.control.busy
+                        && !t.control.disabled
+                        && t.reveal_edge.is_some()
+                    {
+                        self.changes.push(Change::RevealOption(choice));
+                    }
+                }
                 Input::Pick { instance, index } => {
                     if let Some(t) = scene.targets.get(instance as usize)
                         && matches!(t.control.kind, Kind::Segments | Kind::StepSlider)

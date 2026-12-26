@@ -99,6 +99,14 @@ fn read_properties(
                 }
             }
             179 | 180 => target.state_content |= color(v)?,
+            138 if p.action.is_some() => {
+                if let Some(offer) = super::reveal::Offer::read(values, props)?
+                    && offer.offered()
+                {
+                    target.reveal_edge = Some(offer.edge.unwrap_or_default());
+                    target.reveal_drag = offer.drag;
+                }
+            }
             157 => target.on_swipe = p.action,
             160 => target.on_hover = p.action,
             171 => target.scrub_hover = p.action.is_some(),

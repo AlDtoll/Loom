@@ -61,6 +61,10 @@ pub struct Tap {
 }
 
 enum Call {
+    Reveal {
+        instance: u32,
+        text: usize,
+    },
     Focus(SlotId, String),
     Write(SlotId, Input<'static>),
     Run {
@@ -73,6 +77,7 @@ enum Call {
 #[derive(Default)]
 pub struct Actions {
     calls: Vec<Call>,
+    reveal_ids: Vec<String>,
     arguments: Vec<Input<'static>>,
 }
 
@@ -253,6 +258,7 @@ impl Actions {
     ) -> Result<()> {
         use Input::{Bool, Double};
         self.calls.clear();
+        self.reveal_ids.clear();
         self.arguments.clear();
         let target = |id: u32| {
             targets
@@ -263,6 +269,16 @@ impl Actions {
         let mut previous_focus = None;
         for &change in changes {
             match change {
+                Change::RevealOption(choice) => {
+                    if let Some(id) = choice.action_id(s)? {
+                        let text = self.reveal_ids.len();
+                        self.reveal_ids.push(id);
+                        self.calls.push(Call::Reveal {
+                            instance: choice.instance,
+                            text,
+                        });
+                    }
+                }
                 Change::Pick { instance, index } => {
                     let t = target(instance)?;
                     let props = properties(s, instance)?;
@@ -528,10 +544,16 @@ impl Actions {
         if self.calls.is_empty() {
             return Ok(false);
         }
+        let ids: Vec<_> = self.reveal_ids.iter().map(|id| [Input::Text(id)]).collect();
         let events: Vec<_> = self
             .calls
             .iter()
             .map(|c| match c {
+                Call::Reveal { instance, text } => Event::ActivateWith {
+                    instance: *instance,
+                    property: 138,
+                    arguments: &ids[*text],
+                },
                 Call::Write(slot, value) => Event::Set(*slot, *value),
                 Call::Focus(slot, value) => Event::Set(*slot, Input::Text(value)),
                 Call::Run {
