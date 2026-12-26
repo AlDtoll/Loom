@@ -247,7 +247,7 @@ impl Aac {
                         if mode == 3 {
                             return Err(Error::BadFormat);
                         }
-                        for mask in &mut self.masks[..w.layout.len()] {
+                        for mask in &mut self.masks[..w.layout().len()] {
                             *mask = mode == 2 || (mode == 1 && bits.read(1) != 0);
                         }
                         mode
@@ -269,16 +269,19 @@ impl Aac {
                         )?;
                     }
                     if mode > 0 {
-                        for (i, band) in self.channels[first].windows.layout.iter().enumerate() {
+                        let (left, right) = self.spectrum.split_at_mut(first + 1);
+                        let (left, right) = (&mut left[first], &mut right[0]);
+                        for (i, band) in self.channels[first].windows.layout().iter().enumerate() {
                             if self.masks[i]
                                 && self.channels[first].books[i] < 13
                                 && self.channels[first + 1].books[i] < 13
                             {
-                                for line in band.ranges().flatten() {
-                                    let mid = self.spectrum[first][line];
-                                    let side = self.spectrum[first + 1][line];
-                                    self.spectrum[first][line] = mid + side;
-                                    self.spectrum[first + 1][line] = mid - side;
+                                for range in band.ranges() {
+                                    for (mid, side) in
+                                        left[range.clone()].iter_mut().zip(&mut right[range])
+                                    {
+                                        (*mid, *side) = (*mid + *side, *mid - *side);
+                                    }
                                 }
                             }
                         }
@@ -288,15 +291,19 @@ impl Aac {
                         self.fill_noise(first + 1, (mode > 0).then_some(first));
                     }
                     if shared.is_some() {
-                        for (i, band) in self.channels[first].windows.layout.iter().enumerate() {
+                        let (left, right) = self.spectrum.split_at_mut(first + 1);
+                        let (left, right) = (&left[first], &mut right[0]);
+                        for (i, band) in self.channels[first].windows.layout().iter().enumerate() {
                             let book = self.channels[first + 1].books[i];
                             if book >= 14 {
                                 let minus = (book == 14) != (mode == 1 && self.masks[i]);
                                 let scale = power(-self.channels[first + 1].factors[i])
                                     * if minus { -1.0 } else { 1.0 };
-                                for line in band.ranges().flatten() {
-                                    self.spectrum[first + 1][line] =
-                                        self.spectrum[first][line] * scale;
+                                for range in band.ranges() {
+                                    for (a, b) in left[range.clone()].iter().zip(&mut right[range])
+                                    {
+                                        *b = *a * scale;
+                                    }
                                 }
                             }
                         }
@@ -343,7 +350,7 @@ impl Aac {
         }
     }
     fn fill_noise(&mut self, index: usize, leader: Option<usize>) {
-        for (i, band) in self.channels[index].windows.layout.iter().enumerate() {
+        for (i, band) in self.channels[index].windows.layout().iter().enumerate() {
             if self.channels[index].books[i] != 13 {
                 continue;
             }

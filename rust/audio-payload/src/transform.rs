@@ -36,15 +36,57 @@ impl Point {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+struct Quartet {
+    real: [f32; 4],
+    imaginary: [f32; 4],
+}
+impl From<[Point; 4]> for Quartet {
+    fn from(v: [Point; 4]) -> Self {
+        Self {
+            real: v.map(|p| p.real),
+            imaginary: v.map(|p| p.imaginary),
+        }
+    }
+}
+impl Quartet {
+    fn butterfly(x: Self, y: Self, root: Self) -> (Self, Self) {
+        let high = y.turned(root);
+        (x.sum(high), x.difference(high))
+    }
+
+    fn turned(self, other: Self) -> Self {
+        Self {
+            real: std::array::from_fn(|i| {
+                self.real[i] * other.real[i] - self.imaginary[i] * other.imaginary[i]
+            }),
+            imaginary: std::array::from_fn(|i| {
+                self.real[i] * other.imaginary[i] + self.imaginary[i] * other.real[i]
+            }),
+        }
+    }
+    fn sum(self, other: Self) -> Self {
+        Self {
+            real: std::array::from_fn(|i| self.real[i] + other.real[i]),
+            imaginary: std::array::from_fn(|i| self.imaginary[i] + other.imaginary[i]),
+        }
+    }
+    fn difference(self, other: Self) -> Self {
+        Self {
+            real: std::array::from_fn(|i| self.real[i] - other.real[i]),
+            imaginary: std::array::from_fn(|i| self.imaginary[i] - other.imaginary[i]),
+        }
+    }
+}
 struct Plan {
     twists: Vec<[Point; 4]>,
-    roots: Vec<[Point; 4]>,
+    roots: Vec<Quartet>,
     order: Vec<usize>,
 }
 
 pub(crate) struct Transform {
     plan: &'static Plan,
-    points: Vec<[Point; 4]>,
+    points: Vec<Quartet>,
 }
 
 static PLANS: [[OnceLock<Plan>; 8]; 2] = [const { [const { OnceLock::new() }; 8] }; 2];
@@ -64,10 +106,10 @@ impl Plan {
         let mut span = 1;
         while span < count {
             for i in 0..span {
-                roots.push(std::array::from_fn(|lane| {
+                roots.push(Quartet::from(std::array::from_fn(|lane| {
                     let index = (i * 4 + lane) * (count / 2 / span);
                     Point::phase(2.0 * PI * index as f64 / (size / 2) as f64, 1.0)
-                }));
+                })));
             }
             span *= 2;
         }
@@ -99,7 +141,7 @@ impl Transform {
         let plan = PLANS[class][slot].get_or_init(|| Plan::new(size, divisor));
         Some(Self {
             plan,
-            points: vec![[Point::default(); 4]; size / 8],
+            points: vec![Quartet::default(); size / 8],
         })
     }
     pub(crate) fn inverse(&mut self, spectrum: &[f32], output: &mut [f32]) -> Option<()> {
@@ -129,29 +171,29 @@ impl Transform {
                     imaginary: d.real,
                 };
                 self.points[self.plan.order[i * 4 + lane]] =
-                    [a.sum(b), c.sum(d), a.difference(b), c.difference(d)];
+                    [a.sum(b), c.sum(d), a.difference(b), c.difference(d)].into();
             }
         }
-        let mut span = 1;
+        let [r0, r1, r2] = *self.plan.roots.first_chunk::<3>()?;
+        for [a, b, c, d] in self.points.as_chunks_mut::<4>().0 {
+            let (x, y) = Quartet::butterfly(*a, *b, r0);
+            let (z, w) = Quartet::butterfly(*c, *d, r0);
+            (*a, *c) = Quartet::butterfly(x, z, r1);
+            (*b, *d) = Quartet::butterfly(y, w, r2);
+        }
+        let mut span = 4;
         while span < count {
             let roots = &self.plan.roots[span - 1..2 * span - 1];
             for block in self.points.chunks_exact_mut(2 * span) {
                 let (left, right) = block.split_at_mut(span);
                 for ((lo, hi), root) in left.iter_mut().zip(right).zip(roots) {
-                    for lane in 0..4 {
-                        let low = lo[lane];
-                        let high = hi[lane].turned(root[lane]);
-                        lo[lane] = low.sum(high);
-                        hi[lane] = low.difference(high);
-                    }
+                    (*lo, *hi) = Quartet::butterfly(*lo, *hi, *root);
                 }
             }
             span *= 2;
         }
         for (point, twist) in self.points.iter_mut().zip(&self.plan.twists) {
-            for lane in 0..4 {
-                point[lane] = point[lane].turned(twist[lane]);
-            }
+            *point = point.turned((*twist).into());
         }
         let (first, rest) = output.split_at_mut(count * 4);
         let (second, rest) = rest.split_at_mut(count * 4);
@@ -172,14 +214,14 @@ impl Transform {
             for lane in 0..4 {
                 let k = lane * 2;
                 let m = 3 - lane;
-                first[k] = inner[lane].imaginary;
-                first[k + 1] = -mirrored[m].real;
-                second[k] = outer[lane].real;
-                second[k + 1] = -last[m].imaginary;
-                third[k] = inner[lane].real;
-                third[k + 1] = -mirrored[m].imaginary;
-                fourth[k] = -outer[lane].imaginary;
-                fourth[k + 1] = last[m].real;
+                first[k] = inner.imaginary[lane];
+                first[k + 1] = -mirrored.real[m];
+                second[k] = outer.real[lane];
+                second[k + 1] = -last.imaginary[m];
+                third[k] = inner.real[lane];
+                third[k + 1] = -mirrored.imaginary[m];
+                fourth[k] = -outer.imaginary[lane];
+                fourth[k + 1] = last.real[m];
             }
         }
         Some(())

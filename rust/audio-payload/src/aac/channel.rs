@@ -7,39 +7,44 @@ pub(super) struct Windows {
     pub sequence: usize,
     pub shape: usize,
     pub bands: usize,
-    pub groups: Vec<Range<usize>>,
+    groups: usize,
     pub offsets: &'static [usize],
-    pub layout: Vec<Band>,
+    layout: [[Band; 15]; 8],
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Band {
-    pub first: usize,
-    pub count: usize,
-    pub width: usize,
+    first: u16,
+    count: u8,
+    width: u16,
 }
 impl Band {
     pub fn ranges(self) -> impl Iterator<Item = Range<usize>> {
         (0..self.count).map(move |i| {
-            let start = self.first + i * 128;
-            start..start + self.width
+            let start = usize::from(self.first) + usize::from(i) * 128;
+            start..start + usize::from(self.width)
         })
     }
 }
 impl Windows {
+    pub fn layout(&self) -> &[Band] {
+        &self.layout.as_flattened()[..self.bands * self.groups]
+    }
+
     pub fn read(bits: &mut Bits<'_>, rate: usize) -> Result<Self, Error> {
         if bits.read(1) != 0 {
             return Err(Error::BadFormat);
         }
         let sequence = bits.read(2) as usize;
         let shape = bits.read(1) as usize;
-        let mut groups = vec![0..1];
+        let mut groups = 1;
+        let mut lengths = [1u8; 8];
         let (bands, offsets) = if sequence == 2 {
             let count = bits.read(4) as usize;
-            for i in 1..8 {
+            for _ in 1..8 {
                 if bits.read(1) != 0 {
-                    groups.last_mut().ok_or(Error::BadFormat)?.end += 1;
+                    lengths[groups - 1] += 1;
                 } else {
-                    groups.push(i..i + 1);
+                    groups += 1;
                 }
             }
             (count, tables::SHORT[tables::SHORT_TABLES[rate]])
@@ -53,15 +58,18 @@ impl Windows {
         if bands >= offsets.len() {
             return Err(Error::BadFormat);
         }
-        let mut layout = Vec::with_capacity(bands * groups.len());
-        for group in &groups {
-            for band in 0..bands {
-                layout.push(Band {
-                    first: group.start * 128 + offsets[band],
-                    count: group.len(),
-                    width: offsets[band + 1] - offsets[band],
-                });
+        let mut layout = [[Band::default(); 15]; 8];
+        let mut start = 0;
+        let mut slots = layout.as_flattened_mut().iter_mut();
+        for &count in &lengths[..groups] {
+            for pair in offsets.windows(2).take(bands) {
+                *slots.next().ok_or(Error::BadFormat)? = Band {
+                    first: (start + pair[0]) as u16,
+                    count,
+                    width: (pair[1] - pair[0]) as u16,
+                };
             }
+            start += usize::from(count) * 128;
         }
         Ok(Self {
             sequence,
@@ -119,7 +127,7 @@ impl Channel {
             return Err(Error::BadFormat);
         }
         spectrum.fill(0.0);
-        for (i, band) in self.windows.layout.iter().enumerate() {
+        for (i, band) in self.windows.layout().iter().enumerate() {
             let book = self.books[i];
             if !(1..=11).contains(&book) {
                 continue;
@@ -143,9 +151,9 @@ impl Channel {
         for (line, amount) in pulses {
             if let Some(i) = self
                 .windows
-                .layout
+                .layout()
                 .iter()
-                .position(|b| line < b.first + b.width)
+                .position(|b| line < usize::from(b.first + b.width))
             {
                 if (1..=11).contains(&self.books[i]) {
                     let value = spectrum[line];
@@ -157,7 +165,7 @@ impl Channel {
             }
         }
         if pulsed {
-            for (i, band) in self.windows.layout.iter().enumerate() {
+            for (i, band) in self.windows.layout().iter().enumerate() {
                 if (1..=11).contains(&self.books[i]) {
                     for range in band.ranges() {
                         for sample in &mut spectrum[range] {
@@ -175,7 +183,7 @@ impl Channel {
         let bands = self.windows.bands;
         let width = if self.windows.sequence == 2 { 3 } else { 5 };
         let escape = (1 << width) - 1;
-        for _ in &self.windows.groups {
+        for _ in 0..self.windows.groups {
             let mut left = bands;
             while left > 0 {
                 let book = bits.read(4) as usize;

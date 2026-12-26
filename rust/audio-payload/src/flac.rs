@@ -193,23 +193,36 @@ fn residuals(bits: &mut Bits<'_>, output: &mut [i32], order: usize) -> Result<()
             }
         } else {
             let mut overflow = false;
-            for sample in &mut output[start..end] {
-                let word = bits.window();
-                let leading = word.leading_zeros();
-                let consumed = leading + 1 + parameter;
-                let (zeros, folded) = if consumed <= 56 && bits.require(consumed as usize).is_ok() {
-                    bits.skip(consumed as usize);
-                    let remainder = (word >> (64 - consumed)) & ((1 << parameter) - 1);
-                    (
-                        u64::from(leading),
-                        (u64::from(leading) << parameter) | remainder,
-                    )
+            let mask = (1u64 << parameter) - 1;
+            let mut samples = &mut output[start..end];
+            while !samples.is_empty() {
+                let mut word = bits.window();
+                let mut left = 56u32;
+                if bits.require(56).is_ok() {
+                    while !samples.is_empty() {
+                        let leading = word.leading_zeros();
+                        let consumed = leading + 1 + parameter;
+                        if consumed > left {
+                            break;
+                        }
+                        let remainder = (word >> (64 - consumed)) & mask;
+                        let folded = (u64::from(leading) << parameter) | remainder;
+                        overflow |= folded > u64::from(u32::MAX);
+                        samples[0] = (folded >> 1) as i32 ^ -(folded as i32 & 1);
+                        word <<= consumed;
+                        left -= consumed;
+                        samples = &mut samples[1..];
+                    }
+                }
+                if left < 56 {
+                    bits.skip((56 - left) as usize);
                 } else {
                     let zeros = bits.zeros()? as u64;
-                    (zeros, (zeros << parameter) | bits.read(parameter))
-                };
-                overflow |= zeros > u64::from(u32::MAX >> parameter);
-                *sample = (folded >> 1) as i32 ^ -(folded as i32 & 1);
+                    let folded = (zeros << parameter) | bits.read(parameter);
+                    overflow |= zeros > u64::from(u32::MAX >> parameter);
+                    samples[0] = (folded >> 1) as i32 ^ -(folded as i32 & 1);
+                    samples = &mut samples[1..];
+                }
             }
             if overflow {
                 return Err(Error::BadFormat);
@@ -502,4 +515,49 @@ pub fn decode_flac(input: &[u8], limits: Limits) -> Result<Payload, Error> {
         frames: frames as i64,
         samples,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rice_partitions_cross_word_boundaries() {
+        for parameter in 0..31 {
+            for padding in 0..8 {
+                let mut encoded = "0".repeat(padding);
+                encoded.push_str(&format!("010000{parameter:05b}"));
+                let mut expected = Vec::new();
+                for quotient in [0u64, 1, 2, 3, 7, 31, 55, 56, 64, 77, 0, 0, 1] {
+                    let remainder = (quotient * 17 + 9) & ((1 << parameter) - 1);
+                    let value = (quotient << parameter) | remainder;
+                    if value > u64::from(u32::MAX) {
+                        continue;
+                    }
+                    encoded.push_str(&"0".repeat(quotient as usize));
+                    encoded.push('1');
+                    if parameter != 0 {
+                        encoded.push_str(&format!("{remainder:0parameter$b}"));
+                    }
+                    expected.push((value >> 1) as i32 ^ -(value as i32 & 1));
+                }
+                let end = encoded.len();
+                encoded.push_str(&"0".repeat((8 - end % 8) % 8));
+                let bytes: Vec<_> = encoded
+                    .as_bytes()
+                    .chunks_exact(8)
+                    .map(|byte| byte.iter().fold(0u8, |v, b| (v << 1) | (b - b'0')))
+                    .collect();
+                let mut output = vec![0; expected.len()];
+                let mut bits = Bits::new(&bytes).unwrap();
+                bits.skip(padding);
+                residuals(&mut bits, &mut output, 0).unwrap();
+                assert_eq!(bits.position, end);
+                assert_eq!(output, expected);
+                let mut short = Bits::new(&bytes[..bytes.len() - 1]).unwrap();
+                short.skip(padding);
+                assert_eq!(residuals(&mut short, &mut output, 0), Err(Error::Truncated));
+            }
+        }
+    }
 }

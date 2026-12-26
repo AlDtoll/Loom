@@ -37,6 +37,7 @@ static INDEX: LazyLock<[Book; 12]> = LazyLock::new(|| {
     })
 });
 
+#[inline(always)]
 fn codeword(book: &Book, window: u64) -> (usize, usize) {
     let entry = book.quick[(window >> 55) as usize];
     if entry != 0 {
@@ -136,6 +137,7 @@ static SIGN_BITS: [[[u32; 4]; 16]; 16] = {
     }
     table
 };
+#[inline(always)]
 fn tuple(bits: &mut Bits<'_>, book: &Book, symbols: &[Symbol]) -> Result<[f32; 4], Error> {
     let window = bits.window();
     let (symbol, length) = codeword(book, window);
