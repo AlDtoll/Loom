@@ -305,6 +305,7 @@ mod tests {
     use super::*;
     use crate::{
         binary::DecodeProfile,
+        controls::actions::Actions,
         controls::batch::{Change, Controls, Input, TimedInput},
         document::decode,
         layout::{
@@ -313,7 +314,6 @@ mod tests {
             page::{TextHost, TextItem},
         },
         model::{Frame, Trust},
-        session::Event,
     };
 
     struct Measure;
@@ -394,13 +394,18 @@ mod tests {
                 }
             ]
         );
+        let changes = changes.to_vec();
         let captured = controls.capture_instances(session.instances());
-        session
-            .step(&[Event::Activate {
-                instance: row,
-                property: 35,
-            }])
-            .unwrap();
+        assert!(
+            Actions::default()
+                .dispatch(
+                    &mut session,
+                    scene.targets,
+                    &changes,
+                    |_, _, _| unreachable!()
+                )
+                .unwrap()
+        );
         page.layout(&session, &mut Measure, size).unwrap();
         view.sync(&session, &mut page).unwrap();
         controls.rebind_instances(captured, session.instances());

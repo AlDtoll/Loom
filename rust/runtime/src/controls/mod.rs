@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod actions;
 pub mod batch;
 pub mod characters;
 pub mod clipboard;
