@@ -78,6 +78,7 @@ struct Decoder {
     spectra: Vec<Vec<f32>>,
     tails: Vec<Vec<f32>>,
     wave: Vec<f32>,
+    residue_scratch: residue::Scratch,
 }
 impl Decoder {
     fn new(channels: usize, sizes: [usize; 2], setup: &[u8]) -> Result<Self, Error> {
@@ -138,6 +139,7 @@ impl Decoder {
             spectra: vec![vec![0.0; sizes[1] / 2]; channels],
             tails: vec![Vec::new(); channels],
             wave: vec![0.0; sizes[1]],
+            residue_scratch: residue::Scratch::default(),
         })
     }
     fn mode(&self, b: &mut Bits<'_>) -> Result<(bool, usize), Error> {
@@ -175,7 +177,15 @@ impl Decoder {
             }
         }
         for (chs, r) in &map.groups {
-            self.residues[*r].decode(&mut b, &self.books, &mut self.spectra, chs, &heard, count);
+            self.residues[*r].decode(
+                &mut b,
+                &self.books,
+                &mut self.spectra,
+                chs,
+                &heard,
+                count,
+                &mut self.residue_scratch,
+            );
         }
         for &(a, c) in map.couples.iter().rev() {
             if heard[a] || heard[c] {
@@ -252,7 +262,7 @@ pub fn decode_ogg(input: &[u8], limits: Limits) -> Result<Payload, Error> {
     }
     open(packet(1), 3)?;
     let mut decoder = Decoder::new(channels, sizes, packet(2))?;
-    let longest = (limits.max_seconds * f64::from(rate)) as i64;
+    let longest = limits.max_frames(i64::from(rate));
     let mut marks = file.marks.iter().filter(|m| m.packets > 3);
     let first = marks.next();
     let final_mark = marks.last().or(first);

@@ -79,8 +79,8 @@ pub(crate) fn decode(
         return Err(Error::BadFormat);
     }
     let valid = end - skipped;
-    let longest = ((limits.max_seconds * rate as f64) as i64)
-        .max(0)
+    let longest = limits
+        .max_frames(rate)
         .min(limits.max_payload_bytes.saturating_sub(16).max(0) / 4 / channels as i64)
         as usize;
     let mut unheard = skipped;

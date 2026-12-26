@@ -583,3 +583,6 @@ pub fn decode_mp3(input: &[u8], limits: Limits) -> Result<Payload, Error> {
         },
     )
 }
+
+#[cfg(test)]
+mod equivalence;

@@ -7,7 +7,33 @@ fn sin(n: usize, d: usize) -> f32 {
     (n as f64 * PI / d as f64).sin() as f32
 }
 const RT: f32 = 0.8660254;
-fn dct6(x: [f32; 6]) -> [f32; 6] {
+#[derive(Clone, Copy)]
+struct Lanes([f32; 8]);
+
+impl std::ops::Add for Lanes {
+    type Output = Self;
+    #[inline(always)]
+    fn add(self, rhs: Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] + rhs.0[i]))
+    }
+}
+impl std::ops::Sub for Lanes {
+    type Output = Self;
+    #[inline(always)]
+    fn sub(self, rhs: Self) -> Self {
+        Self(std::array::from_fn(|i| self.0[i] - rhs.0[i]))
+    }
+}
+impl std::ops::Mul<f32> for Lanes {
+    type Output = Self;
+    #[inline(always)]
+    fn mul(self, rhs: f32) -> Self {
+        Self(self.0.map(|x| x * rhs))
+    }
+}
+
+#[inline(always)]
+fn dct6(x: [Lanes; 6]) -> [Lanes; 6] {
     let [x0, x1, x2, x3, x4, x5] = x;
     let c = cos(1, 8);
     let s = sin(1, 8);
@@ -31,77 +57,69 @@ fn dct6(x: [f32; 6]) -> [f32; 6] {
     let e1 = p1b * RT;
     [c10 + p0a, c11 + p1a, d1 + e1, d0 + e0, d0 - e0, d1 - e1]
 }
-fn dct3(x: &[f32], out: &mut [f32]) {
-    let n = x.len();
-    let half = n / 2;
-    if n == 4 {
-        let u = x[0] + x[3];
-        let t = x[1] + x[2];
-        let v = x[0] - x[3];
-        let w = x[1] - x[2];
-        out.copy_from_slice(&[
-            u + t,
-            v * cos(1, 8) + w * sin(1, 8),
-            (u - t) * cos(1, 4),
-            v * sin(1, 8) - w * cos(1, 8),
-        ]);
-        return;
-    }
-    let mut a = [0.0; 8];
-    let mut b = [0.0; 8];
-    for i in 0..half {
-        a[i] = x[i] + x[n - 1 - i];
-        b[i] = x[i] - x[n - 1 - i];
-    }
-    let mut e = [0.0; 8];
-    let mut o = [0.0; 8];
-    dct3(&a[..half], &mut e[..half]);
-    dct4(&b[..half], &mut o[..half]);
-    for i in 0..half {
-        out[2 * i] = e[i];
-        out[2 * i + 1] = o[i];
-    }
+#[inline(always)]
+fn cosine_four(x: [f32; 4]) -> [f32; 4] {
+    let u = x[0] + x[3];
+    let t = x[1] + x[2];
+    let v = x[0] - x[3];
+    let w = x[1] - x[2];
+    [
+        u + t,
+        v * cos(1, 8) + w * sin(1, 8),
+        (u - t) * cos(1, 4),
+        v * sin(1, 8) - w * cos(1, 8),
+    ]
 }
+
+#[inline(always)]
+fn cosine_split<const N: usize, const H: usize>(
+    x: [f32; N],
+    even: impl Fn([f32; H]) -> [f32; H],
+    odd: impl Fn([f32; H]) -> [f32; H],
+) -> [f32; N] {
+    let e = even(std::array::from_fn(|i| x[i] + x[N - 1 - i]));
+    let o = odd(std::array::from_fn(|i| x[i] - x[N - 1 - i]));
+    std::array::from_fn(|i| if i % 2 == 0 { e[i / 2] } else { o[i / 2] })
+}
+
 static ROTATIONS: LazyLock<[[[f32; 2]; 8]; 3]> = LazyLock::new(|| {
     std::array::from_fn(|p| {
         std::array::from_fn(|i| [cos(2 * i + 1, 16 << p), sin(2 * i + 1, 16 << p)])
     })
 });
-fn dct4(x: &[f32], out: &mut [f32]) {
-    let half = x.len() / 2;
-    let rot = &ROTATIONS[x.len().trailing_zeros() as usize - 2];
-    let mut u = [0.0; 8];
-    let mut v = [0.0; 8];
-    for i in 0..half {
-        let [c, s] = rot[i];
-        let a = x[i];
-        let b = x[x.len() - 1 - i];
-        u[i] = a * c + b * s;
-        v[i] = if x.len() == 4 && i == 1 {
-            a * s - b * c
+
+#[inline(always)]
+fn rotated_split<const N: usize, const H: usize>(
+    x: [f32; N],
+    turn: impl Fn([f32; H]) -> [f32; H],
+) -> [f32; N] {
+    let rot = &ROTATIONS[N.trailing_zeros() as usize - 2];
+    let p = turn(std::array::from_fn(|i| {
+        x[i] * rot[i][0] + x[N - 1 - i] * rot[i][1]
+    }));
+    let q = turn(std::array::from_fn(|i| {
+        if N == 4 && i == 1 {
+            x[i] * rot[i][1] - x[N - 1 - i] * rot[i][0]
         } else {
-            (b * c - a * s) * if i % 2 == 0 { 1.0 } else { -1.0 }
-        };
+            (x[N - 1 - i] * rot[i][0] - x[i] * rot[i][1]) * if i % 2 == 0 { 1.0 } else { -1.0 }
+        }
+    }));
+    let mut result = [0.0; N];
+    result[0] = p[0];
+    for i in 1..H {
+        result[2 * i - 1] = p[i] - q[H - i];
+        result[2 * i] = p[i] + q[H - i];
     }
-    let mut p = [0.0; 8];
-    let mut q = [0.0; 8];
-    if half == 2 {
-        p[0] = u[0] + u[1];
-        p[1] = (u[0] - u[1]) * cos(1, 4);
-        q[0] = v[0] + v[1];
-        q[1] = (v[0] - v[1]) * cos(1, 4);
-    } else {
-        dct3(&u[..half], &mut p[..half]);
-        dct3(&v[..half], &mut q[..half]);
-    }
-    out[0] = p[0];
-    for i in 1..half {
-        out[i * 2 - 1] = p[i] - q[half - i];
-        out[i * 2] = p[i] + q[half - i];
-    }
-    out[x.len() - 1] = -q[0];
+    result[N - 1] = -q[0];
+    result
 }
 
+#[inline(always)]
+fn cosine_eight(x: [f32; 8]) -> [f32; 8] {
+    cosine_split(x, cosine_four, |v| {
+        rotated_split(v, |[a, b]| [a + b, (a - b) * cos(1, 4)])
+    })
+}
 fn shape(kind: usize, i: usize) -> f32 {
     let long = (PI / 36.0 * (i as f64 + 0.5)).sin() as f32;
     match kind {
@@ -163,19 +181,24 @@ impl Default for Synth {
 impl Synth {
     pub fn render(&mut self, spec: &[f32; 576], kind: usize, mixed: bool, out: &mut Vec<f32>) {
         let mut block = [[0.0; 32]; 36];
-        for band in 0..32 {
-            let x = &spec[18 * band..18 * band + 18];
+        for base in (0..32).step_by(8) {
+            let lines: [Lanes; 18] = std::array::from_fn(|line| {
+                Lanes(std::array::from_fn(|lane| spec[(base + lane) * 18 + line]))
+            });
             if kind == 2 {
                 for w in 0..3 {
-                    let tmp = dct6(std::array::from_fn(|i| x[w + 3 * i]));
-                    for (p, &sum) in tmp.iter().enumerate() {
+                    let tmp = dct6(std::array::from_fn(|i| lines[w + 3 * i]));
+                    for (p, sum) in tmp.iter().enumerate() {
                         for j in [if p < 3 { 9 + p } else { p - 3 }, 8 - p] {
-                            let fold = if mixed && band < 2 {
-                                0.0
-                            } else {
-                                SHAPES[2][j] * if j < 3 { 1.0 } else { -1.0 }
-                            };
-                            block[6 + w * 6 + j][band] += sum * fold;
+                            let factor = SHAPES[2][j] * if j < 3 { 1.0 } else { -1.0 };
+                            for lane in 0..8 {
+                                let fold = if mixed && base + lane < 2 {
+                                    0.0
+                                } else {
+                                    factor
+                                };
+                                block[6 + w * 6 + j][base + lane] += sum.0[lane] * fold;
+                            }
                         }
                     }
                 }
@@ -183,13 +206,13 @@ impl Synth {
                     continue;
                 }
             }
-            let t = dct6(std::array::from_fn(|i| x[3 * i + 1]));
-            let a = dct6(std::array::from_fn(|i| x[3 * i] + x[3 * i + 2]));
+            let t = dct6(std::array::from_fn(|i| lines[3 * i + 1]));
+            let a = dct6(std::array::from_fn(|i| lines[3 * i] + lines[3 * i + 2]));
             let b = dct6(std::array::from_fn(|i| {
                 if i % 2 == 0 {
-                    x[3 * i] - x[3 * i + 2]
+                    lines[3 * i] - lines[3 * i + 2]
                 } else {
-                    x[3 * i + 2] - x[3 * i]
+                    lines[3 * i + 2] - lines[3 * i]
                 }
             }));
             for q in 0..6 {
@@ -200,18 +223,24 @@ impl Synth {
                 let e = r * RT;
                 for (place, sum) in [(q, t[q] + p), (11 - q, d + e), (12 + q, d - e)] {
                     for j in [if place < 9 { 27 + place } else { place - 9 }, 26 - place] {
-                        let shape = if mixed && band < 2 {
-                            SHAPES[0][j]
+                        let sign = if j < 9 { 1.0 } else { -1.0 };
+                        let fold = (if kind == 2 { 0.0 } else { SHAPES[kind][j] }) * sign;
+                        if mixed && base == 0 {
+                            for lane in 0..8 {
+                                let gain = if lane < 2 { SHAPES[0][j] * sign } else { fold };
+                                let sample = sum.0[lane] * gain;
+                                if kind == 2 {
+                                    block[j][lane] += sample;
+                                } else {
+                                    block[j][lane] = sample;
+                                }
+                            }
                         } else if kind == 2 {
-                            0.0
+                            for lane in 0..8 {
+                                block[j][base + lane] += sum.0[lane] * fold;
+                            }
                         } else {
-                            SHAPES[kind][j]
-                        };
-                        let v = sum * (shape * if j < 9 { 1.0 } else { -1.0 });
-                        if kind == 2 {
-                            block[j][band] += v;
-                        } else {
-                            block[j][band] = v;
+                            block[j][base..base + 8].copy_from_slice(&(sum * fold).0);
                         }
                     }
                 }
@@ -225,10 +254,8 @@ impl Synth {
             self.tail[time] = block[time + 18];
             let even: [f32; 16] = std::array::from_fn(|i| values[i] + values[31 - i]);
             let odd: [f32; 16] = std::array::from_fn(|i| values[i] - values[31 - i]);
-            let mut e = [0.0; 16];
-            let mut d = [0.0; 16];
-            dct3(&even, &mut e);
-            dct4(&odd, &mut d);
+            let e = cosine_split(even, cosine_eight, |v| rotated_split(v, cosine_four));
+            let d = rotated_split(odd, cosine_eight);
             self.newest = (self.newest + 60) & 63;
             let n = self.newest;
             for i in 0..16 {
