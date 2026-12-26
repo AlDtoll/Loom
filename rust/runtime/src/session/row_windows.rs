@@ -1,5 +1,11 @@
 use super::*;
 
+pub struct Rearranged {
+    pub before: u32,
+    pub order: Vec<Range<u32>>,
+    pub lists: Vec<InstanceId>,
+}
+
 struct Edit {
     list: u32,
     id: InstanceId,
@@ -280,7 +286,12 @@ impl Session<'_> {
         };
         self.next_identity = next_identity;
         self.frame.reused.clear();
-        if edits.iter().any(Edit::changes) {
+        let mut news = Rearranged {
+            before: count as u32,
+            order: std::iter::once(0..count as u32).collect(),
+            lists: edits.iter().filter(|edit| edit.changes()).map(|edit| edit.id).collect(),
+        };
+        if !news.lists.is_empty() {
             let order = ordered(count as u32, &edits, placed);
             let left = self.frame.instances.len() - leaving;
             let moved = self.frame.arrange(&order, left);
@@ -292,6 +303,7 @@ impl Session<'_> {
                 }
             }
             self.frame.local_plan = None;
+            news.order = order;
         }
         for edit in edits {
             if let Some(list) = self.frame.lists.get_mut(&edit.id) {
@@ -299,7 +311,7 @@ impl Session<'_> {
             }
         }
         self.frame.changed = None;
-        self.frame.only_rows = true;
+        self.frame.rearranged = Some(news);
         if !self.projecting {
             self.frame.effects.clear();
             self.frame.animation_ms = 0;

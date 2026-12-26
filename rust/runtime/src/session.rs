@@ -9,6 +9,7 @@ mod row_facts;
 mod row_inputs;
 mod row_search;
 mod row_windows;
+pub use row_windows::Rearranged;
 pub use row_edit::Edit;
 pub use row_facts::RowFacts;
 pub use row_inputs::RowInputs;
@@ -209,7 +210,7 @@ struct FrameState {
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
-    only_rows: bool,
+    rearranged: Option<Rearranged>,
     leaving: usize,
     reused: Vec<Range<u32>>,
     lists: HashMap<InstanceId, rows::List>,
@@ -1065,8 +1066,8 @@ impl<'a> Session<'a> {
         self.frame.changed.as_deref()
     }
 
-    pub fn changed_only_rows(&self) -> bool {
-        self.frame.only_rows
+    pub fn rearranged(&self) -> Option<&Rearranged> {
+        self.frame.rearranged.as_ref()
     }
 
     pub fn reused_instances(&self) -> &[Range<u32>] {

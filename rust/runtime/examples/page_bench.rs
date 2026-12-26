@@ -126,7 +126,7 @@ fn timed(count: usize, mut run: impl FnMut(usize)) -> Vec<u128> {
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [bundle, width, height, slot, first, second, mode] = &arguments[..] else {
-        eprintln!("page_bench BUNDLE WIDTH HEIGHT SLOT FIRST SECOND time|hold|open|change|scroll");
+        eprintln!("page_bench BUNDLE WIDTH HEIGHT SLOT FIRST SECOND time|hold|open|change|scroll|travel");
         std::process::exit(2);
     };
     let bytes = std::fs::read(format!("{bundle}/page.loomb")).unwrap();
@@ -177,9 +177,13 @@ fn main() {
     if let Some(target) = open.scrollable(open.page.root()) {
         let back = open.page.layout.offset(target).y > 0.0;
         let distance = if back { -40.0 } else { 40.0 };
-        let frames = [300, 200_000][usize::from(mode == "scroll")];
+        let frames = [300, 200_000][usize::from(matches!(mode.as_str(), "scroll" | "travel"))];
         staged("scroll", frames, &mut open, |open, at| {
-            let turns = mode == "scroll" && at / 8 % 2 == 1;
+            let turns = match mode.as_str() {
+                "scroll" => at / 8 % 2 == 1,
+                "travel" => at / 150 % 2 == 1,
+                _ => false,
+            };
             open.page.scroll_by(target, if turns { -distance } else { distance });
             open.update();
         });

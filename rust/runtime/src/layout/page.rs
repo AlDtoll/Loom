@@ -77,17 +77,17 @@ pub(super) struct Rest {
 struct Dirty {
     revision: u64,
     some: Vec<u32>,
-    elements: Vec<u32>,
+    pub(super) elements: Vec<u32>,
     rows: bool,
     all: bool,
 }
 
 #[derive(Clone, Copy)]
-struct Bound {
-    identity: InstanceId,
-    node: u32,
-    instance: u32,
-    content: u64,
+pub(super) struct Bound {
+    pub(super) identity: InstanceId,
+    pub(super) node: u32,
+    pub(super) instance: u32,
+    pub(super) content: u64,
 }
 
 pub struct TextItem<'a> {
@@ -113,15 +113,15 @@ pub struct PageLayout {
     pub(crate) reaches: Vec<[f32; 4]>,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
-    root: u32,
-    bound: Vec<Bound>,
-    elements: Vec<u32>,
-    by_identity: Map<InstanceId, u32>,
-    first_child: Vec<u32>,
-    next_sibling: Vec<u32>,
-    last_child: Vec<u32>,
-    children: Vec<u32>,
-    removed: Vec<u32>,
+    pub(super) root: u32,
+    pub(super) bound: Vec<Bound>,
+    pub(super) elements: Vec<u32>,
+    pub(super) by_identity: Map<InstanceId, u32>,
+    pub(super) first_child: Vec<u32>,
+    pub(super) next_sibling: Vec<u32>,
+    pub(super) last_child: Vec<u32>,
+    pub(super) children: Vec<u32>,
+    pub(super) removed: Vec<u32>,
     pub(super) flights: Flights,
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
@@ -573,7 +573,7 @@ impl PageLayout {
         let next = dirty.revision + 1 == revision && self.revision != 0;
         match session.changed() {
             Some(changed) if next && !dirty.rows => dirty.some.extend_from_slice(changed),
-            None if next && session.changed_only_rows() => {
+            None if next && session.rearranged().is_some() => {
                 let known = dirty.some.drain(..).map(|index| self.elements[index as usize]);
                 dirty.elements.extend(known);
                 dirty.rows = true;
@@ -581,6 +581,18 @@ impl PageLayout {
             _ => dirty.all = true,
         }
         dirty.revision = revision;
+    }
+
+    pub(super) fn is_all_dirty(&self) -> bool {
+        self.dirty.all
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(super) fn has_relearned(&self) -> bool {
+        self.relearned
     }
 
     pub(super) fn has_changes(&self) -> bool {
@@ -655,12 +667,17 @@ impl PageLayout {
         let instances = session.instances();
         let all = self.dirty.all;
         let moved = all || self.dirty.rows;
-        let same = !self.relearned && (!moved || self.matches(instances));
-        if moved && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
+        let news = self.rearranged(session);
+        let same = !self.relearned && news.is_none() && (!moved || self.matches(instances));
+        if moved && news.is_none() && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
         self.layout.tree.begin_marks();
-        if !same {
+        let joined = match news {
+            Some(news) => Some(self.follow(session, news)?),
+            None => None,
+        };
+        if !same && joined.is_none() {
             self.adopt(instances);
         }
         if all {
@@ -678,8 +695,15 @@ impl PageLayout {
                 }
             }
         }
-        if !same {
-            self.connect(session)?;
+        if let Some(joined) = joined {
+            let fresh = joined.fresh.clone();
+            self.join(session, joined)?;
+            self.release();
+            self.follow_targets(session, fresh)?;
+        } else if !same {
+            self.lists.clear();
+            self.connect(session, 0..instances.len())?;
+            self.release();
             self.find_targets(session)?;
         }
         self.layout.tree.end_marks();
@@ -692,6 +716,43 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(super) fn create(&mut self, instance: &Instance) -> u32 {
+        let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
+        let e = self.layout.tree.create(kind, LayoutStyle::default());
+        let bound = Bound {
+            identity: instance.identity,
+            node: instance.node.0,
+            instance: 0,
+            content: 0,
+        };
+        if e as usize == self.bound.len() {
+            self.bound.push(bound);
+            self.paints.push(Paint::default());
+        } else {
+            self.bound[e as usize] = bound;
+        }
+        self.by_identity.insert(instance.identity, e);
+        self.dirty.elements.push(e);
+        e
+    }
+
+    pub(super) fn adopt_children(&mut self, e: u32) {
+        if self.layout.tree.children(e) != self.children.as_slice() {
+            self.layout.tree.set_children(e, &self.children);
+            self.layout.tree.mark(e, true, ParentChange::None);
+        }
+    }
+
+    fn release(&mut self) {
+        for e in self.removed.drain(..) {
+            self.keys.remove(&e);
+            self.poses.remove(&e);
+            self.layout.legends.remove(&e);
+            self.layout.tree.remove(e);
+        }
+        self.layout.tree.recycle();
+    }
+
     fn adopt(&mut self, instances: &[Instance]) {
         let fresh = u32::MAX;
         for &e in &self.elements {
@@ -702,25 +763,7 @@ impl PageLayout {
         for (index, instance) in instances.iter().enumerate() {
             let e = match self.by_identity.get(&instance.identity) {
                 Some(&e) => e,
-                None => {
-                    let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
-                    let e = self.layout.tree.create(kind, LayoutStyle::default());
-                    let bound = Bound {
-                        identity: instance.identity,
-                        node: instance.node.0,
-                        instance: 0,
-                        content: 0,
-                    };
-                    if e as usize == self.bound.len() {
-                        self.bound.push(bound);
-                        self.paints.push(Paint::default());
-                    } else {
-                        self.bound[e as usize] = bound;
-                    }
-                    self.by_identity.insert(instance.identity, e);
-                    self.dirty.elements.push(e);
-                    e
-                }
+                None => self.create(instance),
             };
             self.bound[e as usize].instance = index as u32;
             self.elements.push(e);
@@ -791,62 +834,8 @@ impl PageLayout {
         Ok(())
     }
 
-    fn connect(&mut self, session: &Session<'_>) -> Result<()> {
-        let instances = session.instances();
-        self.lists.clear();
-        let count = instances.len();
-        for list in [
-            &mut self.first_child,
-            &mut self.last_child,
-            &mut self.next_sibling,
-        ] {
-            list.clear();
-            list.resize(count, NIL);
-        }
-        for (index, instance) in instances.iter().enumerate() {
-            let Some(parent) = instance.parent else {
-                self.root = self.elements[index];
-                continue;
-            };
-            let parent = parent as usize;
-            match self.last_child[parent] {
-                NIL => self.first_child[parent] = index as u32,
-                before => self.next_sibling[before as usize] = index as u32,
-            }
-            self.last_child[parent] = index as u32;
-        }
-        for index in 0..count {
-            self.children.clear();
-            let mut child = self.first_child[index];
-            while child != NIL {
-                self.children.push(self.elements[child as usize]);
-                child = self.next_sibling[child as usize];
-            }
-            let e = self.elements[index];
-            if self.layout.tree.children(e) != self.children.as_slice() {
-                self.layout.tree.set_children(e, &self.children);
-                self.layout.tree.forget_laid(e);
-                self.layout.tree.mark(e, true, ParentChange::None);
-            }
-            if instances[index].kind == Kind::ForEach as u8
-                && let Some((count, _)) = session.lazy_rows(instances[index].identity)
-            {
-                self.fill_rows(session, index, count as usize)?;
-            }
-        }
-        for e in self.removed.drain(..) {
-            self.keys.remove(&e);
-            self.poses.remove(&e);
-            self.layout.legends.remove(&e);
-            self.layout.tree.remove(e);
-        }
-        self.layout.tree.recycle();
-        Ok(())
-    }
-
-    fn fill_rows(&mut self, session: &Session<'_>, index: usize, count: usize) -> Result<()> {
+    pub(super) fn fill_rows(&mut self, session: &Session<'_>, index: usize, count: usize) -> Result<()> {
         let e = self.elements[index];
-        self.lists.push(e);
         let tree = &mut self.layout.tree;
         let learned = self.facts.get(&session.instances()[index].identity);
         let facts = learned.map(|learned| &learned.facts);
@@ -890,13 +879,12 @@ impl PageLayout {
         for element in tree.rows_mut(e).elements.iter_mut() {
             *element = NIL;
         }
-        let mut child = self.first_child[index];
-        while child != NIL {
-            let row = &session.instances()[child as usize];
-            if let Some(at) = row.row_index {
-                tree.realized(e, at as usize, self.elements[child as usize]);
+        for at in 0..tree.children(e).len() {
+            let row = tree.children(e)[at];
+            let instance = &session.instances()[self.bound[row as usize].instance as usize];
+            if let Some(at) = instance.row_index {
+                tree.realized(e, at as usize, row);
             }
-            child = self.next_sibling[child as usize];
         }
         Ok(())
     }

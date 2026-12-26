@@ -4,8 +4,9 @@ use super::tree::{Kind, NIL};
 use super::window::leading_offset;
 use crate::identity::InstanceId;
 use crate::model::{SlotId, Value};
-use crate::session::{Event, Input, Session};
+use crate::session::{EvaluatedProperty, Event, Input, Session};
 use crate::values::{Error, Result};
+use std::ops::Range;
 
 const SCROLL_BINDING: u16 = 228;
 const GEOMETRY_BINDING: u16 = 229;
@@ -66,7 +67,33 @@ fn fields(values: &[f64; FIELDS], scrolls: bool) -> Vec<(&'static str, Input<'st
         .collect()
 }
 
+fn slots(props: &[EvaluatedProperty]) -> [Option<SlotId>; 2] {
+    [SCROLL_BINDING, GEOMETRY_BINDING].map(|key| {
+        let prop = props.iter().rev().find(|p| p.key == key)?;
+        prop.binding.or(match prop.value {
+            Value::Int(slot) => u32::try_from(slot).ok().map(SlotId),
+            _ => None,
+        })
+    })
+}
+
 impl PageLayout {
+    pub(super) fn follow_targets(
+        &mut self,
+        session: &Session<'_>,
+        fresh: Vec<Range<usize>>,
+    ) -> Result<()> {
+        for instance in fresh.into_iter().flat_map(|range| &session.instances()[range]) {
+            let props = instance.properties.slice(session.properties());
+            if slots(props.ok_or(Error::InvalidReference)?) != [None; 2] {
+                return self.find_targets(session);
+            }
+        }
+        let live = &self.by_identity;
+        self.targets.retain(|target| live.contains_key(&target.identity));
+        Ok(())
+    }
+
     pub(super) fn find_targets(&mut self, session: &Session<'_>) -> Result<()> {
         let mut old = std::mem::take(&mut self.targets);
         for (index, instance) in session.instances().iter().enumerate() {
@@ -74,14 +101,7 @@ impl PageLayout {
                 .properties
                 .slice(session.properties())
                 .ok_or(Error::InvalidReference)?;
-            let slot = |key| {
-                let prop = props.iter().rev().find(|p| p.key == key)?;
-                prop.binding.or(match prop.value {
-                    Value::Int(slot) => u32::try_from(slot).ok().map(SlotId),
-                    _ => None,
-                })
-            };
-            let (scroll, geometry) = (slot(SCROLL_BINDING), slot(GEOMETRY_BINDING));
+            let [scroll, geometry] = slots(props);
             if scroll.is_none() && geometry.is_none() {
                 continue;
             }

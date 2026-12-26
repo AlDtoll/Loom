@@ -607,10 +607,12 @@ impl PageLayout {
             if asked.is_empty() {
                 return Ok(());
             }
-            for Asked { id, range, retained } in asked {
-                session.step(&[Event::RowsWith(id, range, &retained)])?;
-                self.note(session);
-            }
+            let windows = asked.iter();
+            let windows: Vec<_> = windows
+                .map(|asked| Event::RowsWith(asked.id, asked.range.clone(), &asked.retained))
+                .collect();
+            session.step(&windows)?;
+            self.note(session);
             self.learn(session)?;
             self.sync(session)?;
             self.build_revealed(session)?;

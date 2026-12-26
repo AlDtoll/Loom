@@ -11,6 +11,7 @@ pub mod page;
 pub mod request;
 pub mod rows;
 mod scrolls;
+mod splice;
 mod shapes;
 mod stack;
 pub mod style;
