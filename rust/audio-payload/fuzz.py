@@ -7,6 +7,7 @@ import time
 
 parser = argparse.ArgumentParser(description="Replay the Swift soundFile and audioPayload input generators against both release readers.")
 parser.add_argument("build", type=Path, help="output of compare.py")
+parser.add_argument("--swift-tree", type=Path, help="independent Loom checkout containing the original fuzzer")
 parser.add_argument("--seconds", type=int, default=3600)
 parser.add_argument("--seed", type=int, default=360)
 parser.add_argument("--first", type=int, default=0)
@@ -14,7 +15,8 @@ args = parser.parse_args()
 if args.seconds <= 0 or args.first < 0 or not 0 <= args.seed < 2**64:
     parser.error("seconds must be positive, first nonnegative and seed a UInt64")
 out = args.build.resolve()
-fuzzer = Path(__file__).resolve().parents[2] / "Sources/LoomFuzz"
+swift_tree = (args.swift_tree or Path(__file__).resolve().parents[2]).resolve()
+fuzzer = swift_tree / "Sources/LoomFuzz"
 source = (fuzzer / "Fuzz.swift").read_text()
 sound = (fuzzer / "FuzzSound.swift").read_text()
 rng = source[source.index("public struct LoomFuzzRng"):source.index("public enum LoomFuzz")]
