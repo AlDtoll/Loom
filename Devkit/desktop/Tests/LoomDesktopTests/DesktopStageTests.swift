@@ -6463,6 +6463,10 @@ final class DesktopStageTests: XCTestCase {
 
     func testARegionHasExactlyThePixelsOfTheWholeSnapshot() throws {
         prepareDesktopText()
+        func rows(_ image: LoomPixelImage) -> [ArraySlice<UInt8>] {
+            let (pixels, stride) = (image.pixels, image.bytesPerRow)
+            return (0 ..< image.height).map { pixels[$0 * stride ..< $0 * stride + image.width * 4] }
+        }
         let frame = CGRect(x: 0, y: 0, width: 181, height: 113)
         let regions = [CGRect(x: 0, y: 0, width: 86, height: 29), CGRect(x: 13.25, y: 9.7, width: 151.6, height: 92.4),
                        CGRect(x: 46.8, y: 27.3, width: 45.9, height: 41.6), CGRect(x: -5, y: 18, width: 88, height: 120),
@@ -6508,7 +6512,7 @@ final class DesktopStageTests: XCTestCase {
                     let cut = CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale).integral
                     let expected = try XCTUnwrap(whole.cropping(to: cut)), actual = try XCTUnwrap(view.snapshotPicture(in: rect))
                     XCTAssertEqual(actual.pixelSize, expected.pixelSize)
-                    XCTAssertTrue(actual.pixels == expected.pixels, "\(effect) at \(scale) in \(rect)")
+                    XCTAssertTrue(rows(actual) == rows(expected), "\(effect) at \(scale) in \(rect)")
                 }
             }
         }

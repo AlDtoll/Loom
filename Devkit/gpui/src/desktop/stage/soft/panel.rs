@@ -62,7 +62,6 @@ fn draw(s: &mut Stage, start: usize, id: u32, region: Bounds<Pixels>, resolution
     if let Some(known) = s.layers.panels.0.get(&id).filter(|known| known.crop == crop && known.key == key) {
         return Some(LoomPanel { state: UNCHANGED, width: known.size[0], height: known.size[1] });
     }
-    // Rows may hide between captures. Compare the drawing again for each crop.
     let map = if let Some(rect) = crop && let Some((_, page)) = s.layers.region_page.as_ref().filter(|(drawing, _)| *drawing == key) {
         page.clone_rect(rect)?
     } else {
