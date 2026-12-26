@@ -1063,3 +1063,31 @@ fn library_measurement_batch_rounds_only_measure_width_and_rejects_bad_facts() {
         Err(Error::InvalidReference)
     );
 }
+
+#[test]
+fn geometry_only_rebuilds_when_the_condition_changes_truth() {
+    let data = bytes(
+        "4c4f4f4d0600050001670a66726f6d426f74746f6d0474657874046261636b010102000201080003000305040003030100030209010101010104010003020003900306090005030001000100000300010001010013000001010f00012601020102000000020003040000070000",
+    );
+    let mut session =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let update = |s: &mut Session<'_>, offset: i64| {
+        s.step(&[Event::Set(
+            SlotId(0),
+            Input::Record(&[("fromBottom", Input::Int(offset))]),
+        )])
+        .unwrap()
+    };
+    let size = session.instances().len();
+    let old = session.instances().as_ptr();
+    update(&mut session, 200);
+    assert_eq!(session.instances().as_ptr(), old);
+    assert_eq!(session.changed(), Some([1].as_slice()));
+    update(&mut session, 201);
+    assert!(session.changed().is_none());
+    assert_eq!(session.instances().len(), size + 1);
+    update(&mut session, 240);
+    assert_eq!(session.changed(), Some([1].as_slice()));
+    update(&mut session, 0);
+    assert_eq!(session.instances().len(), size);
+}

@@ -413,7 +413,7 @@ impl Turn<'_, '_> {
                     dependency: self.state.reads.iter().copied().min_by_key(|s| s.0),
                 });
             }
-            if node.kind == 28 || matches!(prop.key, 38 | 39 | 40 | 276 | 290) {
+            if node.kind == 28 || matches!(prop.key, 39 | 40 | 276 | 290) {
                 self.state.dependencies.require_rebuild(&self.state.reads);
             } else {
                 self.state.dependencies.add(
@@ -854,7 +854,7 @@ impl<'a> Session<'a> {
             .min_by(f64::total_cmp)
     }
 
-    fn set_scalar_tree(&mut self, slot: SlotId, input: Input<'_>) -> Result<()> {
+    fn set_scalar_tree(&mut self, slot: SlotId, input: Input<'_>) -> Result<bool> {
         let index = slot.0 as usize;
         let old = *self.frame.slots.get(index).ok_or(Error::InvalidReference)?;
         let revision = self
@@ -862,6 +862,7 @@ impl<'a> Session<'a> {
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
         let mark = self.frame.arena.mark();
+        let mut rebuild = false;
         let result = (|| {
             let value = input.value(&self.document.constants, &mut self.frame.arena)?;
             if std::mem::discriminant(&old) == std::mem::discriminant(&value)
@@ -901,6 +902,13 @@ impl<'a> Session<'a> {
                     }
                     _ => return Err(Error::InvalidReference),
                 };
+                let prior = turn.state.properties[property];
+                if prior.key == 38
+                    && turn.values().truth(value)? != turn.values().truth(prior.value)?
+                {
+                    rebuild = true;
+                    return Ok(None);
+                }
                 patches.push((id, property, value, turn.state.reads.clone()));
             }
             turn.budget.check_time()?;
@@ -912,7 +920,11 @@ impl<'a> Session<'a> {
                 let changed = self.frame.changed.get_or_insert_with(Vec::new);
                 changed.clear();
                 for (id, property, value, reads) in patches {
-                    changed.push(self.frame.dependencies.consumer(id).instance);
+                    if self.frame.properties[property].key != 38
+                        && self.frame.properties[property].value != value
+                    {
+                        changed.push(self.frame.dependencies.consumer(id).instance);
+                    }
                     self.frame.properties[property].value = value;
                     self.frame.dependencies.replace(id, reads);
                 }
@@ -920,20 +932,21 @@ impl<'a> Session<'a> {
                 changed.dedup();
                 self.slot_revisions[index] = revision;
                 self.revision = revision;
-                Ok(())
+                Ok(true)
             }
             other => {
                 self.frame.slots[index] = old;
                 self.frame.arena.rewind(mark);
-                other.map(|_| ())
+                other.map(|_| !rebuild)
             }
         }
     }
 
-    pub(crate) fn project<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        self.projecting = true;
-        let result = work(self);
-        self.projecting = false;
+    pub fn project<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let prior = std::mem::replace(&mut self.projecting, true);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(self)))
+            .unwrap_or(Err(Error::PageFault));
+        self.projecting = prior;
         result
     }
 
@@ -994,11 +1007,11 @@ impl<'a> Session<'a> {
         if let [Event::Set(slot, input)] = events
             && self.trust == Trust::App
             && (!self.live_sources || self.document.sources.is_empty())
-            && self.frame.effects.is_empty()
+            && (self.projecting || self.frame.effects.is_empty())
             && !self.frame.dependencies.rebuilds(*slot)
             && self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 4
+            && self.set_scalar_tree(*slot, *input)?
         {
-            self.set_scalar_tree(*slot, *input)?;
             if !self.projecting {
                 self.frame.animation_ms = 0;
             }
