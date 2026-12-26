@@ -1,7 +1,7 @@
 use super::*;
 use FieldInput::*;
 
-struct FixtureCharacters;
+pub(crate) struct FixtureCharacters;
 impl Characters for FixtureCharacters {
     fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {
         let mut result = Vec::new();
@@ -74,6 +74,8 @@ impl Characters for FixtureCharacters {
                 "e\u{301}",
                 "\r\n",
                 "😀",
+                "🙂",
+                "👍",
                 "日",
                 "仮",
                 "α",

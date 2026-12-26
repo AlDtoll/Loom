@@ -12,6 +12,7 @@ pub mod filter;
 pub mod gesture;
 pub mod hit;
 pub mod input_keys;
+pub mod key_entry;
 pub mod keyboard;
 pub mod menu;
 pub mod menu_events;
