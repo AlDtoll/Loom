@@ -1,7 +1,8 @@
 use super::{
     Point,
-    batch::{Scene, Target},
-    hit::{HitEdge, HitNode, HitTree},
+    actions::{Actions, Tap},
+    batch::{Change, Controls, Scene, Target, TimedInput},
+    hit::{HitEdge, HitNode, HitTree, ProjectivePose},
     keyboard::{FocusNode, FocusOrder},
     scroll::ScrollPosition,
     widgets::Kind,
@@ -40,6 +41,8 @@ fn kind(element: Element) -> Kind {
 #[derive(Default)]
 pub struct ControlPage {
     nodes: Vec<HitNode>,
+    poses: Vec<ProjectivePose>,
+    revision: u64,
     targets: Vec<Target>,
     focus: Vec<FocusNode>,
     logical: Vec<u32>,
@@ -67,6 +70,7 @@ fn read_properties(
             36 => control.change = p.action.is_some(),
             37 => control.binding = p.binding.is_some(),
             41 => node.hidden = values.truth(v)?,
+            42 => node.escapes_frame &= !values.truth(v)?,
             58 => control.disabled = values.truth(v)?,
             62 => control.tap_on_press = values.truth(v)?,
             69 => focus.silent = matches!(v, Value::String(s) if values.string(s)? == "none"),
@@ -122,6 +126,7 @@ impl ControlPage {
         self.by_element.clear();
         self.by_element.resize(page.layout.tree.nodes.len(), NIL);
         self.nodes.clear();
+        self.poses.clear();
         self.focus.clear();
         self.targets.clear();
         self.logical.clear();
@@ -164,6 +169,8 @@ impl ControlPage {
                 ..Default::default()
             };
             target.control.kind = kind(n.kind);
+            node.escapes_frame = !target.is_scroll_control;
+            node.moved_child = true;
             if matches!(n.kind, Element::Scroll | Element::HScroll) {
                 let horizontal = n.kind == Element::HScroll;
                 let offset = tree.offset(e);
@@ -198,6 +205,19 @@ impl ControlPage {
                 &mut focus,
                 &mut target,
             )?);
+            let pose = page.pose(e);
+            if pose != crate::display::Pose::default() && !node.transparent {
+                node.pose = Some(self.poses.len() as u32);
+                self.poses.push(super::pose::project(
+                    session.values(),
+                    props,
+                    &target,
+                    n.kind,
+                    n.frame,
+                    tree.style(e).padding,
+                    pose,
+                )?);
+            }
             self.nodes.push(node);
             self.focus.push(focus);
             self.targets.push(target);
@@ -269,8 +289,59 @@ impl ControlPage {
         self.order
             .rebuild(&self.focus, &self.logical, 0, None, false)
             .ok_or(Error::InvalidReference)?;
+        self.revision = session.revision();
         self.ready = true;
         Ok(())
+    }
+
+    pub fn step<'a>(
+        &mut self,
+        controls: &'a mut Controls,
+        actions: &mut Actions,
+        session: &mut Session<'_>,
+        page: &mut PageLayout,
+        inputs: &[TimedInput<'_>],
+        tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+    ) -> Result<&'a [Change]> {
+        if self.revision != session.revision() {
+            return Err(Error::InvalidReference);
+        }
+        let mut scene = self.scene().ok_or(Error::InvalidReference)?;
+        controls.batch(&mut scene, inputs);
+        if controls.changes().is_empty() {
+            return Ok(controls.changes());
+        }
+        for &change in controls.changes() {
+            if let Change::Scroll {
+                instance,
+                offset,
+                sticks_to_bottom,
+            } = change
+            {
+                let element = page
+                    .element(instance as usize)
+                    .ok_or(Error::InvalidReference)?;
+                let tree = &mut page.layout.tree;
+                let bottom = tree.anchors_bottom(element);
+                let horizontal = tree.n(element).kind == Element::HScroll;
+                let scroll = tree.own_scroll(element);
+                if horizontal {
+                    scroll.offset.x = offset;
+                } else {
+                    scroll.offset.y = offset;
+                    if bottom {
+                        scroll.sticks_to_bottom = sticks_to_bottom;
+                    }
+                }
+            }
+        }
+        let captured = controls.capture_instances(session.instances());
+        actions.dispatch(session, scene.targets, controls.changes(), tap)?;
+        if self.revision != session.revision() {
+            self.ready = false;
+            controls.rebind_instances(captured, session.instances());
+        }
+        Ok(controls.changes())
     }
 
     fn instance(&self, e: u32, parent: usize) -> Result<u32> {
@@ -286,7 +357,7 @@ impl ControlPage {
             tree: HitTree {
                 nodes: &mut self.nodes,
                 edges: &self.edges,
-                poses: &[],
+                poses: &self.poses,
                 lazy: &[],
                 offsets: &[],
                 grid_starts: &[],
@@ -363,7 +434,7 @@ mod tests {
         };
         page.layout(&session, &mut Measure, size).unwrap();
         view.sync(&session, &mut page).unwrap();
-        let mut scene = view.scene().unwrap();
+        let scene = view.scene().unwrap();
         assert_eq!(scene.focus_order.len(), 2);
         let row = scene.focus_order[0];
         let mut index = Some(row);
@@ -376,14 +447,20 @@ mod tests {
             }
             index = n.parent;
         }
-        let changes = controls.batch(
-            &mut scene,
-            &[
-                input(Input::Traverse { forward: true }),
-                input(Input::Press { point }),
-                release(point),
-            ],
-        );
+        let changes = view
+            .step(
+                &mut controls,
+                &mut Actions::default(),
+                &mut session,
+                &mut page,
+                &[
+                    input(Input::Traverse { forward: true }),
+                    input(Input::Press { point }),
+                    release(point),
+                ],
+                |_, _, _| unreachable!(),
+            )
+            .unwrap();
         assert_eq!(
             changes,
             &[
@@ -394,21 +471,9 @@ mod tests {
                 }
             ]
         );
-        let changes = changes.to_vec();
-        let captured = controls.capture_instances(session.instances());
-        assert!(
-            Actions::default()
-                .dispatch(
-                    &mut session,
-                    scene.targets,
-                    &changes,
-                    |_, _, _| unreachable!()
-                )
-                .unwrap()
-        );
+        assert!(view.scene().is_none());
         page.layout(&session, &mut Measure, size).unwrap();
         view.sync(&session, &mut page).unwrap();
-        controls.rebind_instances(captured, session.instances());
         let mut scene = view.scene().unwrap();
         let row = scene.focus_order[0];
         assert_eq!(

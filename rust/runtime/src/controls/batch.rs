@@ -190,6 +190,10 @@ pub struct Controls {
 }
 
 impl Controls {
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+
     fn hit(
         &mut self,
         scene: &Scene<'_>,

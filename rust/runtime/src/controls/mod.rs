@@ -17,6 +17,7 @@ pub mod menu_events;
 pub mod page;
 pub mod pickers;
 pub mod pointer;
+mod pose;
 pub mod scroll;
 pub mod seek;
 pub mod segments_wheel;
