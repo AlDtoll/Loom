@@ -6,10 +6,10 @@ impl Turn<'_, '_> {
     fn write_record(&mut self, id: u32, key: StringId, value: Value) -> Result<Value> {
         let v = self.values();
         let (keys, items) = v.record(id)?;
-        let name = v.string(key)?;
+        let at = v.field_position(keys, v.string(key)?)?;
         let mut keys = keys.to_vec();
         let mut items = items.to_vec();
-        if let Ok(pos) = keys.binary_search_by(|&k| v.string(k).unwrap_or_default().cmp(name)) {
+        if let Some(pos) = at {
             items[pos] = value;
         } else {
             if keys.len() == COLLECTION_LIMIT {

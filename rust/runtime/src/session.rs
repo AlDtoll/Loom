@@ -716,6 +716,10 @@ impl<'a> Session<'a> {
             slots: document.slots.iter().map(|s| s.initial).collect(),
             ..Default::default()
         };
+        frame.arena.forms = hosts
+            .environment
+            .as_deref()
+            .and_then(|env| env.forms.clone());
         for &(slot, input) in initial {
             let value = input.value(&document.constants, &mut frame.arena)?;
             *frame
@@ -1002,6 +1006,12 @@ impl<'a> Session<'a> {
             }
         }
         let mut next = FrameState::default();
+        next.arena.forms = self
+            .hosts
+            .environment
+            .as_deref()
+            .and_then(|env| env.forms.clone())
+            .or_else(|| self.frame.arena.forms.clone());
         if self.projecting {
             next.animation_ms = self.frame.animation_ms;
             for effect in self.effects() {

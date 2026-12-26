@@ -908,3 +908,33 @@ fn in_process_pure_host_only_sees_authorized_unmatched_calls() {
     assert_eq!(page.revision(), revision);
     assert_eq!(page.state()[0], Value::Int(12));
 }
+
+#[test]
+fn supplied_unicode_keys_preserve_first_spelling_and_last_value_after_transfer() {
+    use loom_runtime::environment::Environment;
+    let data = bytes(
+        "4c4f4f4d040006000174046974656d04746573740467726f7704777261700001010302000203010001000b020201000c01020201000000010000010103000100000503000002040000050001000700",
+    );
+    let fields = [
+        ("é", Input::Int(1)),
+        ("e\u{301}", Input::Int(2)),
+        ("z", Input::Int(3)),
+    ];
+    let env = Environment::default()
+        .with_canonical_forms(&[("é", "é"), ("e\u{301}", "é")])
+        .unwrap();
+    let mut page = Session::open_with_environment(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(SlotId(0), Input::Record(&fields))],
+        &[],
+        env,
+    )
+    .unwrap();
+    let state = |s: &Session<'_>| s.values().text(s.state()[0]).unwrap();
+    assert_eq!(state(&page), "{z: 3, é: 2}");
+    page.step(&[Event::Handler("wrap", &[])]).unwrap();
+    assert_eq!(state(&page), "{item: {z: 3, é: 2}}");
+    page.refresh_environment(Environment::default()).unwrap();
+    assert_eq!(state(&page), "{item: {z: 3, é: 2}}");
+}

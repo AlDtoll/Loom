@@ -25,6 +25,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Default)]
 pub(crate) struct Arena {
+    pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
     pub(crate) spans: crate::span_storage::SpanStorage,
     text: String,
     ends: Vec<u32>,
@@ -82,15 +83,19 @@ impl Arena {
         }
         let mut fields = std::collections::BTreeMap::new();
         for (&key, &value) in keys.iter().zip(values) {
-            let name = Values {
+            let view = Values {
                 constants,
                 arena: self,
-            }
-            .string(key)?;
-            if !name.is_ascii() {
+            };
+            let name = view.string(key)?;
+            if !name.is_ascii() && self.forms.is_none() {
                 return Err(Error::Unsupported("Unicode record ordering"));
             }
-            fields.insert(name, (key, value));
+            let name = view.canonical(name)?;
+            fields
+                .entry(name)
+                .and_modify(|pair: &mut (StringId, Value)| pair.1 = value)
+                .or_insert((key, value));
         }
         let (keys, values): (Vec<_>, Vec<_>) = fields.into_values().unzip();
         self.record_ordered(constants, &keys, &values)
@@ -182,6 +187,23 @@ impl<'a> Values<'a> {
             .text
             .get(start as usize..end as usize)
             .ok_or(Error::InvalidReference)
+    }
+
+    pub(crate) fn canonical<'s>(self, text: &'s str) -> Result<&'s str>
+    where
+        'a: 's,
+    {
+        if text.is_ascii() {
+            return Ok(text);
+        }
+        match self.arena.forms.as_deref() {
+            Some(forms) => forms.key(text),
+            None => Ok(text),
+        }
+    }
+
+    pub(crate) fn key(self, id: StringId) -> Result<&'a str> {
+        self.canonical(self.string(id)?)
     }
 
     pub fn list(self, range: TableRange) -> Result<&'a [Value]> {

@@ -34,6 +34,7 @@ pub struct LibraryFact<'a> {
 
 #[derive(Default)]
 pub struct Environment<'a> {
+    pub(crate) forms: Option<std::sync::Arc<Forms>>,
     pub(crate) pure: Option<&'a dyn crate::host::PureHost>,
     libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
     strings: HashMap<&'a str, &'a str>,
@@ -65,6 +66,19 @@ impl<'a> Environment<'a> {
             env.facts.entry(fact.opcode).or_default().push(*fact);
         }
         Ok(env)
+    }
+
+    pub fn with_canonical_forms(mut self, pairs: &[(&str, &str)]) -> Result<Self> {
+        if pairs.len() > COLLECTION_LIMIT
+            || pairs
+                .iter()
+                .any(|(k, v)| k.len() > STRING_BYTES || v.len() > STRING_BYTES)
+        {
+            return Err(Error::Limit("Unicode forms"));
+        }
+        let forms = Forms::new(pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())))?;
+        self.forms = Some(std::sync::Arc::new(forms));
+        Ok(self)
     }
 
     pub fn with_pure_host(mut self, host: &'a dyn crate::host::PureHost) -> Self {

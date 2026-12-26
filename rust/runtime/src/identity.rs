@@ -60,7 +60,7 @@ fn encode(
             let bits = if d == 0.0 { 0 } else { d.to_bits() };
             put(out, &bits.to_le_bytes(), left)?;
         }
-        Value::String(id) => sized(out, values.string(id)?.as_bytes(), left)?,
+        Value::String(id) => sized(out, values.key(id)?.as_bytes(), left)?,
         Value::List(range) => {
             put(out, &range.count.to_le_bytes(), left)?;
             for &v in values.list(range)? {
@@ -71,11 +71,21 @@ fn encode(
             let (keys, items) = values.record(id)?;
             put(out, &(keys.len() as u32).to_le_bytes(), left)?;
             for (&key, &v) in keys.iter().zip(items) {
-                sized(out, values.string(key)?.as_bytes(), left)?;
+                sized(out, values.key(key)?.as_bytes(), left)?;
                 encode(values, v, out, left, depth + 1)?;
             }
         }
-        Value::Spans(_) => return Err(Error::Unsupported("span row identity")),
+        Value::Spans(id) => {
+            let spans = values.spans(id)?;
+            sized(out, values.key(spans.text)?.as_bytes(), left)?;
+            put(out, &[u8::from(spans.plain)], left)?;
+            put(out, &(spans.runs.len() as u32).to_le_bytes(), left)?;
+            for run in spans.runs {
+                put(out, &run.location.to_le_bytes(), left)?;
+                put(out, &run.length.to_le_bytes(), left)?;
+                encode(values, run.attributes, out, left, depth + 1)?;
+            }
+        }
         _ => (),
     }
     Ok(())
