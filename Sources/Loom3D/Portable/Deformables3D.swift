@@ -8,7 +8,6 @@ final class P3Deformable {
     let node: Node3D
     let drag: Bool
     var body: ParticleBody
-    var sensors = ParticleSensorTracker()
     let mesh = MeshEntry(MeshData())
 
     init(node: Node3D, body: ParticleBody, drag: Bool) {
@@ -141,26 +140,59 @@ extension ScenePhysics {
         for model in deformables where !model.body.sleeping {
             let category = model.body.category, mask = model.body.mask, scale = model.body.gravityScale
             let bounds = model.body.bounds
-            let neighbors = ParticleSurfaces(surfaces.filter { other, surface in
+            let neighborSurfaces = surfaces.filter { other, surface in
                 other !== model && surface.category & mask != 0 && surface.mask & category != 0 &&
                     surface.overlaps(lower: bounds.lower, upper: bounds.upper, radius: model.body.radius + 0.3)
-            }.map { $0.1 }, radius: model.body.radius)
-            let obstacles = ParticleObstacles(colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }, radius: model.body.radius)
-            for _ in 0..<steps {
-                model.body.step(gravity: gravity, acceleration: { p, v in
-                    self.fieldAcceleration(p, velocity: v, gravity: gravity * scale, category: category)
-                }, project: { p, previous, _ in
-                    obstacles.project(neighbors.project(p), previous: previous)
-                })
-                if tracksSensors {
-                    model.sensors.track(model.body, sensors: sensors) { sensor, entered in
-                        self.note(entered ? "physicsSensorEnter3d" : "physicsSensorExit3d", [.string(sensor), .string(model.node.id)])
-                    }
+            }.map { $0.1 }
+            let filteredColliders = colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }
+            if fields.isEmpty {
+                let wasSleeping = model.body.sleeping
+                let sensorEvents = model.body.stepBatch(
+                    substeps: steps,
+                    gravity: gravity,
+                    obstacles: filteredColliders,
+                    surfaces: neighborSurfaces,
+                    filterMasks: false,
+                    rectClamp: nil,
+                    trackSensors: tracksSensors,
+                    sensors: sensors
+                )
+                for (sensor, entered) in sensorEvents {
+                    note(entered ? "physicsSensorEnter3d" : "physicsSensorExit3d", [.string(sensor), .string(model.node.id)])
                 }
                 if model.body.torn > 0 { note("physicsBreak3d", [.string(model.node.id), .string("edge"), .int(model.body.torn)]) }
-                if model.body.sleeping {
+                if model.body.sleeping && !wasSleeping {
                     note("physicsSleep3d", [.string(model.node.id)])
-                    break
+                }
+            } else {
+                let fg = gravity * scale
+                for _ in 0..<steps {
+                    let wasSleeping = model.body.sleeping
+                    let positions = model.body.positions
+                    let velocities = model.body.particleVelocities()
+                    var accels = [SIMD3<Float>](repeating: .zero, count: positions.count)
+                    for i in positions.indices {
+                        accels[i] = fieldAcceleration(positions[i], velocity: velocities[i], gravity: fg, category: category)
+                    }
+                    let sensorEvents = model.body.stepBatch(
+                        substeps: 1,
+                        gravity: gravity,
+                        accelerations: accels,
+                        obstacles: filteredColliders,
+                        surfaces: neighborSurfaces,
+                        filterMasks: false,
+                        rectClamp: nil,
+                        trackSensors: tracksSensors,
+                        sensors: sensors
+                    )
+                    for (sensor, entered) in sensorEvents {
+                        note(entered ? "physicsSensorEnter3d" : "physicsSensorExit3d", [.string(sensor), .string(model.node.id)])
+                    }
+                    if model.body.torn > 0 { note("physicsBreak3d", [.string(model.node.id), .string("edge"), .int(model.body.torn)]) }
+                    if model.body.sleeping {
+                        if !wasSleeping { note("physicsSleep3d", [.string(model.node.id)]) }
+                        break
+                    }
                 }
             }
             model.draw(alpha: model.body.sleeping ? 1 : Float(deformableTime / h))

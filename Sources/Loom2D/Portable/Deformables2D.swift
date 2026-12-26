@@ -27,7 +27,6 @@ final class P2Deformable {
     let drag: Bool
     var layout: CGPoint
     var body: ParticleBody
-    var sensors = ParticleSensorTracker()
     var displayedCenter: SIMD3<Float>
     var shown: [CGPoint] = []
     var dirty = true
@@ -202,6 +201,7 @@ extension LoomPhysicsSimulation {
         let gravity = world.gravity * config.scale
         let g = SIMD3(gravity.x, gravity.y, 0)
         var events: [(String, [Value])] = []
+        let rectClamp: (Float, Float, Float, Float)? = config.bounds ? (0, 0, xmax, ymax) : nil
         let surfaces: [(P2Deformable, ParticleSurface)] = deformables.count > 1 ? deformables.compactMap {
             guard let surface = ParticleSurface($0.body) else { return nil }
             return ($0, surface)
@@ -209,40 +209,71 @@ extension LoomPhysicsSimulation {
         for model in deformables where !model.body.sleeping {
             let category = model.body.category, mask = model.body.mask, scale = model.body.gravityScale
             let bounds = model.body.bounds
-            let neighbors = ParticleSurfaces(surfaces.filter { other, surface in
+            let neighborSurfaces = surfaces.filter { other, surface in
                 other !== model && surface.category & mask != 0 && surface.mask & category != 0 &&
                     surface.overlaps(lower: bounds.lower, upper: bounds.upper, radius: model.body.radius + 16)
-            }.map { $0.1 }, radius: model.body.radius)
-            let obstacles = ParticleObstacles(colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }, radius: model.body.radius)
+            }.map { $0.1 }
+            let filteredColliders = colliders.filter { $0.category & mask != 0 && $0.mask & category != 0 }
             let id = Value.string(model.element?.style.id ?? "")
-            let applyBounds = config.bounds
-            for _ in 0..<steps {
-                let sleeping = model.body.sleeping
-                model.body.step(gravity: g, acceleration: { p, v in
-                    self.fieldAcceleration(p, velocity: v, gravity: g * scale, category: category)
-                }, project: { p, previous, radius in
-                    var result = obstacles.project(neighbors.project(p), previous: previous)
-                    if applyBounds {
-                        result.x = min(max(result.x, radius), max(radius, xmax - radius))
-                        result.y = min(max(result.y, radius), max(radius, ymax - radius))
-                    }
-                    return result
-                })
-                if tracksSensors {
-                    model.sensors.track(model.body, sensors: sensors) { sensor, entered in
-                        let event = entered ? "physicsSensorEnter" : "physicsSensorExit"
-                        if self.handlers.contains(event) && events.count < Self.maxEventsPerFrame {
-                            events.append((event, [.string(sensor), id]))
-                        }
+            if fields.isEmpty {
+                let wasSleeping = model.body.sleeping
+                let sensorEvents = model.body.stepBatch(
+                    substeps: steps,
+                    gravity: g,
+                    obstacles: filteredColliders,
+                    surfaces: neighborSurfaces,
+                    filterMasks: false,
+                    rectClamp: rectClamp,
+                    trackSensors: tracksSensors,
+                    sensors: sensors
+                )
+                for (sensor, entered) in sensorEvents {
+                    let event = entered ? "physicsSensorEnter" : "physicsSensorExit"
+                    if handlers.contains(event) && events.count < Self.maxEventsPerFrame {
+                        events.append((event, [.string(sensor), id]))
                     }
                 }
                 if model.body.torn > 0 && handlers.contains("physicsBreak") && events.count < Self.maxEventsPerFrame {
                     events.append(("physicsBreak", [id, .string("edge"), .double(Double(model.body.torn))]))
                 }
-                if model.body.sleeping && !sleeping && handlers.contains("physicsSleep") && events.count < Self.maxEventsPerFrame {
+                if model.body.sleeping && !wasSleeping && handlers.contains("physicsSleep") && events.count < Self.maxEventsPerFrame {
                     events.append(("physicsSleep", [id]))
                 }
-                if model.body.sleeping { break }
+            } else {
+                let fg = g * scale
+                for _ in 0..<steps {
+                    let wasSleeping = model.body.sleeping
+                    let positions = model.body.positions
+                    let velocities = model.body.particleVelocities()
+                    var accels = [SIMD3<Float>](repeating: .zero, count: positions.count)
+                    for i in positions.indices {
+                        accels[i] = fieldAcceleration(positions[i], velocity: velocities[i], gravity: fg, category: category)
+                    }
+                    let sensorEvents = model.body.stepBatch(
+                        substeps: 1,
+                        gravity: g,
+                        accelerations: accels,
+                        obstacles: filteredColliders,
+                        surfaces: neighborSurfaces,
+                        filterMasks: false,
+                        rectClamp: rectClamp,
+                        trackSensors: tracksSensors,
+                        sensors: sensors
+                    )
+                    for (sensor, entered) in sensorEvents {
+                        let event = entered ? "physicsSensorEnter" : "physicsSensorExit"
+                        if handlers.contains(event) && events.count < Self.maxEventsPerFrame {
+                            events.append((event, [.string(sensor), id]))
+                        }
+                    }
+                    if model.body.torn > 0 && handlers.contains("physicsBreak") && events.count < Self.maxEventsPerFrame {
+                        events.append(("physicsBreak", [id, .string("edge"), .double(Double(model.body.torn))]))
+                    }
+                    if model.body.sleeping && !wasSleeping && handlers.contains("physicsSleep") && events.count < Self.maxEventsPerFrame {
+                        events.append(("physicsSleep", [id]))
+                    }
+                    if model.body.sleeping { break }
+                }
             }
             model.dirty = true
         }
