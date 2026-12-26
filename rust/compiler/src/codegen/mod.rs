@@ -766,13 +766,16 @@ impl<'a> Codegen<'a> {
         self.modules.as_ref()?.sources.get(&scope.module()).cloned()
     }
 
-    fn host_function(&mut self, name: &str, argc: usize, kind: FunctionKind, l: Location, module: i32) -> Result<i32> {
-        let (library, member) = name.split_once('.').unwrap_or((name, ""));
-        let imported = match self.modules.as_ref().and_then(|m| m.imports.get(&module)) {
+    fn imports_library(&self, library: &str, module: i32) -> bool {
+        match self.modules.as_ref().and_then(|m| m.imports.get(&module)) {
             Some(imports) => imports.contains(library),
             None => self.file.imports.contains(library),
-        };
-        if !imported {
+        }
+    }
+
+    fn host_function(&mut self, name: &str, argc: usize, kind: FunctionKind, l: Location, module: i32) -> Result<i32> {
+        let (library, member) = name.split_once('.').unwrap_or((name, ""));
+        if !self.imports_library(library, module) {
             return Err(error(format!("add `import {library}` to use {name}"), Some(l)));
         }
         let refused = features::library(library, member).and_then(|f| features::refusal(f, Status::Partly));

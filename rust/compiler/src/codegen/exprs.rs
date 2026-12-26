@@ -533,7 +533,19 @@ impl Codegen<'_> {
             code.push(Instr::Apply(index, arity as u8));
             return Ok(());
         }
-        if name.contains('.') {
+        if let Some((owner, function)) = name.split_once('.') {
+            if !self.imports_library(owner, scope.module())
+                && (scope.lookup_local(owner).is_some()
+                    || scope.lookup_param(owner).is_some()
+                    || (scope.module() == 0 && self.slots.contains_key(owner)))
+            {
+                let suggestion = if self.user_functions.contains_key(&self.symbol(function, scope.module())) {
+                    format!("; write {function}({owner})")
+                } else {
+                    format!(": a value takes only functions of the standard library, as in {owner}.upper()")
+                };
+                return Err(error(format!("unknown function {function} on {owner}{suggestion}"), Some(l)));
+            }
             self.note_call(name, args, FunctionKind::Pure, None, scope, l);
             let index = self.host_function(name, args.len(), FunctionKind::Pure, l, scope.module())?;
             for a in args {

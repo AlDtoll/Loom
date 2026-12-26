@@ -295,3 +295,17 @@ fn argument_errors_and_keyword_subscripts_use_their_own_locations() {
         assert_eq!(compiled(source).err().unwrap().to_string(), diagnostic);
     }
 }
+
+#[test]
+fn a_value_is_not_a_missing_library() {
+    for (source, message) in [
+        (
+            "func f(a) = a.ext(1)\nText(f(2))",
+            "unknown function ext on a: a value takes only functions of the standard library, as in a.upper()",
+        ),
+        ("func ext(x) = x\nstate n = 1\nText(n.ext())", "unknown function ext on n; write ext(n)"),
+        ("Text(text.measure(1))", "add `import text` to use text.measure"),
+    ] {
+        assert_eq!(compiled(source).err().unwrap().message, message);
+    }
+}
