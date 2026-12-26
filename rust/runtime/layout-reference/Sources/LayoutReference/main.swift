@@ -28,6 +28,7 @@ final class Measurer: TextMeasurer {
     func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
         let c = content[Int(element.node)]
         let ideal = CGFloat(c.letters) * c.advance
+        broke[ObjectIdentifier(element)] = maxWidth < ideal
         if maxWidth >= ideal { return CGSize(width: ideal, height: c.line) }
         let perLine = max(1, Int((maxWidth / c.advance).rounded(.down)))
         let lines = (c.letters + perLine - 1) / perLine
@@ -52,14 +53,6 @@ final class Measurer: TextMeasurer {
     func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? { height / 2 + 4 }
 }
 
-final class RememberingMeasurer: Measurer {
-    override func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
-        let c = content[Int(element.node)]
-        broke[ObjectIdentifier(element)] = maxWidth < CGFloat(c.letters) * c.advance
-        return super.measureText(element, maxWidth: maxWidth)
-    }
-}
-
 var output = ""
 func emit(_ line: String) {
     output += line
@@ -78,7 +71,7 @@ let leaves: [NodeKind] = [.text, .text, .text, .text, .text, .image, .spacer, .d
 
 final class Scenario {
     var random: Random
-    let measurer = RememberingMeasurer()
+    let measurer = Measurer()
     let engine: LayoutEngine
     var elements: [Element] = []
     var root: Element
