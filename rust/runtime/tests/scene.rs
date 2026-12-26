@@ -1,0 +1,183 @@
+#![forbid(unsafe_code)]
+use loom_runtime::binary::DecodeProfile;
+use loom_runtime::display::{
+    Command, Effect, GradientShape, Grid, MaskKind, Mixing, Op, Scene, Step,
+};
+use loom_runtime::document::decode;
+use loom_runtime::layout::box_model::Size;
+use loom_runtime::layout::engine::TextAnswer;
+use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
+use loom_runtime::model::{SlotId, Trust};
+use loom_runtime::session::{Event, Input, Session};
+
+const LOOKS: &str = include_str!("fixtures/looks.txt");
+const VIEWPORT: Size = Size { width: 300.0, height: 600.0 };
+
+struct Cells;
+
+impl TextHost for Cells {
+    fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+        TextAnswer {
+            size: Size { width: item.text.len() as f64 * 8.0, height: 16.0 },
+            reusable: true,
+        }
+    }
+
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+
+fn bytes() -> Vec<u8> {
+    let hex = LOOKS.trim_end();
+    let digits = (0..hex.len()).step_by(2);
+    digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+struct Page<'a> {
+    session: Session<'a>,
+    layout: PageLayout,
+    scene: Scene,
+}
+
+impl<'a> Page<'a> {
+    fn open(bytes: &'a [u8]) -> Self {
+        let document = decode(bytes, DecodeProfile::Bundled).unwrap();
+        let session = Session::open(document, Trust::App).unwrap();
+        let mut page = Self { session, layout: PageLayout::default(), scene: Scene::default() };
+        assert!(page.draw(VIEWPORT));
+        page
+    }
+
+    fn draw(&mut self, viewport: Size) -> bool {
+        self.layout.show(&mut self.session, &mut Cells, viewport).unwrap();
+        let changed = self.layout.scene(viewport, Grid::default(), &mut self.scene);
+        assert!(self.scene.is_complete());
+        self.nests();
+        changed
+    }
+
+    fn set(&mut self, slot: u32, value: Input<'_>) {
+        self.session.step(&[Event::Set(SlotId(slot), value)]).unwrap();
+        assert!(self.draw(VIEWPORT));
+    }
+
+    fn nests(&self) {
+        let mut ends = vec![self.scene.commands.len() as u32];
+        for (at, command) in (0..).zip(&self.scene.commands) {
+            while ends.last() == Some(&at) {
+                ends.pop();
+            }
+            if let Step::Group { end, effect } = command.step {
+                assert!(end > at + 1 && end <= *ends.last().unwrap());
+                if let Effect::Mask { stencil, kind: MaskKind::Content, .. } = effect {
+                    assert!(stencil > at + 1 && stencil <= end);
+                }
+                ends.push(end);
+            }
+        }
+    }
+
+    fn groups(&self) -> Vec<(u32, Effect, &[Command])> {
+        let commands = (0..).zip(&self.scene.commands);
+        let groups = commands.filter_map(|(at, command)| match command.step {
+            Step::Group { effect, end } => {
+                Some((command.element, effect, &self.scene.commands[at + 1..end as usize]))
+            }
+            _ => None,
+        });
+        groups.collect()
+    }
+}
+
+#[test]
+fn a_box_carries_its_shadow_its_corners_and_its_gradient() {
+    let bytes = bytes();
+    let page = Page::open(&bytes);
+    let steps: Vec<_> = page.scene.commands.iter().map(|c| c.step).collect();
+    let at = steps.iter().position(|step| matches!(step, Step::Shadow { .. })).unwrap();
+    let Step::Shadow { shell, offset, radius, color } = steps[at] else { unreachable!() };
+    assert_eq!((shell.radii, offset, radius, color), ([8.0; 4], [0.0, 3.0], 9.0, [0.0, 0.0, 0.0, 0.18]));
+    assert!(matches!(steps[at + 1], Step::Fill { shell: filled, .. } if filled == shell));
+    let [linear, radial] = page.scene.gradients[..] else { panic!("two gradients") };
+    assert_eq!(linear.shape, GradientShape::Linear { angle: 90.0 });
+    assert_eq!(radial.shape, GradientShape::Radial { center: [50.0, 25.0], radius: [50.0, 25.0] });
+    let stops = radial.stops.slice(&page.scene.stops).unwrap();
+    assert_eq!(stops.iter().map(|stop| stop.0).collect::<Vec<_>>(), [0.0, 0.2, 0.7]);
+    assert_eq!(stops[1].1, [0.0, 0.0, 1.0, 1.0]);
+    assert!(page.scene.missing.is_empty());
+}
+
+#[test]
+fn effects_surround_everything_inside_the_element() {
+    let bytes = bytes();
+    let page = Page::open(&bytes);
+    let groups = page.groups();
+    let (owner, _, faded) = *groups.iter().find(|g| g.1 == Effect::Opacity(0.5)).unwrap();
+    assert!(matches!(faded[0].step, Step::Group { effect: Effect::Blur(3.0), .. }));
+    let texts = faded.iter().filter(|c| matches!(c.step, Step::Content(Op::Text { .. })));
+    assert_eq!(texts.count(), 2);
+    assert!(faded.iter().skip(1).any(|c| c.element == owner && matches!(c.step, Step::Fill { .. })));
+    let multiply = Effect::Mix(Mixing::Mode { index: 1, linear: true });
+    assert!(groups.iter().any(|g| g.1 == multiply && g.2.len() == 1));
+    let clip = groups.iter().rfind(|g| matches!(g.1, Effect::Clip(shell) if shell.radii != [0.0; 4]));
+    let (owner, _, inside) = *clip.unwrap();
+    assert!(inside.iter().all(|c| c.element != owner));
+    let own = page.scene.commands.iter().filter(|c| c.element == owner);
+    assert!(matches!(own.last().unwrap().step, Step::Border { stroke, .. } if stroke.width == 2.0));
+    let mask = groups.iter().find(|g| matches!(g.1, Effect::Mask { .. })).unwrap();
+    assert!(matches!(mask.2.last().unwrap().step, Step::Fill { shell, .. } if shell.radii == [10.0; 4]));
+}
+
+#[test]
+fn a_turned_element_turns_with_its_contents_around_its_middle() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    let turned = |page: &Page<'_>| {
+        page.groups().into_iter().find_map(|(_, effect, inside)| match effect {
+            Effect::Transform(affine) => Some((affine, inside.len())),
+            _ => None,
+        })
+    };
+    assert_eq!(turned(&page), None);
+    page.set(0, Input::Double(90.0));
+    page.set(2, Input::Double(5.0));
+    let (affine, inside) = turned(&page).unwrap();
+    assert!(inside > 3);
+    let middle = page.scene.commands.iter().find_map(|c| match c.step {
+        Step::Group { effect: Effect::Blur(_), .. } => page.layout.element(c.instance as usize),
+        _ => None,
+    });
+    let frame = page.layout.layout.n(middle.unwrap()).frame;
+    let (x, y) = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
+    let spot = |x: f64, y: f64| {
+        [affine.a * x + affine.c * y + affine.tx, affine.b * x + affine.d * y + affine.ty]
+    };
+    let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+    assert!(near(spot(x, y), [x + 5.0, y]));
+    assert!(near(spot(x + 10.0, y), [x + 5.0, y + 10.0]));
+    page.set(1, Input::Double(0.0));
+    assert_eq!(turned(&page), None);
+}
+
+#[test]
+fn a_scene_that_did_not_change_is_left_alone_and_what_is_far_away_is_left_out() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    assert!(!page.draw(VIEWPORT));
+    let whole = page.scene.commands.len();
+    assert!(page.draw(Size { width: 300.0, height: 20.0 }));
+    assert!(page.scene.commands.len() < whole / 2);
+    assert!(page.draw(VIEWPORT));
+    assert_eq!(page.scene.commands.len(), whole);
+}
+
+#[test]
+fn a_moving_mask_is_reported_and_a_name_without_a_mask_is_not() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    assert!(page.scene.missing.is_empty());
+    page.set(3, Input::Text("shimmer"));
+    let [(element, _)] = page.scene.missing[..] else { panic!("one mask") };
+    assert!(page.scene.commands.iter().any(|c| c.element == element && matches!(c.step, Step::Fill { .. })));
+}

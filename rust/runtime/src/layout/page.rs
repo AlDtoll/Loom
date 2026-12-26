@@ -8,7 +8,7 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{Paint, Pose, Theme};
+use crate::display::{EffectTable, Effects, Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
@@ -45,7 +45,7 @@ pub fn affects_layout(key: u16) -> bool {
         .is_none_or(|word| word >> (key % 64) & 1 == 0)
 }
 
-fn input<'a>(values: Values<'a>, value: Value) -> Result<Input<'a>> {
+pub(crate) fn input<'a>(values: Values<'a>, value: Value) -> Result<Input<'a>> {
     Ok(match value {
         Value::Null => Input::Null,
         Value::Bool(v) => Input::Bool(v),
@@ -133,6 +133,7 @@ pub struct PageLayout {
     serial: u64,
     pub(crate) paints: Vec<Paint>,
     pub(crate) reaches: Vec<[f32; 4]>,
+    pub(crate) effects: EffectTable,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
     pub(super) root: u32,
@@ -174,6 +175,7 @@ impl Default for PageLayout {
             serial: PAGES.fetch_add(1, Ordering::Relaxed),
             paints: Vec::new(),
             reaches: Vec::new(),
+            effects: EffectTable::default(),
             poses: Map::default(),
             pictures: 0,
             root: NIL,
@@ -202,6 +204,7 @@ impl Default for PageLayout {
 }
 
 struct Described {
+    effects: Option<Effects>,
     style: LayoutStyle,
     content: u64,
     value: f64,
@@ -248,8 +251,10 @@ fn describe(
     let mut legend = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
+    let mut has_effects = false;
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
+        has_effects |= Effects::has(prop.key);
         if Pose::has(prop.key) {
             pose.apply(prop.key, v);
         } else {
@@ -307,7 +312,13 @@ fn describe(
     if kind == Kind::ChartLegend && legend.is_none() {
         legend = Some(Legend::default());
     }
+    let effects = if has_effects {
+        Effects::read(values, theme, kind, props)?
+    } else {
+        None
+    };
     Ok(Described {
+        effects,
         style: style.derived(),
         content: hasher.finish(),
         value,
@@ -797,6 +808,7 @@ impl PageLayout {
         for e in self.removed.drain(..) {
             self.keys.remove(&e);
             self.poses.remove(&e);
+            self.effects.remove(&e);
             self.layout.legends.remove(&e);
             self.layout.tree.remove(e);
         }
@@ -838,11 +850,17 @@ impl PageLayout {
         let kind = tree.n(e).kind;
         let next = describe(session, &mut self.theme, kind, props)?;
         let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
-        if !next.pose.is_still() {
-            self.poses.insert(e, next.pose);
-        } else if !self.poses.is_empty() {
-            self.poses.remove(&e);
-        }
+        let still = next.pose.is_still();
+        let old = if still { self.poses.remove(&e) } else { self.poses.insert(e, next.pose) };
+        let mut spreads = old != (!still).then_some(next.pose);
+        spreads |= match next.effects {
+            Some(effects) if self.effects.get(&e).is_none_or(|old| **old != effects) => {
+                self.effects.insert(e, effects.into());
+                true
+            }
+            Some(_) => false,
+            None => self.effects.remove(&e).is_some(),
+        };
         if let Some(legend) = next.legend {
             self.layout.legends.insert(e, legend);
         } else if kind == Kind::Chart {
@@ -861,7 +879,7 @@ impl PageLayout {
             change = old.parent_change(&next.style, vertical);
             tree.set_style(e, next.style);
         }
-        if hides || clipped != next.paint.clips {
+        if hides || spreads || clipped != next.paint.clips {
             tree.forget_reach(e);
         }
         if kind == Kind::HScroll || kind == Kind::Scroll {
