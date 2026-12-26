@@ -12,7 +12,7 @@ use crate::syntax::{Arg, ArgValue, Component, Expr as Ast, Location, LoomType, M
 
 const IDENTITY_FIELDS: [&str; 2] = ["id", "key"];
 const SCALAR_ELEMENT_TYPES: [&str; 6] = ["string", "int", "double", "number", "bool", "date"];
-const MENU_POINT_NAMES: [&str; 5] = ["x", "y", "rootX", "rootY", "modifiers"];
+
 const OPAQUE_SCREENS: [&str; 2] = ["Screen", "FillScreen"];
 const MAX_SPANS: usize = 256;
 const SCENE_VIEWS: [&str; 8] = ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D"];
@@ -35,7 +35,7 @@ pub(super) fn dedupe(props: Vec<Prop>) -> Vec<Prop> {
     out
 }
 
-fn literal_member(e: &Ast, scope: &Scope, depth: usize) -> Option<(Ast, Scope)> {
+pub(super) fn literal_member(e: &Ast, scope: &Scope, depth: usize) -> Option<(Ast, Scope)> {
     if depth >= 16 {
         return None;
     }
@@ -104,7 +104,7 @@ pub(super) fn binding_advice(kind: Option<NodeKind>, label: &str) -> String {
     rule + tail
 }
 
-fn declares_slot(name: &str, views: &[View]) -> bool {
+pub(super) fn declares_slot(name: &str, views: &[View]) -> bool {
     views.iter().any(|v| match v {
         View::Slot(declared, _, fallback, _) => {
             declared == name || declares_slot(name, fallback.as_deref().unwrap_or_default())
@@ -319,6 +319,9 @@ impl Codegen<'_> {
             let mut props: Vec<Prop> = Vec::new();
             while i < list.len() && props.len() < 64 {
                 let View::Local(name, e, l, declared) = &list[i] else { break };
+                if self.branches.tracking() {
+                    inner.0.let_values.borrow_mut().insert(name.clone(), e.clone());
+                }
                 if let Some(declared) = declared {
                     self.validate_type(declared, Some(*l), &BTreeSet::new())?;
                     self.require_type(e, declared, &inner, Some(*l), 0)?;
@@ -413,11 +416,13 @@ impl Codegen<'_> {
                         Ok(Some(c)) if location_of(cond).is_some() => {
                             let (selected, hidden) =
                                 if c.is_truthy() { (then.as_slice(), fallback) } else { (fallback, then.as_slice()) };
-                            let shown = self.views(selected, scope)?;
-                            if !hidden.is_empty() {
-                                self.views(hidden, scope)?;
-                            }
-                            return Ok(shown);
+                            return self.folded_views(
+                                location_of(cond).unwrap_or_default(),
+                                !c.is_truthy(),
+                                selected,
+                                hidden,
+                                scope,
+                            );
                         }
                         Ok(None)
                             if !self.fold_exceeded && before == self.exprs.len() && code.len() <= super::CODE_LIMIT =>
@@ -1377,10 +1382,16 @@ impl Codegen<'_> {
         exclusive: bool,
         props: &mut Vec<Prop>,
     ) -> Result<()> {
-        let free = if key == PropKey::OnMenu || key == PropKey::OnTap {
-            self.free_menu_point_names(stmts, scope)?
-        } else {
+        let point_names: &[&str] = match key {
+            PropKey::OnHover => &["x", "y"],
+            PropKey::OnMenu => &["x", "y", "rootX", "rootY", "segment"],
+            PropKey::OnTap => &["x", "y", "rootX", "rootY", "modifiers"],
+            _ => &[],
+        };
+        let free = if point_names.is_empty() {
             BTreeSet::new()
+        } else {
+            self.free_menu_point_names(stmts, scope, point_names)?
         };
         if free.is_empty() {
             let action_scope = self.action_scope(key, scope);
@@ -1391,33 +1402,46 @@ impl Codegen<'_> {
             props.push(Prop::new(key, PropValue::Action(action)));
             return Ok(());
         }
-        let inner = scope.child();
-        for (i, name) in MENU_POINT_NAMES.iter().enumerate() {
+        let inner = self.action_scope(key, scope);
+        let base = inner.local_count();
+        let inner = if key == PropKey::OnHover { inner } else { scope.child() };
+        for (i, name) in point_names.iter().enumerate() {
             if free.contains(*name) {
-                inner.set_local(name, scope.local_count() + i as i32);
+                inner.set_local(name, base + i as i32);
             }
         }
         if self.notes.is_some() {
-            for name in MENU_POINT_NAMES.iter().filter(|name| free.contains(**name)) {
+            for name in point_names.iter().filter(|name| free.contains(**name)) {
                 let ty = if *name == "modifiers" {
                     super::modifiers::modifiers_type()
+                } else if *name == "segment" {
+                    LoomType::Named("int".into())
                 } else {
                     LoomType::Named("double".into())
                 };
                 inner.set_type(name, Some(ty));
             }
         }
-        inner.set_local_count(scope.local_count() + MENU_POINT_NAMES.len() as i32);
+        inner.set_local_count(base + point_names.len() as i32);
         let action = self.action(stmts, &inner, exclusive)?;
         props.push(Prop::new(key, PropValue::Action(action)));
-        let point = if key == PropKey::OnMenu { PropKey::MenuPoint } else { PropKey::TapPoint };
+        let point = match key {
+            PropKey::OnMenu => PropKey::MenuPoint,
+            PropKey::OnHover => PropKey::HoverPoint,
+            _ => PropKey::TapPoint,
+        };
         props.push(Prop::new(point, PropValue::Constant(Value::Bool(true))));
         Ok(())
     }
 
-    fn free_menu_point_names(&mut self, stmts: &[Stmt], scope: &Scope) -> Result<BTreeSet<String>> {
+    fn free_menu_point_names(
+        &mut self,
+        stmts: &[Stmt],
+        scope: &Scope,
+        point_names: &[&str],
+    ) -> Result<BTreeSet<String>> {
         let mut found = BTreeSet::new();
-        collect_free(&MENU_POINT_NAMES, stmts, &HashSet::new(), &mut found);
+        collect_free(point_names, stmts, &HashSet::new(), &mut found);
         let mut free = BTreeSet::new();
         for name in found {
             if scope.lookup_local(&name).is_some() || scope.lookup_param(&name).is_some() {

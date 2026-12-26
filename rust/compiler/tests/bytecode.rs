@@ -271,6 +271,26 @@ fn swift_wire_format() {
             "Chart(.line).onZoom { emit(\"z\", index) }\n",
             "4c4f4f4d04000300017a046c696e6500000001010201010104010100012b0002ce000502d40300000000000700",
         ),
+        (
+            "Text(\"a\").onHover { emit(\"hover\", [hovering, x, y]) }\n",
+            "4c4f4f4d0900030005686f76657201610000000001040200020102020b030101040101000103000300000502a0030021040200000000070000",
+        ),
+        (
+            "Segments(titles: [\"a\"], selected: 0).onMenu { emit(\"choice\", segment) }\n",
+            "4c4f4f4d040003000663686f696365016100000001010204010104010100011a00044100060105021e0003003d0300e60002000000000700",
+        ),
+        (
+            "Text(\"a\").pointerTransform(reference: \"card\", roll: 1)\n",
+            "4c4f4f4d060005000161097265666572656e636504726f6c6c04636172640102020300000000000103000200000501fa0008000504030200000000070000",
+        ),
+        (
+            "Text(\"a\").scrollPath(offset: 1, at: [0, 1], scale: [1, 2])\n",
+            "4c4f4f4d090005000161026174066f6666736574057363616c6501030203040000000000010300020000050125040800060203000302030206020302030400000000070000",
+        ),
+        (
+            "component Item(show, caption) { if show { Text(caption) } else { Text(\"none\").onTap { emit(\"read\", caption) } } }\nVStack { Item(show: true, caption: \"a\") Item(show: true, caption: \"b\") }\n",
+            "4c4f4f4d04000400016104726561640162000000010100050101010402010003030001000005010003000100000503000000000200010200000700",
+        ),
     ];
     for (source, expected) in cases {
         let result = compile(source, &options).unwrap();

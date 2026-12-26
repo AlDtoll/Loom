@@ -316,7 +316,11 @@ impl Codegen<'_> {
 }
 
 fn bound_state(name: &str, scope: &Scope) -> Option<String> {
-    let (value, scope) = scope.lookup_param(name)?;
+    let (mut value, mut scope) = scope.lookup_param(name)?;
+    while let Some((member, origin)) = super::views::literal_member(&value, &scope, 0) {
+        value = member;
+        scope = origin;
+    }
     match value {
         Ast::Binding(state, _) if scope.lookup_param(&state).is_none() => Some(state),
         Ast::Ident(next, _) | Ast::Binding(next, _) => bound_state(&next, &scope),

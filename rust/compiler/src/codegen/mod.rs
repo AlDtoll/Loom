@@ -1,4 +1,5 @@
 mod actions;
+mod branches;
 mod cps;
 mod exprs;
 mod lint;
@@ -36,6 +37,8 @@ pub(crate) struct Scope(Rc<ScopeData>);
 
 pub(crate) struct ScopeData {
     parent: Option<Scope>,
+    reads: Option<Rc<branches::Reads>>,
+    let_values: RefCell<HashMap<String, Ast>>,
     locals: RefCell<HashMap<String, i32>>,
     local_types: RefCell<HashMap<String, LoomType>>,
     params: RefCell<HashMap<String, (Ast, Scope)>>,
@@ -53,6 +56,8 @@ impl Scope {
     fn make(parent: Option<&Scope>, module: i32, in_component: bool) -> Scope {
         Scope(Rc::new(ScopeData {
             parent: parent.cloned(),
+            reads: None,
+            let_values: RefCell::default(),
             locals: RefCell::default(),
             local_types: RefCell::default(),
             params: RefCell::default(),
@@ -181,7 +186,13 @@ impl Scope {
             return None;
         }
         if let Some(p) = &self.0.parent {
-            return p.lookup_local(name);
+            let local = p.lookup_local(name);
+            if local.is_some()
+                && let Some(reads) = &self.0.reads
+            {
+                reads.note(name, false);
+            }
+            return local;
         }
         self.0.caller.borrow().as_ref()?.lookup_local(name)
     }
@@ -200,7 +211,13 @@ impl Scope {
         if let Some(p) = self.0.params.borrow().get(name) {
             return Some(p.clone());
         }
-        self.0.parent.as_ref()?.lookup_param(name)
+        let param = self.0.parent.as_ref()?.lookup_param(name);
+        if param.is_some()
+            && let Some(reads) = &self.0.reads
+        {
+            reads.note(name, true);
+        }
+        param
     }
 
     pub(crate) fn slots_in_scope(&self) -> Option<Rc<ComponentSlots>> {
@@ -292,6 +309,7 @@ pub(crate) struct CpsWorkItem {
 }
 
 pub(crate) struct Codegen<'a> {
+    branches: branches::Branches,
     trust: crate::Trust,
     file: Rc<FileAst>,
     pure_index: HashMap<String, usize>,
@@ -385,7 +403,13 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
     if kind == Kind::Modifier
         && matches!(
             name,
-            "onZoom"
+            "alphaMorphology"
+                | "pointerTransform"
+                | "alongPath"
+                | "windowPointerPress"
+                | "roll"
+                | "scrollPath"
+                | "onZoom"
                 | "onZoomOut"
                 | "onDrop"
                 | "onDropHover"
@@ -601,6 +625,7 @@ impl<'a> Codegen<'a> {
             pure_index.entry(f.name.clone()).or_insert(i);
         }
         Codegen {
+            branches: branches::Branches::default(),
             trust,
             file: Rc::new(file),
             pure_index,

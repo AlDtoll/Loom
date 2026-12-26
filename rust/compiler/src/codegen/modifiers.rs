@@ -103,6 +103,9 @@ fn side_label(label: &str) -> Option<&'static str> {
 fn effect_key(name: &str) -> Option<PropKey> {
     Some(match name {
         "gradient" => PropKey::Gradient,
+        "pointerTransform" => PropKey::PointerTransform,
+        "alongPath" => PropKey::AlongPath,
+        "alphaMorphology" => PropKey::AlphaMorphology,
         "shadow" => PropKey::ShadowStyle,
         "rotation3D" => PropKey::Rotation3D,
         "mask" => PropKey::Mask,
@@ -322,11 +325,34 @@ impl Codegen<'_> {
 
     pub(super) fn modifier(&mut self, m: &Modifier, props: &mut Vec<Prop>, scope: &Scope) -> Result<()> {
         self.spend(1, Some(m.loc))?;
+        self.branches.note_modifier(m, scope);
         if self.app_modifier(m, props, scope)? {
             return Ok(());
         }
         refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         match m.name.as_str() {
+            "scrollPath" => {
+                let mut fields = Vec::new();
+                for a in &m.args {
+                    let (Some(label @ ("offset" | "at" | "x" | "y" | "scale" | "opacity")), ArgValue::Expr(value)) =
+                        (a.label.as_deref(), &a.value)
+                    else {
+                        return Err(error(
+                            "scrollPath takes offset:, at:, x:, y:, scale: and opacity:",
+                            a.loc.or(Some(m.loc)),
+                        ));
+                    };
+                    fields.push((label.to_owned(), value.clone()));
+                }
+                if !["offset", "at"].iter().all(|required| fields.iter().any(|(label, _)| label == required)) {
+                    return Err(error(
+                        "scrollPath needs offset:, the scroll offset the view is drawn for, and at:, the offsets of its stops",
+                        Some(m.loc),
+                    ));
+                }
+                props.push(Prop::new(PropKey::ScrollPath, self.prop_value(&Ast::Record(fields), scope)?));
+                return Ok(());
+            }
             "symbol" => {
                 let mut fields = Vec::new();
                 for a in &m.args {
