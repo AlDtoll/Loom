@@ -134,15 +134,28 @@ impl Bounds {
 }
 mod camera;
 mod panel;
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+use apple_math::{multiply, transform};
 pub use camera::*;
-use loom_terrain_particles::rig_math::{inverse, multiply};
+use loom_terrain_particles::rig_math::inverse;
+#[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
+use loom_terrain_particles::rig_math::multiply;
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+mod apple_math;
 pub use panel::*;
 
 fn length(v: V) -> f32 {
     dot(v, v).sqrt()
 }
 fn normalized(v: V) -> V {
-    scale(v, 1. / length(v))
+    #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+    {
+        scale(v, apple_math::reciprocal_root(dot(v, v)))
+    }
+    #[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
+    {
+        v.map(|n| n / length(v))
+    }
 }
 fn point([x, y, z]: V) -> V4 {
     [x, y, z, 1.]

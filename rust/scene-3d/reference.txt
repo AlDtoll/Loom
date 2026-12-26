@@ -150,6 +150,26 @@ func more(_ a:[Int]) {
             let froze = budget.record(Double(f(j)))
             print(budget.budgetMs.bitPattern,budget.lastMs.bitPattern,budget.maxMs.bitPattern,budget.ticks,budget.overruns,budget.frozen ? 1 : 0,froze ? 1 : 0)
         }
+    case 7:
+        let rows = (0..<5).map { j in Value.list((0..<5).map { .int(a[8+j*5+$0]) }) }
+        let grid = TerrainGrid(LoomRecord(["height":.record(LoomRecord(["case":.string("grid"),"_0":.list(rows)])), "style":.string(a[1]==1 ? "blocks" : "smooth")]),trust:.app)
+        if let (t,n) = grid.ray(v(2),v(5)) { dumpWords([t.bitPattern]+words(n)) } else { print("-") }
+    case 8:
+        let wh = (a[1],a[2])
+        guard let sprite = SceneSprite3D(width:wh.0,height:wh.1,bgra:a.dropFirst(17).map {UInt8(truncatingIfNeeded:$0)}) else {print("-");return}
+        let extra = F4(v(3),f(6)), color = F4(v(7),f(10))
+        let level = sprite.level(dx:SIMD2(f(13),f(14)),dy:SIMD2(f(15),f(16)),extra:extra)
+        print(level)
+        dumpWords(words(sprite.sample(SIMD2(f(11),f(12)),extra:extra,color:color,level:level)))
+    case 9:
+        let s = Scene3DModel()
+        var phase = ScenePhases3D()
+        for j in stride(from:1,to:a.count,by:10) {
+            s.time=Double(f(j));s.wind=v(j+1)
+            phase.advance(s,gust:f(j+4),cloudSpeed:a[j+5]==0 ? nil : F3(f(j+6),0,f(j+7)))
+            print([phase.gust,phase.wind,phase.gustTurns,phase.sway,phase.clouds.x,phase.clouds.y].map { String($0.bitPattern) }.joined(separator:" "),phase.cloudsMoving ? 1 : 0)
+            dumpWords(words(phase.direction)+[phase.gustWave(F3(f(j+8),0,f(j+9)),Float(s.time)).bitPattern])
+        }
     case 4: model(a[1],bench:false)
     default: break
     }

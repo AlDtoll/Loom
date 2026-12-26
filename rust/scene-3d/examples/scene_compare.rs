@@ -306,6 +306,77 @@ fn more(header: &str) {
                 )
             }
         }
+        Some(7) if a.len() == 33 => {
+            let heights: Vec<_> = a[8..].iter().map(|&v| v as f32).collect();
+            let params = loom_terrain_particles::terrain::GridParams {
+                width: 4,
+                depth: 4,
+                cell: 1.,
+                step: 0.5,
+                blocks: a[1] == 1,
+                stops: &[],
+                steep: None,
+            };
+            if let Some((t, n)) = Terrain::new(params, &heights)
+                .ok()
+                .and_then(|grid| grid.ray(v(2), v(5)))
+            {
+                dump([t, n[0], n[1], n[2]].map(f32::to_bits))
+            } else {
+                println!("-")
+            }
+        }
+        Some(8) if a.len() >= 17 => {
+            let pixels = a[17..].iter().map(|&i| i as u8).collect();
+            let Some(texture) = sprite(a[1] as usize, a[2] as usize, pixels) else {
+                println!("-");
+                return;
+            };
+            let extra = std::array::from_fn(|i| f(3 + i));
+            let dx = [f(13), f(14)];
+            let dy = [f(15), f(16)];
+            let level = paint_sprite(&texture, [0., extra[1], extra[2], 0.], [1.; 4], false)
+                .map_or(0, |b| b.level(dx, dy));
+            println!("{level}");
+            let color = std::array::from_fn(|i| f(7 + i));
+            let c = paint_sprite(&texture, extra, color, false)
+                .map_or([0.; 4], |b| b.sample([f(11), f(12)], level));
+            dump(c.map(f32::to_bits))
+        }
+        Some(9) if (a.len() - 1) % 10 == 0 => {
+            let mut phase = Phases::default();
+            for j in (1..a.len()).step_by(10) {
+                phase.advance(
+                    f(j) as f64,
+                    v(j + 1),
+                    f(j + 4),
+                    (a[j + 5] != 0).then(|| [f(j + 6), f(j + 7)]),
+                );
+                println!(
+                    "{} {}",
+                    [
+                        phase.gust,
+                        phase.wind,
+                        phase.turns,
+                        phase.sway,
+                        phase.clouds[0],
+                        phase.clouds[1]
+                    ]
+                    .into_iter()
+                    .map(|x| x.to_bits().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                    phase.moving as u8
+                );
+                dump(
+                    phase
+                        .direction
+                        .into_iter()
+                        .chain([phase.wave([f(j + 8), 0., f(j + 9)], f(j))])
+                        .map(f32::to_bits),
+                )
+            }
+        }
         Some(4) if a.len() == 2 && (0..=100000).contains(&a[1]) => model(a[1] as usize, false),
         _ => (),
     }

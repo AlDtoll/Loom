@@ -11,8 +11,9 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description="Compare retained 3D frames with Swift, word by word")
 parser.add_argument("out", type=Path)
 parser.add_argument("--reuse-reference", action="store_true")
-parser.add_argument("--suite", choices=["all","tree","camera","voxels","emitters","models","panels","ticks"], default="all")
+parser.add_argument("--suite", choices=["all","tree","camera","voxels","emitters","models","panels","ticks","terrain","sprites","phases"], default="all")
 parser.add_argument("--bench", action="store_true")
+parser.add_argument("--bench-only", action="store_true")
 parser.add_argument("--reuse-modules", action="store_true")
 parser.add_argument("--cases", type=int, default=2000)
 args = parser.parse_args()
@@ -96,13 +97,29 @@ def scenes():
     for i in range(50):
         times = [rng.choice([0.,2.,7.,110.,rng.uniform(-1,100)]) for _ in range(90)]
         yield " ".join(map(str,[6,i%3,bits(rng.uniform(-1,10)),*map(bits,times)]))
+    for i in range(args.cases):
+        o = [rng.uniform(-4,4) for _ in range(3)]
+        d = [rng.uniform(-2,2) for _ in range(3)] if i%3 else [0,-1,0]
+        fields = list(map(bits, o+d))
+        if i%13==0: fields[i%6] = rng.choice([0x80000000,0x7fc00001,0xff800000,0x7f800000])
+        yield " ".join(map(str,[7,i%2,*fields,*[rng.randrange(-2,3) for _ in range(25)]]))
+    for i in range(200):
+        w,h = rng.randrange(1,17),rng.randrange(1,17)
+        fields = [rng.uniform(0,2),2,1,0]+[rng.uniform(0,1) for _ in range(4)]+[rng.uniform(-2,2) for _ in range(6)]
+        yield " ".join(map(str,[8,w,h,*map(bits,fields),*[rng.randrange(256) for _ in range(4*w*h)]]))
+    for i in range(100):
+        series = []
+        for j,t in enumerate([0,1/60,2/60,5.5,3,3,3.1]):
+            wind = [rng.uniform(-6,6) for _ in range(3)] if i%4 else [0,0,0]
+            series.extend([bits(t),*map(bits,wind),bits(rng.uniform(0,6)),j%2,*map(bits,[rng.uniform(-10,10) for _ in range(4)])])
+        yield " ".join(map(str,[9,*series]))
     for n in (0,1,17,1000):
         yield f"4 {n}"
 
 def compare():
     import itertools
     import tempfile
-    suites = {"1":"camera","2":"voxels","3":"emitters","4":"models","5":"panels","6":"ticks"}
+    suites = {"1":"camera","2":"voxels","3":"emitters","4":"models","5":"panels","6":"ticks","7":"terrain","8":"sprites","9":"phases"}
     def selected():
         remaining = 0
         for row in scenes():
@@ -141,10 +158,10 @@ def compare():
     print(f"{args.suite}: {rows} rows, {words} equal words",flush=True)
 
 def benchmark():
-    import resource
+    mismatches = []
     for case in ["100", "1000", "model"]:
         results = {swift: [], rust: []}
-        checks = set()
+        checks = {swift: set(), rust: set()}
         for iteration in range(5):
             for exe in ([swift, rust] if iteration % 2 == 0 else [rust, swift]):
                 with subprocess.Popen([exe, case], stdout=subprocess.PIPE) as p:
@@ -153,17 +170,21 @@ def benchmark():
                     p.returncode = os.waitstatus_to_exitcode(status)
                     if p.returncode:
                         sys.exit(f"{exe} failed")
-                checks.add(values[-1])
+                checks[exe].add(values[-1])
                 times = list(map(int, values[:-1]))
                 results[exe].append((statistics.median(times), max(times), usage.ru_maxrss))
-        if len(checks) != 1:
-            sys.exit(f"benchmark checksum mismatch {checks}")
+        if len(checks[swift] | checks[rust]) != 1:
+            mismatches.append((case, checks))
         for exe, runs in results.items():
             print(case, exe.name, runs, "medians", list(map(statistics.median, zip(*runs))), flush=True)
+
+    if mismatches:
+        sys.exit(f"benchmark checksum mismatch {mismatches}")
 
 if not args.reuse_reference:
     build_reference()
 cargo("loom-scene-3d", "--example", "scene_compare")
-compare()
-if args.bench:
+if not args.bench_only:
+    compare()
+if args.bench or args.bench_only:
     benchmark()

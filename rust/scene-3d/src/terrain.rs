@@ -25,7 +25,7 @@ impl<'a> Terrain<'a> {
             return None;
         }
         if d[0] == 0. && d[2] == 0. {
-            let hit = self.grid.surface(o[0], o[2])?;
+            let hit = self.grid.surface_with_normal(o[0], o[2], normalized)?;
             let t = (hit.height - o[1]) / d[1];
             return (t >= 0. && t.is_finite()).then_some((t, hit.normal));
         }
@@ -78,7 +78,7 @@ impl<'a> Terrain<'a> {
                 let y = o[1] + d[1] * start;
                 if let Some(p) = previous {
                     if p != a[1] && y >= p.min(a[1]) && y <= p.max(a[1]) {
-                        return Some((start, if p < a[1] { wall } else { wall.map(|x| -x) }));
+                        return Some((start, if p < a[1] { wall } else { wall.map(|x| 0. - x) }));
                     }
                 }
                 if d[1] != 0. {
