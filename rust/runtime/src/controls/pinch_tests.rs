@@ -48,6 +48,8 @@ fn scene(test: impl FnOnce(&mut Controls, &mut Scene<'_>)) {
             content_poses: &[],
         },
         targets: &mut targets,
+        sliders: &mut [],
+        scale: 1.,
         focus_order: &[],
         root: 0,
     };

@@ -44,6 +44,8 @@ pub struct ControlPage {
     poses: Vec<ProjectivePose>,
     revision: u64,
     targets: Vec<Target>,
+    sliders: Vec<super::tracking::SliderInput>,
+    pub scale: f64,
     focus: Vec<FocusNode>,
     logical: Vec<u32>,
     edges: Vec<HitEdge>,
@@ -77,6 +79,7 @@ fn read_properties(
             74 => target.on_drag = p.action,
             117 => control.long_press = p.action,
             160 => target.on_hover = p.action,
+            171 => target.scrub_hover = p.action.is_some(),
             174 => {
                 z = super::swift_max(
                     -1000.,
@@ -132,6 +135,7 @@ impl ControlPage {
         self.poses.clear();
         self.focus.clear();
         self.targets.clear();
+        self.sliders.clear();
         self.logical.clear();
         self.edges.clear();
         self.z.clear();
@@ -220,6 +224,18 @@ impl ControlPage {
                     tree.style(e).padding,
                     pose,
                 )?);
+            }
+            match target.control.kind {
+                Kind::Toggle => target.toggled = super::tracking::current(session, props) != 0.,
+                Kind::Slider => self.sliders.push(super::tracking::SliderInput::read(
+                    session,
+                    index as u32,
+                    props,
+                    &target,
+                    n.frame,
+                    tree.style(e).padding,
+                )?),
+                _ => (),
             }
             self.nodes.push(node);
             self.focus.push(focus);
@@ -368,6 +384,8 @@ impl ControlPage {
                 content_poses: &[],
             },
             targets: &mut self.targets,
+            sliders: &mut self.sliders,
+            scale: self.scale.max(1.),
             focus_order: self.order.items(),
             root: 0,
         })

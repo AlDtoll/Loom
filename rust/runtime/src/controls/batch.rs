@@ -5,6 +5,7 @@ use super::{
     keyboard::{FocusOrder, KeyResult, focused_key},
     pointer::PointerPress,
     scroll::ScrollPosition,
+    tracking::{SliderInput, Tracking},
     wheel::{Phase, ScrollOutcome, ScrollRoute},
     widgets::{Control, Kind},
 };
@@ -13,6 +14,8 @@ use crate::model::ActionId;
 #[derive(Clone, Copy, Default)]
 pub struct Target {
     pub control: Control,
+    pub toggled: bool,
+    pub scrub_hover: bool,
     pub checks_window: bool,
     pub rtl: bool,
     pub mirrored_coordinates: bool,
@@ -52,6 +55,8 @@ struct PinchTarget {
 }
 
 pub struct Scene<'a> {
+    pub sliders: &'a mut [SliderInput],
+    pub scale: f64,
     pub tree: HitTree<'a>,
     pub targets: &'a mut [Target],
     pub focus_order: &'a [u32],
@@ -62,6 +67,10 @@ pub struct Scene<'a> {
 pub enum Input<'a> {
     Press {
         point: Point,
+    },
+    ClickPress {
+        point: Point,
+        clicks: u32,
     },
     MovePress {
         point: Point,
@@ -151,6 +160,33 @@ pub struct TimedInput<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    Slider {
+        instance: u32,
+        value: f64,
+    },
+    Scrub {
+        instance: u32,
+        action: ActionId,
+        phase: super::tracking::Phase,
+        value: Option<f64>,
+    },
+    Preview {
+        instance: u32,
+        fraction: Option<f64>,
+    },
+    EndSwitchPreview {
+        instance: u32,
+    },
+    SwitchPreview {
+        instance: u32,
+        side: bool,
+        offset: f64,
+    },
+    Turn {
+        instance: u32,
+        side: bool,
+        center: Point,
+    },
     Focus(Option<u32>),
     DoubleTap {
         instance: u32,
@@ -218,6 +254,7 @@ pub enum Change {
 }
 
 struct Press {
+    tracking: Tracking,
     instance: u32,
     state: PointerPress,
     due: Option<f64>,
@@ -225,6 +262,7 @@ struct Press {
 
 #[derive(Default)]
 pub struct Controls {
+    scrub: super::seek::ScrubState,
     walk: HitWalk,
     press: Option<Press>,
     hover: Option<u32>,
@@ -267,12 +305,44 @@ impl Controls {
         self.changes.clear();
         for input in events {
             match input.event {
-                Input::Press { point } => {
-                    self.press = None;
+                Input::Press { point } | Input::ClickPress { point, .. } => {
+                    self.cancel_tracking(scene);
+                    let clicks = if let Input::ClickPress { clicks, .. } = input.event {
+                        clicks
+                    } else {
+                        1
+                    };
                     if let Some(hit) = self.hit(scene, point, |_, t| t.control.interactive()) {
                         let t = scene.targets[hit.instance as usize];
                         let state = PointerPress::new(t.control, point, t.checks_window);
+                        let tracking = match t.control.kind {
+                            Kind::Toggle if !t.control.disabled => Tracking::Switch(
+                                super::widgets::ToggleDrag::new(hit.point, t.toggled, t.toggled),
+                            ),
+                            Kind::Slider => {
+                                let Some(slider) = SliderInput::find(scene.sliders, hit.instance)
+                                else {
+                                    continue;
+                                };
+                                let mut p = hit.point;
+                                if t.control.mirrored {
+                                    p.x = scene.tree.nodes[hit.instance as usize].frame.width - p.x;
+                                }
+                                let Some(slide) = slider.press(
+                                    p,
+                                    clicks,
+                                    scene.scale,
+                                    &mut self.scrub,
+                                    &mut self.changes,
+                                ) else {
+                                    continue;
+                                };
+                                Tracking::Slider(slide)
+                            }
+                            _ => Tracking::None,
+                        };
                         self.press = Some(Press {
+                            tracking,
                             instance: hit.instance,
                             state,
                             due: t.control.hold_delay(0.35).map(|delay| input.time + delay),
@@ -288,6 +358,33 @@ impl Controls {
                 Input::MovePress { point, threshold } => {
                     if let Some(press) = &mut self.press {
                         press.state.travel.move_to(point, threshold);
+                        let id = press.instance;
+                        if let Some(&t) = scene.targets.get(id as usize)
+                            && !matches!(press.tracking, Tracking::None)
+                            && let Some(mut p) =
+                                self.walk.local_point(&scene.tree, scene.root, id, point)
+                        {
+                            let frame = scene.tree.nodes[id as usize].frame;
+                            if let Tracking::Slider(slide) = &mut press.tracking {
+                                if t.control.mirrored {
+                                    p.x = frame.width - p.x;
+                                }
+                                if let Some(slider) = SliderInput::find(scene.sliders, id) {
+                                    slide.moved(slider, p, &mut self.scrub, &mut self.changes);
+                                }
+                            } else {
+                                press.tracking.toggle(
+                                    id,
+                                    t,
+                                    Point {
+                                        x: frame.width,
+                                        y: frame.height,
+                                    },
+                                    p,
+                                    &mut self.changes,
+                                );
+                            }
+                        }
                     }
                 }
                 Input::CheckHold {
@@ -344,10 +441,45 @@ impl Controls {
                         continue;
                     };
                     let c = t.control;
+                    let id = press.instance;
+                    if let Tracking::Slider(slide) = press.tracking {
+                        if let Some(slider) = SliderInput::find(scene.sliders, id) {
+                            let local = if cancelled {
+                                None
+                            } else {
+                                self.walk
+                                    .local_point(&scene.tree, scene.root, id, point)
+                                    .map(|mut p| {
+                                        if c.mirrored {
+                                            p.x = scene.tree.nodes[id as usize].frame.width - p.x;
+                                        }
+                                        p
+                                    })
+                            };
+                            slide.finish(slider, local, &mut self.scrub, &mut self.changes);
+                        }
+                        continue;
+                    }
+                    if matches!(&press.tracking,Tracking::Switch(d) if d.dragged) {
+                        self.changes.push(Change::EndSwitchPreview { instance: id });
+                    }
                     if cancelled
                         || press.state.held
                         || press.state.activates_on_press
                         || !c.can_activate()
+                    {
+                        continue;
+                    }
+                    if let Some(node) = scene.tree.nodes.get(id as usize)
+                        && press.tracking.release_toggle(
+                            id,
+                            *t,
+                            Point {
+                                x: node.frame.width,
+                                y: node.frame.height,
+                            },
+                            &mut self.changes,
+                        )
                     {
                         continue;
                     }
@@ -508,7 +640,7 @@ impl Controls {
                         });
                     }
                 }
-                Input::CancelPress => self.press = None,
+                Input::CancelPress => self.cancel_tracking(scene),
                 Input::Hover {
                     point,
                     leave_local,
@@ -738,6 +870,29 @@ impl Controls {
         }
     }
 
+    fn cancel_tracking(&mut self, scene: &mut Scene<'_>) {
+        if let Some(Press {
+            instance,
+            tracking: Tracking::Switch(d),
+            ..
+        }) = &self.press
+            && d.dragged
+        {
+            self.changes.push(Change::EndSwitchPreview {
+                instance: *instance,
+            });
+        }
+        if let Some(Press {
+            instance,
+            tracking: Tracking::Slider(slide),
+            ..
+        }) = self.press.take()
+            && let Some(slider) = SliderInput::find(scene.sliders, instance)
+        {
+            slide.finish(slider, None, &mut self.scrub, &mut self.changes);
+        }
+    }
+
     fn end_press_handler(&mut self, scene: &Scene<'_>, point: Option<Point>) {
         let Some((instance, start)) = self.press_handler.take() else {
             return;
@@ -840,7 +995,49 @@ impl Controls {
         true
     }
 
+    fn scrub_hover(&mut self, scene: &Scene<'_>, p: Point) {
+        if scene.sliders.is_empty()
+            || self
+                .press
+                .as_ref()
+                .is_some_and(|p| matches!(p.tracking, Tracking::Slider(_)))
+        {
+            return;
+        }
+        let next = self
+            .hit(scene, p, |_, t| t.scrub_hover && !t.control.disabled)
+            .and_then(|h| {
+                let index = scene
+                    .sliders
+                    .binary_search_by_key(&h.instance, |s| s.instance)
+                    .ok()?;
+                let slider = scene.sliders[index];
+                let mut local = h.point;
+                if scene.targets[h.instance as usize].control.mirrored {
+                    local.x = scene.tree.nodes[h.instance as usize].frame.width - local.x;
+                }
+                Some((slider.scrubber, slider.hover_value(local)))
+            });
+        let find = |id| scene.sliders.iter().find(|s| s.scrubber.id == id);
+        self.scrub.move_hover(
+            next.map(|n| n.0),
+            next.map(|n| n.1),
+            |id| find(id).map(|s| s.scrubber),
+            |change| {
+                if let Some(slider) = find(change.id) {
+                    self.changes.push(Change::Scrub {
+                        instance: slider.instance,
+                        action: change.action,
+                        phase: super::tracking::Phase::Hover,
+                        value: change.value,
+                    });
+                }
+            },
+        );
+    }
+
     fn hover(&mut self, scene: &Scene<'_>, p: Point, leave: Option<Point>, content: bool) {
+        self.scrub_hover(scene, p);
         let hit = self
             .hit(scene, p, |_, t| !t.control.disabled && t.on_hover.is_some())
             .filter(|h| !scene.targets[h.instance as usize].control.busy);

@@ -164,6 +164,7 @@ impl Actions {
         id: u32,
         t: Target,
         local: Option<Point>,
+        turning: Option<bool>,
         tap: &mut impl FnMut(u32, Option<Point>, bool) -> Tap,
     ) -> Result<()> {
         let c = t.control;
@@ -172,7 +173,11 @@ impl Actions {
         }
         let props = properties(s, id)?;
         if c.kind == Kind::Toggle {
-            let next = self.current(s, props)? == 0.;
+            let next = if let Some(turn) = turning {
+                turn
+            } else {
+                self.current(s, props)? == 0.
+            };
             match toggle_write(c, next, true) {
                 ToggleWrite::Binding(b) => self.change(id, props, Input::Bool(b)),
                 ToggleWrite::Change(b) => {
@@ -256,6 +261,36 @@ impl Actions {
         };
         for &change in changes {
             match change {
+                Change::Turn {
+                    instance,
+                    side,
+                    center,
+                } => self.activate(
+                    s,
+                    instance,
+                    target(instance)?,
+                    Some(center),
+                    Some(side),
+                    &mut tap,
+                )?,
+                Change::Slider { instance, value } => {
+                    self.change(instance, properties(s, instance)?, Double(value))
+                }
+                Change::Scrub {
+                    instance,
+                    action,
+                    phase,
+                    value,
+                } => self.send(
+                    s,
+                    instance,
+                    171,
+                    action,
+                    &[Input::Text(phase.name()), value.map_or(Input::Null, Double)],
+                )?,
+                Change::EndSwitchPreview { .. }
+                | Change::Preview { .. }
+                | Change::SwitchPreview { .. } => (),
                 Change::Pinch {
                     kind,
                     instance,
@@ -292,7 +327,7 @@ impl Actions {
                     &[Double(local.x), Double(local.y)],
                 )?,
                 Change::Activate { instance, local } => {
-                    self.activate(s, instance, target(instance)?, local, &mut tap)?
+                    self.activate(s, instance, target(instance)?, local, None, &mut tap)?
                 }
                 Change::Adjust {
                     instance,
