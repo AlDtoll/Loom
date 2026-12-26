@@ -11,6 +11,10 @@ name = "loom-compiler"
 version = "0.1.0"
 
 [[package]]
+name = "loom-physics"
+version = "0.1.0"
+
+[[package]]
 name = "loom-runtime"
 version = "0.1.0"
 
