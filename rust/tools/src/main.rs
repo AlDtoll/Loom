@@ -85,6 +85,9 @@ fn main() -> ExitCode {
             }
             Err(e) => command_result(args, Err(e)),
         },
+        [cmd, args @ ..] if cmd == "ast" => {
+            command_result(args, loom_tools::runner::ast::command(args))
+        }
         [cmd, args @ ..] if cmd == "diff" => {
             command_result(args, loom_tools::elements::command(args))
         }

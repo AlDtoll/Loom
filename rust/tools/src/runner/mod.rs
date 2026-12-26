@@ -1,3 +1,4 @@
+pub mod ast;
 mod commands;
 pub mod drive;
 pub mod expression;
