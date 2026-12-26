@@ -154,3 +154,20 @@ fn testLogicalViewportAndDevicePixels() {
         }
     }
 }
+
+#[test]
+fn scale_defaults_and_unchanged_window_updates() {
+    let mut window = WindowScale::default();
+    assert_eq!(window.percent(), 100);
+    assert_eq!(window.set(100), None);
+    assert_eq!(window.set(125), Some(125));
+    assert_eq!(window.set(125), None);
+    assert_eq!(window.percent(), 125);
+    assert_eq!(ScreenScale::default().pixel(), 0.5);
+    assert!(ScreenScale::default().supports_transparent_font_drawing(false));
+    let unit = ScreenScale { backing: 1. };
+    assert!(!unit.supports_transparent_font_drawing(false));
+    assert!(unit.supports_transparent_font_drawing(true));
+    assert!(ScreenScale::scroll_inverted(None));
+    assert!(!ScreenScale::scroll_inverted(Some(false)));
+}

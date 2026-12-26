@@ -191,3 +191,46 @@ pub fn wheel(current: f64, delta_y: f64, inverted: bool, precise: bool) -> f64 {
     let next = current * (delta * if precise { 0.01 } else { 0.15 }).exp();
     if (current - 1.) * (next - 1.) < 0. || (next - 1.).abs() < min(0.01, (current - 1.).abs()) { 1. } else { next }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenScale {
+    pub backing: f64,
+}
+impl Default for ScreenScale {
+    fn default() -> Self {
+        Self { backing: 2. }
+    }
+}
+impl ScreenScale {
+    pub fn pixel(self) -> f64 {
+        1. / self.backing
+    }
+    pub fn supports_transparent_font_drawing(self, system_support: bool) -> bool {
+        system_support || self.backing > 1.
+    }
+    pub fn scroll_inverted(preference: Option<bool>) -> bool {
+        preference.unwrap_or(true)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct WindowScale {
+    percent: i64,
+}
+impl Default for WindowScale {
+    fn default() -> Self {
+        Self { percent: DEFAULT_PERCENT }
+    }
+}
+impl WindowScale {
+    pub fn percent(self) -> i64 {
+        self.percent
+    }
+    pub fn set(&mut self, value: i64) -> Option<i64> {
+        if value == self.percent {
+            return None;
+        }
+        self.percent = value;
+        Some(value)
+    }
+}
