@@ -58,7 +58,7 @@ impl FrameState {
                 || current.kind != old.kind
                 || current.parent != old.parent
                 || current.row_index != old.row_index
-                || current.properties != old.properties
+                || current.properties.count != old.properties.count
             {
                 return;
             }
