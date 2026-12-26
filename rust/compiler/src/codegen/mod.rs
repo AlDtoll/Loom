@@ -13,6 +13,7 @@ mod scene3d;
 mod shaders;
 mod types;
 mod value_lint;
+mod vector;
 mod views;
 
 use std::cell::{Cell, RefCell};
@@ -360,6 +361,9 @@ pub(crate) struct Codegen<'a> {
     linted_padding: HashSet<u64>,
     linted_transparent: HashSet<String>,
     theme: Option<&'a crate::ThemeVocabulary>,
+    resources: Option<crate::Resources<'a>>,
+    vectors: Vec<Rc<[u8]>>,
+    vector_indices: HashMap<Rc<[u8]>, usize>,
     linted_theme: HashSet<(i32, u64, String)>,
     linted_input: HashSet<(i32, u64, String)>,
     prelude_components: HashSet<String>,
@@ -530,10 +534,12 @@ pub(crate) fn compile<'a>(
     options: &crate::Options<'a>,
     performance_checks: bool,
     theme: Option<&'a crate::ThemeVocabulary>,
+    resources: Option<crate::Resources<'a>>,
 ) -> Result<Compiled> {
     let scans = performance_checks && options.lints && !source.as_bytes().contains(&1);
     let (mut codegen, original) = codegen(source, options, options.lints, scans)?;
     let before_codegen = codegen.warnings.len();
+    codegen.resources = resources;
     codegen.theme = theme;
     codegen.performance_checks = performance_checks && options.lints;
     let result = codegen.run(source);
@@ -552,14 +558,20 @@ pub(crate) fn compile<'a>(
     Ok(Compiled { document, warnings: codegen.warnings })
 }
 
-pub(crate) fn contract(source: &str, options: &crate::Options) -> Result<Contract> {
+pub(crate) fn contract<'a>(
+    source: &str,
+    options: &crate::Options<'a>,
+    resources: Option<crate::Resources<'a>>,
+) -> Result<Contract> {
     let libraries = options.libraries;
     let (mut codegen, _) = codegen(source, options, false, false)?;
+    codegen.resources = resources;
     codegen.notes = Some(Notes::default());
     let result = codegen.run(source);
     codegen.spend(0, None)?;
     let document = result.map_err(|e| codegen.placed(e))?;
     let mut notes = codegen.notes.take().unwrap_or_default();
+    codegen.resources = resources;
     codegen.notes = Some(Notes::default());
     let own = Libraries::standard();
     notes.calls.retain(|c| own.function(&c.name).is_none());
@@ -738,6 +750,9 @@ impl<'a> Codegen<'a> {
             linted_padding: HashSet::new(),
             linted_transparent: HashSet::new(),
             theme: None,
+            resources: None,
+            vectors: Vec::new(),
+            vector_indices: HashMap::new(),
             linted_theme: HashSet::new(),
             linted_input: HashSet::new(),
             prelude_components: HashSet::new(),
@@ -1040,7 +1055,8 @@ impl<'a> Codegen<'a> {
             handlers,
             sources: sources.into(),
             meta,
-            extra: None,
+            extra: (!self.vectors.is_empty())
+                .then(|| Box::new(crate::Extra { vectors: std::mem::take(&mut self.vectors), ..Default::default() })),
         };
         if self.trust != crate::Trust::App && document.sources.len() > 32 {
             return Err(CompileError::new("too many source subscriptions", 1, 1));

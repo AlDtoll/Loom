@@ -54,7 +54,7 @@ A row that says "Not in Swift Loom" is loom-rs's own.
 | `StepSlider`, `TimePicker`, `ColorPicker` | Not yet | |
 | `KeyEntry` | Not yet | An invisible text field whose text the page draws itself. |
 | `TokenField`, `CodeField` | Not yet | The app's own text field, like `TextField`. |
-| `Svg` | Not yet | |
+| `Svg` | Supported | |
 | `Particles` | Not yet | |
 | `RadialProgress`, `InfiniteProgress`, `VoiceBlob`, `Waveform`, `StoryRing`, `FireTimer` | Not yet | The app draws them, like the controls. |
 | `GlassWave` | Not yet | A capsule bar whose bottom edge waves with the audio. |
@@ -118,7 +118,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `backdrop.blur`, `backdrop.saturation`, `backdrop.brightness`, `backdrop.tint`, `backdrop.appearance`, `backdrop.followsWindow`, `backdrop.fade`, `backdrop.edgeSize` | Not yet | A backdrop the page describes, and Swift's variable blur. |
 | `blur`, `mask`, `blend`, `rotation3D`, `backface`, `cube`, `particles`, `replicate`, `hardEdges` | Not yet | |
 | `crossfade` | Not yet | |
-| `svg`, `rasterize` | Not yet | `svg` is made from `Svg(…)`. |
+| `svg`, `rasterize` | Supported | `svg` is made from `Svg(…)`. |
 | `glass`, `glassGroup` | Not yet | Liquid Glass. |
 | `shader`, `animated` | Not yet | Metal shaders. |
 | `alphaMorphology`, `sampling` | Not yet | |
@@ -262,7 +262,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `motion` | `reduced` | Supported | |
 | `motion` | `springRemaining`, `springImpulse`, `springSettle`, `springSamples`, `ease` | Not yet | Spring and easing curves, for a page to sample. |
 | `scroll` | `to`, `toOffset` | Supported | |
-| `scroll` | `by`, `reveal` | Not yet | |
+| `scroll` | `by`, `reveal` | Supported | |
 | `ui` | `pass`, `focus`, `returnFocus` | Supported | Not in Swift Loom. The app can add its own functions to `ui`, but not replace these. |
 | `events` | `send` | Not yet | Messages between pages. |
 | `journal` | `print` | Not yet | |

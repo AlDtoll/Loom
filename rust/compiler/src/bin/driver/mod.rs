@@ -1,5 +1,5 @@
 use loom_compiler::{
-    ModuleSource, Options, Prelude, compile, dump,
+    ModuleSource, Options, Prelude, compile_with_resources, dump,
     libraries::{Libraries, Library},
 };
 use std::{collections::HashMap, fs, io, path::Path};
@@ -122,7 +122,14 @@ impl Profile {
         };
 
         let mut out = Output::default();
-        match compile(&source, &options) {
+        let resources = |name: &str| {
+            let file = root.join(name).canonicalize().ok()?;
+            if !file.starts_with(root) || !file.is_file() {
+                return None;
+            }
+            read(&file, (8 << 20) + 1).ok()
+        };
+        match compile_with_resources(&source, &options, &resources, None, false) {
             Ok(mut result) => {
                 for warning in &result.warnings {
                     out.stderr += &format!("{}:{warning} (warning)\n", warning.file.as_deref().unwrap_or(input));

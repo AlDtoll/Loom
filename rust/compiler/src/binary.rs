@@ -357,7 +357,15 @@ impl Writer {
 
 impl Document {
     pub fn encoded(&self) -> Result<Vec<u8>> {
-        if self.extra.is_some() {
+        if let Some(extra) = &self.extra
+            && (extra.vectors.is_empty()
+                || !extra.needed.is_empty()
+                || !extra.first.is_empty()
+                || !extra.changes.is_empty()
+                || extra.own_names
+                || extra.time.is_some()
+                || extra.sleeps_give_nothing)
+        {
             return Err("unsupported page extension");
         }
         let mut w = Writer { version: 4, ..Writer::default() };
@@ -445,8 +453,14 @@ impl Document {
             w.body.indices(&source.args)?;
         }
         w.record(&self.meta)?;
+        if !self.vectors().is_empty() {
+            w.version = w.version.max(5);
+        }
         if w.version >= 5 {
-            w.body.uint(0);
+            w.body.uint(self.vectors().len());
+            for vector in self.vectors() {
+                w.body.0.extend_from_slice(vector);
+            }
         }
         if !exclusive.is_empty() {
             w.body.uint(exclusive.len());

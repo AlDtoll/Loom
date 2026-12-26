@@ -417,3 +417,40 @@ fn component_argument_errors_point_to_the_rejected_argument() {
         assert_eq!((error.line, error.column, error.message.as_str()), (2, column, message));
     }
 }
+
+#[test]
+fn svg_resource_resolution_requires_app_trust_and_safe_paths() {
+    use loom_compiler::{Trust, compile_with_resources, contract_with_resources};
+    let libraries = Libraries::standard();
+    let mut options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: true,
+        pixels: false,
+    };
+    let drawings = r#"VStack { Svg("icons/logo.svg")
+SVG("icons/logo.svg") }"#;
+    let resolve = |path: &str| {
+        assert_eq!(path, "icons/logo.svg");
+        Some("<svg viewBox='0 0 4 4'><circle cx='2' cy='2' r='2'/></svg>".to_owned())
+    };
+    let document = compile_with_resources(drawings, &options, &resolve, None, false).unwrap().document;
+    assert_eq!(document.vectors().len(), 1);
+    assert!(contract_with_resources(drawings, &options, &resolve).is_ok());
+    for bad in ["../outside.svg", "/root.svg", "x:y", "a..b", ""] {
+        let source = format!("Svg(\"{bad}\")");
+        let e = compile_with_resources(&source, &options, &resolve, None, false).err().unwrap();
+        assert_eq!(e.message, format!("Svg file name {bad} must be relative, without .."));
+    }
+    for (trust, name) in [(Trust::User, "user"), (Trust::Untrusted, "untrusted")] {
+        options.trust = trust;
+        let e = compile_with_resources(drawings, &options, &|_| panic!("file callback for {name}"), None, false)
+            .err()
+            .unwrap();
+        assert_eq!(e.message, format!("Svg requires inline data at {name} trust"));
+        assert!(compile(r#"Svg("<svg width='1' height='1'/>")"#, &options).is_ok());
+    }
+}

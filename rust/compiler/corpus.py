@@ -18,6 +18,13 @@ def generated(folder):
     for source in ["Text(\"a\")", "VStack { Text(\"a\") }", "state x = 3\nText(str(x))"]:
         for length in range(len(source)):
             sources.append(source[:length])
+    for action in ['by("rows", -10)', 'by("rows", 4, false)', 'reveal("row")', 'reveal("row", 2, true)',
+                   'by("rows")', 'reveal()', 'reveal("row", 1, true, 2)']:
+        sources.append('import scroll\nText("go").onTap { scroll.' + action + ' }')
+    for image in ['<svg/>', '<svg><mask>', '<svg width="1" height="1"><rect width="1" height="1"/></svg>',
+                  '<svg viewBox="0 0 4 4"><circle cx="2" cy="2" r="2" fill="currentColor"/></svg>']:
+        drawing = 'Svg("""' + image + '""")'
+        sources.extend([drawing, drawing + '.rasterize(true)', 'VStack { ' + drawing + '\n' + drawing + ' }'])
     for index, source in enumerate(sources):
         path = folder / f"generated-{index}.loom"
         path.write_bytes(source.encode())

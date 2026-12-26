@@ -754,6 +754,7 @@ pub struct Change {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extra {
+    pub(crate) vectors: Vec<Rc<[u8]>>,
     pub needed: Vec<i32>,
     pub first: Vec<FirstValue>,
     pub changes: Vec<Change>,
@@ -848,4 +849,10 @@ pub struct Document {
     pub sources: Box<[Source]>,
     pub meta: Record,
     pub extra: Option<Box<Extra>>,
+}
+
+impl Document {
+    pub fn vectors(&self) -> &[Rc<[u8]>] {
+        self.extra.as_deref().map_or(&[], |extra| extra.vectors.as_slice())
+    }
 }

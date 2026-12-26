@@ -1307,6 +1307,11 @@ impl Codegen<'_> {
         }
         let key = match kind {
             K::Text => PropKey::Text,
+            K::Svg => {
+                let index = self.vector(e, scope, loc)?;
+                props.push(Prop::new(PropKey::Svg, PropValue::Constant(Value::Int(index as i64))));
+                return Ok(());
+            }
             K::Image | K::Media | K::Particles => PropKey::Image,
             K::TextField | K::SearchField | K::TokenField => PropKey::Placeholder,
             K::Progress | K::Slider | K::StepSlider => PropKey::Value,

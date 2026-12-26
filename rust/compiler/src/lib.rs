@@ -76,15 +76,15 @@ pub struct Options<'a> {
 }
 
 pub fn contract(source: &str, options: &Options) -> Result<contract::Contract, CompileError> {
-    codegen::contract(source, options)
+    codegen::contract(source, options, None)
 }
 
 pub fn compile(source: &str, options: &Options) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, false, None)
+    codegen::compile(source, options, false, None, None)
 }
 
 pub fn compile_with_performance_checks(source: &str, options: &Options) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, true, None)
+    codegen::compile(source, options, true, None, None)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -99,5 +99,25 @@ pub fn compile_with_theme(
     theme: &ThemeVocabulary,
     performance_checks: bool,
 ) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, performance_checks, Some(theme))
+    codegen::compile(source, options, performance_checks, Some(theme), None)
+}
+
+pub type Resources<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+pub fn compile_with_resources(
+    source: &str,
+    options: &Options,
+    resources: Resources<'_>,
+    theme: Option<&ThemeVocabulary>,
+    performance_checks: bool,
+) -> Result<Compiled, CompileError> {
+    codegen::compile(source, options, performance_checks, theme, Some(resources))
+}
+
+pub fn contract_with_resources(
+    source: &str,
+    options: &Options,
+    resources: Resources<'_>,
+) -> Result<contract::Contract, CompileError> {
+    codegen::contract(source, options, Some(resources))
 }

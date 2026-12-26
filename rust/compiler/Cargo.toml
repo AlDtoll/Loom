@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 loom-regex = { path = "../regex" }
 loom-shader-program = { path = "../shader-program" }
+loom-svg = { path = "../svg" }
