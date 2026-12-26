@@ -131,6 +131,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    changed: Option<Vec<u32>>,
     lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
     pending: pending::Pending,
@@ -345,6 +346,7 @@ impl Turn<'_, '_> {
             }
             if !self.state.structural {
                 self.state.dependencies.add(
+                    id,
                     self.state.properties.len(),
                     prop.value,
                     &mut self.state.reads,
@@ -646,6 +648,20 @@ impl<'a> Session<'a> {
         self.revision
     }
 
+    pub fn changed(&self) -> Option<&[u32]> {
+        self.frame.changed.as_deref()
+    }
+
+    pub fn next_deadline(&self) -> Option<f64> {
+        self.frame
+            .timers
+            .next()
+            .map(|(_, t)| t)
+            .into_iter()
+            .chain(self.frame.pending.deadline())
+            .min_by(f64::total_cmp)
+    }
+
     fn set_scalar_tree(&mut self, slot: SlotId, input: Input<'_>) -> Result<()> {
         let index = slot.0 as usize;
         let old = *self.frame.slots.get(index).ok_or(Error::InvalidReference)?;
@@ -695,10 +711,15 @@ impl<'a> Session<'a> {
         })();
         match result {
             Ok(Some(patches)) => {
+                let changed = self.frame.changed.get_or_insert_with(Vec::new);
+                changed.clear();
                 for (id, property, value, reads) in patches {
+                    changed.push(self.frame.dependencies.consumer(id).instance);
                     self.frame.properties[property].value = value;
                     self.frame.dependencies.replace(id, reads);
                 }
+                changed.sort_unstable();
+                changed.dedup();
                 self.revision = revision;
                 Ok(())
             }
@@ -717,7 +738,40 @@ impl<'a> Session<'a> {
         &self.frame.effects
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
-        if events.is_empty() {
+        let idle = match events {
+            [] => true,
+            [Event::Clock(time)] => {
+                if !time.is_finite() || *time < self.frame.pending.now {
+                    return Err(Error::InvalidReference);
+                }
+                if self.next_deadline().is_none_or(|t| t > *time) {
+                    self.frame.pending.now = *time;
+                    true
+                } else {
+                    false
+                }
+            }
+            [Event::Rows(id, range)] => {
+                self.frame.lists.get(id).is_some_and(|l| l.window == *range)
+            }
+            [
+                Event::Reply {
+                    request, branch, ..
+                },
+            ] => !self.frame.pending.waiting(*request, *branch),
+            [
+                Event::Source {
+                    slot, generation, ..
+                },
+            ] => !self
+                .document
+                .sources
+                .iter()
+                .zip(&self.frame.subscriptions)
+                .any(|(src, s)| src.slot == *slot && s.generation == *generation),
+            _ => false,
+        };
+        if idle {
             self.frame.effects.clear();
             self.frame.animation_ms = 0;
             return Ok(());

@@ -167,11 +167,13 @@ fn changing_a_scalar_slot_keeps_instances_and_ignores_an_equal_write() {
     let data = bytes("4c4f4f4d040002000178000101030d00010201000901010001030001000100000000000700");
     let mut session =
         Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    assert!(session.changed().is_none());
     let storage = session.instances().as_ptr();
     let values = session.properties().as_ptr();
     session
         .step(&[Event::Set(SlotId(0), Input::Int(27))])
         .unwrap();
+    assert_eq!(session.changed(), Some([0_u32].as_slice()));
     assert_eq!(session.instances().as_ptr(), storage);
     assert_eq!(session.properties().as_ptr(), values);
     assert_eq!(
@@ -316,6 +318,18 @@ fn lazy_ranges_only_build_requested_rows_and_keep_overlapping_ids() {
     assert_eq!(page.instances().len(), 2);
     page.step(&[Event::Rows(list, 99_997..99_999)]).unwrap();
     assert_eq!(page.instances().len(), 6);
+    let storage = page.instances().as_ptr();
+    let revision = page.revision();
+    for n in 0..1_000 {
+        page.step(&[Event::Clock(n as f64 / 120.0)]).unwrap();
+        page.step(&[Event::Rows(list, 99_997..99_999)]).unwrap();
+    }
+    assert_eq!(page.instances().as_ptr(), storage);
+    assert_eq!(page.revision(), revision);
+    assert_eq!(
+        page.step(&[Event::Clock(1.0)]),
+        Err(Error::InvalidReference)
+    );
     let retained = page.instances()[4].identity;
     assert_eq!(page.instances()[4].row_index, Some(99_998));
     page.step(&[Event::Rows(list, 99_998..100_000)]).unwrap();

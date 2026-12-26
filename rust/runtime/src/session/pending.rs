@@ -21,6 +21,20 @@ pub(super) struct Pending {
 }
 
 impl Pending {
+    pub(super) fn deadline(&self) -> Option<f64> {
+        self.calls
+            .values()
+            .map(|c| c.deadline)
+            .min_by(f64::total_cmp)
+    }
+
+    pub(super) fn waiting(&self, request: u64, branch: u8) -> bool {
+        self.calls
+            .get(&request)
+            .and_then(|c| c.replies.get(branch as usize))
+            .is_some_and(Option::is_none)
+    }
+
     pub(super) fn transfer(&self, v: Values<'_>, arena: &mut Arena) -> Result<Self> {
         let mut calls = self.calls.clone();
         for call in calls.values_mut() {
