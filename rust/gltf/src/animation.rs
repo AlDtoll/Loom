@@ -487,3 +487,26 @@ impl Data {
         }
     }
 }
+
+#[test]
+fn a_cubic_reach_too_small_for_the_deviation_budget_is_refused() {
+    let data = Data {
+        times: Arc::from([0., 1.]),
+        values: Arc::from([0., 0., 0., 0., f32::from_bits(1), 0.]),
+        mode: Mode::Cubic,
+        components: 1,
+    };
+    assert_eq!(
+        track_times(&data.times, &[&data], 8),
+        Err(LimitExceeded(
+            "animation subdivision exceeds the read budget".into()
+        ))
+    );
+    let ordinary = Data {
+        values: Arc::from([0., 0., 0., 0., 1., 0.]),
+        ..data
+    };
+    let times = track_times(&ordinary.times, &[&ordinary], 16).unwrap();
+    assert_eq!(times.len(), 10);
+    assert_eq!((times[0], times[9]), (0., 1.));
+}
