@@ -99,3 +99,34 @@ fn branch_and_integer_formatting_follow_slot_updates() {
         assert_eq!(session.values().text(Value::Double(d)).unwrap(), text);
     }
 }
+
+#[test]
+fn imports_nested_state_before_open_and_keeps_it_across_turns() {
+    let data = bytes(
+        "4c4f4f4d0600040001780161016201020203000101080003020200010301000302090101000103000100010000000000070000",
+    );
+    let mut session = Session::open_with_state(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(
+            SlotId(0),
+            Input::Record(&[
+                ("new", Input::List(&[Input::Int(2)])),
+                ("a", Input::Text("abc")),
+            ]),
+        )],
+    )
+    .unwrap();
+    assert_eq!(
+        session
+            .values()
+            .text(session.properties()[0].value)
+            .unwrap(),
+        "abc"
+    );
+    session.step(&[Event::Handler("unused", &[])]).unwrap();
+    assert_eq!(
+        session.values().text(session.state()[0]).unwrap(),
+        "{a: abc, new: [2]}"
+    );
+}

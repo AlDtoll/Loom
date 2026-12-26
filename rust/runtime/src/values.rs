@@ -71,12 +71,17 @@ impl Arena {
         }
         let mut fields = std::collections::BTreeMap::new();
         for (&key, &value) in keys.iter().zip(values) {
-            let name = constants.string(key).ok_or(Error::InvalidReference)?;
+            let name = Values {
+                constants,
+                arena: self,
+            }
+            .string(key)?;
             if !name.is_ascii() {
                 return Err(Error::Unsupported("Unicode record ordering"));
             }
             fields.insert(name, (key, value));
         }
+        let fields: Vec<_> = fields.into_values().collect();
         let count = fields.len() as u32;
         self.charge(16 + fields.len() * (size_of::<Value>() + size_of::<StringId>()))?;
         let keys = TableRange {
@@ -87,7 +92,7 @@ impl Arena {
             start: self.items.len() as u32,
             count,
         };
-        for (key, value) in fields.into_values() {
+        for (key, value) in fields {
             self.keys.push(key);
             self.items.push(value);
         }
@@ -298,7 +303,18 @@ impl Values<'_> {
                     .iter()
                     .map(|&v| self.transfer(v, into, depth + 1))
                     .collect::<Result<Vec<_>>>()?;
-                into.record(self.constants, keys, &items)
+                let keys = keys
+                    .iter()
+                    .map(|&key| {
+                        let Value::String(key) =
+                            self.transfer(Value::String(key), into, depth + 1)?
+                        else {
+                            return Err(Error::InvalidReference);
+                        };
+                        Ok(key)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                into.record(self.constants, &keys, &items)
             }
             v => Ok(v),
         }

@@ -10,10 +10,27 @@ pub enum Input<'a> {
     Int(i64),
     Double(f64),
     Text(&'a str),
+    List(&'a [Input<'a>]),
+    Record(&'a [(&'a str, Input<'a>)]),
 }
 
 impl Input<'_> {
-    fn value(self, arena: &mut Arena) -> Result<Value> {
+    fn value(self, constants: &crate::binary::Constants<'_>, arena: &mut Arena) -> Result<Value> {
+        self.import(constants, arena, &mut crate::values::STATE_BYTES.clone(), 0)
+    }
+
+    fn import(
+        self,
+        constants: &crate::binary::Constants<'_>,
+        arena: &mut Arena,
+        left: &mut usize,
+        depth: usize,
+    ) -> Result<Value> {
+        let limit = Error::Limit("input value");
+        if depth > 32 {
+            return Err(limit);
+        }
+        *left = left.checked_sub(16).ok_or(limit.clone())?;
         Ok(match self {
             Self::Null => Value::Null,
             Self::Bool(v) => Value::Bool(v),
@@ -23,7 +40,37 @@ impl Input<'_> {
                 if v.len() > crate::values::STRING_BYTES {
                     return Err(Error::Limit("input string"));
                 }
+                *left = left.checked_sub(v.len()).ok_or(limit)?;
                 arena.string(v.to_owned())?
+            }
+            Self::List(items) => {
+                if items.len() > crate::values::COLLECTION_LIMIT {
+                    return Err(limit);
+                }
+                let mut values = Vec::new();
+                for &item in items {
+                    values.push(item.import(constants, arena, left, depth + 1)?);
+                }
+                arena.list(&values)?
+            }
+            Self::Record(fields) => {
+                if fields.len() > crate::values::COLLECTION_LIMIT {
+                    return Err(limit);
+                }
+                let mut keys = Vec::new();
+                let mut values = Vec::new();
+                for &(name, item) in fields {
+                    if name.len() > crate::values::STRING_BYTES {
+                        return Err(limit);
+                    }
+                    *left = left.checked_sub(name.len()).ok_or(limit.clone())?;
+                    let Value::String(key) = arena.string(name.to_owned())? else {
+                        return Err(limit);
+                    };
+                    keys.push(key);
+                    values.push(item.import(constants, arena, left, depth + 1)?);
+                }
+                arena.record(constants, &keys, &values)?
             }
         })
     }
@@ -315,16 +362,35 @@ impl Turn<'_, '_> {
 
 impl<'a> Session<'a> {
     pub fn open(document: Document<'a>, trust: Trust) -> Result<Self> {
+        Self::open_with_state(document, trust, &[])
+    }
+
+    pub fn open_with_state(
+        document: Document<'a>,
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+    ) -> Result<Self> {
         if trust != Trust::App {
             return Err(Error::AccessDenied);
         }
-        if !document.sources.is_empty() {
+        if document
+            .sources
+            .iter()
+            .any(|s| !initial.iter().any(|(id, _)| *id == s.slot))
+        {
             return Err(Error::Unsupported("source bindings"));
         }
         let mut frame = FrameState {
             slots: document.slots.iter().map(|s| s.initial).collect(),
             ..Default::default()
         };
+        for &(slot, input) in initial {
+            let value = input.value(&document.constants, &mut frame.arena)?;
+            *frame
+                .slots
+                .get_mut(slot.0 as usize)
+                .ok_or(Error::InvalidReference)? = value;
+        }
         let mut turn = Turn {
             doc: &document,
             trust,
@@ -383,7 +449,7 @@ impl<'a> Session<'a> {
             turn.budget.charge(1)?;
             match *event {
                 Event::Set(slot, input) => {
-                    let value = input.value(&mut turn.state.arena)?;
+                    let value = input.value(&self.document.constants, &mut turn.state.arena)?;
                     *turn
                         .state
                         .slots
@@ -402,7 +468,7 @@ impl<'a> Session<'a> {
                     let mut locals = args
                         .iter()
                         .take(h.parameters as usize)
-                        .map(|a| a.value(&mut turn.state.arena))
+                        .map(|a| a.value(&self.document.constants, &mut turn.state.arena))
                         .collect::<Result<Vec<_>>>()?;
                     locals.resize(h.parameters as usize, Value::Null);
                     turn.action(h.action, &mut locals, 0)?;
