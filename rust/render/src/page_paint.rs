@@ -29,6 +29,7 @@ pub struct ImageRequest<'a> {
 }
 
 pub struct PagePaint<'a> {
+    pub(crate) vectors: &'a [crate::vector::VectorPicture<'a>],
     instances: &'a [Instance],
     properties: &'a [EvaluatedProperty],
     values: Values<'a>,
@@ -37,6 +38,7 @@ pub struct PagePaint<'a> {
 impl<'a> PagePaint<'a> {
     pub fn new(session: &'a Session<'_>) -> Self {
         Self {
+            vectors: session.document().vectors(),
             instances: session.instances(),
             properties: session.properties(),
             values: session.values(),
@@ -270,6 +272,42 @@ fn fitted(frame: Frame, mut radii: [f64; 4], curve: &str) -> Result<BoxShape, Er
         radii,
         smooth: curve == "continuous",
     })
+}
+
+pub(crate) fn visible_ops(
+    display: &crate::runtime::Display,
+    mut visit: impl FnMut(&DisplayLayer, crate::runtime::Op) -> Result<(), Error>,
+) -> Result<(), Error> {
+    use crate::list::MAX_COMMANDS;
+    if !display.is_complete()
+        || display.layers.len() > MAX_COMMANDS
+        || display.ops.len() > MAX_COMMANDS
+    {
+        return Err(Error::Limit);
+    }
+    if display
+        .layers
+        .first()
+        .map_or(!display.ops.is_empty(), |l| l.ops != 0)
+    {
+        return Err(Error::Index);
+    }
+    for (i, layer) in display.layers.iter().enumerate() {
+        let end = display
+            .layers
+            .get(i + 1)
+            .map_or(display.ops.len(), |next| next.ops as usize);
+        let ops = display
+            .ops
+            .get(layer.ops as usize..end)
+            .ok_or(Error::Index)?;
+        if layer.opacity > 0. {
+            for &op in ops {
+                visit(layer, op)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

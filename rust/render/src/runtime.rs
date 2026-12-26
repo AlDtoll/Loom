@@ -3,9 +3,13 @@ use crate::{
     list::{BoxShape, DisplayList, Error, MAX_COMMANDS, Picture, Quad, TextLine, frame_ok},
 };
 pub use loom_runtime::{
+    access::AccessHost,
     display::{Display, DisplayLayer, Grid, Op, Pose, Rgba, Theme},
     layout::page::PageLayout,
     layout::style::Align,
+    model::SlotId,
+    page::{Page, Surface as PageSurface},
+    session::{Event as PageEvent, Input as StateInput},
 };
 
 #[derive(Clone, Copy)]
@@ -47,6 +51,12 @@ pub trait Bindings {
     }
     fn picture(&self, _layer: &DisplayLayer, _frame: Frame) -> Result<Picture, Error> {
         Err(Error::Resource)
+    }
+    fn vector_source(
+        &self,
+        _layer: &DisplayLayer,
+    ) -> Option<(&[crate::vector::VectorPicture<'_>], crate::list::Trust)> {
+        None
     }
     fn vector(
         &self,

@@ -1102,3 +1102,6 @@ mod hosted_tests;
 
 #[path = "vector_tests.rs"]
 mod vector_tests;
+
+#[path = "page_tests.rs"]
+mod page_tests;

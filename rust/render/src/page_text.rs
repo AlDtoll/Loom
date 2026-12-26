@@ -17,6 +17,7 @@ pub struct TextRequest<'a> {
     pub inner: Frame,
     pub color: Rgba,
     pub alignment: Align,
+    pub natural: bool,
 }
 
 impl TextRequest<'_> {
@@ -88,74 +89,65 @@ impl PageText {
         self.entries.clear();
         self.lines.clear();
         self.pictures.clear();
-        let d = s.display;
-        if !d.is_complete() || d.layers.len() > MAX_COMMANDS || d.ops.len() > MAX_COMMANDS {
-            return Err(Error::Limit);
-        }
-        for (i, layer) in d.layers.iter().enumerate() {
-            let end = d
-                .layers
-                .get(i + 1)
-                .map_or(d.ops.len(), |next| next.ops as usize);
-            let ops = d.ops.get(layer.ops as usize..end).ok_or(Error::Index)?;
-            for &op in ops {
-                let Op::Text {
-                    frame,
-                    color,
-                    align,
-                } = op
-                else {
-                    continue;
-                };
-                let item = s
-                    .session
-                    .instances()
-                    .get(layer.instance as usize)
-                    .ok_or(Error::Index)?;
-                if s.layout.element(layer.instance as usize) != Some(layer.element) {
-                    return Err(Error::Index);
-                }
-                let (text, spans) = s
-                    .layout
-                    .content(s.session, layer.instance)
-                    .map_err(|_| Error::Resource)?;
-                let padding = s.layout.insets(layer.element);
-                let inner = Frame {
-                    x: frame.x + padding.leading,
-                    y: frame.y + padding.top,
-                    width: (frame.width - padding.horizontal()).max(0.),
-                    height: (frame.height - padding.vertical()).max(0.),
-                };
-                let request = TextRequest {
-                    identity: item.identity,
-                    instance: layer.instance,
-                    text,
-                    spans,
-                    properties: item
-                        .properties
-                        .slice(s.session.properties())
-                        .ok_or(Error::Index)?,
-                    values: s.session.values(),
-                    inner,
-                    color,
-                    alignment: align,
-                };
-                let lines = self.lines.len();
-                let pictures = self.pictures.len();
-                shape(
-                    request,
-                    &mut TextOutput {
-                        lines: &mut self.lines,
-                        pictures: &mut self.pictures,
-                    },
-                )?;
-                self.entries.push((
-                    layer.instance,
-                    appended(lines, self.lines.len())?,
-                    appended(pictures, self.pictures.len())?,
-                ));
+        crate::page_paint::visible_ops(s.display, |layer, op| {
+            let Op::Text {
+                frame,
+                color,
+                align,
+            } = op
+            else {
+                return Ok(());
+            };
+            let item = s
+                .session
+                .instances()
+                .get(layer.instance as usize)
+                .ok_or(Error::Index)?;
+            if s.layout.element(layer.instance as usize) != Some(layer.element) {
+                return Err(Error::Index);
             }
-        }
+            let (text, spans) = s
+                .layout
+                .content(s.session, layer.instance)
+                .map_err(|_| Error::Resource)?;
+            let padding = s.layout.insets(layer.element);
+            let inner = Frame {
+                x: frame.x + padding.leading,
+                y: frame.y + padding.top,
+                width: (frame.width - padding.horizontal()).max(0.),
+                height: (frame.height - padding.vertical()).max(0.),
+            };
+            let request = TextRequest {
+                identity: item.identity,
+                instance: layer.instance,
+                text,
+                spans,
+                properties: item
+                    .properties
+                    .slice(s.session.properties())
+                    .ok_or(Error::Index)?,
+                values: s.session.values(),
+                inner,
+                color,
+                alignment: align,
+                natural: s.layout.paint(layer.element).natural,
+            };
+            let lines = self.lines.len();
+            let pictures = self.pictures.len();
+            shape(
+                request,
+                &mut TextOutput {
+                    lines: &mut self.lines,
+                    pictures: &mut self.pictures,
+                },
+            )?;
+            self.entries.push((
+                layer.instance,
+                appended(lines, self.lines.len())?,
+                appended(pictures, self.pictures.len())?,
+            ));
+            Ok(())
+        })?;
         self.entries.sort_unstable_by_key(|item| item.0);
         if self.entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(Error::Index);

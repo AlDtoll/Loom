@@ -157,10 +157,7 @@ fn every_slice_edge_matches_the_swift_placement_table() {
 
 #[test]
 fn a_session_image_resolves_content_mode_sampling_and_clipped_corners() {
-    use loom_render::{
-        page_paint::PagePaint,
-        runtime::{Display, Grid, Op, PageLayout},
-    };
+    use loom_render::{page_paint::PagePaint, runtime::Op};
     use loom_runtime::{
         binary::DecodeProfile,
         document::decode,
@@ -220,7 +217,7 @@ fn a_session_image_resolves_content_mode_sampling_and_clipped_corners() {
             .into_iter()
             .map(|(key, value)| Property { key, value }),
     );
-    let mut session = Session::open_with_host(
+    let session = Session::open_with_host(
         doc,
         Trust::App,
         &[
@@ -235,11 +232,22 @@ fn a_session_image_resolves_content_mode_sampling_and_clipped_corners() {
         width: 320.,
         height: 500.,
     };
-    let mut layout = PageLayout::default();
-    layout.show(&mut session, &mut Host, size).unwrap();
-    let mut display = Display::default();
-    layout.display(size, Grid::default(), &mut display);
-    let inputs = PagePaint::new(&session);
+    use loom_render::{
+        bindings::{PageScene, Prepared},
+        list::{Error, Revision},
+        page_images::{ImageAsset, PageImages},
+    };
+    use loom_runtime::page::{Page, Surface};
+    impl loom_runtime::access::AccessHost for Host {}
+    let surface = Surface {
+        viewport: size,
+        ..Default::default()
+    };
+    let mut page = Page::open(session, surface, &mut Host).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let layout = snapshot.layout;
+    let display = snapshot.display;
+    let inputs = PagePaint::new(snapshot.session);
     let (layer, op) = display
         .layers
         .iter()
@@ -252,10 +260,96 @@ fn a_session_image_resolves_content_mode_sampling_and_clipped_corners() {
                 .map(|op| (l, *op))
         })
         .unwrap();
-    let image = inputs.image(&layout, layer, op).unwrap();
+    let image = inputs.image(layout, layer, op).unwrap();
     assert_eq!(image.name, "avatar:42");
     assert_eq!(image.shape.radii, [20.; 4]);
     assert_eq!(image.placement, Placement::Fill);
     assert_eq!(image.sampling, loom_render::sampling::Sampling::Nearest);
     assert!(image.grayscale && !image.original_colors);
+    let mut images = PageImages::default();
+    let rev = Revision::from(&snapshot);
+    assert!(
+        images
+            .prepare(&snapshot, Affine::IDENTITY, |request| {
+                assert_eq!(request.name, "avatar:42");
+                Ok(Some(ImageAsset {
+                    handle: 19,
+                    size: Size {
+                        width: 24.,
+                        height: 16.,
+                    },
+                    tint: Some(0xaabbccff),
+                    time: 0.,
+                    grows: 1.,
+                    viewport: None,
+                }))
+            })
+            .unwrap()
+    );
+    let scene = PageScene::new(
+        &snapshot,
+        Prepared {
+            image_rows: Some((&images, rev)),
+            ..Default::default()
+        },
+    );
+    let placed = scene
+        .frame()
+        .resources
+        .placed_picture(layer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(placed.pictures.len(), 1);
+    let picture = placed.pictures[0];
+    assert_eq!(picture.handle, 19);
+    assert_eq!(picture.shape.radii, [20.; 4]);
+    assert_eq!(picture.image.width, 60.);
+    assert_eq!(picture.tint, Some(0xaabbccff));
+    assert!(
+        !images
+            .prepare(&snapshot, Affine::IDENTITY, |_| panic!(
+                "looked up an unchanged avatar"
+            ))
+            .unwrap()
+    );
+    let layer = *layer;
+    let next = page
+        .step(
+            &[],
+            &[],
+            Surface {
+                resources: 1,
+                ..surface
+            },
+            &mut Host,
+        )
+        .unwrap();
+    let scene = PageScene::new(
+        &next,
+        Prepared {
+            image_rows: Some((&images, rev)),
+            ..Default::default()
+        },
+    );
+    assert!(matches!(
+        scene.frame().resources.placed_picture(&layer),
+        Err(Error::Resource)
+    ));
+    assert_eq!(
+        images.prepare(&next, Affine::IDENTITY, |_| Err(Error::Resource)),
+        Err(Error::Resource)
+    );
+    assert!(images.drawing(&layer, rev).is_err());
+    assert!(
+        images
+            .prepare(&next, Affine::IDENTITY, |_| Ok(None))
+            .unwrap()
+    );
+    assert!(
+        images
+            .drawing(&layer, Revision::from(&next))
+            .unwrap()
+            .commands
+            .is_empty()
+    );
 }

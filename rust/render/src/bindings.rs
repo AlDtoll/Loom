@@ -27,6 +27,8 @@ pub struct Instance {
 
 #[derive(Default)]
 pub struct Prepared<'a> {
+    pub vector_trust: Option<crate::list::Trust>,
+    pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
     pub layout: Option<&'a PageLayout>,
@@ -119,6 +121,9 @@ impl Bindings for Prepared<'_> {
     }
 
     fn placed_picture(&self, layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
+        if let Some((rows, expected)) = self.image_rows {
+            return rows.drawing(layer, expected).map(Some);
+        }
         let Content::PlacedPicture(index) = self.instance(layer)?.content else {
             return Ok(None);
         };
@@ -139,6 +144,23 @@ impl Bindings for Prepared<'_> {
             .ok_or(Error::Index)
     }
 
+    fn vector_source(
+        &self,
+        layer: &DisplayLayer,
+    ) -> Option<(&[crate::vector::VectorPicture<'_>], crate::list::Trust)> {
+        if matches!(
+            self.instances
+                .get(layer.instance as usize)
+                .map(|item| item.content),
+            Some(Content::Vector { .. })
+        ) {
+            return None;
+        }
+        Some((
+            self.page.as_ref()?.vectors,
+            self.vector_trust.unwrap_or(crate::list::Trust::Untrusted),
+        ))
+    }
     fn vector(
         &self,
         layer: &DisplayLayer,
@@ -160,6 +182,58 @@ impl Bindings for Prepared<'_> {
     }
 }
 
+#[derive(Default)]
+pub struct PageResources {
+    pub text: crate::page_text::PageText,
+    pub images: crate::page_images::PageImages,
+}
+
+impl PageResources {
+    pub fn scene<'a>(
+        &'a self,
+        snapshot: &loom_runtime::page::Snapshot<'a, '_>,
+        mut prepared: Prepared<'a>,
+    ) -> PageScene<'a> {
+        let revision = snapshot.into();
+        prepared.text_rows = Some((&self.text, revision));
+        prepared.image_rows = Some((&self.images, revision));
+        PageScene::new(snapshot, prepared)
+    }
+}
+
+#[derive(Default)]
+pub struct HostedRevisions {
+    parent: Option<(u64, u64)>,
+    children: Vec<(u32, crate::list::Revision)>,
+    generation: u64,
+}
+
+impl HostedRevisions {
+    pub fn apply(
+        &mut self,
+        root: crate::list::Revision,
+        children: &[(u32, crate::list::Revision)],
+    ) -> Result<crate::list::Revision, Error> {
+        if children.len() > crate::list::MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        if children.windows(2).any(|p| p[0].0 >= p[1].0) {
+            return Err(Error::Index);
+        }
+        let parent = (root.session, root.resources);
+        if self.parent != Some(parent) || self.children != children {
+            self.generation = self.generation.checked_add(1).ok_or(Error::Limit)?;
+            self.parent = Some(parent);
+            self.children.clear();
+            self.children.extend_from_slice(children);
+        }
+        Ok(crate::list::Revision {
+            resources: self.generation,
+            ..root
+        })
+    }
+}
+
 pub struct PageScene<'a> {
     display: &'a crate::runtime::Display,
     revision: crate::list::Revision,
@@ -174,6 +248,9 @@ impl<'a> PageScene<'a> {
         if let Some((_, expected)) = &mut bindings.text_rows {
             *expected = snapshot.into();
         }
+        if let Some((_, expected)) = &mut bindings.image_rows {
+            *expected = snapshot.into();
+        }
         bindings.layout = Some(snapshot.layout);
         bindings.page = Some(crate::page_paint::PagePaint::new(snapshot.session));
         Self {
@@ -181,6 +258,24 @@ impl<'a> PageScene<'a> {
             revision: snapshot.into(),
             bindings,
         }
+    }
+    pub fn track_children(
+        mut self,
+        clock: &mut HostedRevisions,
+        children: &[(u32, crate::list::Revision)],
+    ) -> Result<Self, Error> {
+        if self.bindings.hosted.len() != children.len()
+            || !self
+                .bindings
+                .hosted
+                .iter()
+                .zip(children)
+                .all(|(host, rev)| host.instance == rev.0)
+        {
+            return Err(Error::Index);
+        }
+        self.revision = clock.apply(self.revision, children)?;
+        Ok(self)
     }
     pub fn frame(&self) -> crate::runtime::RuntimeFrame<'_> {
         crate::runtime::RuntimeFrame {

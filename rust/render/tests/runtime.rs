@@ -722,3 +722,51 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
     assert!(rows.prepare(&changed, |_, _| Ok(())).unwrap());
     assert!(rows.lines(layer).unwrap().is_empty());
 }
+
+#[test]
+fn an_idle_parent_observes_child_frames_assets_replacement_and_removal() {
+    use loom_render::{bindings::HostedRevisions, list::Revision};
+    let mut clock = HostedRevisions::default();
+    let root = Revision {
+        session: 1,
+        display: 10,
+        resources: 3,
+    };
+    let child = Revision {
+        session: 2,
+        display: 9,
+        resources: 5,
+    };
+    let first = clock.apply(root, &[(21, child)]).unwrap();
+    for _ in 0..10_000 {
+        assert_eq!(clock.apply(root, &[(21, child)]).unwrap(), first);
+    }
+    let moved = Revision {
+        display: 11,
+        ..root
+    };
+    let own = clock.apply(moved, &[(21, child)]).unwrap();
+    assert_eq!(own.resources, first.resources);
+    assert_ne!(own.display, first.display);
+    let child = Revision {
+        display: 10,
+        ..child
+    };
+    let scrolled = clock.apply(moved, &[(21, child)]).unwrap();
+    assert_ne!(scrolled.resources, own.resources);
+    let child = Revision {
+        resources: 6,
+        ..child
+    };
+    let avatar = clock.apply(moved, &[(21, child)]).unwrap();
+    assert_ne!(avatar.resources, scrolled.resources);
+    assert_eq!(
+        clock.apply(moved, &[(21, child), (21, child)]),
+        Err(Error::Index)
+    );
+    assert_eq!(clock.apply(moved, &[(21, child)]).unwrap(), avatar);
+    let replaced = clock.apply(moved, &[(22, child)]).unwrap();
+    assert_ne!(replaced.resources, avatar.resources);
+    let removed = clock.apply(moved, &[]).unwrap();
+    assert_ne!(replaced.resources, removed.resources);
+}
