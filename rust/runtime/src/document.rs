@@ -1,6 +1,6 @@
 use crate::binary::{Constants, DecodeError, DecodeProfile, Reader, Result, StateSlot};
 use crate::model::*;
-pub use loom_vectors::vector::{Limits as VectorLimits, Picture};
+pub use loom_vectors::vector::{Limits as VectorLimits, Paint as VectorPaint, Picture};
 
 #[derive(Debug)]
 pub enum Instruction {

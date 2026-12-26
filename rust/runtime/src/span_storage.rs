@@ -51,7 +51,7 @@ impl Arena {
         let units = if runs.is_empty() {
             0
         } else {
-            text_value.encode_utf16().count() as u32
+            crate::builtins::text::utf16_count(text_value) as u32
         };
         for run in runs {
             if run.location > units || run.length > units - run.location {
