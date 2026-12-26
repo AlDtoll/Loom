@@ -1116,3 +1116,23 @@ fn large_initial_state_does_not_trigger_compaction_on_each_geometry_report() {
         assert_eq!(page.changed(), Some([1].as_slice()));
     }
 }
+
+#[test]
+fn emit_counts_only_nested_handlers_then_forwards_at_the_swift_boundary() {
+    use loom_runtime::host::Effect;
+    let data = bytes(
+        "4c4f4f4d04000300016e05616761696e000101030000030201000901010301000003020600030100000318060701020000010702010402000001030001000100000001020000000700",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    page.step(&[Event::Handler("again", &[])]).unwrap();
+    assert_eq!(page.state()[0], Value::Int(9));
+    let [Effect::Emit { name, args }] = page.effects() else {
+        panic!()
+    };
+    assert!(args.is_empty());
+    assert_eq!(page.values().string(*name).unwrap(), "again");
+    page.step(&[Event::Handler("again", &[])]).unwrap();
+    assert!(page.effects().is_empty());
+    assert_eq!(page.state()[0], Value::Int(12));
+}

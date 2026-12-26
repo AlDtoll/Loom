@@ -193,6 +193,7 @@ struct Turn<'a, 'd> {
     windows: HashMap<InstanceId, rows::Window>,
     animation_ms: u32,
     action_steps: usize,
+    handler_depth: u8,
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
     target: Option<crate::identity::InstanceId>,
     doc: &'a Document<'d>,
@@ -572,14 +573,16 @@ impl Turn<'_, '_> {
                 }
                 ActionOp::Emit(name, args) => {
                     let mut args = self.arguments(args, locals)?;
-                    if let Some(h) = self.doc.handlers.iter().find(|h| {
-                        self.doc.constants.string(h.name) == self.doc.constants.string(name)
-                    }) {
-                        if depth >= 8 {
-                            return Err(Error::Limit("event recursion"));
-                        }
+                    if self.handler_depth < 8
+                        && let Some(h) = self.doc.handlers.iter().find(|h| {
+                            self.doc.constants.string(h.name) == self.doc.constants.string(name)
+                        })
+                    {
                         args.resize(h.parameters as usize, Value::Null);
-                        self.action(h.action, &mut args, depth + 1)?;
+                        self.handler_depth += 1;
+                        let result = self.action(h.action, &mut args, depth + 1);
+                        self.handler_depth -= 1;
+                        result?;
                     } else {
                         self.state.effects.push(Effect::Emit { name, args });
                     }
@@ -745,6 +748,7 @@ impl<'a> Session<'a> {
             windows: HashMap::new(),
             animation_ms: 0,
             action_steps: 0,
+            handler_depth: 0,
             exclusive: None,
             target: None,
             doc: &document,
@@ -879,6 +883,7 @@ impl<'a> Session<'a> {
                 windows: HashMap::new(),
                 animation_ms: 0,
                 action_steps: 0,
+                handler_depth: 0,
                 exclusive: None,
                 target: None,
                 doc: &self.document,
@@ -1069,6 +1074,7 @@ impl<'a> Session<'a> {
                 .collect(),
             animation_ms: 0,
             action_steps: 0,
+            handler_depth: 0,
             exclusive: None,
             target: None,
             doc: &self.document,
