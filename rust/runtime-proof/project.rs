@@ -363,6 +363,27 @@ impl Reference {
     }
 }
 
+#[derive(Default)]
+struct MediaReplies<'a>(std::sync::Mutex<std::collections::VecDeque<Input<'a>>>);
+
+impl loom_runtime::host::PureHost for MediaReplies<'_> {
+    fn reply(
+        &self,
+        name: &str,
+        _: loom_runtime::values::Values<'_>,
+        args: &[Value],
+    ) -> loom_runtime::values::Result<Option<Input<'_>>> {
+        if name == "time.media" && args.is_empty() {
+            return Ok(self
+                .0
+                .lock()
+                .map_err(|_| loom_runtime::values::Error::PageFault)?
+                .pop_front());
+        }
+        Ok(None)
+    }
+}
+
 struct Call<'a> {
     args: usize,
     answer: Option<Input<'a>>,
@@ -614,6 +635,7 @@ impl Report {
             };
             let mut answers = BTreeMap::new();
             let mut host = Host::default();
+            let mut media = MediaReplies::default();
             for &id in calls {
                 let Input::List(
                     [
@@ -646,7 +668,13 @@ impl Report {
                         raw: tail.first().copied().unwrap_or(Input::Null),
                     });
                 }
-                if kind == Kind::Pure {
+                if *name == "time.media" && args.is_empty() {
+                    media
+                        .0
+                        .get_mut()
+                        .map_err(|_| "media clock unavailable")?
+                        .push_back(*value);
+                } else if kind == Kind::Pure {
                     replies.push(Reply {
                         arguments: args,
                         value: *value,
@@ -670,7 +698,7 @@ impl Report {
             page.row_keep = Some(4.0);
             page.theme = Theme::standard(*dark);
             let mut session = None;
-            let mut environment = Some(facts.environment()?);
+            let mut environment = Some(facts.environment()?.with_pure_host(&media));
             let mut display = Display::default();
             for at in 0..*n {
                 let command = packet(stream)?;
@@ -708,6 +736,19 @@ impl Report {
                         Some((&bindings, environment.take().unwrap_or_default())),
                         |s| {
                             host.collect(s, &reader)?;
+                            if at == 0 && *rtl {
+                                let doc = s.document();
+                                if let Some(index) = doc.slots.iter().position(|slot| {
+                                    doc.constants.string(slot.name) == Some("env.rtl")
+                                }) {
+                                    s.step(&[Event::Set(
+                                        super::SlotId(index as u32),
+                                        Input::Bool(true),
+                                    )])
+                                    .map_err(|e| format!("env.rtl: {e:?}"))?;
+                                    host.collect(s, &reader)?;
+                                }
+                            }
                             host.advance(s, &reader, host.now)?;
                             for _ in 0..if at == 0 { 2 } else { 1 } {
                                 page.show(s, &mut page_layout::Cells, size)
