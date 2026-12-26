@@ -91,3 +91,87 @@ fn a_left_associative_chain_has_flat_storage() {
     let tree = parse(&source).unwrap();
     assert_eq!(tree.expressions.len(), 60_001);
 }
+
+#[test]
+fn typed_programs_share_the_shader_wire_types() {
+    use loom_shader_program::{Kind, Program, Stmt as Instruction};
+    let source = r#"constant float weights[2] = {0.5,0.25};
+float gain(float value, thread const LoomUniforms& u) { return value * (u.time + 1.0); }
+LOOM_FILL(light) {
+    float2 p = position / u.size;
+    float a = 0.;
+    for(int i=0; i<2; ++i) { a += weights[i]; }
+    return float4(p, gain(a,u),1.);
+}"#;
+    let program = loom_compiler::shader::compile(source, "light").unwrap();
+    assert_eq!(program.kind, Kind::Fill);
+    assert_eq!(program.globals.len(), 1);
+    assert_eq!(program.functions[0].parameters, 1);
+    assert!(program.functions[1].body.iter().any(|s| matches!(s, Instruction::Loop { count: 2, .. })));
+    let bytes = program.encode().unwrap();
+    assert_eq!(Program::decode(&bytes).unwrap(), program);
+    assert_eq!(Program::from_value(&program.value().unwrap()).unwrap(), program);
+}
+
+#[test]
+fn shader_limits_and_readonly_values() {
+    for (statement, message) in [
+        ("for(int i=0;i<1025;i++){}", "a for loop runs at most 1024 times; this one runs 1025"),
+        ("for(int i=0;i<1024;i++){for(int j=0;j<65;j++){}}", "nested for loops run at most 65536 times in all"),
+        ("for(int i=0;i<4;i++) { i++; }", "the counter of a for loop is read-only"),
+        ("float x[257];", "an array size is a constant from 1 to 256"),
+        ("float2 x = 0.; x.xx = 1.;", "an assigned swizzle names each component once"),
+        ("break;", "break and continue belong in a for loop"),
+    ] {
+        let source = format!("LOOM_FILL(f) {{\n {statement}\n return float4(1.);\n}}");
+        let err = loom_compiler::shader::compile(&source, "f").unwrap_err();
+        assert_eq!(err.message, message);
+        assert_eq!(err.loc.line, 2);
+    }
+}
+
+#[test]
+fn bounded_shader_lowering_rejects_pathological_expressions() {
+    for expression in
+        [format!("{}1.", "1.+".repeat(20000)), format!("{}float4(1.){}", "loom_color(".repeat(35), ")".repeat(35))]
+    {
+        let source = format!("LOOM_FILL(f) {{ return {expression}; }}");
+        assert!(loom_compiler::shader::compile(&source, "f").is_err());
+    }
+}
+
+#[test]
+fn shader_records_match_the_swift_document_writer() {
+    use loom_compiler::{Options, Trust, compile, libraries::Libraries, shader};
+    let libs = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libs,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let mut doc = compile("Text(\"x\")", &options).unwrap().document;
+    for (source, expected) in [
+        (
+            "LOOM_FILL(f) { return half4(M_PI_F * 2.0, M_1_PI_H, u.time, 1.0); }",
+            "4c4f4f4d06000d0001780770726f6772616d01660167026776046b696e6401760162016c017001720466696c6c0301020503040506070408090a0b00000000000103000100000501000000000800080106010802060206040300030006000602030c0300060203060606031a0360060203000400000040fb211940060203000400000080305fd43f0602030c03060602030004000000000000f03f060103500300036006000600050c030200",
+        ),
+        (
+            "LOOM_COLOR_EFFECT(f) { return color * loom_color(u.args[1]); }",
+            "4c4f4f4d06000d0001780770726f6772616d01660167026776046b696e6401760162016c0170017205636f6c6f720301020503040506070408090a0b00000000000103000100000501000000000800080106010802060306040300030006000602030c030006040300030206000602030c0302060203060604031203040602030803020604031a03600604031203040603031e0602030e06020302030206030300030203040603031e0602030e060203020302060103060603031e0602030e060203020302060103060602035003600300036006000600050c030200",
+        ),
+        (
+            "LOOM_FILL(f) { float x=0.; for(int i=0;i<4;i++){x+=u.args[i].x;} return float4(x); }",
+            "4c4f4f4d06000d0001780770726f6772616d01660167026776046b696e6401760162016c017001720466696c6c0301020503040506070408090a0b00000000000103000100000501000000000800080106010802060406040300030006000602030c0300060403000302060006020300040000000000000000060603040304030003080302060106040300030206000604031203000602030803020603031e0602030e06020308030406010300060203060603031a0360060203080302060303500348034a0300036006000600050c030200",
+        ),
+    ] {
+        let program = shader::compile(source, "f").unwrap();
+        doc.meta.set("program", shader::program_value(&program).unwrap());
+        let bytes = doc.encoded().unwrap();
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(hex, expected, "{source}");
+    }
+}

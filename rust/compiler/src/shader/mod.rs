@@ -1,3 +1,4 @@
+mod check;
 mod lexer;
 mod parser;
 
@@ -119,4 +120,27 @@ fn type_name(name: &str) -> Option<Type> {
         }
     }
     None
+}
+
+pub fn compile(source: &str, name: &str) -> Result<loom_shader_program::Program> {
+    check::program(&parse(source)?, name)
+}
+
+pub fn program_value(program: &loom_shader_program::Program) -> std::result::Result<crate::Value, String> {
+    fn convert(v: loom_shader_program::Value<'_>) -> crate::Value {
+        use crate::{Record, Value};
+        use loom_shader_program::Value as Input;
+        match v {
+            Input::Null => Value::Null,
+            Input::Int(i) => Value::Int(i),
+            Input::Bool(b) => Value::Bool(b),
+            Input::String(s) => Value::string(s),
+            Input::Double(d) => Value::Double(d),
+            Input::List(items) => Value::list(items.into_iter().map(convert).collect()),
+            Input::Record(fields) => {
+                Value::Record(Record::from_pairs(fields.into_iter().map(|(k, v)| (k.into(), convert(v)))))
+            }
+        }
+    }
+    program.value().map(convert)
 }
