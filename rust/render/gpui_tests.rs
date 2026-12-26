@@ -641,7 +641,6 @@ fn release_display_submission() {
 }
 
 fn measure_boxes(runtime: bool) {
-    let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     let mut fixture = Fixture::default();
     for i in 0u32..4096 {
         let frame = Frame {
@@ -667,6 +666,66 @@ fn measure_boxes(runtime: bool) {
             ..Fixture::default()
         };
     }
+    measure(fixture);
+}
+
+#[test]
+#[ignore = "matched Release measurement with the mixed Swift Canvas benchmark"]
+fn release_mixed_submission() {
+    let mut fixture = Fixture::default();
+    for i in 0u32..512 {
+        let shape = BoxShape {
+            frame: Frame {
+                x: f64::from(i % 32) * 3. + 0.25,
+                y: f64::from(i / 32) * 4. + 0.5,
+                width: 5.5,
+                height: 6.25,
+            },
+            radii: [(i % 3) as f32 * 0.75; 4],
+            smooth: false,
+        };
+        let color = i.wrapping_mul(2654435761) | 255;
+        if i % 32 == 0 {
+            fixture
+                .commands
+                .push(Command::Shadow(fixture.shadows.len() as u32));
+            fixture.shadows.push(Shadow {
+                shape,
+                offset: [0., 1.],
+                blur: 2.,
+                spread: 0.,
+                inset: false,
+                color: 0x11111177,
+            });
+        }
+        let gradient = (i % 8 == 0).then(|| {
+            let start = fixture.stops.len() as u32;
+            fixture.stops.extend([
+                ColorStop { at: 0., color },
+                ColorStop {
+                    at: 1.,
+                    color: 0x3399aaff,
+                },
+            ]);
+            Gradient {
+                angle: 35.,
+                stops: TableRange { start, count: 2 },
+            }
+        });
+        fixture.quads.push(Quad {
+            shape,
+            color,
+            border: if i % 4 == 0 { 0.5 } else { 0. },
+            border_color: 0x22aaff99,
+            gradient,
+        });
+        fixture.commands.push(Command::Quad(i));
+    }
+    measure(fixture);
+}
+
+fn measure(fixture: Fixture) {
+    let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     CAPTURE.replace(fixture);
     std::fs::create_dir_all(&out).unwrap();
     let dest = out.join("bench.png");
