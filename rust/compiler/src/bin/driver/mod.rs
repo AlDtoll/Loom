@@ -81,7 +81,7 @@ impl Profile {
         };
         for path in declarations {
             let library = Library::from_json(&read(path, 1 << 20)?).map_err(|e| format!("{}: {e}", path.display()))?;
-            libraries.declare(library);
+            libraries.declare_if_absent(library);
         }
         Ok(Self { libraries, prelude, host })
     }

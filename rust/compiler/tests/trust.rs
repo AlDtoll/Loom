@@ -138,3 +138,31 @@ fn custom_shader_source_requires_app_trust() {
         );
     }
 }
+
+#[test]
+fn host_keyboard_actions_cannot_be_downgraded_by_an_extra_manifest() {
+    let mut libraries = Libraries::standard();
+    let host = r#"{"name":"ui","functions":[{"name":"ui.pass","kind":"action","access":"user"},{"name":"ui.focus","kind":"action","access":"user","parameters":["id","selectAll"],"optional":1}]}"#;
+    libraries.declare(Library::from_json(host).unwrap());
+    libraries.declare_if_absent(
+        Library::from_json(r#"{"name":"ui","functions":[{"name":"pass","access":"public"}]}"#).unwrap(),
+    );
+    for (name, call) in [("pass", "pass()"), ("focus", "focus(\"x\")")] {
+        let source = format!("import ui\nText(\"x\").onTap {{ ui.{call} }}");
+        let mut options = Options {
+            trust: Trust::Untrusted,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        assert_eq!(
+            compile(&source, &options).err().unwrap().to_string(),
+            format!("2:19: ui.{name} needs user access; this document is untrusted")
+        );
+        options.trust = Trust::User;
+        assert!(compile(&source, &options).is_ok());
+    }
+}
