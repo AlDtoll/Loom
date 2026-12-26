@@ -1,3 +1,4 @@
+mod property_lists;
 use crate::binary::{Constants, DecodeError, DecodeProfile, Reader, Result, StateSlot};
 use crate::model::*;
 pub use loom_vectors::vector::{
@@ -366,37 +367,43 @@ impl Reader<'_> {
         Ok(p)
     }
 
+    fn properties(&mut self, c: &Counts, count: u32, out: &mut Vec<Property>) -> Result<()> {
+        for _ in 0..count {
+            let low = self.byte()?;
+            let tag = self.byte()?;
+            if tag >= 4 && self.version < 9 {
+                return Err(self.error("bad prop tag"));
+            }
+            let key = (u16::from(tag >> 2) << 8) | u16::from(low);
+            if key > 293 || matches!(key, 190 | 191 | 214) {
+                return Err(self.error("bad prop key"));
+            }
+            let value = match tag & 3 {
+                0 => PropertyValue::Constant(self.value(0)?),
+                1 => PropertyValue::Expression(self.expr(c)?),
+                2 => PropertyValue::Binding(self.slot(c)?),
+                _ => PropertyValue::Action(ActionId(self.index(c.actions)?)),
+            };
+            out.push(Property { key, value });
+        }
+        Ok(())
+    }
+
     fn nodes(&mut self, c: &Counts) -> Result<(NodeTable, NodeId)> {
         let node_count = self.uint(200_000)?;
-        let mut tree = NodeTable::default();
+        let nodes = (node_count as usize).min((self.input.len() - self.position) / 4);
+        let mut pool = property_lists::PropertyLists::new(nodes);
+        let mut tree = NodeTable {
+            nodes: Vec::with_capacity(nodes),
+            ..Default::default()
+        };
         for _ in 0..node_count {
             let kind = self.byte()?;
             if kind > 48 || matches!(kind, 40 | 46) {
                 return Err(self.error("bad node kind"));
             }
             let locals = self.byte()?;
-            let properties = TableRange {
-                start: tree.properties.len() as u32,
-                count: self.uint(64)?,
-            };
-            for _ in 0..properties.count {
-                let low = self.byte()?;
-                let tag = self.byte()?;
-                if tag >= 4 && self.version < 9 {
-                    return Err(self.error("bad prop tag"));
-                }
-                let key = (u16::from(tag >> 2) << 8) | u16::from(low);
-                if key > 293 || matches!(key, 190 | 191 | 214) {
-                    return Err(self.error("bad prop key"));
-                }
-                let value = match tag & 3 {
-                    0 => PropertyValue::Constant(self.value(0)?),
-                    1 => PropertyValue::Expression(self.expr(c)?),
-                    2 => PropertyValue::Binding(self.slot(c)?),
-                    _ => PropertyValue::Action(ActionId(self.index(c.actions)?)),
-                };
-                tree.properties.push(Property { key, value });
-            }
+            let properties = pool.read(self, c, &mut tree.properties)?;
             let children = TableRange {
                 start: tree.children.len() as u32,
                 count: self.uint(node_count)?,

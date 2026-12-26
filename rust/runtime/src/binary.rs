@@ -79,7 +79,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) version: u16,
     pub(crate) profile: DecodeProfile,
     pub(crate) constants: Constants<'a>,
-    values_left: usize,
+    pub(crate) values_left: usize,
     pub(crate) instructions_left: usize,
 }
 
