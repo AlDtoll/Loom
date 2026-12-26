@@ -1,9 +1,67 @@
 use super::{LimitExceeded, Malformed, Result};
 use loom_wire_bytes::json::{Number, NumberMode, Scanner, ValueStart};
 use std::borrow::Cow;
-use std::collections::HashMap;
 
-pub type Object<'a> = HashMap<Cow<'a, str>, Value<'a>>;
+#[derive(Debug)]
+pub struct Object<'a>(Vec<(Cow<'a, str>, Value<'a>)>);
+impl<'a> Object<'a> {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+    pub fn get(&self, key: &str) -> Option<&Value<'a>> {
+        if self.0.len() <= 8 {
+            self.0.iter().find(|(k, _)| k == key).map(|p| &p.1)
+        } else {
+            self.0
+                .binary_search_by(|p| p.0.as_ref().cmp(key))
+                .ok()
+                .map(|i| &self.0[i].1)
+        }
+    }
+    pub fn keys(&self) -> impl Iterator<Item = &Cow<'a, str>> {
+        self.0.iter().map(|p| &p.0)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.get(key).is_some()
+    }
+    fn finish(&mut self) {
+        if self.0.len() > 8 {
+            self.0.sort_by(|a, b| a.0.cmp(&b.0));
+            self.0.dedup_by(|a, b| {
+                if a.0 != b.0 {
+                    return false;
+                }
+                if !cfg!(target_vendor = "apple") {
+                    std::mem::swap(&mut a.1, &mut b.1)
+                }
+                true
+            })
+        } else {
+            let mut i = 0;
+            while i < self.0.len() {
+                if let Some(j) = self.0[..i].iter().position(|p| p.0 == self.0[i].0) {
+                    let v = self.0.remove(i);
+                    if !cfg!(target_vendor = "apple") {
+                        self.0[j] = v
+                    }
+                } else {
+                    i += 1
+                }
+            }
+        }
+    }
+}
+impl<'a, 'b> IntoIterator for &'b Object<'a> {
+    type Item = &'b (Cow<'a, str>, Value<'a>);
+    type IntoIter = std::slice::Iter<'b, (Cow<'a, str>, Value<'a>)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 #[derive(Debug)]
 pub enum Value<'a> {
     Null,
@@ -123,16 +181,13 @@ fn value<'a>(s: &mut Scanner<'a>, depth: usize) -> Option<Value<'a>> {
                             return None;
                         }
                         let field = value(s, depth - 1)?;
-                        if cfg!(target_vendor = "apple") {
-                            object.entry(k).or_insert(field);
-                        } else {
-                            object.insert(k, field);
-                        }
+                        object.0.push((k, field));
                         if s.take_container_end(b'}', true)? {
                             break;
                         }
                     }
                 }
+                object.finish();
                 Value::Object(object)
             }
             ValueStart::Array => {
@@ -177,9 +232,11 @@ fn owned(value: Value<'_>) -> Value<'static> {
     }
 }
 fn owned_object(o: Object<'_>) -> Object<'static> {
-    o.into_iter()
-        .map(|(k, v)| (Cow::Owned(k.into_owned()), owned(v)))
-        .collect()
+    Object(
+        o.0.into_iter()
+            .map(|(k, v)| (Cow::Owned(k.into_owned()), owned(v)))
+            .collect(),
+    )
 }
 pub fn parse(data: &[u8], depth: usize) -> Result<Object<'_>> {
     let mut scanner = Scanner::new(data, true);
