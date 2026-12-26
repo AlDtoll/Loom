@@ -45,6 +45,7 @@ pub trait FactHost: Sync {
 #[derive(Default)]
 pub struct Environment<'a> {
     pub(crate) synchronous_sources: bool,
+    pub(crate) library_host: Option<std::sync::Arc<dyn crate::host::LibraryHost>>,
     pub(crate) forms: Option<std::sync::Arc<Forms>>,
     pub(crate) pure: Option<&'a dyn crate::host::PureHost>,
     provider: Option<(&'a dyn FactHost, [u64; 4])>,
@@ -110,6 +111,11 @@ impl<'a> Environment<'a> {
 
     pub fn with_synchronous_sources(mut self) -> Self {
         self.synchronous_sources = true;
+        self
+    }
+
+    pub fn with_library_host(mut self, host: std::sync::Arc<dyn crate::host::LibraryHost>) -> Self {
+        self.library_host = Some(host);
         self
     }
 
