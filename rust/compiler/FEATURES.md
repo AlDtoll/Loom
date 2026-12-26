@@ -59,10 +59,11 @@ A row that says "Not in Swift Loom" is loom-rs's own.
 | `RadialProgress`, `InfiniteProgress`, `VoiceBlob`, `Waveform`, `StoryRing`, `FireTimer` | Not yet | The app draws them, like the controls. |
 | `GlassWave` | Not yet | A capsule bar whose bottom edge waves with the audio. |
 | `Chart`, `PieChart`, `ChartPreview`, `ChartLegend` | Not yet | |
-| `Panel3D` | Not yet | Views on a surface in a 3D scene. |
+| `GlyphGrass`, `Particles3D`, `Emitter3D` | Supported | |
+| `Panel3D` | Supported | Views on a surface in a 3D scene. |
 | `MetalView` | Not yet | Metal drawing. Drawing that the engine can't describe can be a `Media` until then. |
-| `Physics` | Not yet | Physics. |
-| `Voxels`, `Terrain`, `GlyphGrass`, `Particles3D`, `NavGrid`, `Tilemap`, `Sprite` | Not yet | Games. |
+| `Physics` | Supported | Physics. |
+| `Voxels`, `Terrain`, `NavGrid`, `Tilemap`, `Sprite` | Not yet | Games. |
 | `CheckBox`, `RadioButton` | Supported | Not in Swift Loom. The app draws them in its own look, and its pages read as check boxes and radio buttons to a screen reader. `CheckBox(mixed: true)` is neither on nor off, drawn with a dash. |
 | `ComboBox` | Supported | Not in Swift Loom. The app draws the box, and shows its titles when the user opens it. |
 
@@ -215,7 +216,8 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `size`, `material`, `visible`, `castShadow`, `receiveShadow` | Partly | Like `Scene3D`: they compile, and nothing is drawn in a scene yet. |
 | `spin`, `move`, `play`, `stop`, `time` | Partly | Like `Scene3D`: they compile, and nothing is drawn in a scene yet. |
 | `meshes` | Supported | |
-| `attach`, `mix`, `hoverable`, `tag`, `events`, `materialColors`, `part` | Not yet | |
+| `attach`, `mix`, `materialColors` | Not yet | |
+| `hoverable`, `tag`, `events`, `part` | Supported | |
 | `footIK`, `lookAt`, `springBones`, `locomotion` | Not yet | Characters, for games. |
 | `ascii`, `sway` | Not yet | Glyph looks, for games. |
 | `origin` | Not yet | With `NavGrid`. |
@@ -226,7 +228,8 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 
 | Modifiers | Status | Notes |
 | --- | --- | --- |
-| `body`, `body3d`, `joint`, `joint3d`, `letters`, `game` | Not yet | Physics and games. |
+| `body3d`, `joint3d` | Supported | |
+| `body`, `joint`, `letters`, `game` | Not yet | Physics and games. |
 | `audio`, `sound` | Not yet | Audio. |
 
 ## Functions

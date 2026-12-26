@@ -15,7 +15,19 @@ const SCALAR_ELEMENT_TYPES: [&str; 6] = ["string", "int", "double", "number", "b
 
 const OPAQUE_SCREENS: [&str; 2] = ["Screen", "FillScreen"];
 const MAX_SPANS: usize = 256;
-const SCENE_VIEWS: [&str; 8] = ["Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D"];
+const SCENE_VIEWS: [&str; 11] = [
+    "Panel3D",
+    "Sprites3D",
+    "Emitter3D",
+    "Mesh",
+    "Light",
+    "Voxels",
+    "Terrain",
+    "Model",
+    "GlyphGrass",
+    "NavGrid",
+    "Particles3D",
+];
 
 #[derive(Clone, PartialEq)]
 pub(super) enum LoopIdentity {
@@ -761,7 +773,10 @@ impl Codegen<'_> {
             }
         }
         let scene = kind == NodeKind::Scene3D && self.is_scene_3d(&args);
-        if scene {
+        if name == "Physics" {
+            self.physics_props(&args, scope, loc, &mut props)?;
+            plain.clear();
+        } else if scene {
             props.push(self.scene_3d_props(&args, scope, loc)?);
             plain.clear();
         } else if matches!(kind, NodeKind::Scene3D | NodeKind::Particles) {
