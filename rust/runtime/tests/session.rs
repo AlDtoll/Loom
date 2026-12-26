@@ -624,3 +624,39 @@ fn environment_batches_independent_calls_and_discards_failed_refreshes() {
     .unwrap();
     assert_eq!(text(&s), "Hello Robert");
 }
+
+#[test]
+fn moving_a_window_keeps_dynamic_item_storage_and_failed_builds_rollback() {
+    let data = bytes(
+        "4c4f4f4d0400020005636f756e7400010103c09a0c000301010001020002020009010100030300010001020010000227010028010101000d000001010200000700",
+    );
+    let rows: Vec<_> = (0..100_000).map(Input::Int).collect();
+    let mut s = Session::open_with_state(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(SlotId(0), Input::List(&rows))],
+    )
+    .unwrap();
+    let id = s.instances()[1].identity;
+    let items = |s: &Session<'_>| {
+        let Value::List(range) = s.state()[0] else {
+            panic!()
+        };
+        s.values().list(range).unwrap().as_ptr()
+    };
+    let storage = items(&s);
+    for i in 0..100 {
+        s.step(&[Event::Rows(id, i..i + 32)]).unwrap();
+        assert_eq!(storage, items(&s));
+    }
+    let revision = s.revision();
+    assert_eq!(
+        s.step(&[Event::Rows(id, 0..100_000)]),
+        Err(Error::Limit("element count"))
+    );
+    assert_eq!(s.revision(), revision);
+    assert_eq!(s.lazy_rows(id), Some((100_000, 99..131)));
+    assert_eq!(items(&s), storage);
+    s.step(&[Event::Rows(id, 500..502)]).unwrap();
+    assert_eq!(s.instances()[2].row_key, Some(Value::Int(500)));
+}

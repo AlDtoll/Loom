@@ -869,6 +869,16 @@ impl<'a> Session<'a> {
             self.frame.animation_ms = 0;
             return Ok(());
         }
+        if self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 2
+            && events
+                .iter()
+                .all(|e| matches!(e, Event::Rows(..) | Event::RowsWith(..)))
+        {
+            match self.update_windows(events) {
+                Err(Error::Limit("value arena")) => (),
+                result => return result,
+            }
+        }
         let mut next = FrameState::default();
         next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
         next.pending = self

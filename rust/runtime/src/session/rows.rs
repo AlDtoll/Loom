@@ -224,3 +224,69 @@ impl Session<'_> {
         work(&mut turn)
     }
 }
+
+impl Session<'_> {
+    pub(super) fn update_windows(&mut self, events: &[Event<'_>]) -> Result<()> {
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(Error::Limit("revision"))?;
+        let mut windows: HashMap<_, _> = self
+            .frame
+            .lists
+            .iter()
+            .map(|(&id, l)| (id, l.window.clone()))
+            .collect();
+        let mut budget = Budget::frame();
+        for event in events {
+            let (id, range, retained) = match event {
+                Event::Rows(id, range) => (*id, range, &[][..]),
+                Event::RowsWith(id, range, retained) => (*id, range, *retained),
+                _ => return Err(Error::InvalidReference),
+            };
+            budget.charge(1 + retained.len())?;
+            let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
+            windows.insert(id, Window::checked(list.count, range.clone(), retained)?);
+        }
+        let ids = Identities::resume(self.next_identity, self.instances(), self.values())?;
+        let mark = self.frame.arena.mark();
+        let mut next = FrameState {
+            slots: std::mem::take(&mut self.frame.slots),
+            arena: std::mem::take(&mut self.frame.arena),
+            stack: std::mem::take(&mut self.frame.stack),
+            reads: std::mem::take(&mut self.frame.reads),
+            instances: Vec::with_capacity(self.frame.instances.len()),
+            properties: Vec::with_capacity(self.frame.properties.len()),
+            locals: Vec::with_capacity(self.frame.locals.len()),
+            ..Default::default()
+        };
+        let mut turn = Turn {
+            ids,
+            windows,
+            budget,
+            animation_ms: 0,
+            action_steps: 0,
+            exclusive: None,
+            target: None,
+            doc: &self.document,
+            hosts: &self.hosts,
+            trust: self.trust,
+            state: &mut next,
+        };
+        if let Err(error) = turn.build(self.document.root, None, &[], 0) {
+            next.arena.rewind(mark);
+            self.frame.slots = next.slots;
+            self.frame.arena = next.arena;
+            self.frame.stack = next.stack;
+            self.frame.reads = next.reads;
+            return Err(error);
+        }
+        self.next_identity = turn.ids.next();
+        next.pending = std::mem::take(&mut self.frame.pending);
+        next.timers = std::mem::take(&mut self.frame.timers);
+        next.subscriptions = std::mem::take(&mut self.frame.subscriptions);
+        self.frame = next;
+        self.revision = revision;
+        Ok(())
+    }
+}

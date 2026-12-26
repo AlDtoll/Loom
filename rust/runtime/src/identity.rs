@@ -104,8 +104,27 @@ fn address(
     })
 }
 
+#[derive(Default)]
+struct Occurrences {
+    first: Option<InstanceId>,
+    duplicates: VecDeque<InstanceId>,
+}
+
+impl Occurrences {
+    fn push(&mut self, id: InstanceId) {
+        if self.first.is_none() {
+            self.first = Some(id);
+        } else {
+            self.duplicates.push_back(id);
+        }
+    }
+    fn pop(&mut self) -> Option<InstanceId> {
+        self.first.take().or_else(|| self.duplicates.pop_front())
+    }
+}
+
 pub(crate) struct Identities {
-    old: HashMap<Address, VecDeque<InstanceId>>,
+    old: HashMap<Address, Occurrences>,
     next: u64,
     left: usize,
 }
@@ -121,12 +140,13 @@ impl Identities {
 
     pub(crate) fn resume(next: u64, prior: &[Instance], values: Values<'_>) -> Result<Self> {
         let mut ids = Self::new(next);
+        ids.old.reserve(prior.len());
         let mut left = STATE_BYTES;
         for (index, i) in prior.iter().enumerate() {
             ids.old
                 .entry(address(prior, index, values, &mut left)?)
                 .or_default()
-                .push_back(i.identity);
+                .push(i.identity);
         }
         Ok(ids)
     }
@@ -143,7 +163,7 @@ impl Identities {
     ) -> Result<InstanceId> {
         if !self.old.is_empty() {
             let address = address(instances, index, values, &mut self.left)?;
-            if let Some(id) = self.old.get_mut(&address).and_then(VecDeque::pop_front) {
+            if let Some(id) = self.old.get_mut(&address).and_then(Occurrences::pop) {
                 return Ok(id);
             }
         }
