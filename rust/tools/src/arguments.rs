@@ -76,7 +76,7 @@ impl<'a> Arguments<'a> {
         let mut profile = None;
         let mut prelude = None;
         if let Some(&dir) = self.values.get("--profile") {
-            let p = Profile::load(Path::new(dir)).map_err(|e| format!("{dir}: {e}"))?;
+            let mut p = Profile::load(Path::new(dir)).map_err(|e| format!("{dir}: {e}"))?;
             if let Some(source) = &p.prelude {
                 prelude = Some((p.prelude_path.clone(), source.clone()));
             }
@@ -84,6 +84,7 @@ impl<'a> Arguments<'a> {
             for lib in &p.libraries {
                 env.libraries.declare(lib.clone())
             }
+            env.modules = std::mem::take(&mut p.modules);
             profile = Some(p);
         }
         if let Some(&path) = self.values.get("--prelude") {

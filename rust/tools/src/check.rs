@@ -350,6 +350,7 @@ pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 pub struct Environment {
+    pub modules: BTreeMap<String, String>,
     pub libraries: Libraries,
     pub prelude: Option<Prelude>,
     pub trust: Trust,
@@ -360,12 +361,28 @@ impl Default for Environment {
         Self {
             libraries: Libraries::standard(),
             prelude: None,
+            modules: BTreeMap::new(),
             trust: Trust::App,
         }
     }
 }
 
 impl Environment {
+    pub fn resolve(
+        &self,
+        root: &Path,
+        name: &str,
+        importer: Option<&str>,
+    ) -> Result<loom_compiler::ModuleSource, String> {
+        if let Some(text) = self.modules.get(name) {
+            return Ok(loom_compiler::ModuleSource {
+                id: name.into(),
+                text: text.clone(),
+            });
+        }
+        crate::files::module(root, name, importer)
+    }
+
     fn examine(
         &self,
         file: &Path,
@@ -415,8 +432,7 @@ impl Environment {
             &self.libraries
         };
         let root = crate::files::module_root(&screen);
-        let resolve =
-            |name: &str, importer: Option<&str>| crate::files::module(root, name, importer);
+        let resolve = |name: &str, importer: Option<&str>| self.resolve(root, name, importer);
         let options = Options {
             trust: self.trust,
             prelude: self.prelude.as_ref(),
