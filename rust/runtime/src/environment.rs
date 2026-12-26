@@ -34,6 +34,7 @@ pub struct LibraryFact<'a> {
 
 #[derive(Default)]
 pub struct Environment<'a> {
+    pub(crate) pure: Option<&'a dyn crate::host::PureHost>,
     libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
     strings: HashMap<&'a str, &'a str>,
     facts: HashMap<u8, Vec<Fact<'a>>>,
@@ -64,6 +65,11 @@ impl<'a> Environment<'a> {
             env.facts.entry(fact.opcode).or_default().push(*fact);
         }
         Ok(env)
+    }
+
+    pub fn with_pure_host(mut self, host: &'a dyn crate::host::PureHost) -> Self {
+        self.pure = Some(host);
+        self
     }
 
     pub fn with_library_facts(mut self, entries: &[LibraryFact<'a>]) -> Result<Self> {

@@ -53,6 +53,22 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[Binding<'a>],
     ) -> std::result::Result<Self, OpenError> {
+        Self::open_restricted_with_environment(
+            bytes,
+            trust,
+            initial,
+            bindings,
+            Environment::default(),
+        )
+    }
+
+    pub fn open_restricted_with_environment(
+        bytes: &'a [u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[Binding<'a>],
+        environment: Environment<'a>,
+    ) -> std::result::Result<Self, OpenError> {
         if trust == Trust::App {
             return Err(OpenError::Runtime(Error::AccessDenied));
         }
@@ -62,6 +78,14 @@ impl<'a> Session<'a> {
         if doc.sources.len() > 32 {
             return Err(OpenError::Runtime(Error::Limit("source subscriptions")));
         }
-        Self::start(doc, trust, initial, bindings, true, None).map_err(OpenError::Runtime)
+        Self::start(
+            doc,
+            trust,
+            initial,
+            bindings,
+            true,
+            Some(Box::new(environment)),
+        )
+        .map_err(OpenError::Runtime)
     }
 }

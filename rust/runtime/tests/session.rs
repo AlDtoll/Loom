@@ -840,3 +840,71 @@ fn standard_calendar_facts_respect_bound_overrides_refresh_and_utc() {
     .unwrap();
     assert_eq!(props(&bound)[0], "-1");
 }
+
+#[test]
+fn in_process_pure_host_only_sees_authorized_unmatched_calls() {
+    use loom_runtime::{
+        environment::Environment,
+        host::{Binding, Kind, PureHost, Reply},
+        model::ExprId,
+        session::OpenError,
+        values::{Result, Values},
+    };
+    use std::sync::Mutex;
+    struct Calls(Mutex<Vec<String>>);
+    impl PureHost for Calls {
+        fn reply(
+            &self,
+            name: &str,
+            values: Values<'_>,
+            args: &[Value],
+        ) -> Result<Option<Input<'_>>> {
+            let arg = values.text(args[0])?;
+            self.0.lock().unwrap().push(format!("{name}({arg})"));
+            Ok(Some(Input::Null))
+        }
+    }
+    let calls = Calls(Mutex::default());
+    let data = bytes(
+        "4c4f4f4d0400060005636f756e740c666f726d61742e62797465730f666f726d61742e6475726174696f6e0b746578742e646967697473046132623300010103801803020304030201000d00010201000d0101020005050d02010004030001000100000300010001010003000100010200000000030001020300000700",
+    );
+    let env = || Environment::default().with_pure_host(&calls);
+    let mut binding = Binding {
+        name: "format.bytes",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 1,
+        max_arguments: 1,
+        replies: &[Reply {
+            arguments: &[Input::Int(1536)],
+            value: Input::Text("exact"),
+        }],
+    };
+    assert!(matches!(
+        Session::open_restricted_with_environment(&data, Trust::Untrusted, &[], &[binding], env()),
+        Err(OpenError::Runtime(Error::AccessDenied))
+    ));
+    binding.access = Trust::Untrusted;
+    let mut page =
+        Session::open_restricted_with_environment(&data, Trust::Untrusted, &[], &[binding], env())
+            .unwrap();
+    assert!(calls.0.lock().unwrap().is_empty());
+    assert_eq!(
+        page.evaluate(ExprId(0), &[], |v, x| v.text(x)).unwrap(),
+        "exact"
+    );
+    page.step(&[Event::Set(SlotId(0), Input::Int(12))]).unwrap();
+    assert_eq!(page.properties()[0].value, Value::Null);
+    assert_eq!(*calls.0.lock().unwrap(), ["format.bytes(12)"]);
+    let revision = page.revision();
+    assert_eq!(
+        page.evaluate(ExprId(1), &[], |v, x| v.text(x)).unwrap(),
+        "0:12"
+    );
+    assert_eq!(
+        page.evaluate(ExprId(u32::MAX), &[], |_, _| Ok(())),
+        Err(Error::InvalidReference)
+    );
+    assert_eq!(page.revision(), revision);
+    assert_eq!(page.state()[0], Value::Int(12));
+}

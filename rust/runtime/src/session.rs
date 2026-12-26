@@ -758,6 +758,48 @@ impl<'a> Session<'a> {
         })
     }
 
+    pub fn evaluate<T>(
+        &mut self,
+        expr: ExprId,
+        arguments: &[Input<'_>],
+        read: impl FnOnce(Values<'_>, Value) -> Result<T>,
+    ) -> Result<T> {
+        if arguments.len() > 255 {
+            return Err(Error::Limit("expression arguments"));
+        }
+        let mark = self.frame.arena.mark();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut remaining = crate::values::STATE_BYTES;
+            let locals = arguments
+                .iter()
+                .map(|v| {
+                    v.import(
+                        &self.document.constants,
+                        &mut self.frame.arena,
+                        &mut remaining,
+                        1,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let mut budget = Budget::frame();
+            let value = Machine {
+                hosts: &self.hosts,
+                document: &self.document,
+                arena: &mut self.frame.arena,
+                trust: self.trust,
+                slots: &self.frame.slots,
+                budget: &mut budget,
+                reads: &mut Vec::new(),
+                stack: &mut Vec::new(),
+            }
+            .eval(expr, &locals)?;
+            budget.check_time()?;
+            read(self.values(), value)
+        }));
+        self.frame.arena.rewind(mark);
+        result.unwrap_or(Err(Error::PageFault))
+    }
+
     pub fn document(&self) -> &Document<'a> {
         &self.document
     }

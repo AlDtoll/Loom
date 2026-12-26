@@ -27,6 +27,10 @@ pub struct Binding<'a> {
     pub replies: &'a [Reply<'a>],
 }
 
+pub trait PureHost: Sync {
+    fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
+}
+
 #[derive(Clone, Copy)]
 struct Resolved<'a> {
     binding: Binding<'a>,
@@ -152,6 +156,18 @@ impl<'a> Hosts<'a> {
             if arguments_match(&doc.constants, arena, reply.arguments, args)? {
                 return reply.value.value(&doc.constants, arena);
             }
+        }
+        if let Some(host) = self.environment.as_deref().and_then(|env| env.pure)
+            && let Some(input) = host.reply(
+                b.name,
+                Values {
+                    constants: &doc.constants,
+                    arena,
+                },
+                args,
+            )?
+        {
+            return input.value(&doc.constants, arena);
         }
         Err(Error::MissingReply(function))
     }
