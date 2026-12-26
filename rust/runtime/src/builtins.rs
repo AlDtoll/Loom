@@ -93,11 +93,32 @@ pub(crate) fn call(
                 None => Null,
             }
         }
+        13 if args.len() == 1 && matches!(a, String(_)) => a,
+        13 | 48 => {
+            if op == 48 && !matches!(a, String(_)) {
+                return Ok(Null);
+            }
+            let template = v.text(a)?;
+            let mut strings = Vec::new();
+            let mut bytes = 0;
+            for &arg in args.iter().skip(1) {
+                let text = v.text(arg)?;
+                bytes += text.len();
+                if bytes > crate::values::STATE_BYTES {
+                    return Err(Error::Limit("format arguments"));
+                }
+                strings.push(text);
+            }
+            match crate::format::fill(&template, &strings) {
+                Some(text) => arena.string(text)?,
+                None => Null,
+            }
+        }
         14 => {
             let n = v.integer(a).unwrap_or(0);
             let forms = args.get(1..).unwrap_or_default();
             if forms.is_empty() {
-                return Err(Error::Builtin(op));
+                return Ok(Null);
             }
             let x = n.unsigned_abs();
             let index = if forms.len() >= 3 {
