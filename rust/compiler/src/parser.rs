@@ -427,6 +427,7 @@ impl Parser {
         } else if self.is_ident("shader") && self.peek_ident(1).is_some() {
             let mut l = self.loc();
             self.next();
+            let declaration = self.loc();
             let name = self.ident()?;
             let TokenKind::String(source) = &self.tok().kind else {
                 return Err(self.error(format!("expected \"\"\" Metal source \"\"\" after shader {name}")));
@@ -435,7 +436,7 @@ impl Parser {
             l.line = self.tok().content_line;
             self.next();
             if f.shaders.iter().any(|s| s.name == name) {
-                return Err(self.error(format!("shader {name} is declared twice")));
+                return Err(Self::error_at(format!("shader {name} is declared twice"), declaration));
             }
             f.shaders.push(Shader { name, source, loc: l });
         } else if self.is_ident("component") {

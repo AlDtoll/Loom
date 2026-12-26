@@ -39,6 +39,7 @@ pub mod formatter;
 mod lexer;
 pub mod libraries;
 mod parser;
+pub mod shader;
 pub mod syntax;
 mod text;
 
