@@ -1,0 +1,165 @@
+use super::*;
+
+pub(super) struct List {
+    pub(super) count: u32,
+    pub(super) window: Range<u32>,
+    instance: u32,
+    items: Value,
+}
+
+impl Turn<'_, '_> {
+    fn in_list(&self, id: u32) -> bool {
+        let mut parent = self.state.instances[id as usize].parent;
+        while let Some(p) = parent {
+            let ancestor = &self.state.instances[p as usize];
+            match ancestor.kind {
+                15 | 16 | 19 | 28 => parent = ancestor.parent,
+                kind => return matches!(kind, 13 | 33),
+            }
+        }
+        false
+    }
+
+    fn row(
+        &mut self,
+        node: Node,
+        items: Value,
+        index: u32,
+        scope: &mut Vec<Value>,
+    ) -> Result<Value> {
+        self.budget.charge(1)?;
+        let ordinal = Value::Int(i64::from(index));
+        let item = if let Value::List(range) = items {
+            *self
+                .values()
+                .list(range)?
+                .get(index as usize)
+                .ok_or(Error::InvalidReference)?
+        } else {
+            ordinal
+        };
+        scope.resize(node.locals as usize, Value::Null);
+        scope.extend_from_slice(&[item, ordinal]);
+        let props = node
+            .properties
+            .slice(&self.doc.tree.properties)
+            .ok_or(Error::InvalidReference)?;
+        match props.iter().find(|p| p.key == 40).map(|p| p.value) {
+            Some(PropertyValue::Expression(expr)) => self.eval(expr, scope),
+            Some(PropertyValue::Constant(value)) => Ok(value),
+            _ => Ok(item),
+        }
+    }
+
+    pub(super) fn build_rows(
+        &mut self,
+        id: u32,
+        node: Node,
+        mut items: Value,
+        mut scope: Vec<Value>,
+        depth: usize,
+    ) -> Result<()> {
+        if matches!(items, Value::Record(_)) {
+            self.budget
+                .charge(crate::builtins::cost(self.values(), 111, &[items])?)?;
+            items = crate::builtin_table::call(
+                &self.doc.constants,
+                &mut self.state.arena,
+                111,
+                &[items],
+            )?;
+        }
+        let count = match items {
+            Value::List(range) => range.count,
+            other => self.values().integer(other).unwrap_or(0).clamp(0, 100_000) as u32,
+        };
+        let instance = &self.state.instances[id as usize];
+        let index = instance.node;
+        let window = if self.in_list(id) {
+            let key = instance.identity;
+            let requested = self.windows.remove(&key).unwrap_or_default();
+            let window = requested.start.min(count)..requested.end.min(count);
+            self.state.lists.insert(
+                key,
+                List {
+                    count,
+                    window: window.clone(),
+                    instance: id,
+                    items,
+                },
+            );
+            window
+        } else {
+            0..count
+        };
+        let children = node
+            .children
+            .slice(&self.doc.tree.children)
+            .ok_or(Error::InvalidReference)?;
+        for i in window {
+            let key = self.row(node, items, i, &mut scope)?;
+            let row = self.add(index, 19, Some(id), &scope, Some((i, key)))?;
+            for &child in children {
+                self.build(child, Some(row), &scope, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    pub fn lazy_rows(&self, id: InstanceId) -> Option<(u32, Range<u32>)> {
+        self.frame
+            .lists
+            .get(&id)
+            .map(|l| (l.count, l.window.clone()))
+    }
+
+    pub fn with_row_keys<R>(
+        &mut self,
+        id: InstanceId,
+        range: Range<u32>,
+        visit: impl FnOnce(Values<'_>, &[Value]) -> R,
+    ) -> Result<R> {
+        let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
+        if range.start > range.end || range.end > list.count {
+            return Err(Error::InvalidReference);
+        }
+        let items = list.items;
+        let instance = &self.frame.instances[list.instance as usize];
+        let node = *self
+            .document
+            .tree
+            .node(instance.node)
+            .ok_or(Error::InvalidReference)?;
+        let mut scope = instance
+            .locals
+            .slice(&self.frame.locals)
+            .ok_or(Error::InvalidReference)?
+            .to_vec();
+        let mark = self.frame.arena.mark();
+        let result = (|| {
+            let mut turn = Turn {
+                ids: Identities::new(1),
+                windows: HashMap::new(),
+                animation_ms: 0,
+                action_steps: 0,
+                exclusive: None,
+                target: None,
+                doc: &self.document,
+                hosts: &self.hosts,
+                trust: self.trust,
+                state: &mut self.frame,
+                budget: Budget::frame(),
+            };
+            let mut keys = Vec::with_capacity(range.len());
+            for i in range {
+                turn.state.reads.clear();
+                keys.push(turn.row(node, items, i, &mut scope)?);
+            }
+            Ok(visit(turn.values(), &keys))
+        })();
+        self.frame.arena.rewind(mark);
+        result
+    }
+}

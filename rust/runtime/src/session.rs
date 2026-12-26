@@ -1,4 +1,8 @@
 mod edits;
+mod rows;
+use crate::identity::{Identities, InstanceId};
+use std::collections::HashMap;
+use std::ops::Range;
 mod pending;
 mod timers;
 use crate::document::{ActionOp, Document};
@@ -91,6 +95,7 @@ pub enum Event<'a> {
         branch: u8,
         answer: std::result::Result<Input<'a>, Input<'a>>,
     },
+    Rows(InstanceId, Range<u32>),
     Set(SlotId, Input<'a>),
     Source {
         slot: SlotId,
@@ -108,6 +113,7 @@ pub enum Event<'a> {
 pub struct Instance {
     pub identity: crate::identity::InstanceId,
     pub row_key: Option<Value>,
+    pub row_index: Option<u32>,
     pub node: NodeId,
     pub kind: u8,
     pub parent: Option<u32>,
@@ -125,6 +131,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
     pending: pending::Pending,
     timers: timers::Timers,
@@ -152,6 +159,8 @@ pub struct Session<'a> {
 }
 
 struct Turn<'a, 'd> {
+    ids: Identities,
+    windows: HashMap<InstanceId, Range<u32>>,
     animation_ms: u32,
     action_steps: usize,
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
@@ -244,6 +253,7 @@ impl Turn<'_, '_> {
         kind: u8,
         parent: Option<u32>,
         locals: &[Value],
+        row: Option<(u32, Value)>,
     ) -> Result<u32> {
         self.budget.charge(1 + locals.len())?;
         if self.state.instances.len() >= 100_000 {
@@ -257,13 +267,23 @@ impl Turn<'_, '_> {
         self.state.locals.extend_from_slice(locals);
         self.state.instances.push(Instance {
             identity: Default::default(),
-            row_key: None,
+            row_key: row.map(|r| r.1),
+            row_index: row.map(|r| r.0),
             node,
             kind,
             parent,
             properties: TableRange::default(),
             locals: range,
         });
+        let identity = self.ids.assign(
+            &self.state.instances,
+            id as usize,
+            Values {
+                constants: &self.doc.constants,
+                arena: &self.state.arena,
+            },
+        )?;
+        self.state.instances[id as usize].identity = identity;
         Ok(id)
     }
 
@@ -283,7 +303,7 @@ impl Turn<'_, '_> {
         if node.kind == 28 {
             locals.to_mut().resize(node.locals as usize, Value::Null);
         }
-        let id = self.add(index, node.kind, parent, scope)?;
+        let id = self.add(index, node.kind, parent, scope, None)?;
         let start = self.state.properties.len() as u32;
         let props = node
             .properties
@@ -297,6 +317,7 @@ impl Turn<'_, '_> {
             let mut action = None;
             let mut binding = None;
             let value = match prop.value {
+                PropertyValue::Expression(_) if node.kind == 16 && prop.key == 40 => Value::Null,
                 PropertyValue::Constant(v) => v,
                 PropertyValue::Expression(expr) => self.eval(expr, &locals)?,
                 PropertyValue::Binding(slot) => {
@@ -362,39 +383,7 @@ impl Turn<'_, '_> {
                     }
                 }
             }
-            16 => {
-                if let Some(parent) = parent
-                    && matches!(self.state.instances[parent as usize].kind, 13 | 33)
-                {
-                    return Err(Error::Unsupported("lazy rows"));
-                }
-                if matches!(items, Value::Record(_)) {
-                    return Err(Error::Unsupported("record iteration"));
-                }
-                if let Value::List(range) = items {
-                    let mut scope = locals.into_owned();
-                    let base = node.locals as usize;
-                    for i in 0..range.count {
-                        let item = *self
-                            .values()
-                            .list(range)?
-                            .get(i as usize)
-                            .ok_or(Error::InvalidReference)?;
-                        scope.resize(base, Value::Null);
-                        scope.extend_from_slice(&[item, Value::Int(i64::from(i))]);
-                        let key = match props.iter().find(|p| p.key == 40).map(|p| p.value) {
-                            Some(PropertyValue::Expression(expr)) => self.eval(expr, &scope)?,
-                            Some(PropertyValue::Constant(value)) => value,
-                            _ => item,
-                        };
-                        let row = self.add(index, 19, Some(id), &scope)?;
-                        self.state.instances[row as usize].row_key = Some(key);
-                        for &child in children {
-                            self.build(child, Some(row), &scope, depth + 1)?;
-                        }
-                    }
-                }
-            }
+            16 => self.build_rows(id, node, items, locals.into_owned(), depth)?,
             _ => {
                 for &child in children {
                     self.build(child, Some(id), &locals, depth + 1)?;
@@ -607,6 +596,8 @@ impl<'a> Session<'a> {
                 .ok_or(Error::InvalidReference)? = value;
         }
         let mut turn = Turn {
+            ids: Identities::new(1),
+            windows: HashMap::new(),
             animation_ms: 0,
             action_steps: 0,
             exclusive: None,
@@ -621,15 +612,7 @@ impl<'a> Session<'a> {
             turn.sources(None)?;
         }
         turn.build(document.root, None, &[], 0)?;
-        let next_identity = crate::identity::assign(
-            None,
-            &mut frame.instances,
-            Values {
-                arena: &frame.arena,
-                constants: &document.constants,
-            },
-            1,
-        )?;
+        let next_identity = turn.ids.next();
         Ok(Self {
             hosts,
             live_sources,
@@ -680,6 +663,8 @@ impl<'a> Session<'a> {
             }
             self.frame.slots[index] = value;
             let mut turn = Turn {
+                ids: Identities::new(1),
+                windows: HashMap::new(),
                 animation_ms: 0,
                 action_steps: 0,
                 exclusive: None,
@@ -760,6 +745,13 @@ impl<'a> Session<'a> {
                 .push(self.values().transfer(v, &mut next.arena, 0)?);
         }
         let mut turn = Turn {
+            ids: Identities::resume(self.next_identity, self.instances(), self.values())?,
+            windows: self
+                .frame
+                .lists
+                .iter()
+                .map(|(&id, l)| (id, l.window.clone()))
+                .collect(),
             animation_ms: 0,
             action_steps: 0,
             exclusive: None,
@@ -774,6 +766,13 @@ impl<'a> Session<'a> {
             turn.budget.charge(1)?;
             turn.target = None;
             match *event {
+                Event::Rows(id, ref range) => {
+                    let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
+                    if range.start > range.end || range.end > list.count {
+                        return Err(Error::InvalidReference);
+                    }
+                    turn.windows.insert(id, range.clone());
+                }
                 Event::Clock(time) => turn.advance(time)?,
                 Event::Reply {
                     request,
@@ -853,15 +852,7 @@ impl<'a> Session<'a> {
             turn.sources(Some((&self.frame.subscriptions, self.values())))?;
         }
         turn.build(self.document.root, None, &[], 0)?;
-        self.next_identity = crate::identity::assign(
-            Some((self.instances(), self.values())),
-            &mut next.instances,
-            Values {
-                arena: &next.arena,
-                constants: &self.document.constants,
-            },
-            self.next_identity,
-        )?;
+        self.next_identity = turn.ids.next();
         self.frame = next;
         self.revision = self
             .revision

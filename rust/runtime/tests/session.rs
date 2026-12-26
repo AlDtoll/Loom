@@ -298,3 +298,53 @@ fn ordinary_action_operations_mutate_lists_records_and_locals() {
     page.step(&[Event::Clock(20.0)]).unwrap();
     assert_eq!(page.state()[0], Value::Int(6));
 }
+
+#[test]
+fn lazy_ranges_only_build_requested_rows_and_keep_overlapping_ids() {
+    let data = bytes(
+        "4c4f4f4d0400020005636f756e7400010103c09a0c000301010001020002020009010100030300010001020010000227010028010101000d000001010200000700",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    assert_eq!(page.instances().len(), 2);
+    let list = page.instances()[1].identity;
+    assert_eq!(page.lazy_rows(list), Some((100_000, 0..0)));
+    page.with_row_keys(list, 99_998..100_000, |_, keys| {
+        assert_eq!(keys, &[Value::Int(99_998), Value::Int(99_999)])
+    })
+    .unwrap();
+    assert_eq!(page.instances().len(), 2);
+    page.step(&[Event::Rows(list, 99_997..99_999)]).unwrap();
+    assert_eq!(page.instances().len(), 6);
+    let retained = page.instances()[4].identity;
+    assert_eq!(page.instances()[4].row_index, Some(99_998));
+    page.step(&[Event::Rows(list, 99_998..100_000)]).unwrap();
+    assert_eq!(page.instances()[2].identity, retained);
+    assert_eq!(page.instances()[4].row_key, Some(Value::Int(99_999)));
+    assert_eq!(
+        page.step(&[Event::Rows(list, 99_999..100_001)]),
+        Err(Error::InvalidReference)
+    );
+    assert_eq!(page.lazy_rows(list), Some((100_000, 99_998..100_000)));
+    page.step(&[Event::Set(SlotId(0), Input::Int(2))]).unwrap();
+    assert_eq!(page.lazy_rows(list), Some((2, 2..2)));
+    assert_eq!(page.instances().len(), 2);
+    page.step(&[Event::Rows(list, 0..2)]).unwrap();
+    page.step(&[Event::Rows(list, 0..0)]).unwrap();
+    assert_eq!(page.instances().len(), 2);
+}
+
+#[test]
+fn record_loop_builds_key_value_pairs_in_swift_field_order() {
+    let data = bytes(
+        "4c4f4f4d06000500057461626c6501610162036b6579010202030001010800030203040002010100020200030400030300010001010010000227010028010101000000000101020000070000",
+    );
+    let page = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let keys = page
+        .instances()
+        .iter()
+        .filter_map(|i| i.row_key)
+        .map(|k| page.values().text(k).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["a", "b"]);
+}
