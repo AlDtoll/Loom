@@ -9,6 +9,7 @@ pub struct Profile {
     pub prelude_docs: Option<String>,
     pub docs: BTreeMap<String, String>,
     pub modules: BTreeMap<String, String>,
+    pub icons: Option<loom_vectors::table::Table>,
     pub contracts: crate::catalog::Catalog,
     pub libraries: Vec<Library>,
 }
@@ -52,10 +53,10 @@ impl Profile {
             let path = files::profile_path(dir, lib.as_str().ok_or("library path must be text")?)?;
             libraries.push(library(&path)?);
         }
-        if let Some(raw) = value.string("icons") {
-            files::profile_path(dir, raw)?;
-            return Err("profile icons validation is unavailable in the Rust tools".into());
-        }
+        let icons = value
+            .string("icons")
+            .map(|raw| icon_table(&files::profile_path(dir, raw)?))
+            .transpose()?;
         let mut modules = BTreeMap::new();
         if let Some(paths) = value.field("modules").as_record() {
             for (name, path) in paths.iter() {
@@ -90,6 +91,7 @@ impl Profile {
             docs,
             libraries,
             contracts,
+            icons,
             modules,
         })
     }
@@ -111,4 +113,23 @@ pub fn library(path: &Path) -> Result<Library, String> {
     let source = std::str::from_utf8(&data).map_err(|_| "Invalid JSON")?;
     json::read(&data, 65_536, 24, true).ok_or("Invalid JSON")?;
     Library::from_json(source)
+}
+
+pub fn icon_table(path: &Path) -> Result<loom_vectors::table::Table, String> {
+    use loom_vectors::{
+        table::{MAX_ICON_SET_BYTES, MAX_ICON_SET_ENTRIES, Table},
+        vector::Limits,
+    };
+    if path
+        .metadata()
+        .is_ok_and(|m| m.len() > MAX_ICON_SET_BYTES as u64)
+    {
+        return Err("Icon table too large".into());
+    }
+    let bytes = files::bytes(path, MAX_ICON_SET_BYTES, true)?;
+    let table = Table::open(bytes, Limits::SKIN_ICON)?;
+    if table.len() > MAX_ICON_SET_ENTRIES {
+        return Err("Too many icons".into());
+    }
+    Ok(table)
 }

@@ -22,3 +22,4 @@ pub mod profile;
 pub mod protocol;
 pub mod scenario;
 pub mod catalog;
+pub mod mcp;

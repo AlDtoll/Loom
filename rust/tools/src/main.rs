@@ -11,6 +11,26 @@ use std::{
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "mcp" => {
+            let name = match args {
+                [] => None,
+                [flag, name] if flag == "--name" => Some(name.clone()),
+                _ => {
+                    eprintln!("Usage: loom mcp [--name <name>]");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let mut server = loom_tools::mcp::Server::new(name, |_, _, _| {
+                Err(loom_tools::mcp::client::UNAVAILABLE.into())
+            });
+            match server.serve(io::stdin().lock(), io::stdout().lock()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         [cmd, args @ ..] if cmd == "lsp" => {
             use loom_tools::{
                 arguments::{Arguments, OPTIONS},
