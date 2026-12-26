@@ -1,4 +1,60 @@
 use super::Point;
+use crate::layout::tree::Kind;
+pub fn leaves_press(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Toggle
+            | Kind::Slider
+            | Kind::StepSlider
+            | Kind::Segments
+            | Kind::ColorPicker
+            | Kind::TimePicker
+            | Kind::TextField
+            | Kind::SearchField
+            | Kind::TokenField
+            | Kind::CodeField
+            | Kind::KeyEntry
+    )
+}
+
+#[derive(Default)]
+pub struct Targets {
+    pub control: Option<(Kind, bool)>,
+    pub movable_row: bool,
+    pub draggable: bool,
+    pub below_control: bool,
+    pub yields: bool,
+    pub scrolling: bool,
+    pub menu: bool,
+}
+impl Targets {
+    pub fn reach(&self) -> Reach {
+        if let Some((kind, disabled)) = self.control
+            && (kind == Kind::ChartPreview || leaves_press(kind))
+        {
+            return if !disabled
+                && matches!(
+                    kind,
+                    Kind::Slider | Kind::StepSlider | Kind::ColorPicker | Kind::ChartPreview
+                ) {
+                Reach::Immediate
+            } else {
+                Reach::Scroll
+            };
+        }
+        if self.movable_row {
+            return Reach::AfterHold;
+        }
+        if !self.draggable || self.yields && self.below_control {
+            return Reach::Scroll;
+        }
+        if self.scrolling || self.menu {
+            Reach::AfterHold
+        } else {
+            Reach::Immediate
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reach {
