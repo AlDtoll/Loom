@@ -5,6 +5,7 @@ mod mocks;
 mod screen;
 pub mod strings;
 mod values;
+mod viewport;
 
 use crate::{
     Value,

@@ -92,3 +92,42 @@ Text(amount)"#,
     assert!(report.contains("tally takes 2 arguments, the test passes 1"));
     assert!(report.contains("clear is an action function"));
 }
+
+#[test]
+fn geometry_and_visibility_follow_the_clamped_scroll_position() {
+    let dir = std::env::temp_dir().join(format!("loom-test-scroll-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("page.loom"),
+        r#"meta width = 300
+meta height = 200
+Scroll {
+    VStack(spacing: 0) {
+        Rect().width(80).height(120).id("one")
+        Rect().width(120).height(200).id("two")
+        Rect().width(80).height(120).id("three")
+    }
+}.id("scroll")"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("page.test.loom"),
+        r#"test "scroll" {
+    expect(element("one").frame.x == 20)
+    expect(!element("three").visible)
+    scroll(150)
+    expect(element("three").frame.y == 170)
+    expect(!element("one").visible)
+    scroll(id: "scroll", to: 2000)
+    expect(element("scroll").scrollOffset == 240)
+    scroll(-1000)
+    expect(element("scroll").scrollOffset == 0)
+}"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(report, "1 passed, 0 failed");
+}

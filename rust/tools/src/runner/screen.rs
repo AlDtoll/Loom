@@ -99,6 +99,7 @@ struct Pending {
 
 pub(super) struct Screen<'a> {
     functions: &'a super::functions::Functions,
+    pub viewport: super::viewport::Viewport,
     pub doc: &'a Document,
     pub runtime: Session<'a>,
     pub events: Vec<(String, Vec<Value>)>,
@@ -201,6 +202,7 @@ impl Screen<'_> {
             .map_err(|e| error(doc, e))?;
             let mut screen = Screen {
                 functions: &p.functions,
+                viewport: super::viewport::Viewport::new(doc, scenario),
                 doc,
                 runtime,
                 events: vec![],
@@ -217,7 +219,19 @@ impl Screen<'_> {
         })
     }
 
+    pub(super) fn layout(&mut self) -> Result<(), String> {
+        let revision = self.runtime.revision();
+        self.viewport.show(&mut self.runtime)?;
+        if revision != self.runtime.revision() {
+            self.collect()?
+        }
+        Ok(())
+    }
     fn record(&mut self) -> Result<(), String> {
+        self.collect()?;
+        self.layout()
+    }
+    fn collect(&mut self) -> Result<(), String> {
         self.mocks.take(&mut self.calls)?;
         let values = self.runtime.values();
         for effect in self.runtime.effects() {
@@ -489,7 +503,8 @@ impl Screen<'_> {
                 ("visible", Value::Bool(false)),
             ]);
         };
-        let visible = !self.ancestors(i).any(|n| self.flag(n, PropKey::Hidden));
+        let (frame, intersects) = self.viewport.bounds(i);
+        let visible = intersects && !self.ancestors(i).any(|n| self.flag(n, PropKey::Hidden));
         let text = |index| {
             self.property(index, PropKey::Text)
                 .map(|s| s.text())
@@ -507,7 +522,8 @@ impl Screen<'_> {
             ("visible", Value::Bool(visible)),
             ("disabled", Value::Bool(self.flag(i, PropKey::Disabled))),
             ("text", Value::string(&text)),
-            ("scrollOffset", Value::Double(0.)),
+            ("frame", super::viewport::record(frame)),
+            ("scrollOffset", Value::Double(self.viewport.position(i))),
         ])
     }
 }

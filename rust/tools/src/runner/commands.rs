@@ -376,7 +376,34 @@ impl Screen<'_> {
                 args.validate(1, &[])?;
                 Err(format!("unsupported key {}", args.string(0)?))
             }
-            "scroll" | "move" => Err(format!("{} requires the layout host", args.name)),
+            "scroll" => {
+                let absolute = args.named.get("to");
+                args.validate(usize::from(absolute.is_none()), &["id", "to"])?;
+                let target = match args.named.get("id") {
+                    Some(id) => id.as_str().and_then(|id| self.index(id)),
+                    None => (0..self.runtime.instances().len()).find(|&i| {
+                        self.viewport.scrollable(i)
+                            && !self.ancestors(i).any(|n| self.flag(n, PropKey::Hidden))
+                    }),
+                };
+                let i = target
+                    .filter(|&i| self.viewport.scrollable(i))
+                    .ok_or("no matching scroll element")?;
+                let by = match absolute {
+                    Some(v) => {
+                        v.as_finite_double()
+                            .ok_or("scroll to must be a finite number")?
+                            - self.viewport.position(i)
+                    }
+                    None => args.number(0)?,
+                };
+                if self.viewport.scroll(i, by) {
+                    self.layout()?;
+                    self.advance(0.)?
+                }
+                Ok(())
+            }
+            "move" => Err(format!("{} requires the layout host", args.name)),
             other => Err(format!(
                 "unknown test command {other}; commands: {}",
                 fixture::COMMANDS.join(", ")
