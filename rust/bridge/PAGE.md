@@ -29,3 +29,5 @@ Rust renderers linked into the same bridge can borrow a live Snapshot using loom
 For an in-process consumer, loom_page_advance accepts the same batch as loom_page_step. On success it returns DONE with zero id and length. Read the revision, display, accessibility and effects in with_page_snapshot. This path skips encoding a frame packet on changed turns. Concurrent or reentrant operations on a busy page return REFUSED.
 
 A step may include a fifth field with additional or updated pure library replies. The page retains supplied measurements across turns. A new surface resource revision replaces measured text and image sizes. Send the new measurements with that turn. The total retained measurement and pure-answer tables are each bounded to 16 MiB.
+
+loom_page_vectors returns the immutable vector assets for the document as LPV1, a u32 count, and for each picture a u32 byte length and the encoded validated vector. Cache this table for the page lifetime. The picture operand of a vector draw indexes the table. Rust renderers use Session::vector and Session::trust directly.

@@ -1042,6 +1042,14 @@ impl<'a> Session<'a> {
         result.unwrap_or(Err(Error::PageFault))
     }
 
+    pub fn trust(&self) -> Trust {
+        self.trust
+    }
+
+    pub fn vector(&self, picture: u32) -> Option<&crate::document::Picture<'a>> {
+        self.document.vectors().get(picture as usize)
+    }
+
     pub fn document(&self) -> &Document<'a> {
         &self.document
     }

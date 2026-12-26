@@ -160,6 +160,11 @@ extern "C" fn loom_page_requirements(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_vectors(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::vectors(id))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_frame(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::frame(id))
 }
@@ -487,6 +492,16 @@ mod page_tests {
                 config.len(),
             );
             assert_eq!(page.state, DONE);
+            let vectors = loom_page_vectors(page.id);
+            assert_eq!(vectors.state, DONE);
+            let mut table = vec![0; vectors.length];
+            assert!(loom_bridge_read(
+                vectors.id,
+                table.as_mut_ptr(),
+                table.len()
+            ));
+            assert_eq!(table, b"LPV1\0\0\0\0");
+            assert!(loom_bridge_free(vectors.id));
             drop(doc);
             let first = frame(loom_page_frame(page.id));
             let mut idle = b"LPI0".to_vec();

@@ -400,6 +400,23 @@ pub fn with_page_snapshot<T>(
     Some(work(snapshot))
 }
 
+pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
+    bytes(|| {
+        with_page_snapshot(id, |snapshot| {
+            let pictures = snapshot.session.document().vectors();
+            let mut w = frame::Writer(b"LPV1".to_vec());
+            w.count(pictures.len())?;
+            for picture in pictures {
+                let data = picture.encode();
+                w.count(data.len())?;
+                w.put(&data)?;
+            }
+            Some(w.0)
+        })
+        .flatten()
+    })
+}
+
 pub(crate) fn frame(id: u64) -> LoomBridgeAnswer {
     bytes(|| {
         let page = find::<PageHandle>(id)?;
