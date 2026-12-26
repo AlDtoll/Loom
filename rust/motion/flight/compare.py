@@ -20,11 +20,15 @@ parser.add_argument("--cases", type=int, default=20000)
 parser.add_argument("--built", action="store_true")
 parser.add_argument("--bench", action="store_true")
 parser.add_argument("--swift", action="store_true")
+parser.add_argument("--reference", type=Path)
+parser.add_argument("--candidate", type=Path)
 args = parser.parse_args()
+if (args.reference or args.candidate) and not args.built:
+    parser.error("custom program paths require --built")
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
-swift = out / "flight-swift"
-rust = out / "target/release/examples/flight"
+swift = args.reference.resolve() if args.reference else out / "flight-swift"
+rust = args.candidate.resolve() if args.candidate else out / "target/release/examples/flight"
 
 def compile_swift():
     scratch = out / "swift"
@@ -73,6 +77,10 @@ def cases():
         yield [3, *row[1:]]
         if i < 2048:
             yield [6, *row[1:]]
+    limits = [0., -0., 1., -1., 100000., 100001., sys.float_info.max, -sys.float_info.max, math.inf, -math.inf, math.nan]
+    for i in range(2048):
+        digits = [limits[(i + j * 3) % len(limits)] if i < 1024 else rng.uniform(-200000, 200000) for j in range(3)]
+        yield [7, i, *digits] + [0]*16
     for i in [0, 1, 7, 8, 9, 255]:
         for n in [0, 1, 8, 27, 28, 40, 2048]:
             yield [4, i, n] + [0]*18
