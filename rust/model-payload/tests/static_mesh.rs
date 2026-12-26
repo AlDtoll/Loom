@@ -118,6 +118,20 @@ fn signed_budgets_retain_the_first_applicable_refusal() {
         decode_with_signed_limits(&bytes, no_joints).unwrap_err(),
         Error::LimitExceeded
     );
+    let no_names = SignedLimits {
+        name_bytes: -1,
+        ..normal
+    };
+    assert_eq!(
+        decode_with_signed_limits(&bytes, no_names).unwrap_err(),
+        Error::LimitExceeded
+    );
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert_eq!(
+        decode_with_signed_limits(&trailing, no_names).unwrap_err(),
+        Error::Malformed
+    );
     let no_file = SignedLimits {
         file_bytes: -1,
         events: -1,

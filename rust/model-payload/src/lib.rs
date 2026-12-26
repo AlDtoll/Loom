@@ -663,7 +663,13 @@ pub fn decode_with_signed_limits(
     } else {
         Vec::new()
     };
-    if !reader.0.is_empty() || !valid {
+    if !reader.0.is_empty() {
+        return Err(Malformed);
+    }
+    if limits.name_bytes < 0 {
+        return Err(LimitExceeded);
+    }
+    if !valid {
         return Err(Malformed);
     }
     morph::validate(&morph_clips, &meshes, limits)?;
