@@ -20,6 +20,9 @@ fn swift_max(a: f64, b: f64) -> f64 {
     if b >= a { b } else { a }
 }
 
+pub mod characters;
+pub mod clipboard;
+pub mod field;
 pub mod keyboard;
 pub mod scroll;
 pub mod swipe_wheel;
