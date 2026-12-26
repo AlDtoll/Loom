@@ -16,7 +16,6 @@ fn currency(amount: i64, name: &str, trim: bool) -> Text {
     }
     let code = &code;
     let (prefix, suffix, group, decimal, places) = include!("currency_data.rs");
-    let unit = 10u64.pow(places);
     let magnitude = amount.unsigned_abs();
     let mut digits = [b'0'; 20];
     let mut start = digits.len();
@@ -25,11 +24,17 @@ fn currency(amount: i64, name: &str, trim: bool) -> Text {
         start -= 1;
         digits[start] += (n % 10) as u8;
         n /= 10;
-        if n == 0 && start < digits.len() - places as usize {
+        if n == 0 && start < digits.len() - places {
             break;
         }
     }
-    let end = digits.len() - places as usize;
+    let end = digits.len() - places;
+    let mut last = digits.len();
+    if trim {
+        while last > end && digits[last - 1] == b'0' {
+            last -= 1;
+        }
+    }
     let mut result = Text::with_capacity(40);
     if amount < 0 {
         result.push('-');
@@ -41,14 +46,8 @@ fn currency(amount: i64, name: &str, trim: bool) -> Text {
         }
         result.push(char::from(digit));
     }
-    if places > 0 && (!trim || magnitude % unit != 0) {
+    if last > end {
         result.push_str(decimal);
-        let mut last = digits.len();
-        if trim {
-            while last > end && digits[last - 1] == b'0' {
-                last -= 1;
-            }
-        }
         for &digit in &digits[end..last] {
             result.push(char::from(digit));
         }
@@ -69,6 +68,14 @@ fn bytes(n: f64) -> Text {
         return format!("{} B", value as u64);
     }
     let scaled = (value * 10.0).round();
+    if scaled < 9007199254740992.0 {
+        let n = scaled as u64;
+        return if n.is_multiple_of(10) {
+            format!("{} {}", n / 10, units[i])
+        } else {
+            format!("{}.{} {}", n / 10, n % 10, units[i])
+        };
+    }
     let shown = scaled / 10.0;
     if shown.trunc() == shown {
         format!("{shown:.0} {}", units[i])
@@ -88,6 +95,129 @@ fn duration(seconds: f64) -> Text {
 }
 
 pub(crate) fn call(c: &Constants<'_>, a: &mut Arena, name: &str, args: &[Value]) -> Result<Value> {
+    resolve(c, a, name, args, &[])
+}
+
+fn string_reply(v: Values<'_>, facts: &[Value]) -> Result<Value> {
+    match facts {
+        [Null] => Ok(Null),
+        [s @ String(id)] => {
+            v.string(*id)?;
+            Ok(*s)
+        }
+        [] => Err(Error::Unsupported("Foundation formatter")),
+        _ => Err(Error::InvalidReference),
+    }
+}
+
+enum MatchResult {
+    Missing,
+    Original,
+    Index(i64),
+    Replaced(Text),
+}
+fn ranges(
+    v: Values<'_>,
+    facts: &[Value],
+    source: &str,
+    replacement: Option<&str>,
+) -> Result<MatchResult> {
+    let [List(id)] = facts else {
+        return Err(Error::Unsupported("Foundation string ranges"));
+    };
+    let parts = v.list(*id)?;
+    if parts.len() % 2 != 0 || parts.len() > 131072 {
+        return Err(Error::InvalidReference);
+    }
+    if parts.is_empty() {
+        return Ok(if replacement.is_none() {
+            MatchResult::Missing
+        } else {
+            MatchResult::Original
+        });
+    }
+    let mut output = Text::new();
+    let replacement_units = replacement.map_or(0, |text| text.encode_utf16().count());
+    let mut cursor = 0usize;
+    let mut length = 0;
+    for pair in parts.chunks_exact(2) {
+        let [Int(lo), Int(hi)] = pair else {
+            return Err(Error::InvalidReference);
+        };
+        let (lo, hi) = (
+            usize::try_from(*lo).map_err(|_| Error::InvalidReference)?,
+            usize::try_from(*hi).map_err(|_| Error::InvalidReference)?,
+        );
+        let slice = source.get(cursor..lo).ok_or(Error::InvalidReference)?;
+        if hi <= lo || !source.is_char_boundary(hi) {
+            return Err(Error::InvalidReference);
+        }
+        let Some(replacement) = replacement else {
+            return Ok(MatchResult::Index(slice.encode_utf16().count() as i64));
+        };
+        length += slice.encode_utf16().count() + replacement_units;
+        if length > 65536 {
+            return Ok(MatchResult::Missing);
+        }
+        output.push_str(slice);
+        output.push_str(replacement);
+        cursor = hi;
+    }
+    let tail = &source[cursor..];
+    if length + tail.encode_utf16().count() > 65536 {
+        return Ok(MatchResult::Missing);
+    }
+    output.push_str(tail);
+    Ok(MatchResult::Replaced(output))
+}
+
+fn trimmed<'s>(v: Values<'_>, s: &'s str, facts: &[Value]) -> Result<&'s str> {
+    if s.is_ascii() {
+        return Ok(s.trim_matches(char::is_whitespace));
+    }
+    let [String(id)] = facts else {
+        return Err(Error::Unsupported(
+            "Foundation whitespace and character boundaries",
+        ));
+    };
+    let mut flags = v.string(*id)?.bytes();
+    let mut start = 0;
+    let mut end = 0;
+    let mut trailing = false;
+    for (i, ch) in s.char_indices() {
+        let Some(flag @ b'A'..=b'D') = flags.next() else {
+            return Err(Error::InvalidReference);
+        };
+        if i == 0 && flag & 1 != 0 {
+            return Err(Error::InvalidReference);
+        }
+        let next = i + ch.len_utf8();
+        if start == i && flag >= b'C' {
+            start = next;
+            end = start;
+            continue;
+        }
+        if flag & 1 == 0 {
+            trailing = false;
+        }
+        trailing |= flag >= b'C';
+        if !trailing {
+            end = next;
+        }
+    }
+    if flags.next().is_some() {
+        return Err(Error::InvalidReference);
+    }
+    Ok(&s[start..end])
+}
+
+pub(crate) fn resolve(
+    c: &Constants<'_>,
+    a: &mut Arena,
+    name: &str,
+    args: &[Value],
+    facts: &[Value],
+) -> Result<Value> {
     let v = Values {
         constants: c,
         arena: a,
@@ -103,7 +233,61 @@ pub(crate) fn call(c: &Constants<'_>, a: &mut Arena, name: &str, args: &[Value])
             {
                 return Ok(Null);
             }
-            return Err(Error::Unsupported("Foundation locale names"));
+            let value = string_reply(v, facts)?;
+            if matches!(value,String(id) if v.string(id)?.is_empty()) {
+                return Ok(Null);
+            }
+            return Ok(value);
+        }
+        "text.withoutEmoji" => {
+            let source = super::text::text(v, first)?;
+            if source.is_ascii() {
+                return if matches!(first, String(_)) {
+                    Ok(first)
+                } else {
+                    a.string(source.into_owned())
+                };
+            }
+            let [String(id)] = facts else {
+                return Err(Error::Unsupported("Unicode emoji properties"));
+            };
+            match super::emoji::without(&source, v.string(*id)?.as_bytes())? {
+                Some(s) => s,
+                None if matches!(first, String(_)) => return Ok(first),
+                None => source.into_owned(),
+            }
+        }
+        "time.dayStart" => return super::locale::day_start(v, args, facts),
+        "time.tzOffset" | "time.dateParts" => {
+            let n = v.double(first).filter(|n| n.abs() < 1e12);
+            if name == "time.dateParts" && n.is_none() {
+                return Ok(Null);
+            }
+            let utc = name == "time.dateParts" && v.truth(second)?;
+            if name == "time.dateParts" && facts.len() == 9 {
+                return super::format_host::calendar_fields(c, a, facts, false);
+            }
+            let offset = if utc {
+                0
+            } else {
+                let [Int(offset)] = facts else {
+                    return Err(Error::Unsupported("system timezone"));
+                };
+                if offset.unsigned_abs() > 86400 {
+                    return Err(Error::InvalidReference);
+                }
+                *offset
+            };
+            if name == "time.tzOffset" {
+                return Ok(Int(offset));
+            }
+            return super::locale::date_parts(
+                c,
+                a,
+                n.ok_or(Error::InvalidReference)?,
+                offset as i32,
+                false,
+            );
         }
         "text.double" => {
             let [String(id)] = args else { return Ok(Null) };
@@ -117,10 +301,20 @@ pub(crate) fn call(c: &Constants<'_>, a: &mut Arena, name: &str, args: &[Value])
         }
         "text.number" | "text.digits" => {
             let s = super::text::text(v, first)?;
-            if !s.is_ascii() {
-                return Err(Error::Unsupported("Unicode decimal digit values"));
-            }
-            let digits = s.bytes().filter(u8::is_ascii_digit);
+            let properties = if s.is_ascii() {
+                s.as_ref()
+            } else {
+                let [String(id)] = facts else {
+                    return Err(Error::Unsupported("Unicode decimal digit values"));
+                };
+                let props = v.string(*id)?;
+                if props.len() > s.len() || !props.bytes().all(|b| b == b'-' || b.is_ascii_digit())
+                {
+                    return Err(Error::InvalidReference);
+                }
+                props
+            };
+            let digits = properties.bytes().filter(u8::is_ascii_digit);
             if name == "text.number" {
                 let mut n = None;
                 for digit in digits.take(18) {
@@ -157,19 +351,30 @@ pub(crate) fn call(c: &Constants<'_>, a: &mut Arena, name: &str, args: &[Value])
             if name == "text.replacing" && needle.is_empty() {
                 return Ok(first);
             }
+            if name == "text.trimCharacters" {
+                let trimmed = trimmed(v, s, facts)?;
+                if !trimmed.contains('\u{2028}') {
+                    if trimmed.len() == s.len() {
+                        return Ok(first);
+                    }
+                    return a.string(trimmed.to_owned());
+                }
+                return a.string(trimmed.replace('\u{2028}', "\n"));
+            }
             if !s.is_ascii() || !needle.is_ascii() || s.contains("\r\n") {
-                return Err(Error::Unsupported("Foundation string search"));
+                let find = name == "text.find";
+                let value = ranges(v, facts, s, (!find).then_some(replacement))?;
+                return match value {
+                    MatchResult::Missing => Ok(Null),
+                    MatchResult::Original => Ok(first),
+                    MatchResult::Index(n) => Ok(Int(n)),
+                    MatchResult::Replaced(t) => a.string(t),
+                };
             }
             if name == "text.find" {
                 return Ok(s.find(needle).map_or(Null, |i| Int(i as i64)));
             }
-            if name == "text.trimCharacters" {
-                let trimmed = s.trim_matches(|c| matches!(c, ' ' | '\t'..='\r'));
-                if trimmed.len() == s.len() {
-                    return Ok(first);
-                }
-                trimmed.to_owned()
-            } else {
+            {
                 let count = s.matches(needle).count();
                 if count == 0 || needle == replacement {
                     return Ok(first);
@@ -213,10 +418,21 @@ pub(crate) fn call(c: &Constants<'_>, a: &mut Arena, name: &str, args: &[Value])
                     if !valid {
                         return Ok(Null);
                     }
-                    return Err(Error::Unsupported("locale grouping"));
+                    let integer = if let Int(n) = first {
+                        n
+                    } else {
+                        n.round() as i64
+                    };
+                    let [Int(observed), rest @ ..] = facts else {
+                        return Err(Error::Unsupported("locale grouping"));
+                    };
+                    if integer != *observed {
+                        return Err(Error::InvalidReference);
+                    }
+                    return string_reply(v, rest);
                 }
                 "format.time" | "format.dateTime" if n.abs() < 1e12 => {
-                    return Err(Error::Unsupported("system clock formatter"));
+                    return string_reply(v, facts);
                 }
                 _ => return Ok(Null),
             }

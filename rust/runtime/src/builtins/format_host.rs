@@ -110,47 +110,7 @@ pub(crate) fn finish(
             };
             arena.string(label)
         }
-        (
-            81,
-            [
-                Int(offset),
-                Int(year),
-                Int(month),
-                Int(day),
-                Int(ordinal),
-                Int(weekday),
-                Int(hour),
-                Int(minute),
-                Int(second),
-            ],
-        ) => {
-            if offset.unsigned_abs() > 86400
-                || !(1..=12).contains(month)
-                || !(1..=31).contains(day)
-                || !(1..=7).contains(weekday)
-                || !(1..=366).contains(ordinal)
-                || !(0..24).contains(hour)
-                || !(0..60).contains(minute)
-                || !(0..60).contains(second)
-            {
-                return Err(Error::InvalidReference);
-            }
-            locale::record(
-                c,
-                arena,
-                &[
-                    ("year", Int(*year)),
-                    ("month", Int(*month)),
-                    ("day", Int(*day)),
-                    ("dayOfYear", Int(*ordinal)),
-                    ("weekday", Int(*weekday)),
-                    ("hour", Int(*hour)),
-                    ("minute", Int(*minute)),
-                    ("second", Int(*second)),
-                    ("tzOffset", Int(*offset)),
-                ],
-            )
-        }
+        (81, [_, _, _, _, _, _, _, _, _]) => calendar_fields(c, arena, facts, true),
         (81, [Int(offset)]) => {
             let Some(seconds) = v.double(first) else {
                 return Ok(Null);
@@ -159,7 +119,7 @@ pub(crate) fn finish(
                 .ok()
                 .filter(|n| n.unsigned_abs() <= 86400)
                 .ok_or(Error::InvalidReference)?;
-            locale::date_parts(c, arena, seconds, offset)
+            locale::date_parts(c, arena, seconds, offset, true)
         }
         (83, [pattern]) => {
             let mut quoted = false;
@@ -333,4 +293,50 @@ fn localized(
         Some(result) => arena.string(result),
         None => Ok(Null),
     }
+}
+
+pub(super) fn calendar_fields(
+    c: &Constants<'_>,
+    arena: &mut Arena,
+    facts: &[Value],
+    include_ordinal: bool,
+) -> Result<Value> {
+    let [
+        Int(offset),
+        Int(year),
+        Int(month),
+        Int(day),
+        Int(ordinal),
+        Int(weekday),
+        Int(hour),
+        Int(minute),
+        Int(second),
+    ] = facts
+    else {
+        return Err(Error::InvalidReference);
+    };
+    if offset.unsigned_abs() > 86400
+        || !(1..=12).contains(month)
+        || !(1..=31).contains(day)
+        || !(1..=7).contains(weekday)
+        || !(1..=366).contains(ordinal)
+        || !(0..24).contains(hour)
+        || !(0..60).contains(minute)
+        || !(0..60).contains(second)
+    {
+        return Err(Error::InvalidReference);
+    }
+
+    let fields = &[
+        ("year", Int(*year)),
+        ("month", Int(*month)),
+        ("day", Int(*day)),
+        ("weekday", Int(*weekday)),
+        ("hour", Int(*hour)),
+        ("minute", Int(*minute)),
+        ("second", Int(*second)),
+        ("tzOffset", Int(*offset)),
+        ("dayOfYear", Int(*ordinal)),
+    ];
+    locale::record(c, arena, &fields[..8 + usize::from(include_ordinal)])
 }

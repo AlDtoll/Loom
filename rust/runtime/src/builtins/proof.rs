@@ -199,7 +199,12 @@ fn compare(corpus: &str, overrides: &str) {
             }
             .text(args[0])
             .unwrap();
-            standard::call(&constants, &mut arena, &name, &args[1..])
+            if facts.next() == Some("S") {
+                let facts: Vec<_> = facts.map(|f| decode(f, &mut arena)).collect();
+                standard::resolve(&constants, &mut arena, &name, &args[1..], &facts)
+            } else {
+                standard::call(&constants, &mut arena, &name, &args[1..])
+            }
         } else if op == 206 {
             struct Recorded(Vec<Value>);
             impl spans::markdown::Provider for Recorded {
@@ -432,6 +437,7 @@ fn swift_reference() {
     compare(include_str!("reference.tsv"), native);
     compare(include_str!("sorting.tsv"), "");
     compare(include_str!("formatting.tsv"), "");
+    compare(include_str!("library.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }
@@ -477,6 +483,9 @@ fn expression_benchmark() {
         "bits" => (95, 2, 200000),
         "same" => (45, 3, 10000),
         "changed" => (45, 3, 1000),
+        "fixed" => (10, 2, 200000),
+        "sorted" | "sort" => (19, 1, 200),
+        "unique" => (41, 1, 200),
         _ => panic!(),
     };
     let mut arena = Arena::default();
@@ -491,6 +500,19 @@ fn expression_benchmark() {
         .constants;
     let mut args = if op == 95 {
         vec![Int(0), Int(47)]
+    } else if op == 10 {
+        vec![Double(0.0), Int(2)]
+    } else if matches!(op, 19 | 41) {
+        let values: Vec<_> = (0..2048)
+            .map(|i| {
+                Int(if name == "sorted" {
+                    i
+                } else {
+                    (i * 571) % 1500
+                })
+            })
+            .collect();
+        vec![arena.list(&values).unwrap()]
     } else {
         vec![
             String(StringId(0)),
@@ -529,6 +551,8 @@ fn expression_benchmark() {
     for i in 0..count {
         if op == 95 {
             args[0] = Int(i)
+        } else if op == 10 {
+            args[0] = Double(i as f64 / 128.0)
         }
 
         if discard {
@@ -557,6 +581,16 @@ fn expression_benchmark() {
                 .string(id)
                 .unwrap()
                 .len() as u64
+            }
+            List(range) => {
+                let v = Values {
+                    constants: &doc.constants,
+                    arena: &arena,
+                };
+                let items = v.list(range).unwrap();
+                sum += items.len() as u64
+                    + v.integer(items[100]).unwrap() as u64
+                    + v.integer(*items.last().unwrap()).unwrap() as u64;
             }
             v => panic!("unexpected {v:?}"),
         }

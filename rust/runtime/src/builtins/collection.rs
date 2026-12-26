@@ -6,7 +6,7 @@ use crate::model::{
 };
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, Values};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, Hasher};
 
 fn consume(v: Values<'_>, value: Value, left: &mut usize, depth: usize) -> Result<bool> {
@@ -74,6 +74,24 @@ fn hash(
     }
     Ok(())
 }
+fn unique_integers(items: &[Value]) -> Option<Vec<Value>> {
+    let mut seen = HashSet::with_capacity(items.len());
+    let mut output = None;
+    for (i, &value) in items.iter().enumerate() {
+        let Int(n) = value else { unreachable!() };
+        if seen.insert(n) {
+            if let Some(out) = &mut output {
+                Vec::push(out, value);
+            }
+        } else if output.is_none() {
+            let mut out = Vec::with_capacity(items.len() - 1);
+            out.extend_from_slice(&items[..i]);
+            output = Some(out);
+        }
+    }
+    output
+}
+
 fn unique(forms: &super::canonical::Forms, v: Values<'_>, items: &[Value]) -> Result<Vec<Value>> {
     let hasher = std::collections::hash_map::RandomState::new();
     let mut seen = HashMap::<u64, usize>::with_capacity(items.len());
@@ -108,6 +126,18 @@ fn sort(
     items: &[Value],
     field: Option<&str>,
 ) -> Result<Option<Vec<Value>>> {
+    if field.is_none() && items.iter().all(|v| matches!(v, Int(_))) {
+        let integer = |item: &Value| match item {
+            Int(n) => *n,
+            _ => unreachable!(),
+        };
+        if items.is_sorted_by_key(integer) {
+            return Ok(None);
+        }
+        let mut output = items.to_vec();
+        output.sort_unstable_by_key(integer);
+        return Ok(Some(output));
+    }
     let case =
         matches!(field, Some("upper" | "lower")) && items.iter().any(|i| matches!(i, String(_)));
     if case && !items.iter().all(|i| matches!(i, String(_))) {
@@ -237,11 +267,15 @@ fn ordered(
         return Err(Error::InvalidReference);
     }
     let mut strings = false;
+    let mut ascii = true;
     let mut numbers = false;
     let mut partial = false;
     for &key in keys {
         match key {
-            String(_) => strings = true,
+            String(id) => {
+                strings = true;
+                ascii &= v.string(id)?.is_ascii();
+            }
             Int(_) | Bool(_) => numbers = true,
             Double(d) if !d.is_nan() => numbers = true,
             Null => (),
@@ -249,7 +283,7 @@ fn ordered(
         }
     }
     partial |= numbers && strings;
-    let spellings = if strings {
+    let spellings = if strings && !ascii {
         let mut keys_normalized = Vec::with_capacity(keys.len());
         for (i, &key) in keys.iter().enumerate() {
             let spelling = if let String(id) = key {
@@ -286,6 +320,26 @@ fn ordered(
             (Null, Null) => Ordering::Equal,
             (Null, _) => Ordering::Greater,
             (_, Null) => Ordering::Less,
+            (String(x), String(y)) if ascii => {
+                let (left, right) = (v.string(x).unwrap(), v.string(y).unwrap());
+                if let Some(mode) = case {
+                    let upper = mode == "upper";
+                    let fold = |i, byte: u8| {
+                        if !matches!(items[i], String(_)) {
+                            byte
+                        } else if upper {
+                            byte.to_ascii_uppercase()
+                        } else {
+                            byte.to_ascii_lowercase()
+                        }
+                    };
+                    left.bytes()
+                        .map(|b| fold(i, b))
+                        .cmp(right.bytes().map(|b| fold(j, b)))
+                } else {
+                    left.cmp(right)
+                }
+            }
             (String(_), String(_)) => {
                 let (a, alen) = &spellings[i];
                 let (b, blen) = &spellings[j];
@@ -374,6 +428,13 @@ pub(crate) fn with_forms(
                 None
             };
             if let Some(ordered) = sort(forms, v, items, field.as_deref())? {
+                arena.list(&ordered)?
+            } else {
+                a
+            }
+        }
+        41 if items.len() < (1 << 20) && items.iter().all(|v| matches!(v, Int(_))) => {
+            if let Some(ordered) = unique_integers(items) {
                 arena.list(&ordered)?
             } else {
                 a

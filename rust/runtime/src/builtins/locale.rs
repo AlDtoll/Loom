@@ -104,6 +104,7 @@ pub(crate) fn date_parts(
     arena: &mut Arena,
     seconds: f64,
     offset: i32,
+    include_ordinal: bool,
 ) -> Result<Value> {
     let local = (seconds - EPOCH).floor() + EPOCH + f64::from(offset);
     if !(-12_212_553_600.0..=LAST + 86_400.0).contains(&local) {
@@ -122,21 +123,18 @@ pub(crate) fn date_parts(
         .rev()
         .find(|&m| month_days(year, m) < ordinal)
         .unwrap_or(1);
-    record(
-        c,
-        arena,
-        &[
-            ("year", Int(year)),
-            ("month", Int(month as i64)),
-            ("day", Int(ordinal - month_days(year, month))),
-            ("dayOfYear", Int(ordinal)),
-            ("weekday", Int((day + 4).rem_euclid(7) + 1)),
-            ("hour", Int(second / 3600)),
-            ("minute", Int(second / 60 % 60)),
-            ("second", Int(second % 60)),
-            ("tzOffset", Int(i64::from(offset))),
-        ],
-    )
+    let fields = [
+        ("year", Int(year)),
+        ("month", Int(month as i64)),
+        ("day", Int(ordinal - month_days(year, month))),
+        ("weekday", Int((day + 4).rem_euclid(7) + 1)),
+        ("hour", Int(second / 3600)),
+        ("minute", Int(second / 60 % 60)),
+        ("second", Int(second % 60)),
+        ("tzOffset", Int(i64::from(offset))),
+        ("dayOfYear", Int(ordinal)),
+    ];
+    record(c, arena, &fields[..8 + usize::from(include_ordinal)])
 }
 
 fn template(s: &str) -> bool {
@@ -286,7 +284,7 @@ pub(super) fn call(
         }
         81 => {
             if date(0) && matches!(string(1)?, Some("UTC" | "GMT" | "Etc/UTC" | "Etc/GMT")) {
-                return date_parts(constants, arena, num(0).unwrap(), 0);
+                return date_parts(constants, arena, num(0).unwrap(), 0, true);
             }
             date(0) && zone(1)?
         }
@@ -409,5 +407,38 @@ pub(super) fn call(
         Err(Error::Unsupported("locale formatter"))
     } else {
         Ok(Null)
+    }
+}
+
+pub(super) fn day_start(v: Values<'_>, args: &[Value], facts: &[Value]) -> Result<Value> {
+    let [y, m, d] = args else {
+        return Ok(Null);
+    };
+    let (Some(year @ 1..=9999), Some(month @ 1..=12), Some(day @ 1..=31)) =
+        (v.integer(*y), v.integer(*m), v.integer(*d))
+    else {
+        return Ok(Null);
+    };
+    let month = month as usize;
+    let start = month_days(year, month);
+    if year > 1582 && day > month_days(year, month + 1) - start {
+        return Ok(Null);
+    }
+    match facts {
+        [Int(before), Int(after)]
+            if year > 1582 && before == after && before.unsigned_abs() <= 86400 =>
+        {
+            Ok(Int((days(year) + start + day - 1) * 86400 - before))
+        }
+        [Int(observed), Double(seconds)] if seconds.is_finite() && seconds.abs() < 1e12 => {
+            Ok(if day == *observed {
+                Int(*seconds as i64)
+            } else {
+                Null
+            })
+        }
+        [Null] => Ok(Null),
+        [] => Err(Error::Unsupported("local day boundaries")),
+        _ => Err(Error::InvalidReference),
     }
 }
