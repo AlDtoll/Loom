@@ -427,3 +427,34 @@ fn unrelated_prelude_types_leave_untyped_loop_identity_unchanged() {
     options.prelude = Some(&prelude);
     assert_eq!(compile(source, &options).unwrap().document.encoded().unwrap(), expected);
 }
+
+#[test]
+fn prepared_prelude_respects_changed_module_contents_and_errors() {
+    let libraries = Libraries::standard();
+    let shared = loom_compiler::Prelude::parse("let greeting = \"hi\"").unwrap();
+    let run = |prelude: &loom_compiler::Prelude, text: &str| {
+        let resolve =
+            |name: &str, _: Option<&str>| Ok(loom_compiler::ModuleSource { id: name.to_owned(), text: text.into() });
+        let options = Options {
+            trust: loom_compiler::Trust::App,
+            prelude: Some(prelude),
+            libraries: &libraries,
+            resolver: Some(&resolve),
+            source_id: None,
+            lints: true,
+            pixels: false,
+        };
+        compile("import a from \"host:example\"\nText(greeting + a.title)\n", &options)
+            .map(|p| p.document.encoded().unwrap())
+    };
+    let a = "let title = \"one\"";
+    let b = "let title = \"two\"";
+    let initial = run(&shared, a).unwrap();
+    assert_eq!(run(&shared, a).unwrap(), initial);
+    let cold = loom_compiler::Prelude::parse("let greeting = \"hi\"").unwrap();
+    let changed = run(&cold, b).unwrap();
+    assert_ne!(initial, changed);
+    assert_eq!(run(&shared, b).unwrap(), changed);
+    assert!(run(&shared, "let title =").is_err());
+    assert_eq!(run(&shared, a).unwrap(), initial);
+}

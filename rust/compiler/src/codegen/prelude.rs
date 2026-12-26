@@ -13,6 +13,7 @@ struct Section {
 }
 
 pub struct Prelude {
+    pub(super) modules: super::modules::ModuleCache,
     sections: Vec<Section>,
     owners: HashMap<String, usize>,
     references: HashMap<String, Vec<String>>,
@@ -95,7 +96,7 @@ impl Prelude {
             section.dependencies = dependencies.into_iter().collect();
         }
         sections[0].ast(0)?;
-        Ok(Self { sections, owners, references })
+        Ok(Self { sections, owners, references, modules: Default::default() })
     }
 
     pub(super) fn resolve(&self, source: &str, modules: &[String]) -> Result<FileAst> {

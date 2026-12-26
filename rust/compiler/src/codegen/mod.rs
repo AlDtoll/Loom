@@ -566,7 +566,12 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
         if resolver.is_none() && !builtin_only {
             return Err(error("module imports require a resolver", Some(first.loc)));
         }
-        let (linked, linked_graph) = modules::link(file, resolver, source_id)?;
+        let (linked, linked_graph) = modules::link(
+            file,
+            resolver,
+            source_id,
+            prelude.filter(|_| trust == crate::Trust::App).map(|p| &p.modules),
+        )?;
         file = linked;
         graph = Some(linked_graph);
     }
@@ -598,9 +603,6 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
         }
         file.function_types.extend(prelude.function_types);
         file.func_bindings.extend(prelude.func_bindings);
-        if let Some(g) = graph.as_mut() {
-            g.prelude = prelude.components.clone();
-        }
         for (name, component) in &prelude.components {
             if !file.components.contains_key(name) {
                 file.components.insert(name.clone(), component.clone());
@@ -608,10 +610,10 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
             }
         }
         if !prelude.state.is_empty() {
-            let mut linked = graph.take().unwrap_or_default();
-            linked.prelude = prelude.components.clone();
-            linked.add_prelude_constants(&prelude.state);
-            graph = Some(linked);
+            graph.get_or_insert_with(ModuleGraph::default).add_prelude_constants(prelude.state);
+        }
+        if let Some(g) = graph.as_mut() {
+            g.prelude = prelude.components;
         }
     }
     let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
@@ -987,10 +989,10 @@ impl<'a> Codegen<'a> {
 
     fn compile_functions(&mut self) -> Result<()> {
         let file = self.file.clone();
-        let mut pure_functions: Vec<PureFunction> = file.functions.clone();
+        let mut promoted = Vec::new();
         self.resolved_action_functions = file.action_functions.clone();
         if !self.resolved_action_functions.is_empty() {
-            let known_pure: HashSet<&str> = pure_functions.iter().map(|f| f.name.as_str()).collect();
+            let known_pure: HashSet<&str> = file.functions.iter().map(|f| f.name.as_str()).collect();
             let mut waiting: HashMap<String, Vec<String>> = HashMap::new();
             let mut ready: Vec<String> = Vec::new();
             for (name, action) in &file.action_functions {
@@ -1023,7 +1025,7 @@ impl<'a> Codegen<'a> {
                 match &action.body[0] {
                     crate::syntax::Stmt::Host(callee, args, loc)
                     | crate::syntax::Stmt::CallAction { name: callee, args, loc } => {
-                        pure_functions.push(PureFunction {
+                        promoted.push(PureFunction {
                             name: name.clone(),
                             params: action.params.clone(),
                             body: Ast::Call(callee.clone(), args.clone(), *loc),
@@ -1037,6 +1039,7 @@ impl<'a> Codegen<'a> {
                 }
             }
         }
+        let mut pure_functions: Vec<_> = file.functions.iter().chain(&promoted).collect();
         pure_functions.sort_by_key(|f| (f.loc.offset >= PRELUDE_BASE, f.loc.offset % PRELUDE_BASE));
         for af in self.resolved_action_functions.values() {
             if Builtin::named(&af.name).is_some() || EachOp::named(&af.name).is_some() {
