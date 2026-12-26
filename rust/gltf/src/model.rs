@@ -305,11 +305,7 @@ impl Builder<'_, '_> {
         }
         self.vertices -= vc * copies;
         self.triangles -= tris * copies;
-        if p.object("extensions")
-            .is_some_and(|e| e.contains_key("KHR_draco_mesh_compression"))
-        {
-            return Err(Unsupported("Draco compression".into()));
-        }
+        self.store.draco(p, attrs, pos, ix, mode, what)?;
         let mut positions = self
             .store
             .floats(pos, &["VEC3"], &format!("{what} POSITION"))?

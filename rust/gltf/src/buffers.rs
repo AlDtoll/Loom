@@ -1,6 +1,7 @@
+use super::draco;
 use super::{Fields, LimitExceeded, Malformed, Object, Options, Result, Unsupported};
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub type Resolver<'a> = dyn Fn(&str) -> Option<Vec<u8>> + 'a;
@@ -172,11 +173,20 @@ impl Accessor {
     }
 }
 
+struct Decoded {
+    view: usize,
+    id: Option<usize>,
+    data: Vec<u8>,
+}
+const DRACO: &str = "KHR_draco_mesh_compression";
 pub struct Store<'a> {
     buffers: Vec<Cow<'a, [u8]>>,
     views: Vec<View>,
     accessors: Vec<Accessor>,
     budget: usize,
+    decoded: HashMap<usize, Decoded>,
+    compressed: usize,
+    required_draco: bool,
     cache: Vec<Option<Arc<[f32]>>>,
 }
 const MESHOPT: [&str; 2] = ["KHR_meshopt_compression", "EXT_meshopt_compression"];
@@ -325,8 +335,90 @@ impl<'a> Store<'a> {
             views,
             accessors,
             budget: options.components,
+            decoded: HashMap::new(),
+            compressed: (options.limits.payload_bytes / 4).max(1 << 16),
+            required_draco: root
+                .get("extensionsRequired")
+                .and_then(|v| v.array())
+                .is_some_and(|a| a.iter().any(|v| v.string() == Some(DRACO))),
             cache,
         })
+    }
+    pub(super) fn draco(
+        &mut self,
+        p: &Object<'_>,
+        attrs: &Object<'_>,
+        pos: usize,
+        ix: Option<usize>,
+        mode: usize,
+        what: &str,
+    ) -> Result<()> {
+        let Some(raw) = p.object("extensions").and_then(|o| o.get(DRACO)) else {
+            return Ok(());
+        };
+        if !self.required_draco && self.accessors[pos].has_data() {
+            return Ok(());
+        }
+        let invalid = || Malformed(format!("{what} {DRACO} is invalid"));
+        let block = raw.object().ok_or_else(invalid)?;
+        let ids = block.object("attributes").ok_or_else(invalid)?;
+        let indices = ix.ok_or_else(invalid)?;
+        if mode != 4 {
+            return Err(Unsupported(format!(
+                "{what} {DRACO} triangle strips are not supported"
+            )));
+        }
+        let view = block.required("bufferView", self.views.len(), &format!("{what} {DRACO}"))?;
+        let mut wanted = vec![(None, indices)];
+        for (name, value) in ids {
+            let fail = || {
+                Malformed(format!(
+                    "{what} {DRACO} attribute {} is invalid",
+                    name.chars().take(32).collect::<String>()
+                ))
+            };
+            let id = value.index().ok_or_else(fail)?;
+            let index = attrs
+                .optional(name, self.accessors.len(), what)?
+                .ok_or_else(fail)?;
+            wanted.push((Some(id), index))
+        }
+        if wanted.iter().all(|&(id, k)| {
+            self.decoded
+                .get(&k)
+                .is_some_and(|d| d.view == view && d.id == id)
+        }) {
+            return Ok(());
+        }
+        if wanted.iter().any(|&(_, k)| self.decoded.contains_key(&k)) {
+            return Err(Malformed(format!(
+                "{what} shares an accessor between Draco meshes"
+            )));
+        }
+        let points = self.accessors[wanted.get(1).ok_or_else(draco::mismatch)?.1].count;
+        let count = self.accessors[indices].count;
+        if count % 3 != 0
+            || wanted[1..]
+                .iter()
+                .any(|&(_, k)| self.accessors[k].count != points)
+        {
+            return Err(draco::mismatch());
+        }
+        self.spend(count.saturating_add(self.views[view].length / 4))?;
+        let mesh = draco::Mesh::decode(
+            self.view(view).ok_or_else(draco::mismatch)?,
+            count / 3,
+            points,
+            self.budget.min(self.compressed),
+        )?;
+        let used = mesh.value_count()?;
+        self.spend(used)?;
+        self.compressed = self.compressed.saturating_sub(used);
+        for (id, k) in wanted {
+            let data = mesh.data(id, self.accessors[k])?;
+            self.decoded.insert(k, Decoded { view, id, data });
+        }
+        Ok(())
     }
     pub fn view_count(&self) -> usize {
         self.views.len()
@@ -515,7 +607,7 @@ impl Store<'_> {
                 "{what} packed matrices are not supported"
             )));
         }
-        let out = self.read(a, what, |n| a.float(n))?;
+        let out = self.read(i, a, what, |n| a.float(n))?;
         if out.iter().any(|v| !v.is_finite()) {
             return Err(Malformed(format!("{what} has non-finite values")));
         }
@@ -530,10 +622,11 @@ impl Store<'_> {
                 "{what} accessor is not an unsigned integer accessor"
             )));
         }
-        self.read(a, what, |n| n)
+        self.read(i, a, what, |n| n)
     }
     fn read<T: Default + Copy>(
         &mut self,
+        i: usize,
         a: Accessor,
         what: &str,
         convert: impl Fn(u32) -> T,
@@ -541,6 +634,13 @@ impl Store<'_> {
         let too_large = || LimitExceeded(format!("{what} accessor is too large"));
         let n = a.count.checked_mul(a.components).ok_or_else(too_large)?;
         self.spend(n)?;
+        if let Some(d) = self.decoded.get(&i) {
+            return Ok(d
+                .data
+                .chunks_exact(a.size)
+                .map(|b| convert(word(b)))
+                .collect());
+        }
         let width = a.components * a.size;
         if let Some(s) = a.sparse {
             let values = self.views[s.values].length;

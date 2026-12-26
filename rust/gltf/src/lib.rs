@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod draco;
 mod json;
 use Error::{LimitExceeded, Malformed, Unsupported};
 use json::{Fields, Object};
