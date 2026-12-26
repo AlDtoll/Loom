@@ -47,6 +47,7 @@ pub mod tab_feedback;
 pub mod tab_session;
 pub mod tabs;
 pub mod tokens;
+pub mod track;
 pub mod tracking;
 pub mod wheel;
 pub mod widgets;
@@ -71,3 +72,6 @@ fn frame_midpoint(origin: f64, length: f64) -> f64 {
         (origin + (origin + length)) / 2.
     }
 }
+
+#[cfg(test)]
+mod track_tests;

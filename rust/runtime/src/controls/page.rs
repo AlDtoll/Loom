@@ -209,6 +209,17 @@ impl ControlPage {
                     x: offset.x,
                     y: offset.y,
                 });
+                let viewport = if horizontal {
+                    n.frame.width
+                } else {
+                    n.frame.height
+                };
+                let insets = if horizontal {
+                    [0.; 2]
+                } else {
+                    tree.scroll(e)
+                        .map_or([0.; 2], |s| [s.inset_top, s.inset_bottom])
+                };
                 target.scroll = Some(ScrollPosition {
                     value: if horizontal { offset.x } else { offset.y },
                     furthest: if horizontal {
@@ -216,11 +227,8 @@ impl ControlPage {
                     } else {
                         tree.max_offset(e)
                     },
-                    page_length: if horizontal {
-                        n.frame.width
-                    } else {
-                        n.frame.height
-                    },
+                    viewport,
+                    page_length: ScrollPosition::page_step(viewport, insets),
                     horizontal,
                     sticks_to_bottom: tree.sticks_to_bottom(e),
                 });
@@ -555,7 +563,8 @@ mod tests {
             scroll: Some(ScrollPosition {
                 value: 0.,
                 furthest: 40.,
-                page_length: 40.,
+                viewport: 40.,
+                page_length: 16.,
                 horizontal: false,
                 sticks_to_bottom: false,
             }),
@@ -706,7 +715,8 @@ mod tests {
             scroll: Some(ScrollPosition {
                 value: 0.,
                 furthest: 250.,
-                page_length: 50.,
+                viewport: 50.,
+                page_length: 26.,
                 horizontal: false,
                 sticks_to_bottom: false,
             }),

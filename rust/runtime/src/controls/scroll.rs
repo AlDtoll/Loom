@@ -4,12 +4,60 @@ use super::{swift_max, swift_min};
 pub struct ScrollPosition {
     pub value: f64,
     pub furthest: f64,
+    pub viewport: f64,
     pub page_length: f64,
     pub horizontal: bool,
     pub sticks_to_bottom: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageDirection {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CaughtScroll {
+    pub offset: f64,
+    pub overshoot: Option<f64>,
+}
+
 impl ScrollPosition {
+    pub fn caught(self, residual: f64) -> CaughtScroll {
+        let shown = self.value + residual;
+        let offset = self.clamp(shown);
+        CaughtScroll {
+            offset,
+            overshoot: ((shown - offset).abs() > 0.01).then_some(offset - shown),
+        }
+    }
+
+    pub fn settle(&mut self, offset: f64) {
+        self.value = offset;
+        if !self.horizontal {
+            self.sticks_to_bottom = offset >= self.furthest - 0.5;
+        }
+    }
+
+    pub fn page_step(viewport: f64, insets: [f64; 2]) -> f64 {
+        swift_max(1., viewport - insets[0] - insets[1] - 24.)
+    }
+
+    pub fn turning(self, direction: PageDirection, from: Option<f64>) -> Option<f64> {
+        use PageDirection::*;
+        if matches!(direction, Left | Right) != self.horizontal {
+            return None;
+        }
+        let step = if matches!(direction, Left | Up) {
+            -self.page_length
+        } else {
+            self.page_length
+        };
+        Some(from.unwrap_or(self.value) + step)
+    }
+
     pub fn clamp(self, value: f64) -> f64 {
         swift_min(self.furthest, swift_max(0., value))
     }
@@ -19,10 +67,7 @@ impl ScrollPosition {
         if self.value == value {
             return false;
         }
-        self.value = value;
-        if !self.horizontal {
-            self.sticks_to_bottom = value >= self.furthest - 0.5;
-        }
+        self.settle(value);
         true
     }
 

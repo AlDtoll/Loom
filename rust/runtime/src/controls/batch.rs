@@ -156,6 +156,10 @@ pub enum Input<'a> {
         motion: super::stretch::Motion,
         bounces: bool,
     },
+    TurnPage {
+        instance: u32,
+        direction: super::scroll::PageDirection,
+    },
     ScrollBy {
         instance: u32,
         distance: f64,
@@ -723,11 +727,23 @@ impl Controls {
                     |_| reach,
                     |s| self.changes.push(Change::Finger(s)),
                 ),
-                Input::ScrollBy { instance, .. } | Input::ScrollMotion { instance, .. } => {
+                Input::TurnPage { instance, .. }
+                | Input::ScrollBy { instance, .. }
+                | Input::ScrollMotion { instance, .. } => {
                     let Some(target) = scene.targets.get_mut(instance as usize) else {
                         continue;
                     };
                     let moved = match input.event {
+                        Input::TurnPage { direction, .. } => {
+                            let Some(scroll) = target.scroll.as_mut() else {
+                                continue;
+                            };
+                            let Some(step) = scroll.turning(direction, Some(0.)) else {
+                                continue;
+                            };
+                            self.dynamics.forget(instance);
+                            scroll.move_by(step)
+                        }
                         Input::ScrollBy { distance, .. } => {
                             self.dynamics.forget(instance);
                             target.scroll.as_mut().is_some_and(|s| s.move_by(distance))
