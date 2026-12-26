@@ -26,6 +26,15 @@ pub fn profile_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
     if raw.is_empty() || raw.starts_with(['/', '\\']) || raw.as_bytes().get(1) == Some(&b':') {
         return Err(fail());
     }
+    let mut depth = 0usize;
+    for part in Path::new(raw).components() {
+        match part {
+            std::path::Component::ParentDir => depth = depth.checked_sub(1).ok_or_else(fail)?,
+            std::path::Component::Normal(_) => depth += 1,
+            std::path::Component::CurDir => {}
+            _ => return Err(fail()),
+        }
+    }
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let path = root.join(raw).canonicalize().map_err(|e| e.to_string())?;
     if path == root || !path.starts_with(root) {

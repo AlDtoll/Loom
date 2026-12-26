@@ -130,7 +130,12 @@ impl Screen<'_> {
         self.ancestors(i)
             .find(|j| self.prop(*j, key).is_some_and(|p| p.action.is_some()))
     }
-    fn activate(&mut self, i: usize, key: PropKey, values: &[Value]) -> Result<(), String> {
+    pub(super) fn activate(
+        &mut self,
+        i: usize,
+        key: PropKey,
+        values: &[Value],
+    ) -> Result<(), String> {
         with_inputs(&values.iter().collect::<Vec<_>>(), |args| {
             self.step(&[Event::ActivateWith {
                 instance: i as u32,

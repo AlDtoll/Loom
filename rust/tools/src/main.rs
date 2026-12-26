@@ -85,6 +85,19 @@ fn main() -> ExitCode {
             }
             Err(e) => command_result(args, Err(e)),
         },
+        [cmd, args @ ..] if cmd == "contract-test" => {
+            match loom_tools::runner::contracts::command(args) {
+                Ok((text, passed)) => {
+                    println!("{text}");
+                    if passed {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(e) => command_result(args, Err(e)),
+            }
+        }
         [cmd, args @ ..] if cmd == "ast" => {
             command_result(args, loom_tools::runner::ast::command(args))
         }

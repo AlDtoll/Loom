@@ -13,10 +13,10 @@ use loom_compiler::{Document, PropKey, Trust as Access, libraries::FunctionKind}
 use loom_runtime::{
     binary::DecodeProfile,
     document::decode,
-    environment::Environment,
+    environment::{Answer, Environment, FactHost, Query},
     host::{Binding, Effect, Kind},
     model::{SlotId, Trust},
-    session::{EvaluatedProperty, Event, Session},
+    session::{EvaluatedProperty, Event, Input, Session},
 };
 use std::collections::BTreeMap;
 
@@ -31,6 +31,32 @@ fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
         _ => reason(e),
     }
 }
+struct HeadlessImages;
+
+impl HeadlessImages {
+    const SYMBOL: u8 = loom_compiler::Builtin::SymbolAvailable as u8;
+    const SIZE: u8 = loom_compiler::Builtin::ImageSize as u8;
+}
+
+impl FactHost for HeadlessImages {
+    fn resolve(
+        &self,
+        _: loom_runtime::values::Values<'_>,
+        queries: &[Query<'_>],
+    ) -> loom_runtime::values::Result<Vec<Answer<'_>>> {
+        queries
+            .iter()
+            .map(|q| {
+                Ok(Answer::Value(match q.opcode {
+                    Self::SYMBOL => Input::Bool(false),
+                    Self::SIZE => Input::Null,
+                    _ => return Err(loom_runtime::values::Error::InvalidReference),
+                }))
+            })
+            .collect()
+    }
+}
+
 fn trust(t: Access) -> Trust {
     match t {
         Access::App => Trust::App,
@@ -192,16 +218,26 @@ impl Screen<'_> {
             );
             let environment = Environment::new(&strings, &[])
                 .map_err(reason)?
-                .with_pure_host(&mocks);
-            let decoded = decode(&p.bytes, DecodeProfile::Bundled).map_err(reason)?;
-            let runtime = Session::open_with_environment(
-                decoded,
-                trust(p.trust),
-                &initial,
-                &bindings,
-                environment,
-            )
-            .map_err(|e| error(doc, e))?;
+                .with_pure_host(&mocks)
+                .with_fact_host(
+                    &[HeadlessImages::SYMBOL, HeadlessImages::SIZE],
+                    &HeadlessImages,
+                );
+            let access = trust(p.trust);
+            let runtime = if access == Trust::App {
+                let decoded = decode(&p.bytes, DecodeProfile::Bundled).map_err(reason)?;
+                Session::open_with_environment(decoded, access, &initial, &bindings, environment)
+                    .map_err(|e| error(doc, e))?
+            } else {
+                Session::open_restricted_with_environment(
+                    &p.bytes,
+                    access,
+                    &initial,
+                    &bindings,
+                    environment,
+                )
+                .map_err(reason)?
+            };
             let mut screen = Screen {
                 sites: &p.sites,
                 functions: &p.functions,

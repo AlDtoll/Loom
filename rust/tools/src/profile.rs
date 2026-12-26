@@ -6,6 +6,7 @@ pub struct Profile {
     pub name: String,
     pub prelude: Option<String>,
     pub prelude_path: Option<std::path::PathBuf>,
+    pub reference_prelude: Option<String>,
     pub prelude_docs: Option<String>,
     pub docs: BTreeMap<String, String>,
     pub modules: BTreeMap<String, String>,
@@ -80,12 +81,11 @@ impl Profile {
             .map(|raw| crate::catalog::load(&files::profile_path(dir, raw)?))
             .transpose()?
             .unwrap_or_default();
-        if let Some(path) = value.string("referencePrelude") {
-            read(path)?;
-        }
+        let reference_prelude = value.string("referencePrelude").map(read).transpose()?;
         Ok(Self {
             name,
             prelude,
+            reference_prelude,
             prelude_docs,
             prelude_path,
             docs,

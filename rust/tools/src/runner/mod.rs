@@ -1,5 +1,6 @@
 pub mod ast;
 mod commands;
+pub mod contracts;
 pub mod drive;
 pub mod expression;
 mod functions;
