@@ -135,7 +135,7 @@ impl Bounds {
 mod camera;
 mod panel;
 #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
-use apple_math::{multiply, transform};
+use apple_math::{cross, multiply, transform};
 pub use camera::*;
 use loom_terrain_particles::rig_math::inverse;
 #[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]

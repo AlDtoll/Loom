@@ -240,7 +240,15 @@ fn wide(a: V, b: V, c: V) -> [f64; 3] {
     let delta = |v: V| std::array::from_fn(|i| v[i] as f64 - a[i] as f64);
     let [x, y, z] = delta(b);
     let [u, v, w] = delta(c);
-    [y * w - z * v, z * u - x * w, x * v - y * u]
+    if cfg!(all(target_arch = "aarch64", target_vendor = "apple")) {
+        [
+            y.mul_add(w, -z * v),
+            z.mul_add(u, -x * w),
+            x.mul_add(v, -y * u),
+        ]
+    } else {
+        [y * w - z * v, z * u - x * w, x * v - y * u]
+    }
 }
 fn precise(p: &[V], indices: &[u32]) -> Vec<V> {
     let mut sums = vec![[0f64; 4]; p.len()];
