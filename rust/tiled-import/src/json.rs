@@ -50,7 +50,9 @@ fn parse_json(bytes: &[u8]) -> Option<Value<'_>> {
             && matches!(bytes.get(start), Some(b'-' | b'0'..=b'9'))
         {
             let raw = bytes.get(start..reader.cursor())?;
-            if raw.len() >= 6
+            if raw == b"-" && reader.take_all(b"NaN") {
+                Some(ValueStart::Number(Number::Double(f64::NAN)))
+            } else if raw.len() >= 6
                 && let Some(i) = raw.iter().position(|b| matches!(b, b'e' | b'E'))
             {
                 let short = raw[..i].iter().filter(|b| b.is_ascii_digit()).count() <= 17;
