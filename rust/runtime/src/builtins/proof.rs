@@ -530,6 +530,26 @@ fn compare(corpus: &str, overrides: &str) {
                     .iter()
                     .map(|&item| v.lookup(item, "k").unwrap())
                     .collect();
+                let mark = arena.mark();
+                let native = collection::finish_each(
+                    &constants,
+                    &mut arena,
+                    if op == 204 { 3 } else { 12 },
+                    args[0],
+                    &keys,
+                )
+                .unwrap();
+                assert_eq!(
+                    encode(
+                        native,
+                        Values {
+                            constants: &constants,
+                            arena: &arena
+                        }
+                    ),
+                    expected
+                );
+                arena.rewind(mark);
                 collection::finish_each_with_forms(
                     &constants,
                     &mut arena,
@@ -539,11 +559,26 @@ fn compare(corpus: &str, overrides: &str) {
                     &forms,
                 )
             } else {
-                replay(
+                let mark = arena.mark();
+                let native = call(&constants, &mut arena, op, &args).unwrap();
+                assert_eq!(
+                    encode(
+                        native,
+                        Values {
+                            constants: &constants,
+                            arena: &arena
+                        }
+                    ),
+                    expected
+                );
+                arena.rewind(mark);
+                batch::finish(
                     &constants,
                     &mut arena,
-                    op,
-                    &args,
+                    batch::Request {
+                        opcode: op,
+                        arguments: &args,
+                    },
                     batch::Reply::Canonical(forms),
                 )
             }
@@ -677,6 +712,20 @@ fn compare(corpus: &str, overrides: &str) {
     assert!(variants.next().is_none());
     assert_eq!(mismatch, 0);
 }
+#[test]
+fn swift_case_versions() {
+    for row in include_str!("casing.tsv").lines() {
+        let (input, portable) = row.rsplit_once('\t').unwrap();
+        let (source, apple) = input.rsplit_once('\t').unwrap();
+        let expected = if cfg!(target_vendor = "apple") {
+            apple
+        } else {
+            portable
+        };
+        compare(&format!("{source}\t{expected}"), "");
+    }
+}
+
 #[test]
 fn swift_reference() {
     let native = if cfg!(target_os = "linux") {

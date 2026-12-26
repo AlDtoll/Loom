@@ -101,29 +101,49 @@ pub(super) fn find(text: &str, needle: &str, start: usize) -> Result<i64> {
     Ok(-1)
 }
 
+fn swift_cased(c: char) -> bool {
+    let contains = |bounds: &[[u8; 4]]| {
+        bounds.partition_point(|&edge| u32::from_le_bytes(edge) <= u32::from(c)) % 2 == 1
+    };
+    c.is_ascii()
+        || contains(include_bytes!("cased.bin").as_chunks().0)
+        || (cfg!(target_vendor = "apple")
+            && contains(include_bytes!("cased-darwin.bin").as_chunks().0))
+}
+
+fn change_case<I: Iterator<Item = char> + Clone>(text: &str, map: fn(char) -> I) -> Cow<'_, str> {
+    let mut result: Option<std::string::String> = None;
+    for (i, c) in text.char_indices() {
+        let converted = map(c);
+        if converted.clone().eq([c]) || !swift_cased(c) {
+            if let Some(s) = &mut result {
+                s.push(c);
+            }
+        } else {
+            let s = result.get_or_insert_with(|| {
+                let mut s = std::string::String::with_capacity(text.len());
+                s.push_str(&text[..i]);
+                s
+            });
+            s.extend(converted);
+        }
+    }
+    result.map_or(Cow::Borrowed(text), Cow::Owned)
+}
+
 pub(super) fn transform(op: u8, source: &str) -> Result<Cow<'_, str>> {
     Ok(match op {
-        2 | 3 => {
-            let upper = op == 2;
-            let unchanged = if source.is_ascii() {
-                if upper {
-                    !source.bytes().any(|b| b.is_ascii_lowercase())
-                } else {
-                    !source.bytes().any(|b| b.is_ascii_uppercase())
-                }
-            } else if upper {
-                source.chars().all(|c| c.to_uppercase().eq([c]))
+        2 | 3 if source.is_ascii() => {
+            if op == 2 && source.bytes().any(|b| b.is_ascii_lowercase()) {
+                Cow::Owned(source.to_ascii_uppercase())
+            } else if op == 3 && source.bytes().any(|b| b.is_ascii_uppercase()) {
+                Cow::Owned(source.to_ascii_lowercase())
             } else {
-                source.chars().all(|c| c.to_lowercase().eq([c]))
-            };
-            if unchanged {
                 Cow::Borrowed(source)
-            } else if upper {
-                Cow::Owned(source.to_uppercase())
-            } else {
-                Cow::Owned(source.chars().flat_map(char::to_lowercase).collect())
             }
         }
+        2 => change_case(source, char::to_uppercase),
+        3 => change_case(source, char::to_lowercase),
         24 => {
             plain(source)?;
             Cow::Borrowed(source.trim_matches(|c| matches!(c, ' ' | '\t'..='\r')))

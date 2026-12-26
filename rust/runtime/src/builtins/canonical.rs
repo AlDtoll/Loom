@@ -34,15 +34,36 @@ impl Forms {
             .map(|s| s.as_str())
             .ok_or(Error::Unsupported("canonical string forms"))
     }
-    pub(super) fn normalized<'a>(&'a self, text: Cow<'a, str>) -> Result<Cow<'a, str>> {
-        if text.is_ascii() {
-            Ok(text)
+    pub(super) fn spelling<'a>(&'a self, s: &'a str) -> Cow<'a, str> {
+        if s.is_ascii() {
+            Cow::Borrowed(s)
+        } else if let Some(canonical) = self.0.get(s) {
+            Cow::Borrowed(canonical)
         } else {
-            self.canonical(&text).map(Cow::Borrowed)
+            loom_strings::canonical(s)
         }
     }
-    fn same(&self, a: &str, b: &str) -> Result<bool> {
-        Ok(a == b || self.key(a)? == self.key(b)?)
+    pub(super) fn normalized<'a>(&'a self, text: Cow<'a, str>) -> Cow<'a, str> {
+        match text {
+            Cow::Borrowed(s) => self.spelling(s),
+            Cow::Owned(s) if s.is_ascii() => Cow::Owned(s),
+            Cow::Owned(s) => {
+                if let Some(canonical) = self.0.get(&s) {
+                    return Cow::Borrowed(canonical);
+                }
+                match loom_strings::canonical(&s) {
+                    Cow::Borrowed(_) => Cow::Owned(s),
+                    Cow::Owned(result) => Cow::Owned(result),
+                }
+            }
+        }
+    }
+    pub(super) fn same(&self, a: &str, b: &str) -> bool {
+        if self.0.is_empty() {
+            loom_strings::equal(a, b)
+        } else {
+            a == b || self.spelling(a) == self.spelling(b)
+        }
     }
     pub(crate) fn equal(&self, v: Values<'_>, a: Value, b: Value) -> Result<bool> {
         self.value(v, a, b, true, &mut (1 << 20), 0)
@@ -61,7 +82,7 @@ impl Forms {
         }
         *left -= 1;
         let (xs, ys) = match (a, b) {
-            (String(a), String(b)) => return self.same(v.string(a)?, v.string(b)?),
+            (String(a), String(b)) => return Ok(self.same(v.string(a)?, v.string(b)?)),
             (List(a), List(b)) => (v.list(a)?, v.list(b)?),
             (Record(a), Record(b)) => {
                 let (ak, av) = v.record(a)?;
@@ -70,7 +91,7 @@ impl Forms {
                     return Ok(false);
                 }
                 for (&x, &y) in ak.iter().zip(bk) {
-                    if !self.same(v.string(x)?, v.string(y)?)? {
+                    if !self.same(v.string(x)?, v.string(y)?) {
                         return Ok(false);
                     }
                 }
@@ -83,7 +104,7 @@ impl Forms {
                 let (x, y) = (v.spans(x)?, v.spans(y)?);
                 if x.plain != y.plain
                     || x.runs.len() != y.runs.len()
-                    || !self.same(v.string(x.text)?, v.string(y.text)?)?
+                    || !self.same(v.string(x.text)?, v.string(y.text)?)
                 {
                     return Ok(false);
                 }

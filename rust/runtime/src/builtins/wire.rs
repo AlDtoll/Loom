@@ -102,8 +102,14 @@ fn read(
                     if name.is_ascii() {
                         fields.entry(name).or_insert((None, value));
                     } else {
-                        let key = forms.key(&name)?.to_owned().into();
-                        fields.entry(key).or_insert((Some(name), value));
+                        let key = forms.spelling(&name);
+                        if key == name {
+                            fields.entry(name).or_insert((None, value));
+                        } else {
+                            fields
+                                .entry(key.into_owned().into())
+                                .or_insert((Some(name), value));
+                        }
                     }
                     match scanner.take_container_end(b'}', true) {
                         Some(true) => break,
@@ -185,12 +191,12 @@ fn matches(
             let (names, values) = v.record(actual)?;
             let mut i = 0;
             for (&key, &schema) in keys.iter().zip(types) {
-                let key = forms.key(s.string(key)?)?;
+                let key = forms.spelling(s.string(key)?);
                 let next = names
                     .get(i)
-                    .map(|&name| forms.key(v.string(name)?))
+                    .map(|&name| v.string(name).map(|s| forms.spelling(s)))
                     .transpose()?;
-                if next == Some(key) {
+                if next.as_deref() == Some(key.as_ref()) {
                     if !matches(v, values[i], s, schema, depth - 1, forms)? {
                         return Ok(false);
                     }
@@ -214,7 +220,7 @@ fn matches(
                 let name = v.string(id)?;
                 for &v in s.list(r)? {
                     if let String(k) = v {
-                        if forms.key(s.string(k)?)? == forms.key(name)? {
+                        if forms.same(s.string(k)?, name) {
                             return Ok(true);
                         }
                     }
@@ -232,7 +238,7 @@ fn matches(
             ) else {
                 return Ok(false);
             };
-            if forms.key(v.string(name)?)? != forms.key(s.string(want)?)?
+            if !forms.same(v.string(name)?, s.string(want)?)
                 || !v
                     .record(r)?
                     .0
@@ -245,10 +251,10 @@ fn matches(
                 return Ok(false);
             };
             let (names, schemas) = s.record(payloads)?;
-            let tag = forms.key(v.string(tag)?)?;
+            let tag = forms.spelling(v.string(tag)?);
             let mut schema = Null;
             for (&name, &candidate) in names.iter().zip(schemas) {
-                if forms.key(s.string(name)?)? == tag {
+                if forms.spelling(s.string(name)?) == tag {
                     schema = candidate;
                     break;
                 }

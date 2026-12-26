@@ -55,7 +55,7 @@ fn hash(
         Double(d) => (if d == 0.0 { 0 } else { d.to_bits() }).hash(state),
         String(id) => {
             let s = v.string(id)?;
-            forms.key(s)?.hash(state)
+            forms.spelling(s).hash(state)
         }
         List(range) => {
             range.count.hash(state);
@@ -73,7 +73,7 @@ fn hash(
         }
         Spans(id) => {
             let parsed = v.spans(id)?;
-            forms.key(v.string(parsed.text)?)?.hash(state);
+            forms.spelling(v.string(parsed.text)?).hash(state);
             parsed.plain.hash(state);
             for run in parsed.runs {
                 run.location.hash(state);
@@ -312,13 +312,13 @@ fn ordered(
                 if let Some(mode) = case.filter(|_| matches!(items[i], String(_))) {
                     let converted = super::text::transform(if mode == "upper" { 2 } else { 3 }, s)?;
                     let len = converted.len();
-                    let normalized = forms.normalized(converted)?;
+                    let normalized = forms.normalized(converted);
                     partial |= normalized.len() != len;
                     (normalized, len)
                 } else {
-                    let normalized = forms.key(s)?;
+                    let normalized = forms.spelling(s);
                     partial |= normalized.len() != s.len();
-                    (std::borrow::Cow::Borrowed(normalized), s.len())
+                    (normalized, s.len())
                 }
             } else {
                 (std::borrow::Cow::Borrowed(""), 0)
@@ -406,9 +406,9 @@ pub(crate) fn with_forms(
                 return Ok(Some(Ordering::Equal));
             }
             Ok(Some(compare_spellings(
-                forms.key(x)?,
+                &forms.spelling(x),
                 x.len(),
-                forms.key(y)?,
+                &forms.spelling(y),
                 y.len(),
             )))
         } else {
@@ -472,7 +472,7 @@ pub(crate) fn with_forms(
         let key = super::text::text(v, b)?;
         for &name in v.record(id)?.0 {
             let name = v.string(name)?;
-            if name == key || forms.key(name)? == forms.key(&key)? {
+            if forms.same(name, &key) {
                 return Ok(Bool(true));
             }
         }
@@ -491,7 +491,7 @@ pub(crate) fn with_forms(
             }
             for (&key, &value) in keys.iter().zip(values) {
                 let field = fields
-                    .entry(forms.key(v.string(key)?)?)
+                    .entry(forms.spelling(v.string(key)?))
                     .or_insert((key, value));
                 field.1 = value;
             }
@@ -706,10 +706,10 @@ pub(crate) fn finish_each_with_forms(
             return Ok(Null);
         }
         let (name, existing) = match key {
-            String(id) => (Cow::Borrowed(forms.key(v.string(id)?)?), Some(id)),
+            String(id) => (forms.spelling(v.string(id)?), Some(id)),
             Spans(id) => {
                 let text = v.spans(id)?.text;
-                (Cow::Borrowed(forms.key(v.string(text)?)?), Some(text))
+                (forms.spelling(v.string(text)?), Some(text))
             }
             _ => (Cow::Owned(v.text(key)?), None),
         };
