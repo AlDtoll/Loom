@@ -12,6 +12,7 @@ mod scans;
 mod scene3d;
 mod shaders;
 mod types;
+mod value_lint;
 mod views;
 
 use std::cell::{Cell, RefCell};
@@ -358,6 +359,7 @@ pub(crate) struct Codegen<'a> {
     constant_repeat_slots: HashMap<i32, i32>,
     linted_padding: HashSet<u64>,
     linted_transparent: HashSet<String>,
+    theme: Option<&'a crate::ThemeVocabulary>,
     linted_theme: HashSet<(i32, u64, String)>,
     linted_input: HashSet<(i32, u64, String)>,
     prelude_components: HashSet<String>,
@@ -523,10 +525,16 @@ pub use prelude::Prelude;
 
 pub type Resolver<'r> = &'r dyn Fn(&str, Option<&str>) -> std::result::Result<ModuleSource, String>;
 
-pub(crate) fn compile(source: &str, options: &crate::Options, performance_checks: bool) -> Result<Compiled> {
+pub(crate) fn compile<'a>(
+    source: &str,
+    options: &crate::Options<'a>,
+    performance_checks: bool,
+    theme: Option<&'a crate::ThemeVocabulary>,
+) -> Result<Compiled> {
     let scans = performance_checks && options.lints && !source.as_bytes().contains(&1);
     let (mut codegen, original) = codegen(source, options, options.lints, scans)?;
     let before_codegen = codegen.warnings.len();
+    codegen.theme = theme;
     codegen.performance_checks = performance_checks && options.lints;
     let result = codegen.run(source);
     codegen.spend(0, None)?;
@@ -729,6 +737,7 @@ impl<'a> Codegen<'a> {
             constant_repeat_slots: HashMap::new(),
             linted_padding: HashSet::new(),
             linted_transparent: HashSet::new(),
+            theme: None,
             linted_theme: HashSet::new(),
             linted_input: HashSet::new(),
             prelude_components: HashSet::new(),

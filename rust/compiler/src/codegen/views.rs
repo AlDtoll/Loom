@@ -1220,7 +1220,10 @@ impl Codegen<'_> {
                     let value = self.binding_slot(e, loc, Some(scope), Some(binding_advice(Some(kind), label)))?;
                     props.push(Prop::new(PropKey::Binding, value));
                 }
-                (K::Vstack | K::Hstack | K::Zstack, "alignment") => put(self, PropKey::Align)?,
+                (K::Vstack | K::Hstack | K::Zstack, "alignment") => {
+                    put(self, PropKey::Align)?;
+                    self.lint_value(PropKey::Align, e, "alignment:", scope, loc);
+                }
                 (K::Hscroll, "reveal") => put(self, PropKey::Text)?,
                 (K::Scroll | K::Hscroll, "offset") => {
                     let value =
@@ -1267,6 +1270,9 @@ impl Codegen<'_> {
                     };
                     let value = self.prop_value(e, scope)?;
                     self.lint_theme(key, &value, e, scope, loc);
+                    if self.lints {
+                        self.lint_value(key, e, format_args!("{label}:"), scope, loc);
+                    }
                     props.push(Prop::new(key, value));
                 }
             }

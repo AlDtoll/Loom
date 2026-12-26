@@ -309,3 +309,98 @@ fn a_value_is_not_a_missing_library() {
         assert_eq!(compiled(source).err().unwrap().message, message);
     }
 }
+
+fn theme_lints(source: &str) -> Vec<CompileError> {
+    let libraries = Libraries::standard();
+    let theme = loom_compiler::ThemeVocabulary {
+        colors: ["accent", "background", "card", "secondary", "text", "clear"].map(String::from).into(),
+        fonts: ["body", "title", "largeTitle"].map(String::from).into(),
+    };
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: true,
+        pixels: false,
+    };
+    loom_compiler::compile_with_theme(source, &options, &theme, false).unwrap().warnings
+}
+
+#[test]
+fn unknown_colours_and_font_styles_are_strict() {
+    let found = theme_lints(
+        r#"state on = false
+VStack {
+    Text("a").color(.nonexistentToken).background(on ? .card : .bacground)
+    Text("b").font(.hugeTitle)
+    Text("c", color: .secondry)
+}"#,
+    );
+    assert_eq!(found.iter().map(|w| w.line).collect::<Vec<_>>(), [3, 3, 4, 5]);
+    assert!(found.iter().all(|w| w.strict));
+    assert_eq!(
+        found[0].message,
+        "unknown colour token .nonexistentToken; the theme's colour tokens: accent, background, card, clear, secondary, text"
+    );
+    assert_eq!(found[1].message, "unknown colour token .bacground (did you mean .background?)");
+    assert_eq!(
+        found[2].message,
+        "unknown font style .hugeTitle (did you mean .largeTitle?). For a size write .font(size: 15, weight: .semibold)"
+    );
+    assert_eq!(found[3].message, "unknown colour token .secondry (did you mean .secondary?)");
+}
+
+#[test]
+fn declared_token_layers_extend_the_theme() {
+    assert!(
+        theme_lints(
+            r#"meta tokens = ["listGray": "secondary", "highlight": "background@0.25"]
+Text("Archive").color(.listGray).background(.highlight)"#
+        )
+        .is_empty()
+    );
+    assert!(
+        theme_lints(
+            r#"meta tokensState = "palette"
+state palette = ["listGray": "secondary"]
+Text("Archive").color(.listGray)"#
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        theme_lints(
+            r#"meta tokens = ["listGray": "secondary"]
+Text("Archive").color(.listGrey)"#
+        )
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn invalid_values_and_constants_have_different_severities() {
+    for (modifier, diagnostic, strict) in [
+        (
+            ".padding(.horizontal)",
+            "1:20: .padding needs a number, so .horizontal has no effect; write .padding(horizontal: 16)",
+            true,
+        ),
+        (
+            ".fontWeight(700)",
+            r#"1:23: .fontWeight doesn't know the weight "700" and shows regular text (did you mean bold?)"#,
+            false,
+        ),
+        (
+            ".keyframes(curve: .spring)",
+            r#"1:22: .keyframes doesn't know the curve "spring" and runs with "linear"; it knows linear, easeIn, easeOut, easeInOut, default"#,
+            false,
+        ),
+    ] {
+        let found = theme_lints(&format!(r#"Text("hi"){modifier}"#));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].to_string(), diagnostic);
+        assert_eq!(found[0].strict, strict);
+    }
+}

@@ -104,6 +104,9 @@ fn side_label(label: &str) -> Option<&'static str> {
 
 fn effect_key(name: &str) -> Option<PropKey> {
     Some(match name {
+        "animation" => PropKey::Animation,
+        "keyframes" => PropKey::Keyframes,
+        "colorAnimation" => PropKey::ColorAnimation,
         "gradient" => PropKey::Gradient,
         "pointerTransform" => PropKey::PointerTransform,
         "alongPath" => PropKey::AlongPath,
@@ -763,6 +766,9 @@ impl Codegen<'_> {
                     return Err(error(format!("{} takes values, not actions", m.name), Some(m.loc)));
                 };
                 let label = a.label.clone().unwrap_or_else(|| "value".into());
+                if self.lints {
+                    self.lint_curve(key, &label, e, &m.name, scope, a.loc.unwrap_or(m.loc));
+                }
                 if key == PropKey::AboveNatives && !matches!(label.as_str(), "value" | "inScroll") {
                     return Err(error("aboveNatives takes a condition and inScroll:", a.loc.or(Some(m.loc))));
                 }
@@ -831,24 +837,6 @@ impl Codegen<'_> {
             if m.args.is_empty() {
                 return Ok(());
             }
-        }
-        if matches!(m.name.as_str(), "animation" | "keyframes" | "colorAnimation")
-            && m.args.iter().any(|a| a.label.is_some())
-        {
-            let mut fields = Vec::new();
-            for a in &m.args {
-                let ArgValue::Expr(e) = &a.value else {
-                    return Err(error(format!("{} takes values, not actions", m.name), Some(m.loc)));
-                };
-                fields.push((a.label.clone().unwrap_or_else(|| "value".into()), e.clone()));
-            }
-            let key = match m.name.as_str() {
-                "animation" => PropKey::Animation,
-                "keyframes" => PropKey::Keyframes,
-                _ => PropKey::ColorAnimation,
-            };
-            props.push(Prop::new(key, self.prop_value(&Ast::Record(fields), scope)?));
-            return Ok(());
         }
         let mut exclusive = false;
         if m.args.iter().any(|a| matches!(a.value, ArgValue::Action(_)))
@@ -961,6 +949,9 @@ impl Codegen<'_> {
                     continue;
                 }
                 self.lint_theme(k, &value, e, scope, loc);
+                if self.lints {
+                    self.lint_value(k, e, format_args!(".{}", m.name), scope, loc);
+                }
                 props.push(Prop::new(k, value));
             }
         }
