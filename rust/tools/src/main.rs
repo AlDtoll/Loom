@@ -11,6 +11,19 @@ use std::{
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "skin-check" => {
+            let Some(opts) = loom_tools::skin::Options::parse(args) else {
+                eprintln!("{}", loom_tools::skin::USAGE);
+                return ExitCode::from(2);
+            };
+            let (success, message) = opts.run();
+            println!("{message}");
+            if success {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
         [cmd, args @ ..] if cmd == "mcp" => {
             let name = match args {
                 [] => None,

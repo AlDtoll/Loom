@@ -23,3 +23,5 @@ pub mod protocol;
 pub mod scenario;
 pub mod catalog;
 pub mod mcp;
+pub mod sandbox;
+pub mod skin;
