@@ -77,6 +77,24 @@ pub(super) fn binding_advice(kind: Option<NodeKind>, label: &str) -> String {
     rule + tail
 }
 
+fn declares_slot(name: &str, views: &[View]) -> bool {
+    views.iter().any(|v| match v {
+        View::Slot(declared, _, fallback, _) => {
+            declared == name || declares_slot(name, fallback.as_deref().unwrap_or_default())
+        }
+        View::Conditional(_, yes, no) => {
+            declares_slot(name, yes) || declares_slot(name, no.as_deref().unwrap_or_default())
+        }
+        View::ForEach { body, .. } => declares_slot(name, body),
+        View::Call { children, modifiers, .. } => {
+            declares_slot(name, children.as_deref().unwrap_or_default())
+                || modifiers.iter().any(|m| declares_slot(name, m.views.as_deref().unwrap_or_default()))
+        }
+        View::Content => name == "content",
+        View::Local(..) => false,
+    })
+}
+
 fn slots_for(children: &[View], scope: &Scope, loc: Location) -> Result<ComponentSlots> {
     let mut bindings: HashMap<String, SlotBinding> = HashMap::new();
     let mut content = Vec::new();
@@ -354,6 +372,12 @@ impl Codegen<'_> {
                 self.expand_slot(name, arguments, fallback.as_deref(), scope, Some(*loc))
             }
             View::Conditional(cond, then, otherwise) => {
+                if self.unrolling > 0
+                    && let Some(c) = self.constant(cond, scope)?
+                {
+                    return self
+                        .views(if c.is_truthy() { then } else { otherwise.as_deref().unwrap_or_default() }, scope);
+                }
                 let then_children = self.views(then, scope)?;
                 let mut children = vec![self.add(Node::new(NodeKind::Group, vec![], then_children))];
                 if let Some(o) = otherwise {
@@ -371,7 +395,33 @@ impl Codegen<'_> {
                     children,
                 ))])
             }
-            View::ForEach { item, index, items, key, body, modifiers, loc } => {
+            View::ForEach { inline: true, item, index, items, body, loc, .. } => {
+                let Some((elements, origin)) = self.unrolled_items(items, scope) else {
+                    return Err(error(
+                        "inline for repeats a list literal when compiling: write the list in place or pass it through component parameters and record fields, with at most 256 items; use for to repeat a list that is known only at run time",
+                        Some(*loc),
+                    ));
+                };
+                let ty = if self.checks_types() { self.type_of(items, scope, 0).element().cloned() } else { None };
+                let mut out = Vec::new();
+                for (position, element) in elements.into_iter().enumerate() {
+                    self.expansion("inline", "for", Some(*loc))?;
+                    let inner = scope.child();
+                    inner.set_param(item, element, origin.clone());
+                    if ty.is_some() {
+                        inner.set_type(item, ty.clone());
+                    }
+                    if let Some(name) = index {
+                        inner.bind_constant(name, Value::Int(position as i64), &self.constant_scope);
+                    }
+                    self.unrolling += 1;
+                    let children = self.views(body, &inner);
+                    self.unrolling -= 1;
+                    out.extend(children?);
+                }
+                Ok(out)
+            }
+            View::ForEach { inline: false, item, index, items, key, body, modifiers, loc } => {
                 self.for_each(item, index.as_deref(), items, key.as_ref(), body, modifiers, *loc, scope)
             }
             View::Call { name, args, children, trailing_action, modifiers, loc } => {
@@ -590,7 +640,7 @@ impl Codegen<'_> {
                 Some(ArgValue::Expr(e)) => e.clone(),
                 _ => Ast::Literal(Value::Bool(true)),
             };
-            args.push(Arg { label: Some("hoverPaused".into()), value: ArgValue::Expr(value) });
+            args.push(Arg { loc: None, label: Some("hoverPaused".into()), value: ArgValue::Expr(value) });
         }
         let mut props: Vec<Prop> = Vec::new();
         let mut child_indices: Vec<i32> = Vec::new();
@@ -885,7 +935,8 @@ impl Codegen<'_> {
             notes.user = user;
         }
         if let Some(slots) = inner.slots_in_scope()
-            && let Some(name) = slots.unused.borrow().iter().next()
+            && let Some(name) =
+                slots.unused.borrow().iter().find(|name| self.unrolling == 0 || !declares_slot(name, &comp.body))
         {
             return Err(error(format!("unknown slot {name} for {}", comp.name), Some(loc)));
         }
@@ -994,11 +1045,21 @@ impl Codegen<'_> {
                     props.push(Prop::new(PropKey::ScrollBinding, value));
                 }
                 (K::Hscroll, "wheel") => {
-                    refuse(Kind::Modifier, "ScrollView.wheel", Some(loc))?;
-                    if !matches!(e, Ast::Literal(Value::String(s)) if &**s == "horizontal") {
-                        return Err(error("wheel: must be \"horizontal\"", Some(loc)));
+                    let value = match e {
+                        Ast::Literal(Value::String(mode)) if mode.as_ref() == "horizontal" => Value::Bool(true),
+                        Ast::Literal(Value::String(mode)) if mode.as_ref() == "pass" => Value::string("pass"),
+                        _ => return Err(error("wheel: must be \"horizontal\" or \"pass\"", Some(loc))),
+                    };
+                    props.push(Prop::new(PropKey::StripWheel, PropValue::Constant(value)));
+                }
+                (K::Media, "state") => put(self, PropKey::EmbedState)?,
+                (K::SearchField | K::TokenField | K::CodeField, "chrome") => {
+                    let Ast::Literal(Value::Bool(drawn)) = e else {
+                        return Err(error("chrome: takes true or false", Some(loc)));
+                    };
+                    if !drawn {
+                        props.push(Prop::new(PropKey::StripWheel, PropValue::Constant(Value::Bool(true))));
                     }
-                    props.push(Prop::new(PropKey::StripWheel, PropValue::Constant(Value::Bool(true))));
                 }
                 (K::CheckBox, "mixed") => put(self, PropKey::Markers)?,
                 (K::FireTimer, "deadline") => put(self, PropKey::Value)?,

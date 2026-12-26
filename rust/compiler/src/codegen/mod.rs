@@ -297,6 +297,7 @@ pub(crate) struct Codegen<'a> {
     exprs: Vec<Expr>,
     expr_index: HashMap<Vec<Instr>, i32>,
     lifted_loops: i32,
+    unrolling: usize,
     actions: Vec<Action>,
     action_indices: HashMap<Action, i32>,
     indexed_action_count: usize,
@@ -354,10 +355,56 @@ fn error(message: impl Into<String>, loc: Option<Location>) -> CompileError {
 }
 
 fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
+    if kind == Kind::View
+        && matches!(
+            name,
+            "InfiniteProgress" | "ArcProgress" | "Particles" | "RadialProgress" | "CodeField" | "TokenField"
+        )
+    {
+        return Ok(());
+    }
     if kind == Kind::Modifier
         && matches!(
             name,
             "pixelSnap"
+                | "crossfade"
+                | "counter"
+                | "rich"
+                | "focusable"
+                | "symbol"
+                | "ScrollView.wheel"
+                | "mask"
+                | "glass"
+                | "glassGroup"
+                | "markdown"
+                | "selectable"
+                | "firstLineIndent"
+                | "hardEdges"
+                | "aboveNatives"
+                | "playback"
+                | "loading"
+                | "checkmark"
+                | "ripple"
+                | "allow"
+                | "dragThreshold"
+                | "strikeStyle"
+                | "secretField"
+                | "alignsOverflow"
+                | "zIndex"
+                | "blur"
+                | "blend"
+                | "rotation3D"
+                | "backface"
+                | "cube"
+                | "particles"
+                | "replicate"
+                | "controlled"
+                | "offTint"
+                | "disabledTint"
+                | "overlapping"
+                | "placeholderLines"
+                | "prefix"
+                | "suffix"
                 | "pixelCenter"
                 | "ceilShares"
                 | "hitThrough"
@@ -512,6 +559,7 @@ impl<'a> Codegen<'a> {
             exprs: Vec::new(),
             expr_index: HashMap::new(),
             lifted_loops: 0,
+            unrolling: 0,
             actions: Vec::new(),
             action_indices: HashMap::new(),
             indexed_action_count: 0,

@@ -192,6 +192,12 @@ impl Codegen<'_> {
         if depth >= 128 {
             return Err(error("typed expression is too deeply nested", loc));
         }
+        if self.unrolling > 0 && matches!(e, Ast::Ident(..) | Ast::Field(..) | Ast::Index(..)) {
+            let (literal, origin) = self.resolve_members(e, scope, 0, true);
+            if matches!(literal, Ast::Record(..) | Ast::List(..)) {
+                return self.require_type(&literal, expected, &origin, loc, depth + 1);
+            }
+        }
         match (expected, e) {
             (LoomType::Optional(_), Ast::Literal(Value::Null)) => return Ok(()),
             (LoomType::Optional(_), Ast::Ternary(_, yes, no)) => {
