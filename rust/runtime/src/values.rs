@@ -81,6 +81,53 @@ impl Arena {
         Ok(Value::String(id))
     }
 
+    pub(crate) fn reserve_rows(&mut self, count: usize, fields: usize) -> Result<()> {
+        let items = fields
+            .checked_add(count)
+            .ok_or(Error::Limit("input value"))?;
+        if items > (self.limit() - self.bytes) / size_of::<Value>() {
+            return Err(Error::Limit("value arena"));
+        }
+        if self.items.is_empty() {
+            self.items.reserve_exact(items);
+            self.records.reserve_exact(count);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn import_items(
+        &mut self,
+        shape: Option<TableRange>,
+        count: usize,
+        mut item: impl FnMut(&mut Self, usize) -> Result<Value>,
+    ) -> Result<Value> {
+        if count > COLLECTION_LIMIT {
+            return Err(Error::Limit("input value"));
+        }
+        self.charge(count * size_of::<Value>())?;
+        let start = self.items.len();
+        self.items.resize(start + count, Value::Null);
+        for i in 0..count {
+            let value = item(self, i)?;
+            self.items[start + i] = value;
+        }
+        let range = TableRange {
+            start: start as u32,
+            count: count as u32,
+        };
+        if let Some(shape) = shape {
+            self.charge(size_of::<(TableRange, TableRange)>())?;
+            let id = DYNAMIC | self.records.len() as u32;
+            self.records.push((shape, range));
+            Ok(Value::Record(id))
+        } else {
+            Ok(Value::List(TableRange {
+                start: DYNAMIC | range.start,
+                ..range
+            }))
+        }
+    }
+
     pub(crate) fn list(&mut self, items: &[Value]) -> Result<Value> {
         if items.len() > COLLECTION_LIMIT {
             return Ok(Value::Null);
@@ -541,6 +588,32 @@ mod tests {
         assert_eq!(v.text(record).unwrap(), "{é: 2}");
         assert!(v.equivalent(x, y).unwrap());
         assert!(!v.equal(x, y).unwrap());
+    }
+
+    #[test]
+    fn nested_imports_do_not_split_rows_or_leak_unfinished_ranges() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let nested = Input::List(&[Input::Int(2), Input::Record(&[("name", Input::Text("a"))])]);
+        let row = Input::Record(&[("a", nested), ("b", Input::Bool(true))]);
+        let rows = vec![row; 300];
+        let Value::List(range) = Input::List(&rows).value(&c, &mut a).unwrap() else {
+            panic!()
+        };
+        let mark = a.mark();
+        let too_large = "x".repeat(STRING_BYTES + 1);
+        let bad = Input::List(&[row, Input::Text(&too_large)]);
+        assert_eq!(bad.value(&c, &mut a), Err(Error::Limit("input string")));
+        a.rewind(mark);
+        let v = Values {
+            constants: &c,
+            arena: &a,
+        };
+        let list = v.list(range).unwrap();
+        assert_eq!(list.len(), 300);
+        for &item in list {
+            assert_eq!(v.text(item).unwrap(), "{a: [2, {name: a}], b: true}");
+        }
     }
 
     #[test]

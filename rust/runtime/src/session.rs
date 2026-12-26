@@ -74,28 +74,47 @@ impl Input<'_> {
                 if items.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
                 }
-                let mut values = Vec::with_capacity(items.len());
-                for &item in items {
-                    values.push(item.import(constants, arena, left, depth + 1)?);
+                if items.len() >= 256 && matches!(items[0], Input::Record(_)) {
+                    let mut fields = 0usize;
+                    let mut rows = 0;
+                    for item in items {
+                        if let Input::Record(record) = item {
+                            fields = fields.checked_add(record.len()).ok_or(limit.clone())?;
+                            rows += 1;
+                        }
+                    }
+                    if fields
+                        .checked_add(items.len())
+                        .is_none_or(|n| n > *left / 16)
+                    {
+                        return Err(limit);
+                    }
+                    arena.reserve_rows(rows, fields)?;
                 }
-                arena.list(&values)?
+                arena.import_items(None, items.len(), |a, i| {
+                    items[i].import(constants, a, left, depth + 1)
+                })?
             }
             Self::Record(fields) => {
                 if fields.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
                 }
-                let mut values = Vec::with_capacity(fields.len());
-                for &(name, item) in fields {
+                let mut field = |a: &mut Arena, i: usize| {
+                    let (name, item) = fields[i];
                     if name.len() > crate::values::STRING_BYTES {
-                        return Err(limit);
+                        return Err(limit.clone());
                     }
                     *left = left.checked_sub(name.len()).ok_or(limit.clone())?;
-                    values.push(item.import(constants, arena, left, depth + 1)?);
-                }
+                    item.import(constants, a, left, depth + 1)
+                };
                 if let Some(shape) =
                     arena.shared_shape(constants, fields.iter().map(|&(name, _)| Ok(name)))?
                 {
-                    return arena.shaped(shape, &values);
+                    return arena.import_items(Some(shape), fields.len(), field);
+                }
+                let mut values = Vec::with_capacity(fields.len());
+                for i in 0..fields.len() {
+                    values.push(field(arena, i)?);
                 }
                 let mut keys = Vec::with_capacity(fields.len());
                 for &(name, _) in fields {
