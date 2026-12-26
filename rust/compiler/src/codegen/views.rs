@@ -723,6 +723,21 @@ impl Codegen<'_> {
             };
             args.push(Arg { loc: None, label: Some("hoverPaused".into()), value: ArgValue::Expr(value) });
         }
+        if kind == NodeKind::Scene3D
+            && let Some(at) = modifiers.iter().position(|m| m.name == "ascii")
+        {
+            let m = modifiers.remove(at);
+            if modifiers.iter().any(|other| other.name == "ascii")
+                || args.iter().any(|a| a.label.as_deref() == Some("ascii"))
+            {
+                return Err(error("Scene3D takes one .ascii(…)", Some(m.loc)));
+            }
+            args.push(Arg {
+                loc: None,
+                label: Some("ascii".into()),
+                value: ArgValue::Expr(super::scene3d::scene_ascii(&m)?),
+            });
+        }
         let mut props: Vec<Prop> = Vec::new();
         let mut child_indices: Vec<i32> = Vec::new();
         let mut plain = args.clone();
@@ -762,7 +777,7 @@ impl Codegen<'_> {
                 let (Some("selection"), ArgValue::Expr(e)) = (a.label.as_deref(), &a.value) else {
                     return Err(error(
                         "Pager takes selection: $page (or a value with .onChange) and its pages as children",
-                        Some(loc),
+                        a.loc.or(Some(loc)),
                     ));
                 };
                 if is_binding(e, scope) {
@@ -780,6 +795,22 @@ impl Codegen<'_> {
             props.push(self.scene_3d_props(&args, scope, loc)?);
             plain.clear();
         } else if matches!(kind, NodeKind::Scene3D | NodeKind::Particles) {
+            if self.lints && kind == NodeKind::Scene3D {
+                for a in &args {
+                    if let Some(label) = a.label.as_deref()
+                        && label != "perspective"
+                    {
+                        self.check_option(
+                            label,
+                            name,
+                            &super::scene3d::SCENE_LABELS,
+                            name,
+                            a.loc.unwrap_or(loc),
+                            scope,
+                        );
+                    }
+                }
+            }
             let mut fields = Vec::new();
             plain.clear();
             for a in &args {
@@ -1722,7 +1753,7 @@ fn check_tap_point(kind: NodeKind, props: &[Prop], loc: Location) -> Result<()> 
     {
         return Err(error(
             format!(
-                "the .onTap of a {} gets no pointer position or keys (x, y, rootX, rootY, modifiers); read them on a view around it",
+                "the .onTap of a {} gets no pointer position (x, y, rootX, rootY); read the position on a view around it",
                 kind.name()
             ),
             Some(loc),

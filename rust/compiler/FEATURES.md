@@ -63,7 +63,8 @@ A row that says "Not in Swift Loom" is loom-rs's own.
 | `Panel3D` | Supported | Views on a surface in a 3D scene. |
 | `MetalView` | Not yet | Metal drawing. Drawing that the engine can't describe can be a `Media` until then. |
 | `Physics` | Supported | Physics. |
-| `Voxels`, `Terrain`, `NavGrid`, `Tilemap`, `Sprite` | Not yet | Games. |
+| `Voxels`, `Terrain`, `Tilemap`, `Sprite` | Not yet | Games. |
+| `NavGrid` | Supported | Navigation grids in a scene. |
 | `CheckBox`, `RadioButton` | Supported | Not in Swift Loom. The app draws them in its own look, and its pages read as check boxes and radio buttons to a screen reader. `CheckBox(mixed: true)` is neither on nor off, drawn with a dash. |
 | `ComboBox` | Supported | Not in Swift Loom. The app draws the box, and shows its titles when the user opens it. |
 
@@ -220,7 +221,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `mix`, `materialColors`, `sway` | Supported | |
 | `hoverable`, `tag`, `events`, `part` | Supported | |
 | `footIK`, `lookAt`, `springBones`, `locomotion` | Not yet | Characters, for games. |
-| `ascii` | Not yet | Glyph looks, for games. |
+| `ascii` | Supported | Glyph looks, for games. |
 | `origin` | Supported | With `NavGrid`. |
 
 `position` is in the controls' table, because a name counts once. On a `Segments` it is `Segments.position`, which isn't supported yet.

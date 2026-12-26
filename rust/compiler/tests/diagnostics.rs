@@ -536,3 +536,77 @@ fn swift_scene_and_sound_arguments() {
         assert_eq!((error.line, error.column, error.message.as_str()), (line, column, message), "{source}");
     }
 }
+
+#[test]
+fn swift_ascii_options() {
+    for (source, line, column, message) in [
+        ("Scene3D { Mesh(.box) }.ascii(aerialRange: [4])", 1, 24, ".ascii(aerialRange:) is [near, far] in world units"),
+        ("Scene3D { Mesh(.box).ascii(.standard, exposure: 5) }", 1, 22, ".ascii(exposure:) on a 3D node is 0.25…2"),
+        ("Scene3D { Mesh(.box).ascii(.standard, fill: 2) }", 1, 22, ".ascii(fill:) on a 3D node is 0…1"),
+        (
+            "Scene3D { Mesh(.box).ascii(.hero, detail: 5) }",
+            1,
+            22,
+            ".ascii(detail:) on a 3D node is 1, 2, 3 or 4 (cells split 2, 3 or 4 ways)",
+        ),
+        ("Scene3D { Mesh(.box).ascii(.hero, tintMix: 2) }", 1, 22, ".ascii(tintMix:) on a 3D node is 0…1"),
+    ] {
+        let error = compiled(source).err().unwrap();
+        assert_eq!((error.line, error.column, error.message.as_str()), (line, column, message), "{source}");
+    }
+}
+
+#[test]
+fn swift_ignored_argument_locations() {
+    for (source, line, column, message) in [
+        ("component Tag(entry: Entry) { Text(entry.name) }", 1, 11, "unknown type Entry"),
+        (
+            "Pager(reveal: \"x\") { Text(\"a\") }",
+            1,
+            7,
+            "Pager takes selection: $page (or a value with .onChange) and its pages as children",
+        ),
+        (
+            "state s = \"\"\nTextField(\"a\", text: $s).onTap { emit(\"at\", rootX) }",
+            2,
+            1,
+            "the .onTap of a textField gets no pointer position (x, y, rootX, rootY); read the position on a view around it",
+        ),
+        (
+            "Rect().reveal(sideways: []) { }",
+            1,
+            15,
+            "reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, drag: and an action block",
+        ),
+        (
+            "Rect().onSwipeDrag(style: \"x\") { }",
+            1,
+            20,
+            "onSwipeDrag takes leading:, trailing:, edge: and an action block",
+        ),
+    ] {
+        let error = compiled(source).err().unwrap();
+        assert_eq!((error.line, error.column, error.message.as_str()), (line, column, message), "{source}");
+    }
+}
+
+#[test]
+fn scene_and_effect_spelling_suggestions_are_strict() {
+    for (source, column, text) in [
+        (
+            "Scene3D(camer: .perspective(fov: 40)) { Mesh(.box) }",
+            9,
+            "Scene3D has no camer:, so this argument does nothing (did you mean camera:?)",
+        ),
+        (
+            "Scene3D(camera: .perspective(fow: 40)) { Mesh(.box) }",
+            9,
+            "the camera .perspective has no fow:, so this argument does nothing (did you mean fov:?)",
+        ),
+        ("Rect().shadow(radus: 5)", 15, ".shadow has no radus:, so this argument does nothing (did you mean radius:?)"),
+    ] {
+        let found = theme_lints(source);
+        assert_eq!(found.len(), 1, "{source}");
+        assert_eq!((found[0].column, found[0].message.as_str(), found[0].strict), (column, text, true));
+    }
+}

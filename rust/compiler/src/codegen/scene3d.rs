@@ -1,4 +1,7 @@
+mod ascii;
 mod geometry;
+mod navigation;
+pub(super) use ascii::scene_ascii;
 mod materials;
 mod particles;
 mod voxels;
@@ -11,7 +14,7 @@ use crate::syntax::{Arg, ArgValue, Expr as Ast, Location, Modifier, Stmt, View};
 
 type Fields = Vec<(String, Ast)>;
 
-const SCENE_LABELS: [&str; 30] = [
+pub(super) const SCENE_LABELS: [&str; 30] = [
     "camera",
     "background",
     "fog",
@@ -164,6 +167,18 @@ impl Codegen<'_> {
                 ));
             }
             if label == "camera" {
+                if self.lints
+                    && let Ast::Record(fields) = e
+                    && let Some(kind @ ("perspective" | "ortho")) = case_of(fields)
+                {
+                    let known =
+                        if kind == "ortho" { ["size", "position", "target"] } else { ["fov", "position", "target"] };
+                    for (key, _) in fields {
+                        if key != "case" && !key.starts_with('_') {
+                            self.check_option(key, &format!("the camera .{kind}"), &known, "scene3d", loc, scope);
+                        }
+                    }
+                }
                 match e {
                     Ast::Record(r) => {
                         if let Some(kind) = case_of(r) {
@@ -191,9 +206,6 @@ impl Codegen<'_> {
             if label == "fields" {
                 refuse(Kind::View, "Physics", Some(loc))?;
             }
-            if label == "ascii" {
-                refuse(Kind::Modifier, "ascii", Some(loc))?;
-            }
             if label == "tiltShift" {
                 validate_tilt_shift(e, loc)?;
             }
@@ -216,6 +228,17 @@ impl Codegen<'_> {
         let string = |s: &str| Ast::Literal(Value::string(s));
         let mut panel = None;
         match name {
+            "NavGrid" => {
+                if children.is_some() || trailing.is_some() {
+                    return Err(error("NavGrid takes no children or action", Some(loc)));
+                }
+                let (fields, id) = navigation::grid(args, modifiers, loc)?;
+                let mut props = vec![Prop::new(PropKey::Node3d, self.prop_value(&Ast::Record(fields), scope)?)];
+                if let Some(m) = id {
+                    self.modifier(&m, &mut props, scope)?;
+                }
+                return Ok(Some(vec![self.add(Node::new(NodeKind::Rect, dedupe(props), Vec::new()))]));
+            }
             "Panel3D" => {
                 panel = Some(panel_fields(args, loc)?);
                 if children.is_none() {
@@ -435,6 +458,10 @@ impl Codegen<'_> {
                         }
                     }
                     set_field("meshes", Ast::Record(record), &mut fields);
+                    continue;
+                }
+                "ascii" => {
+                    ascii::node_ascii(m, &mut fields)?;
                     continue;
                 }
                 "sway" => {

@@ -1,6 +1,7 @@
 mod actions;
 mod branches;
 mod cps;
+mod effect_options;
 mod exprs;
 mod idle;
 mod lint;

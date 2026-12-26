@@ -340,6 +340,7 @@ impl Codegen<'_> {
     pub(super) fn modifier(&mut self, m: &Modifier, props: &mut Vec<Prop>, scope: &Scope) -> Result<()> {
         self.spend(1, Some(m.loc))?;
         self.branches.note_modifier(m, scope);
+        self.effect_options(m, scope);
         if self.app_modifier(m, props, scope)? {
             return Ok(());
         }
@@ -677,7 +678,7 @@ impl Codegen<'_> {
                             if !a.label.as_deref().is_some_and(|l| SWIPE_DRAG_LABELS.contains(&l)) {
                                 return Err(error(
                                     "onSwipeDrag takes leading:, trailing:, edge: and an action block",
-                                    Some(m.loc),
+                                    a.loc.or(Some(m.loc)),
                                 ));
                             }
                             args.push(a.clone());
@@ -705,7 +706,7 @@ impl Codegen<'_> {
                             let Some(label) = a.label.as_deref().filter(|l| REVEAL_LABELS.contains(l)) else {
                                 return Err(error(
                                     "reveal takes leading:, trailing:, trailingInset:, style:, surface:, surfaceRadius:, surfaceInset:, edge:, drag: and an action block",
-                                    Some(m.loc),
+                                    a.loc.or(Some(m.loc)),
                                 ));
                             };
                             fields.push((label.to_owned(), e.clone()));

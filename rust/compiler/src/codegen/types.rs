@@ -172,7 +172,7 @@ impl Codegen<'_> {
         }
         for component in self.file.components.values() {
             for ty in component.param_types.values() {
-                self.validate_type(ty, None, &none)?;
+                self.validate_type(ty, Some(component.loc), &none)?;
             }
         }
         Ok(())
