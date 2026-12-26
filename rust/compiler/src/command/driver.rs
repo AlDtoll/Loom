@@ -1,14 +1,34 @@
-use loom_compiler::{
+use crate::{
     ModuleSource, Options, Prelude, compile_with_resources, dump,
     libraries::{Libraries, Library},
 };
 use std::{collections::HashMap, fs, io, path::Path};
 
-fn read(path: &Path, limit: u64) -> Result<String, String> {
+pub(super) fn open(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        #[cfg(target_os = "macos")]
+        const O_NONBLOCK: i32 = 4;
+        #[cfg(target_os = "linux")]
+        const O_NONBLOCK: i32 = 0o4000;
+        options.custom_flags(O_NONBLOCK);
+    }
+    options.open(path)
+}
+
+pub(super) fn read(path: &Path, limit: u64) -> Result<String, String> {
     use std::io::Read;
     let mut text = String::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(limit + 1).read_to_string(&mut text))
+    open(path)
+        .and_then(|file| {
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::other("expected a regular file"));
+            }
+            file.take(limit + 1).read_to_string(&mut text)
+        })
         .map_err(|e| format!("{}: {e}", path.display()))?;
     if text.len() as u64 > limit {
         return Err(format!("{}: input too large", path.display()));
@@ -48,7 +68,7 @@ fn resolve_file(root: &Path, name: &str, importer: Option<&str>) -> Result<Modul
         return Err("module must be a regular file of at most 1 MiB".into());
     }
     let mut bytes = Vec::with_capacity(info.len() as usize);
-    fs::File::open(&file).and_then(|file| file.take(SIZE + 1).read_to_end(&mut bytes)).map_err(|_| UNREADABLE)?;
+    open(&file).and_then(|file| file.take(SIZE + 1).read_to_end(&mut bytes)).map_err(|_| UNREADABLE)?;
     let text = String::from_utf8(bytes)
         .ok()
         .filter(|text| text.len() as u64 <= SIZE)
@@ -71,8 +91,8 @@ fn files(dir: &Path, extension: &str) -> io::Result<Vec<std::path::PathBuf>> {
 type ResultOf<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub struct Profile {
-    libraries: Libraries,
-    prelude: Option<Prelude>,
+    pub(super) libraries: Libraries,
+    pub(super) prelude: Option<Prelude>,
     host: HashMap<String, ModuleSource>,
 }
 
@@ -131,12 +151,13 @@ impl Profile {
         input: &str,
         show_dump: bool,
         skip_modules: bool,
-        trust: loom_compiler::Trust,
+        trust: crate::Trust,
         embed: bool,
     ) -> ResultOf<Output> {
-        let path = Path::new(input).canonicalize()?;
-        let root = path.parent().ok_or("missing directory")?;
-        let source = read(&path, 16 << 20)?;
+        let unreadable = || format!("{input}: cannot read the source");
+        let path = Path::new(input).canonicalize().map_err(|_| unreadable())?;
+        let root = path.parent().ok_or_else(unreadable)?;
+        let source = read(&path, 16 << 20).map_err(|_| unreadable())?;
         let module_root =
             root.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "Loom")).unwrap_or(root);
         let resolve = |name: &str, importer: Option<&str>| -> Result<ModuleSource, String> {
@@ -177,8 +198,8 @@ impl Profile {
                 }
                 let doc = &mut result.document;
                 if embed
-                    && trust == loom_compiler::Trust::App
-                    && let Err(e) = loom_compiler::shader::embed_library(doc, input)
+                    && trust == crate::Trust::App
+                    && let Err(e) = crate::shader::embed_library(doc, input)
                 {
                     out.status = 1;
                     out.stderr += &format!("{input}:{e}\n");
@@ -227,7 +248,7 @@ impl Profile {
     }
 }
 
-pub fn start(run: fn() -> ResultOf<u8>) -> std::process::ExitCode {
+pub fn start(run: impl FnOnce() -> ResultOf<u8> + Send + 'static) -> std::process::ExitCode {
     match std::thread::Builder::new().stack_size(16 << 20).spawn(move || run().map_err(|e| e.to_string())) {
         Ok(worker) => match worker.join() {
             Ok(Ok(status)) => return status.into(),

@@ -13,3 +13,4 @@ loom-svg = { path = "../svg" }
 loom-tiled-import = { path = "../tiled-import" }
 loom-aseprite-import = { path = "../aseprite-import" }
 loom-wire-bytes = { path = "../wire-bytes" }
+loom-vectors = { path = "../vectors" }

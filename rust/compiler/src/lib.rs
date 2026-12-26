@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod binary;
+pub mod command;
 mod builtins;
 mod color;
 mod date;

@@ -1,3 +1,4 @@
+pub mod manifest;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 

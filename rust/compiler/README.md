@@ -16,9 +16,13 @@ Use a new output directory. The driver exports the expanded host profile, includ
 
 This checks compilation and diagnostics only. The host module resolver in the comparison runner restricts relative files to the input directory. Do not use this development executable on external input.
 
+Add `--samples skins` to `--telegram` for one page per skin component using the corresponding host contract sample. Use `--samples mockups` for the example mockups and the mock library. Each sample set runs separately from the screens. Use a new output directory per invocation.
+
 ## Source CLI preview
 
-The Rust loomc binary currently accepts a source path, -o, --dump, --skip-modules, --profile, --prelude and --library. --profile reads the exported libraries and prelude. For the Telegram comparison pass --modules pointing at the host module directory. Host vocabulary, the remaining commands, validation by decoding, and the Swift engine companion are pending. This executable is not installed.
+Build the engine-free `loomc-source` and batch compiler with `cargo build --release -j 6 -p loom-compiler` in `rust/`. Build the combined `loomc` with `cargo build --release -j 6 -p loom-cli`. It delegates source tools to `loom-tools` and looks for a sibling `loomc-runtime` for execution commands. The companion is pending the switch. Neither program is installed in the application.
+
+Compile with a source path, `-o`, `--dump`, `--skip-modules`, `--profile`, `--prelude` and repeatable `--library`. Profile files use `profile.json`. Use `--modules` for the Telegram module directory. Compare source commands, exit status, standard streams and output files with `python3 -B compiler/transcripts.py --swift /path/to/loomc --rust target/release/loomc`.
 
 The batch binary and loomc use the same compilation driver. Add --dump to compare.py to compare the complete Swift and Rust stdout transcripts including compiled instructions. The driver always compares stdout, stderr, status and bytes. With --dump it also reports inputs with an SVG node in the Swift document separately, including those whose first Rust error has another cause. Such differences still fail the comparison.
 

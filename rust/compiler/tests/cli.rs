@@ -11,7 +11,7 @@ fn swift_compile_transcript_and_overwrite_guard() {
     let source = "state x = \"\"\nText(x).onTap { x = \"done\" }\n";
     fs::write(&input, source).unwrap();
     let command = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_loomc"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_loomc-source"));
         cmd.arg(&input);
         cmd
     };
@@ -55,7 +55,12 @@ fn swift_module_root_and_bounded_file_errors() {
     let module = root.join("parts.loom");
     let run = |path: &str| {
         fs::write(&input, format!("import parts from \"{path}\"\nparts.Tile(text: \"Ready\")")).unwrap();
-        Command::new(env!("CARGO_BIN_EXE_loomc")).arg(&input).arg("-o").arg(folder.join("one.loomb")).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_loomc-source"))
+            .arg(&input)
+            .arg("-o")
+            .arg(folder.join("one.loomb"))
+            .output()
+            .unwrap()
     };
     let error = |path: &str, expected: &str| {
         let result = run(path);
@@ -73,4 +78,45 @@ fn swift_module_root_and_bounded_file_errors() {
     let result = run("../parts.loom");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn cli_profiles_and_read_write_failures() {
+    let folder = std::env::temp_dir().join(format!("loom-profile-test-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_loomc-source")).args(args).current_dir(&folder).output().unwrap()
+    };
+    let error = |args: &[&str], code: i32, message: &str| {
+        let result = run(args);
+        assert_eq!(result.status.code(), Some(code));
+        assert!(result.stdout.is_empty());
+        assert_eq!(result.stderr, message.as_bytes());
+    };
+    error(&["missing.loom"], 1, "missing.loom: cannot read the source\n");
+    fs::create_dir(folder.join("host")).unwrap();
+    let input = folder.join("input.loom");
+    let source = "Text(\"Hi\")";
+    fs::write(&input, source).unwrap();
+    error(&["input.loom", "-o", "host"], 1, "host: cannot write the output\n");
+    #[cfg(unix)]
+    {
+        fs::hard_link(&input, folder.join("alias")).unwrap();
+        error(&["input.loom", "-o", "alias"], 2, "the output path would overwrite the input source\n");
+    }
+    assert_eq!(fs::read_to_string(&input).unwrap(), source);
+    let profile = folder.join("host/profile.json");
+    fs::write(&profile, r#"{"name":"host","libraries":[],"prelude":"../input.loom"}"#).unwrap();
+    error(&["input.loom", "--profile", "host"], 1, "host: ../input.loom is outside the profile\n");
+    fs::write(&profile, r#"{"name":"host","libraries":["library.json"],"prelude":"base.loom"}"#).unwrap();
+    fs::write(folder.join("host/base.loom"), "component Greeting() { Text(\"Hi\") }").unwrap();
+    fs::write(&input, "Greeting()").unwrap();
+    let lib = folder.join("host/library.json");
+    fs::write(&lib, r#"{"name":"demo","name":"demo","summary":"","functions":[]}"#).unwrap();
+    error(&["input.loom", "--profile", "host"], 1, "host: Invalid JSON\n");
+    fs::write(&lib, r#"{"name":"demo","summary":"","functions":[]}"#).unwrap();
+    let result = run(&["input.loom", "--profile", "host", "--dump"]);
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(String::from_utf8(result.stdout).unwrap().contains("node[0] text"));
+    fs::remove_dir_all(folder).unwrap();
 }

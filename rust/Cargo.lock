@@ -37,6 +37,14 @@ name = "loom-charts"
 version = "0.1.0"
 
 [[package]]
+name = "loom-cli"
+version = "0.1.0"
+dependencies = [
+ "loom-compiler",
+ "loom-tools",
+]
+
+[[package]]
 name = "loom-compiler"
 version = "0.1.0"
 dependencies = [
@@ -45,6 +53,7 @@ dependencies = [
  "loom-shader-program",
  "loom-svg",
  "loom-tiled-import",
+ "loom-vectors",
  "loom-wire-bytes",
 ]
 

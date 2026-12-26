@@ -21,6 +21,7 @@ def compare(programs, arguments, sources, stdin=b""):
                 folder = Path(attempt) / "project"
                 folder.mkdir()
                 for path, text in sources.items():
+                    (folder / path).parent.mkdir(parents=True, exist_ok=True)
                     (folder / path).write_bytes(text.encode())
                 transcripts.append(run(program, folder, arguments, stdin))
     left, right = transcripts
@@ -28,6 +29,22 @@ def compare(programs, arguments, sources, stdin=b""):
 
 
 def cases():
+    simple = {"input.loom": 'Text("abc")\n'}
+    for command in [[], ["--help"], ["-h"], ["missing.loom"], ["input.loom", "-o", "folder"]]:
+        yield command, {**simple, "folder/keep": "keep"}
+    for args in [["--prelude"], ["--library"], ["--prelude", "missing.loom"], ["--host-prelude"],
+                 ["--repo", "folder"], ["--bogus"], ["extra"], ["--trust", "untrusted"]]:
+        yield ["input.loom", *args], simple
+    for text in ["{}", "{", '{"name":"demo","functions":[]}', '{"name":"demo","summary":"","functions":[]}']:
+        yield ["input.loom", "--library", "demo.json"], {**simple, "demo.json": text}
+    for text in ['Text("source")', 'Text(']:
+        yield ["input.loom", "--prelude", "base.loom"], {**simple, "base.loom": text}
+    for prelude in ["custom.loom", "../input.loom", "/outside", "C:/outside"]:
+        yield ["input.loom", "--profile", "host", "--dump", "-o", "page.loomb"], {
+            "input.loom": "Greeting()\n",
+            "host/profile.json": '{"name":"custom","libraries":[],"prelude":"' + prelude + '"}',
+            "host/custom.loom": 'component Greeting() { Text("Hello") }',
+        }
     for source in [
         'Text("Hi")',
         'state x = [a: 1, b: true]\nText(str(x.a))',
@@ -60,7 +77,7 @@ def main():
         differences = compare(programs, arguments, sources)
         if differences:
             failed += 1
-            print(arguments, sources["input.loom"].strip(), differences)
+            print(arguments, sources.get("input.loom", "").strip(), differences)
     print(f"{total - failed}/{total} identical transcripts and project files")
     return int(failed != 0)
 

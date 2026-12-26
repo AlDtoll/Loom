@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-mod driver;
+use loom_compiler::command::driver;
 use std::{
     env, fs,
     io::{self, BufRead},
