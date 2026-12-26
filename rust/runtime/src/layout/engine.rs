@@ -1270,10 +1270,10 @@ impl<M: Measurer> Pass<'_, M> {
             && same_size(old, frame)
             && !(self.n(e).kind == Kind::HScroll && self.has_pending_page(e))
         {
-            self.m(e).frame = frame;
+            self.put(e, frame);
             return;
         }
-        self.m(e).frame = frame;
+        self.put(e, frame);
         let inner = size(
             max(0.0, frame.width - padding.horizontal()),
             max(0.0, frame.height - padding.vertical()),

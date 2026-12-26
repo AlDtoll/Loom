@@ -110,6 +110,7 @@ pub struct PageLayout {
     pub(super) rested: Option<Rest>,
     serial: u64,
     pub(crate) paints: Vec<Paint>,
+    pub(crate) reaches: Vec<[f32; 4]>,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
     root: u32,
@@ -148,6 +149,7 @@ impl Default for PageLayout {
             rested: None,
             serial: PAGES.fetch_add(1, Ordering::Relaxed),
             paints: Vec::new(),
+            reaches: Vec::new(),
             poses: Map::default(),
             pictures: 0,
             root: NIL,
@@ -742,7 +744,7 @@ impl PageLayout {
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
         let next = describe(session, &mut self.theme, kind, props)?;
-        self.paints[e as usize] = next.paint;
+        let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
         if !next.pose.is_still() {
             self.poses.insert(e, next.pose);
         } else if !self.poses.is_empty() {
@@ -757,6 +759,7 @@ impl PageLayout {
         tree.m(e).name = next.name;
         let old = tree.style(e);
         let restyled = *old != next.style;
+        let hides = old.has(flag::HIDDEN) != next.style.has(flag::HIDDEN);
         let rewritten = self.bound[e as usize].content != next.content;
         let mut layout = restyled || rewritten;
         let mut change = ParentChange::None;
@@ -764,6 +767,9 @@ impl PageLayout {
             let vertical = tree.host_kind(e) == Some(Kind::VStack);
             change = old.parent_change(&next.style, vertical);
             tree.set_style(e, next.style);
+        }
+        if hides || clipped != next.paint.clips {
+            tree.forget_reach(e);
         }
         if kind == Kind::HScroll || kind == Kind::Scroll {
             let pager = tree.is_pager(e);

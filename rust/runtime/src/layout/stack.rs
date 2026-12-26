@@ -160,7 +160,7 @@ impl<M: Measurer> Pass<'_, M> {
                 self.place(c, frame);
             } else if node.frame.x != frame.x || node.frame.y != frame.y {
                 self.mark_moved(c, frame.x, frame.y);
-                self.m(c).frame = frame;
+                self.put(c, frame);
             }
             y += frame.height + spacing;
         }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
+use loom_runtime::display::{Display, Grid};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -95,6 +96,7 @@ impl Replay<'_> {
         let session = &mut self.session;
         let moved = self.page.move_scrolls(session, &mut Cells, VIEWPORT, moment).unwrap();
         self.turns += moved.turns.len();
+        self.page.display(VIEWPORT, Grid::default(), &mut Display::default());
         let places = self.scrolls().into_iter().map(|e| {
             let (tree, offset) = (&self.page.layout, self.page.layout.offset(e));
             let across = tree.n(e).kind == Kind::HScroll;

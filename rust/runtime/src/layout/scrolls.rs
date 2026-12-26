@@ -136,9 +136,8 @@ impl Layout {
             if old.x != target.x || old.y != target.y {
                 self.note_move(c, target.x, target.y);
             }
-            let node = self.m(c);
-            node.frame = target;
-            node.bits |= bit::MOVED;
+            self.put(c, target);
+            self.m(c).bits |= bit::MOVED;
             self.touch(c);
         }
     }
@@ -152,10 +151,8 @@ impl Layout {
         self.mark_deferred(c);
         if old.x != target.x || old.y != target.y {
             self.note_move(c, target.x, target.y);
-            let node = self.m(c);
-            node.frame.x = target.x;
-            node.frame.y = target.y;
-            node.bits |= bit::MOVED;
+            self.put(c, Frame { x: target.x, y: target.y, ..old });
+            self.m(c).bits |= bit::MOVED;
             self.touch(c);
         }
         true

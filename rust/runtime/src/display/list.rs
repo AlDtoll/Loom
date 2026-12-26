@@ -3,7 +3,7 @@ use super::theme::{Ink, Rgba};
 use crate::layout::box_model::{Insets, Size};
 use crate::layout::page::PageLayout;
 use crate::layout::style::{Align, flag};
-use crate::layout::tree::{Kind, bit};
+use crate::layout::tree::{Kind, NIL, bit};
 use crate::model::Frame;
 
 const MAX_LAYERS: usize = 200_000;
@@ -82,7 +82,7 @@ pub enum Op {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DisplayLayer {
     pub element: u32,
     pub instance: u32,
@@ -97,7 +97,7 @@ pub struct Display {
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
     above: Vec<[f64; 2]>,
-    order: Vec<(f64, u32)>,
+    order: Vec<u32>,
     overflow: bool,
     shown: Option<([u64; 5], Size, Grid)>,
 }
@@ -139,6 +139,54 @@ fn inset(frame: Frame, by: Insets) -> Frame {
     }
 }
 
+const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+const EVERYWHERE: [f32; 4] = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+
+fn is_dyadic(value: f64) -> bool {
+    value.abs() < 1e9 && (value * 1024.0).trunc() == value * 1024.0
+}
+
+fn below(value: f64) -> f32 {
+    (value - value.abs() * 1e-6 - 0.01) as f32
+}
+
+fn beyond(value: f64) -> f32 {
+    (value + value.abs() * 1e-6 + 0.01) as f32
+}
+
+fn around(frame: Frame) -> [f32; 4] {
+    let (right, bottom) = (frame.x + frame.width, frame.y + frame.height);
+    let sides = [below(frame.x), below(frame.y), beyond(right), beyond(bottom)];
+    if sides.iter().any(|side| side.is_nan()) { EVERYWHERE } else { sides }
+}
+
+fn joined(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+fn moved(reach: [f32; 4], by: [f64; 2]) -> [f32; 4] {
+    if reach == NOWHERE || by == [0.0; 2] {
+        return reach;
+    }
+    let [left, top, right, bottom] = reach.map(f64::from);
+    let sides = [
+        below(left + by[0]),
+        below(top + by[1]),
+        beyond(right + by[0]),
+        beyond(bottom + by[1]),
+    ];
+    if sides.iter().any(|side| side.is_nan()) { EVERYWHERE } else { sides }
+}
+
+struct Scope {
+    clip: Frame,
+    ink: Ink,
+    chosen: Option<u32>,
+    origin: [f64; 2],
+    exact: bool,
+    skips: bool,
+}
+
 impl PageLayout {
     pub fn insets(&self, e: u32) -> Insets {
         let tree = &self.layout.tree;
@@ -170,23 +218,31 @@ impl PageLayout {
             width: viewport.width,
             height: viewport.height,
         };
-        if self.root() != crate::layout::tree::NIL {
-            self.show_element(self.root(), clip, Ink::NONE, None, grid, into);
+        if self.root() != NIL {
+            self.reaches.resize(self.paints.len(), [0.0; 4]);
+            let scope = Scope {
+                clip,
+                ink: Ink::NONE,
+                chosen: None,
+                origin: [0.0; 2],
+                exact: true,
+                skips: true,
+            };
+            self.show_element(self.root(), &scope, grid, into);
+            debug_assert!(self.shows_everything(scope, grid, into));
         }
         true
     }
 
-    fn show_element(
-        &mut self,
-        e: u32,
-        clip: Frame,
-        above: Ink,
-        chosen: Option<u32>,
-        grid: Grid,
-        into: &mut Display,
-    ) {
+    fn shows_everything(&mut self, scope: Scope, grid: Grid, shown: &Display) -> bool {
+        let mut all = Display::default();
+        self.show_element(self.root(), &Scope { skips: false, ..scope }, grid, &mut all);
+        all.overflow || all.layers == shown.layers && all.ops == shown.ops
+    }
+
+    fn show_element(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
         let node = self.layout.tree.n(e);
-        let (kind, mut frame) = (node.kind, node.frame);
+        let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
         if self.layout.tree.style(e).has(flag::HIDDEN) {
             return;
         }
@@ -194,12 +250,22 @@ impl PageLayout {
             into.overflow = true;
             return;
         }
-        for by in into.above.iter().rev() {
-            frame.x += by[0];
-            frame.y += by[1];
+        if !leaf && scope.skips && !self.reaches_into(e, scope) {
+            return;
         }
+        let mut frame = own;
+        if scope.exact && is_dyadic(own.x) && is_dyadic(own.y) {
+            frame.x += scope.origin[0];
+            frame.y += scope.origin[1];
+        } else {
+            for by in into.above.iter().rev() {
+                frame.x += by[0];
+                frame.y += by[1];
+            }
+        }
+        let clip = scope.clip;
         let paint = self.paints[e as usize];
-        let foreground = paint.foreground.or(above);
+        let foreground = paint.foreground.or(scope.ink);
         let transparent = kind.transparent();
         if !transparent && !empty(frame) && !empty(crossing(frame, clip)) {
             into.layers.push(DisplayLayer {
@@ -212,38 +278,81 @@ impl PageLayout {
             });
             self.draw(e, kind, &paint, frame, foreground, grid, &mut into.ops);
         }
+        if leaf {
+            return;
+        }
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let next = if paint.clips || scrolls { crossing(clip, frame) } else { clip };
         if empty(next) {
             return;
         }
-        let chosen = match kind {
-            Kind::Fits => Some(self.layout.tree.chosen(e)),
-            _ if transparent => chosen,
-            _ => None,
+        let mut inner = Scope {
+            clip: next,
+            ink: foreground,
+            chosen: match kind {
+                Kind::Fits => Some(self.layout.tree.chosen(e)),
+                _ if transparent => scope.chosen,
+                _ => None,
+            },
+            ..*scope
         };
         if !transparent {
-            let own = self.layout.tree.n(e).frame;
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
-            into.above.push([own.x - offset.x, own.y - offset.y]);
+            let by = [own.x - offset.x, own.y - offset.y];
+            inner.origin = [scope.origin[0] + by[0], scope.origin[1] + by[1]];
+            inner.exact &= by.into_iter().all(is_dyadic);
+            into.above.push(by);
         }
+        let children = self.layout.tree.children(e);
         let first = into.order.len();
-        for &child in self.layout.tree.children(e) {
-            into.order.push((self.paints[child as usize].depth, child));
-        }
-        if into.order[first..].iter().any(|c| c.0 != 0.0) {
-            into.order[first..].sort_by(|a, b| a.0.total_cmp(&b.0));
+        into.order.extend_from_slice(children);
+        if children.iter().any(|&child| self.paints[child as usize].depth != 0.0) {
+            let depth = |e: u32| self.paints[e as usize].depth;
+            into.order[first..].sort_by(|&a, &b| depth(a).total_cmp(&depth(b)));
         }
         for at in first..into.order.len() {
-            let child = into.order[at].1;
-            if chosen.is_none_or(|chosen| self.holds(child, chosen)) {
-                self.show_element(child, next, foreground, chosen, grid, into);
+            let child = into.order[at];
+            if inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+                self.show_element(child, &inner, grid, into);
             }
         }
         into.order.truncate(first);
         if !transparent {
             into.above.pop();
         }
+    }
+
+    fn reaches_into(&mut self, e: u32, scope: &Scope) -> bool {
+        let clip = scope.clip;
+        let [x, y] = [clip.x - scope.origin[0], clip.y - scope.origin[1]];
+        let [left, top, right, bottom] = self.reach(e, 0).map(f64::from);
+        !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
+    }
+
+    fn reach(&mut self, e: u32, depth: usize) -> [f32; 4] {
+        let node = self.layout.tree.n(e);
+        if node.has(bit::REACHED) {
+            return self.reaches[e as usize];
+        }
+        let (kind, frame, count) = (node.kind, node.frame, node.kids.len());
+        let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
+        let transparent = kind.transparent();
+        let mut reach = if transparent || empty(frame) { NOWHERE } else { around(frame) };
+        if self.layout.tree.style(e).has(flag::HIDDEN) {
+            reach = NOWHERE;
+        } else if depth >= MAX_DEPTH {
+            return EVERYWHERE;
+        } else if !scrolls && !self.paints[e as usize].clips {
+            let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
+            for at in 0..count {
+                let child = self.layout.tree.children(e)[at];
+                let inner = self.reach(child, depth + 1);
+                reach = joined(reach, moved(inner, by));
+            }
+        }
+        self.layout.tree.m(e).bits |= bit::REACHED;
+        self.reaches[e as usize] = reach;
+        reach
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

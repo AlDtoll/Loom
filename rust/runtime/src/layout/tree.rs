@@ -78,6 +78,7 @@ pub mod bit {
     pub const LIVE: u16 = 1 << 11;
     pub const TEXT_STALE: u16 = 1 << 12;
     pub const PAINT: u16 = 1 << 13;
+    pub const REACHED: u16 = 1 << 14;
     pub const PENDING: u16 = NEEDS | BELOW;
 }
 
@@ -511,6 +512,7 @@ impl Tree {
             self.m(child).parent = e;
         }
         self.forget_laid(e);
+        self.forget_reach(e);
     }
 
     pub fn children(&self, e: u32) -> &[u32] {
@@ -520,6 +522,21 @@ impl Tree {
     #[inline(always)]
     pub fn id(&self, span: Span, index: usize) -> u32 {
         self.lists.ids[span.at(index)]
+    }
+
+    pub fn put(&mut self, e: u32, frame: Frame) {
+        if self.n(e).frame != frame {
+            self.m(e).frame = frame;
+            self.forget_reach(e);
+        }
+    }
+
+    pub fn forget_reach(&mut self, e: u32) {
+        let mut at = e;
+        while at != NIL && self.n(at).has(bit::REACHED) {
+            self.m(at).bits &= !bit::REACHED;
+            at = self.n(at).parent;
+        }
     }
 
     pub fn forget_laid(&mut self, e: u32) {
