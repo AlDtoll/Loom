@@ -90,6 +90,8 @@ pub struct Picture {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Glass {
+    pub shadow: bool,
+    pub frost: Option<crate::glass::Frost>,
     pub program: TableRange,
     pub panel: Quad,
 }
@@ -318,7 +320,8 @@ impl DisplayList<'_> {
                         return Err(Error::Limit);
                     }
                     glass.program.slice(self.programs).ok_or(Error::Index)?;
-                    self.quad_ok(glass.panel, &mut stop_work)?
+                    glass.frost.is_none_or(crate::glass::Frost::valid)
+                        && self.quad_ok(glass.panel, &mut stop_work)?
                 }
             };
             if !valid {

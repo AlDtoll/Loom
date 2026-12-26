@@ -587,3 +587,102 @@ fn inline_image_uses_its_shaped_run_and_only_one_appearance_fade() {
         0
     );
 }
+
+#[test]
+fn flat_glass_respects_the_view_corners_and_force_blur_tint() {
+    use loom_render::{glass::Panel, runtime::Theme};
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(120., 90., 1.).unwrap();
+    let shape = BoxShape {
+        frame: Frame {
+            x: 20.,
+            y: 20.,
+            width: 80.,
+            height: 50.,
+        },
+        ..Default::default()
+    };
+    let theme = Theme::standard(false);
+    let mut counter = 0;
+    let mut shot = |own: f32, style: Panel| {
+        counter += 1;
+        let panel = style.resolve(
+            &theme,
+            BoxShape {
+                radii: [own; 4],
+                ..shape
+            },
+            None,
+            TableRange::default(),
+        );
+        let list = DisplayList {
+            commands: &[Command::Quad(0), Command::Glass(0)],
+            glass: &[panel.glass],
+            quads: &[Quad {
+                shape: BoxShape {
+                    frame: Frame {
+                        x: 0.,
+                        y: 0.,
+                        width: 120.,
+                        height: 90.,
+                    },
+                    ..Default::default()
+                },
+                color: 0x3388ffff,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        capture
+            .render(
+                Revision {
+                    session: counter,
+                    display: 0,
+                    resources: 0,
+                },
+                list,
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let radius = |n| Panel {
+        radius: Some(n),
+        ..Default::default()
+    };
+    let normal = shot(0., Panel::default());
+    assert_eq!(normal, shot(0., radius(16.)));
+    assert_ne!(normal, shot(0., radius(0.)));
+    assert_eq!(shot(8., Panel::default()), shot(0., radius(8.)));
+    assert_eq!(shot(8., radius(20.)), shot(0., radius(20.)));
+    assert_ne!(
+        normal,
+        shot(
+            0.,
+            Panel {
+                shadow: Some(false),
+                ..Default::default()
+            }
+        )
+    );
+    let flat = shot(
+        0.,
+        Panel {
+            tint: Some([1., 0., 0., 1.]),
+            custom_tint: true,
+            force_blur: true,
+            shadow: Some(false),
+            border: Some(false),
+            ..radius(0.)
+        },
+    );
+    for (x, y, pixel) in flat.enumerate_pixels() {
+        assert_eq!(
+            pixel.0,
+            if (20..100).contains(&x) && (20..70).contains(&y) {
+                [255, 0, 0, 255]
+            } else {
+                [51, 136, 255, 255]
+            }
+        );
+    }
+}

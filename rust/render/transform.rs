@@ -211,37 +211,19 @@ impl Batch<'_> {
                     commands = after;
                 }
                 Command::Shadow(i) => {
-                    let mut s = self.list.shadows[i as usize];
-                    s.blur = (f64::from(s.blur) * scale) as f32;
-                    if straight {
-                        s.shape.frame = transform.bounds(s.shape.frame);
-                        s.shape.radii = s.shape.radii.map(|r| (f64::from(r) * scale) as f32);
-                        s.offset = s.offset.map(|v| (f64::from(v) * scale) as f32);
-                        s.spread = (f64::from(s.spread) * scale) as f32;
-                        self.shadow(s, opacity);
-                    } else if !s.inset && s.spread == 0. {
-                        s.shape.frame.x += f64::from(s.offset[0]);
-                        s.shape.frame.y += f64::from(s.offset[1]);
-                        host::soft::loom_blur_begin();
-                        self.exact_quad(
-                            Quad {
-                                shape: s.shape,
-                                color: s.color,
-                                ..Default::default()
-                            },
-                            transform,
-                            opacity,
-                        )?;
-                        host::soft::loom_blur_end(s.blur);
-                    } else {
-                        return Err(Error::Effect);
-                    }
+                    self.exact_shadow(self.list.shadows[i as usize], transform, opacity)?
                 }
                 Command::Text(i) => {
                     self.text(self.list.text[i as usize].transformed(transform)?, opacity)?;
                 }
-                Command::Glass(i) if !self.effects => {
-                    self.exact_quad(self.list.glass[i as usize].panel, transform, opacity)?;
+                Command::Glass(i)
+                    if !self.effects || self.list.glass[i as usize].program.count == 0 =>
+                {
+                    let g = self.list.glass[i as usize];
+                    if let Some(shadow) = g.shadow() {
+                        self.exact_shadow(shadow, transform, opacity)?;
+                    }
+                    self.exact_quad(g.panel, transform, opacity)?;
                 }
                 Command::Quad(i) => {
                     self.exact_quad(self.list.quads[i as usize], transform, opacity)?;
@@ -263,6 +245,40 @@ impl Batch<'_> {
                 }
                 _ => return Err(Error::Effect),
             }
+        }
+        Ok(())
+    }
+    fn exact_shadow(
+        &mut self,
+        mut s: super::Shadow,
+        transform: Affine,
+        opacity: f64,
+    ) -> Result<(), Error> {
+        let scale = transform.magnitude();
+        let straight = transform.straight();
+        s.blur = (f64::from(s.blur) * scale) as f32;
+        if straight {
+            s.shape.frame = transform.bounds(s.shape.frame);
+            s.shape.radii = s.shape.radii.map(|r| (f64::from(r) * scale) as f32);
+            s.offset = s.offset.map(|v| (f64::from(v) * scale) as f32);
+            s.spread = (f64::from(s.spread) * scale) as f32;
+            self.shadow(s, opacity);
+        } else if !s.inset && s.spread == 0. {
+            s.shape.frame.x += f64::from(s.offset[0]);
+            s.shape.frame.y += f64::from(s.offset[1]);
+            host::soft::loom_blur_begin();
+            self.exact_quad(
+                Quad {
+                    shape: s.shape,
+                    color: s.color,
+                    ..Default::default()
+                },
+                transform,
+                opacity,
+            )?;
+            host::soft::loom_blur_end(s.blur);
+        } else {
+            return Err(Error::Effect);
         }
         Ok(())
     }

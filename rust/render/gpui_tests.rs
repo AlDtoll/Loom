@@ -173,6 +173,8 @@ impl Fixture {
                     };
                     if values[0] == "glass" {
                         fixture.glass.push(Glass {
+                            shadow: false,
+                            frost: None,
                             panel: q,
                             program: Default::default(),
                         });

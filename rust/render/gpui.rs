@@ -322,7 +322,7 @@ impl<'a> Batch<'a> {
                 }
                 Command::Glass(i) => {
                     let g = self.list.glass[i as usize];
-                    if self.effects {
+                    if self.effects && g.program.count > 0 {
                         if opacity != 1. {
                             return Err(Error::Effect);
                         }
@@ -331,7 +331,30 @@ impl<'a> Batch<'a> {
                             return Err(Error::Effect);
                         }
                     } else {
-                        stage(|s| self.quad(s, g.panel, opacity))?;
+                        if let Some(shadow) = g.shadow() {
+                            self.shadow(shadow, opacity);
+                        }
+                        let mut panel = g.panel;
+                        if self.effects
+                            && let Some(frost) = g.frost
+                        {
+                            use crate::desktop::backdrop::{LoomBackdrop, loom_backdrop};
+                            let [x, y, w, h] = placement(panel.shape.frame);
+                            let [a, b, c, d] = panel.shape.radii;
+                            let look = LoomBackdrop {
+                                blur: frost.blur as f32,
+                                saturation: frost.saturation as f32,
+                                brightness: frost.brightness as f32,
+                                opacity: opacity as f32,
+                                tone: frost.tone,
+                                tint: frost.tint,
+                                ..Default::default()
+                            };
+                            if loom_backdrop(x, y, w, h, a, b, c, d, look, (&[][..]).into()) {
+                                panel.color = 0;
+                            }
+                        }
+                        stage(|s| self.quad(s, panel, opacity))?;
                     }
                 }
             }
