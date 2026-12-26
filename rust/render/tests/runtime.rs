@@ -426,3 +426,40 @@ fn real_session_skips_all_idle_work_and_keeps_its_buffers() {
         Err(Error::Surface)
     ));
 }
+
+#[test]
+fn display_preserves_mirrored_zero_and_directional_text_alignment() {
+    let bytes = include_bytes!("../../../Tests/Fixtures/format/format.v9.loomb");
+    let viewport = Size {
+        width: 400.,
+        height: 700.,
+    };
+    let capture = |rtl| {
+        let mut session =
+            Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.layout.right_to_left = rtl;
+        page.show(&mut session, &mut Lines, viewport).unwrap();
+        let mut display = Display::default();
+        page.display(viewport, Grid::default(), &mut display);
+        let root = page.root();
+        let mut text = Vec::new();
+        for (index, layer) in display.layers.iter().enumerate() {
+            let offset = layer_pose(&page, layer).offset[0];
+            if layer.element == root {
+                assert_eq!(offset.to_bits(), 0f64.to_bits());
+            }
+            for op in display.ops(index) {
+                if let Op::Text { align, .. } = op {
+                    text.push((layer.instance, offset.to_bits(), *align));
+                }
+            }
+        }
+        text
+    };
+    let left = capture(false);
+    let right = capture(true);
+    assert!(left.iter().any(|&(i, x, a)| x == 0
+        && a == Align::Start
+        && right.contains(&(i, (-0f64).to_bits(), Align::End))));
+}
