@@ -86,7 +86,14 @@ impl Profile {
         Ok(Self { libraries, prelude, host })
     }
 
-    pub fn document(&self, input: &str, show_dump: bool, skip_modules: bool) -> ResultOf<Output> {
+    pub fn document(
+        &self,
+        input: &str,
+        show_dump: bool,
+        skip_modules: bool,
+        trust: loom_compiler::Trust,
+        embed: bool,
+    ) -> ResultOf<Output> {
         let path = Path::new(input).canonicalize()?;
         let root = path.parent().ok_or("missing directory")?;
         let source = read(&path, 16 << 20)?;
@@ -105,7 +112,7 @@ impl Profile {
             Ok(ModuleSource { id: file.to_string_lossy().into_owned(), text: read(&file, 1 << 20)? })
         };
         let options = Options {
-            trust: loom_compiler::Trust::App,
+            trust,
             prelude: self.prelude.as_ref(),
             libraries: &self.libraries,
             resolver: Some(&resolve),
@@ -116,11 +123,19 @@ impl Profile {
 
         let mut out = Output::default();
         match compile(&source, &options) {
-            Ok(result) => {
+            Ok(mut result) => {
                 for warning in &result.warnings {
                     out.stderr += &format!("{}:{warning} (warning)\n", warning.file.as_deref().unwrap_or(input));
                 }
-                let doc = &result.document;
+                let doc = &mut result.document;
+                if embed
+                    && trust == loom_compiler::Trust::App
+                    && let Err(e) = loom_compiler::shader::embed_library(doc, input)
+                {
+                    out.status = 1;
+                    out.stderr += &format!("{input}:{e}\n");
+                    return Ok(out);
+                }
                 match doc.encoded() {
                     Ok(bytes) => {
                         if show_dump {

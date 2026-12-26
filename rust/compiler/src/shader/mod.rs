@@ -1,3 +1,5 @@
+mod embed;
+pub use embed::embed_library;
 mod check;
 mod lexer;
 mod parser;

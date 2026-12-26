@@ -1,3 +1,5 @@
+mod geometry;
+mod materials;
 mod particles;
 use crate::{Node, NodeKind, Prop, PropKey, PropValue, Value};
 
@@ -116,15 +118,6 @@ fn validated_enum_case(e: &Ast, allowed: &[&str], subject: &str, loc: Location) 
     }
 }
 
-fn material(e: &Ast, loc: Location) -> Result<Ast> {
-    if let Ast::Record(fields) = e
-        && matches!(case_of(fields), Some("glyphs" | "water"))
-    {
-        refuse(Kind::Modifier, "ascii", Some(loc))?;
-    }
-    Ok(e.clone())
-}
-
 fn validate_tilt_shift(e: &Ast, loc: Location) -> Result<()> {
     let shape = "tiltShift is [focus, band, blur]: the focus line as a share of the height from the top (0…1), the half-height of the sharp band (0…0.5) and the blur radius at the top and bottom edges in points (0…24)";
     match e {
@@ -240,10 +233,16 @@ impl Codegen<'_> {
                             set_field("shape", string(&shape), &mut fields);
                         }
                         Some(label @ ("size" | "color" | "material")) => {
-                            let value = if label == "material" { material(e, loc)? } else { e.clone() };
+                            let value = if label == "material" { self.material(e, loc)? } else { e.clone() };
                             set_field(label, value, &mut fields);
                         }
-                        _ => return Err(error("Mesh takes a shape, then size:, color: and material:", Some(loc))),
+                        Some("geometry") => set_field("geometry", self.mesh_geometry(e, scope, loc)?, &mut fields),
+                        _ => {
+                            return Err(error(
+                                "Mesh takes a shape, then size:, color:, material: and geometry:",
+                                Some(loc),
+                            ));
+                        }
                     }
                 }
                 if !fields.iter().any(|f| f.0 == "shape") {
@@ -286,7 +285,7 @@ impl Codegen<'_> {
                             has_asset = true;
                         }
                         Some(label @ ("color" | "material")) => {
-                            let value = if label == "material" { material(e, loc)? } else { e.clone() };
+                            let value = if label == "material" { self.material(e, loc)? } else { e.clone() };
                             set_field(label, value, &mut fields);
                         }
                         _ => {
@@ -305,6 +304,10 @@ impl Codegen<'_> {
                 let key = if name == "GlyphGrass" { "grass" } else { "particles" };
                 set_field("kind", string(key), &mut fields);
                 set_field(key, particles::arguments(name, args, loc)?, &mut fields);
+            }
+            "Sprites3D" => {
+                set_field("kind", string("sprites"), &mut fields);
+                set_field("sprites", self.sprites(args, loc)?, &mut fields);
             }
             "Emitter3D" => {
                 set_field("kind", string("emitter"), &mut fields);
@@ -481,7 +484,7 @@ impl Codegen<'_> {
             match values.len() {
                 0 => set_field(key, Ast::Literal(Value::Bool(true)), &mut fields),
                 1 => {
-                    let value = if key == "material" { material(&values[0], m.loc)? } else { values.remove(0) };
+                    let value = if key == "material" { self.material(&values[0], m.loc)? } else { values.remove(0) };
                     set_field(key, value, &mut fields);
                 }
                 _ => set_field(key, Ast::List(values), &mut fields),

@@ -313,6 +313,8 @@ pub(crate) struct Codegen<'a> {
     branches: branches::Branches,
     trust: crate::Trust,
     file: Rc<FileAst>,
+    shader_info: HashMap<String, shaders::Block>,
+    textures: shaders::TextureSources,
     pure_index: HashMap<String, usize>,
     nodes: Vec<Node>,
     exprs: Vec<Expr>,
@@ -409,6 +411,7 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
             name,
             "audio"
                 | "shader"
+                | "snapshotSource"
                 | "layerEffect"
                 | "colorEffect"
                 | "distortionEffect"
@@ -580,6 +583,11 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
     if let Some(prelude) = prelude {
         let texts = graph.as_mut().map(|g| std::mem::take(&mut g.texts)).unwrap_or_default();
         let prelude = prelude.resolve(source, &texts)?;
+        for shader in prelude.shaders {
+            if !file.shaders.iter().any(|other| other.name == shader.name) {
+                file.shaders.push(shader);
+            }
+        }
         for (name, ty) in prelude.types {
             file.types.entry(name).or_insert(ty);
         }
@@ -640,6 +648,13 @@ impl<'a> Codegen<'a> {
         Codegen {
             branches: branches::Branches::default(),
             trust,
+            textures: Default::default(),
+            shader_info: file
+                .shaders
+                .iter()
+                .enumerate()
+                .map(|(i, s)| (s.name.clone(), shaders::Block::new(i, s)))
+                .collect(),
             file: Rc::new(file),
             pure_index,
             nodes: Vec::new(),
@@ -790,9 +805,6 @@ impl<'a> Codegen<'a> {
 
     fn refuse_file_features(&self) -> Result<()> {
         let file = &self.file;
-        if let Some(shader) = file.shaders.first() {
-            refuse(Kind::Language, "shader", Some(shader.loc))?;
-        }
         for asset in file.voxels.iter().chain(&file.game_assets) {
             refuse(Kind::Language, &asset.keyword, Some(asset.loc))?;
         }
@@ -882,6 +894,7 @@ impl<'a> Codegen<'a> {
         }
         self.refuse_file_features()?;
         let mut meta = Record::empty();
+        let pending_metal = if file.shaders.is_empty() { None } else { self.shader_table(&mut meta)? };
         let mut opening = Vec::new();
         let mut initial = None;
         for m in &file.meta {
@@ -925,6 +938,7 @@ impl<'a> Codegen<'a> {
         if !bound.is_empty() {
             meta.set("libraries", Value::list(bound));
         }
+        self.textures.layers(&self.nodes, &mut meta);
         if self.nodes.iter().any(|node| node.prop(crate::PropKey::PixelSnap).is_some()) {
             meta.set("pixelSnap", Value::Bool(true));
         }
@@ -981,6 +995,9 @@ impl<'a> Codegen<'a> {
         };
         if self.trust != crate::Trust::App && document.sources.len() > 32 {
             return Err(CompileError::new("too many source subscriptions", 1, 1));
+        }
+        if let Some(loc) = pending_metal {
+            return Err(error("portable shader Metal translation isn't supported yet", Some(loc)));
         }
         document.prune();
         Expr::link(&mut document.exprs);

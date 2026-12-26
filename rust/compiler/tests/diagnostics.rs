@@ -187,3 +187,43 @@ fn emitter_limits_report_the_offending_argument() {
         assert_eq!(error.message, message);
     }
 }
+
+#[test]
+fn shader_calls_match_swift_diagnostics() {
+    for (kind, body, view, expected) in [
+        (
+            "FILL",
+            "return loom_color(u.args[0]);",
+            "MetalView(\"draw\", 2)",
+            "4:1: argument 1 of shader draw is a colour (loom_color(u.args[0])); got a number",
+        ),
+        (
+            "FILL",
+            "return u.args[1];",
+            "Text(\"a\").shader(\"draw\")",
+            "4:11: draw is a LOOM_FILL shader; use it with MetalView(\"draw\")",
+        ),
+        (
+            "COLOR_EFFECT",
+            "return color;",
+            "Text(\"a\").layerEffect(\"draw\")",
+            "4:11: .layerEffect needs a layer shader; draw is a color shader",
+        ),
+        ("FILL", "return u.args[0];", "MetalView(\"draw\", 2, 3)", "4:1: shader draw reads 1 argument but gets 2"),
+        (
+            "INSTANCE",
+            "return u.args[0];",
+            "MetalView(\"draw\", instances: 3, place: \"draw\")",
+            "4:33: place: needs a LOOM_PLACE shader; draw is a instance shader",
+        ),
+        (
+            "PLACE",
+            "return u.args[1];",
+            "MetalView(\"draw\")",
+            "4:1: draw is a LOOM_PLACE shader; name it in place: of an instanced MetalView",
+        ),
+    ] {
+        let source = format!("shader draw \"\"\"\nLOOM_{kind}(draw) {{ {body} }}\n\"\"\"\n{view}\n");
+        assert_eq!(compiled(&source).err().unwrap().to_string(), expected);
+    }
+}

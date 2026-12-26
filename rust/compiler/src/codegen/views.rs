@@ -727,7 +727,7 @@ impl Codegen<'_> {
         let mut child_indices: Vec<i32> = Vec::new();
         let mut plain = args.clone();
         if name == "MetalView" {
-            props.push(self.shader_prop(&args, true, scope, loc)?);
+            props.push(self.shader_prop(&args, true, "shader", scope, loc)?);
             plain.clear();
         }
         if kind == NodeKind::GlassWave {

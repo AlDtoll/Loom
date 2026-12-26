@@ -131,32 +131,39 @@ const PARTICLES: &[&str] = &[
     "life", "lit", "rings", "seed", "size", "spin", "splash", "stretch", "velocity", "wander", "wind",
 ];
 
-const GLYPHS: &str = "ASCII or Unicode symbols (Latin-1, punctuation, currency, letterlike symbols, arrows, math operators, box drawing, block elements, geometric shapes, miscellaneous symbols, dingbats, braille)";
+pub(super) const GLYPHS: &str = "ASCII or Unicode symbols (Latin-1, punctuation, currency, letterlike symbols, arrows, math operators, box drawing, block elements, geometric shapes, miscellaneous symbols, dingbats, braille)";
 
-fn glyphs(value: &Value, subject: &str, loc: Location) -> Result<()> {
+pub(super) fn glyphs(value: &Value, subject: &str, loc: Location) -> Result<()> {
     let Some(s) = value.as_str() else {
         return Err(error(format!("{subject} is a string of up to 16 glyphs: {GLYPHS}"), Some(loc)));
     };
     let reject = |problem: &str| error(format!("{subject} is up to 16 glyphs, {GLYPHS}: {problem}"), Some(loc));
+    match rejection(s) {
+        Some(reason) => Err(reject(&reason)),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn rejection(s: &str) -> Option<String> {
     let mut ink = false;
     for (i, c) in s.chars().enumerate() {
         let v = c as u32;
         if !matches!(v,32..=126|0xa1..=0xac|0xae..=0xff|0x2010..=0x2027|0x2030..=0x205e|0x20a0..=0x20c0|0x2100..=0x214f|0x2190..=0x22ff|0x2500..=0x27bf|0x2800..=0x28ff)
         {
             if matches!(v,0x1f000..|0xfe0f|0xfe0e|0x200d|0x20e3|0x2b00..=0x2bff|0x3030..=0x303d) {
-                return Err(reject(&format!("U+{v:04X} is an emoji or part of one; glyphs are {GLYPHS}, never emoji")));
+                return Some(format!("U+{v:04X} is an emoji or part of one; glyphs are {GLYPHS}, never emoji"));
             }
-            return Err(reject(&format!("U+{v:04X} is not a glyph Loom draws; glyphs are {GLYPHS}")));
+            return Some(format!("U+{v:04X} is not a glyph Loom draws; glyphs are {GLYPHS}"));
         }
         if i >= 16 {
-            return Err(reject("at most 16 glyphs"));
+            return Some("at most 16 glyphs".into());
         }
         ink |= c != ' ';
     }
     if !ink {
-        return Err(reject("at least one glyph that is not a space"));
+        return Some("at least one glyph that is not a space".into());
     }
-    Ok(())
+    None
 }
 
 fn literal(name: &str, label: &str, value: &Value, loc: Location) -> Result<()> {
@@ -211,28 +218,29 @@ pub(super) fn arguments(name: &str, args: &[Arg], loc: Location) -> Result<Ast> 
                     }
                 }
             }
-            ("live", Ast::Record(map)) => {
-                for (key, v) in map {
-                    if !matches!(key.as_str(), "rate" | "motion" | "wind" | "light") {
-                        return Err(error(
-                            "GlyphGrass(live:) is true, false or [\"rate\": 0.15, \"motion\": 1, \"wind\": 1]",
-                            Some(loc),
-                        ));
-                    }
-                    if let Ast::Literal(v) = v
-                        && let Some(n) = v.as_double()
-                        && !(0.0..=20.).contains(&n)
-                    {
-                        return Err(error(
-                            format!("GlyphGrass(live: [\"{key}\": …]) is 0…20 re-rolls a second"),
-                            Some(loc),
-                        ));
-                    }
-                }
-            }
+            ("live", Ast::Record(map)) => live(map, "GlyphGrass", loc)?,
             _ => {}
         }
         fields.push((label.to_owned(), e.clone()));
     }
     Ok(Ast::Record(fields))
+}
+
+pub(super) fn live(map: &Fields, subject: &str, loc: Location) -> Result<()> {
+    for (key, v) in map {
+        if !matches!(key.as_str(), "rate" | "motion" | "wind" | "light") {
+            return Err(error(
+                format!("{subject}(live:) is true, false or [\"rate\": 0.15, \"motion\": 1, \"wind\": 1]"),
+                Some(loc),
+            ));
+        }
+        if let Ast::Literal(v) = v
+            && let Some(n) = v.as_double()
+            && !(0.0..=20.).contains(&n)
+        {
+            return Err(error(format!("{subject}(live: [\"{key}\": …]) is 0…20 re-rolls a second"), Some(loc)));
+        }
+    }
+
+    Ok(())
 }

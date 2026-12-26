@@ -128,6 +128,10 @@ impl Prelude {
         for id in selected {
             let file = self.sections[id].ast(id)?;
             result.components.extend(file.components.clone());
+            for shader in &file.shaders {
+                result.shaders.retain(|other| other.name != shader.name);
+                result.shaders.push(shader.clone());
+            }
             result.types.extend(file.types.clone());
             result.state.extend(file.state.iter().filter(|s| file.constant_names.contains(&s.0)).cloned());
             for function in &file.functions {

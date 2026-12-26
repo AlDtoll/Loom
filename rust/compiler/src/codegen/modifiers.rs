@@ -331,8 +331,12 @@ impl Codegen<'_> {
         }
         refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         match m.name.as_str() {
+            "snapshotSource" => {
+                props.push(self.snapshot_source(&m.args, scope, m.loc)?);
+                return Ok(());
+            }
             "shader" | "layerEffect" | "colorEffect" | "distortionEffect" => {
-                props.push(self.shader_prop(&m.args, false, scope, m.loc)?);
+                props.push(self.shader_prop(&m.args, false, &m.name, scope, m.loc)?);
                 return Ok(());
             }
             "audio" => {
