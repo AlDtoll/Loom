@@ -3,6 +3,7 @@ use crate::binary::Constants;
 use crate::builtins::{color, locale};
 use crate::model::Value;
 use crate::values::{Arena, Error, Result, STRING_BYTES, Values};
+use std::borrow::Cow;
 
 use crate::span_storage::SpanRun;
 fn string_value(
@@ -34,7 +35,7 @@ fn string_value(
     a.string(s)
 }
 
-fn quote(c: &Constants<'_>, a: &mut Arena, value: Value) -> Result<Value> {
+fn quote(c: &Constants<'_>, a: &mut Arena, value: Value, ends: Option<&[u32]>) -> Result<Value> {
     use Value::*;
     let Record(_) = value else { return Ok(Null) };
     let get = |a: &Arena, k| {
@@ -99,7 +100,26 @@ fn quote(c: &Constants<'_>, a: &mut Arena, value: Value) -> Result<Value> {
                         .unwrap_or(text.len());
                     a.string(text[..end].to_owned())?
                 } else {
-                    return Err(Error::Unsupported("quote header grapheme boundaries"));
+                    let ends =
+                        ends.ok_or(Error::Unsupported("quote header grapheme boundaries"))?;
+                    let mut n = 0;
+                    if ends.len() > 256 {
+                        return Err(Error::InvalidReference);
+                    }
+                    for &end in ends {
+                        let end = end as usize;
+                        if end <= n || !text.is_char_boundary(end) {
+                            return Err(Error::InvalidReference);
+                        }
+                        n = end;
+                    }
+                    if n == text.len() {
+                        string_value(c, a, item, STRING_BYTES, true)?
+                    } else if ends.len() == 256 {
+                        a.string(text[..n].to_owned())?
+                    } else {
+                        return Err(Error::InvalidReference);
+                    }
                 }
             }
             _ => string_value(c, a, item, STRING_BYTES, false)?,
@@ -110,7 +130,7 @@ fn quote(c: &Constants<'_>, a: &mut Arena, value: Value) -> Result<Value> {
     }
     locale::record(c, a, &fields)
 }
-fn style(c: &Constants<'_>, a: &mut Arena, item: Value) -> Result<Value> {
+fn style(c: &Constants<'_>, a: &mut Arena, item: Value, ends: Option<&[u32]>) -> Result<Value> {
     use Value::*;
     let Record(id) = item else { return Ok(Null) };
     let (keys, values) = Values {
@@ -168,7 +188,7 @@ fn style(c: &Constants<'_>, a: &mut Arena, item: Value) -> Result<Value> {
                     .map_or(Null, |n| Double(n.clamp(lower, upper)))
             }
             "color" | "background" => color::canonical(c, a, item, name == "color")?,
-            "quote" => quote(c, a, item)?,
+            "quote" => quote(c, a, item, ends)?,
             _ => Null,
         };
         if made != Null {
@@ -238,7 +258,66 @@ pub(crate) fn flags(v: Values<'_>, value: Value) -> Result<[bool; 3]> {
     }
     Ok(flags)
 }
+fn content(v: Values<'_>, item: Value) -> Result<Value> {
+    if matches!(item, Value::Record(_)) {
+        v.lookup(item, "text")
+    } else {
+        Ok(item)
+    }
+}
+
+fn visit_text<'a>(
+    v: Values<'a>,
+    value: Value,
+    mut visit: impl FnMut(Cow<'a, str>) -> Result<()>,
+) -> Result<()> {
+    match value {
+        Value::List(range) => {
+            for &item in v.list(range)?.iter().take(MAX_RUNS) {
+                visit(crate::builtins::text::text(v, content(v, item)?)?)?;
+            }
+        }
+        Value::Spans(id) => visit(Cow::Borrowed(v.string(v.spans(id)?.text)?))?,
+        _ => (),
+    }
+    Ok(())
+}
+
+pub(crate) fn plain_text(v: Values<'_>, value: Value) -> Result<Cow<'_, str>> {
+    let mut output = Cow::Borrowed("");
+    visit_text(v, value, |s| {
+        if output.len() + s.len() > STRING_BYTES {
+            return Err(Error::Limit("combined span text"));
+        }
+        if output.is_empty() {
+            output = s;
+        } else if !s.is_empty() {
+            output.to_mut().push_str(&s);
+        }
+        Ok(())
+    })?;
+    Ok(output)
+}
+
+pub(crate) fn plain_utf16_count(v: Values<'_>, value: Value) -> Result<usize> {
+    let mut count = 0usize;
+    visit_text(v, value, |s| {
+        count += s.encode_utf16().count();
+        Ok(())
+    })?;
+    Ok(count)
+}
+
 pub(crate) fn parse(c: &Constants<'_>, a: &mut Arena, value: Value) -> Result<Value> {
+    parse_with_headers(c, a, value, &[])
+}
+
+pub(crate) fn parse_with_headers(
+    c: &Constants<'_>,
+    a: &mut Arena,
+    value: Value,
+    headers: &[&[u32]],
+) -> Result<Value> {
     use Value::*;
     if let Spans(id) = value {
         Values {
@@ -273,11 +352,7 @@ pub(crate) fn parse(c: &Constants<'_>, a: &mut Arena, value: Value) -> Result<Va
             return Err(Error::InvalidReference);
         };
         let item = v.list(range)?[i];
-        let content = if matches!(item, Record(_)) {
-            v.lookup(item, "text")?
-        } else {
-            item
-        };
+        let content = content(v, item)?;
         let text = crate::builtins::text::text(v, content)?;
         if text.is_empty() {
             continue;
@@ -301,7 +376,7 @@ pub(crate) fn parse(c: &Constants<'_>, a: &mut Arena, value: Value) -> Result<Va
         if single.is_none() {
             combined.push_str(&text);
         }
-        let style = style(c, a, item)?;
+        let style = style(c, a, item, headers.get(i).copied())?;
         let v = Values {
             constants: c,
             arena: a,

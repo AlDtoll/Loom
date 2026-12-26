@@ -3,6 +3,42 @@ use crate::binary::Constants;
 use crate::model::Value::{self, Bool, Double, Int, Null, String};
 use crate::values::{Arena, Error, Result, STRING_BYTES, Values};
 
+pub(crate) fn degrees(celsius: f64, fahrenheit: bool) -> f64 {
+    (if fahrenheit {
+        celsius * 9.0 / 5.0 + 32.0
+    } else {
+        celsius
+    })
+    .round_ties_even()
+        + 0.0
+}
+
+pub(crate) fn temperature(
+    c: &Constants<'_>,
+    arena: &mut Arena,
+    celsius: f64,
+    facts: &[Value],
+) -> Result<Value> {
+    let [Bool(fahrenheit), Double(observed), String(id)] = facts else {
+        return Err(Error::InvalidReference);
+    };
+    if degrees(celsius, *fahrenheit).to_bits() != observed.to_bits() {
+        return Err(Error::InvalidReference);
+    }
+    let v = Values {
+        constants: c,
+        arena,
+    };
+    let number = v.string(*id)?;
+    if number.len() > STRING_BYTES - 3 {
+        return Ok(Null);
+    }
+    let mut output = std::string::String::with_capacity(number.len() + 3);
+    output.push_str(number);
+    output.push_str(if *fahrenheit { "°F" } else { "°C" });
+    arena.string(output)
+}
+
 pub(crate) fn file_size(bytes: f64) -> (f64, usize) {
     let powers = [1.0, 1e3, 1e6, 1e9, 1e12, 1e15];
     let mut index = if bytes < 1.0 {

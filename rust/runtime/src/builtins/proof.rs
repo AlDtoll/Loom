@@ -192,6 +192,43 @@ fn compare(corpus: &str, overrides: &str) {
         let expected = facts.next().unwrap();
         let result = if let Some(large) = oversized {
             text::transform(op, &unhex(large)).and_then(|out| arena.string(out.into_owned()))
+        } else if op == 210 {
+            let v = Values {
+                constants: &constants,
+                arena: &arena,
+            };
+            let text = spans::rich::plain_text(v, args[0]).unwrap().into_owned();
+            let units = spans::rich::plain_utf16_count(v, args[0]).unwrap();
+            let [emoji, spoiler, underline] = spans::rich::flags(v, args[0]).unwrap();
+            let output = arena.string(text).unwrap();
+            arena.list(&[
+                output,
+                Int(units as i64),
+                Bool(emoji),
+                Bool(spoiler),
+                Bool(underline),
+            ])
+        } else if op == 209 {
+            let ends: Vec<u32> = facts
+                .next()
+                .unwrap()
+                .split(',')
+                .map(|n| n.parse().unwrap())
+                .collect();
+            let Spans(id) =
+                spans::rich::parse_with_headers(&constants, &mut arena, args[0], &[&ends]).unwrap()
+            else {
+                panic!()
+            };
+            spans::rich::as_list(&constants, &mut arena, id)
+        } else if op == 208 {
+            let facts: Vec<_> = facts.map(|f| decode(f, &mut arena)).collect();
+            let v = Values {
+                constants: &constants,
+                arena: &arena,
+            };
+            let input = v.double(args[1]).unwrap();
+            format_host::temperature(&constants, &mut arena, input, &facts)
         } else if op == 207 {
             let name = Values {
                 constants: &constants,
@@ -437,7 +474,16 @@ fn swift_reference() {
     compare(include_str!("reference.tsv"), native);
     compare(include_str!("sorting.tsv"), "");
     compare(include_str!("formatting.tsv"), "");
-    compare(include_str!("library.tsv"), "");
+    let (helpers, library) = if cfg!(target_os = "linux") {
+        (
+            include_str!("helpers-linux.tsv"),
+            include_str!("library-linux.tsv"),
+        )
+    } else {
+        ("", "")
+    };
+    compare(include_str!("library.tsv"), library);
+    compare(include_str!("helpers.tsv"), helpers);
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }
