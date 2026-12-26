@@ -80,6 +80,9 @@ pub(super) fn decode(data: &[u8], options: Options, alpha: bool) -> Option<Image
     if options.limits.texture_dimension == 0 {
         return None;
     }
+    if data.starts_with(b"RIFF") {
+        return webp::decode(data, options, alpha);
+    }
     if data.starts_with(ktx::MAGIC) {
         return ktx::decode(data, options, alpha);
     }
@@ -309,6 +312,9 @@ mod dds;
 mod etc;
 mod huffman;
 mod ktx;
+mod lossless;
+mod vp8;
+mod webp;
 type Block = [[u8; 4]; 16];
 fn word(src: &[u8], i: usize) -> Option<usize> {
     Some(u32::from_le_bytes(*src.get(i..)?.first_chunk()?) as usize)

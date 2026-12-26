@@ -74,6 +74,10 @@ def fixtures():
         for value in re.findall(r'ktx: "([^"]+)"',sample):
             image=base64.b64decode(value)
             yield from textured(image)
+        sample=(pkg.parents[1]/"Tests/LoomGLTFTests/GLTFWebPTests.swift").read_text()
+        for value in re.findall(r'webp: "([^"]+)"',sample):
+            image=base64.b64decode(value)
+            yield from textured(image)
         for codec in (71,74,77,80,83,98):
             for size in (1,4,11,48):
                 header=bytearray(148)
