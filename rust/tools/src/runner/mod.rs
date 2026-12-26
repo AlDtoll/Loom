@@ -1,5 +1,6 @@
 mod commands;
 pub mod expression;
+mod mocks;
 mod screen;
 pub mod strings;
 mod values;

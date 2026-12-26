@@ -1,6 +1,7 @@
 use super::{
     Prepared,
     expression::{ALLOWED, Resolver},
+    mocks::Mocks,
     values::{export, reason, with_inputs},
 };
 use crate::{
@@ -13,7 +14,7 @@ use loom_runtime::{
     binary::DecodeProfile,
     document::decode,
     environment::Environment,
-    host::{Binding, Effect, Kind, Reply},
+    host::{Binding, Effect, Kind},
     model::{SlotId, Trust},
     session::{EvaluatedProperty, Event, Session},
 };
@@ -55,7 +56,38 @@ fn answer(v: &Value) -> &Value {
     }
 }
 
+fn delay(v: &Value, name: &str) -> Result<f64, String> {
+    if !v.contains("delayMs") {
+        return Ok(0.);
+    }
+    v.field("delayMs")
+        .as_double()
+        .filter(|n| (0.0..=3_600_000.).contains(n))
+        .ok_or_else(|| format!("{name}: delayMs is out of range"))
+}
+
+fn records(value: &Value) -> impl Iterator<Item = &Value> {
+    value
+        .as_list()
+        .unwrap_or_default()
+        .iter()
+        .filter(|v| v.as_record().is_some())
+}
+fn awaited(ops: &[loom_compiler::ActionOp], id: i32) -> bool {
+    use loom_compiler::ActionOp::*;
+    ops.iter().any(|op| match op {
+        AwaitHost { function, .. } => *function == id,
+        AwaitGroup { branches, .. } => branches.iter().any(|b| b.function == id),
+        IfElse {
+            then, otherwise, ..
+        } => awaited(then, id) || awaited(otherwise, id),
+        Animate { ops, .. } | Timer { ops, .. } => awaited(ops, id),
+        _ => false,
+    })
+}
+
 enum Target {
+    Handler(String),
     Source(SlotId, u64),
     Reply(u64, u8, bool),
 }
@@ -71,6 +103,7 @@ pub(super) struct Screen<'a> {
     pub events: Vec<(String, Vec<Value>)>,
     pub calls: Vec<(String, Vec<Value>)>,
     scenario: &'a Scenario,
+    mocks: &'a Mocks<'a>,
     cursors: BTreeMap<String, usize>,
     pending: Vec<Pending>,
     time: f64,
@@ -90,21 +123,27 @@ impl Screen<'_> {
             .map(|k| slot(doc, k))
             .collect::<Result<Vec<_>, _>>()?;
         let mut functions = Vec::new();
-        for name in &doc.functions {
-            let Some(f) = p.registry.function(name) else {
+        for (id, name) in doc.functions.iter().enumerate() {
+            let async_fn = p.registry.function_of_kind(name, FunctionKind::Async);
+            let Some(f) = async_fn
+                .filter(|_| doc.actions.iter().any(|a| awaited(&a.ops, id as i32)))
+                .or_else(|| p.registry.function(name))
+            else {
                 continue;
             };
             if f.kind == FunctionKind::Pure
                 && !scenario.libraries.contains_key(&**name)
-                && (name.starts_with("format.") || name.starts_with("text."))
+                && (name.starts_with("format.")
+                    || name.starts_with("text.")
+                    || name.starts_with("time."))
             {
                 continue;
             }
             let result = if f.kind == FunctionKind::Pure {
-                Some(scenario.libraries.get(&**name).unwrap_or(&Value::Null)).map(|v| {
-                    values.push(answer(v));
-                    values.len() - 1
-                })
+                {
+                    values.push(scenario.libraries.get(&**name).unwrap_or(&Value::Null));
+                    Some(values.len() - 1)
+                }
             } else {
                 None
             };
@@ -115,19 +154,14 @@ impl Screen<'_> {
                 .into_iter()
                 .zip(inputs.iter().copied())
                 .collect::<Vec<_>>();
-            let replies = functions
-                .iter()
-                .map(|(_, i)| {
-                    i.map(|i| Reply {
-                        arguments: &[],
-                        value: inputs[i],
-                    })
-                })
-                .collect::<Vec<_>>();
+            let mocks = Mocks::new(
+                functions
+                    .iter()
+                    .filter_map(|(f, i)| Some((f.name.as_ref(), inputs[(*i)?]))),
+            );
             let bindings = functions
                 .iter()
-                .zip(&replies)
-                .map(|((f, _), r)| Binding {
+                .map(|(f, _)| Binding {
                     name: &f.name,
                     kind: match f.kind {
                         FunctionKind::Action => Kind::Action,
@@ -138,7 +172,7 @@ impl Screen<'_> {
                     access: trust(f.access),
                     min_arguments: *f.arity().start() as u8,
                     max_arguments: *f.arity().end() as u8,
-                    replies: r.as_slice(),
+                    replies: &[],
                 })
                 .collect::<Vec<_>>();
             let mut strings = scenario
@@ -152,7 +186,9 @@ impl Screen<'_> {
                     .filter(|(k, _)| !scenario.strings.contains_key(*k))
                     .copied(),
             );
-            let environment = Environment::new(&strings, &[]).map_err(reason)?;
+            let environment = Environment::new(&strings, &[])
+                .map_err(reason)?
+                .with_pure_host(&mocks);
             let decoded = decode(&p.bytes, DecodeProfile::Bundled).map_err(reason)?;
             let runtime = Session::open_with_environment(
                 decoded,
@@ -168,6 +204,7 @@ impl Screen<'_> {
                 events: vec![],
                 calls: vec![],
                 scenario,
+                mocks: &mocks,
                 cursors: BTreeMap::new(),
                 pending: vec![],
                 time: 0.,
@@ -179,6 +216,7 @@ impl Screen<'_> {
     }
 
     fn record(&mut self) -> Result<(), String> {
+        self.mocks.take(&mut self.calls)?;
         let values = self.runtime.values();
         for effect in self.runtime.effects() {
             let (function, args, target) = match effect {
@@ -235,26 +273,99 @@ impl Screen<'_> {
             } else if let Some(table) = script.and_then(|v| v.field("byArgument").as_record()) {
                 script = table.get(&args.first().map(Value::text).unwrap_or_default());
             }
+            match target {
+                Some(Target::Source(slot, generation)) => {
+                    self.pending
+                        .retain(|p| !matches!(p.target,Target::Source(s,_) if s == slot));
+                    if let Some(script) = script {
+                        let target = Target::Source(slot, generation);
+                        if script.contains("value")
+                            || !["publish", "reply", "replies"]
+                                .iter()
+                                .any(|k| script.contains(k))
+                        {
+                            self.pending.push(Pending {
+                                time: self.time,
+                                target,
+                                value: answer(script).clone(),
+                            });
+                        }
+                        for publication in records(script.field("publish")) {
+                            let delay = delay(publication, name)?;
+                            if !publication.contains("value") {
+                                return Err(format!(
+                                    "{name}: publication requires a value and a valid delay"
+                                ));
+                            }
+                            self.pending.push(Pending {
+                                time: self.time + delay,
+                                target: Target::Source(slot, generation),
+                                value: publication.field("value").clone(),
+                            });
+                        }
+                    }
+                }
+                Some(Target::Reply(request, branch, _)) => {
+                    let (delay, value, failed) = match script {
+                        None if name == "time.sleep" => (
+                            args.first()
+                                .and_then(Value::as_double)
+                                .unwrap_or(0.)
+                                .clamp(0., 3_600_000.),
+                            Value::Bool(true),
+                            false,
+                        ),
+                        None => (0., Value::Null, false),
+                        Some(s) if s.contains("error") => {
+                            (delay(s, name)?, s.field("error").clone(), true)
+                        }
+                        Some(s) => (
+                            if ["value", "reply", "replies", "publish"]
+                                .iter()
+                                .any(|k| s.contains(k))
+                            {
+                                delay(s, name)?
+                            } else {
+                                0.
+                            },
+                            answer(s).clone(),
+                            false,
+                        ),
+                    };
+                    self.pending.push(Pending {
+                        time: self.time + delay,
+                        target: Target::Reply(request, branch, failed),
+                        value,
+                    });
+                }
+                None => {
+                    if let Some(s) = script {
+                        let single = Some(s.field("reply")).filter(|v| v.as_record().is_some());
+                        for reply in single.into_iter().chain(records(s.field("replies"))) {
+                            let handler = reply
+                                .string("handler")
+                                .filter(|s| !s.is_empty())
+                                .ok_or_else(|| {
+                                    format!("{name}: reply requires a handler and a valid delay")
+                                })?;
+                            let handler = if handler == "$event" {
+                                args.first().map(Value::text).unwrap_or_default()
+                            } else {
+                                handler.to_owned()
+                            };
+                            self.pending.push(Pending {
+                                time: self.time + delay(reply, name)?,
+                                target: Target::Handler(handler),
+                                value: reply.field("args").clone(),
+                            });
+                        }
+                    }
+                }
+                Some(Target::Handler(_)) => unreachable!(),
+            }
             self.calls.push((name.to_owned(), args));
-            if let Some(mut target) = target
-                && let Some(script) = script
-            {
-                let delay = script.field("delayMs").as_double().unwrap_or(0.);
-                if !(0.0..=3_600_000.).contains(&delay) {
-                    return Err(format!("{name}: delayMs is out of range"));
-                }
-                let mut value = answer(script);
-                if let Target::Reply(_, _, ref mut failed) = target
-                    && script.contains("error")
-                {
-                    *failed = true;
-                    value = script.field("error");
-                }
-                self.pending.push(Pending {
-                    time: self.time + delay,
-                    target,
-                    value: value.clone(),
-                })
+            if self.pending.len() > 10000 {
+                return Err("too many mock responses".into());
             }
         }
         Ok(())
@@ -283,9 +394,23 @@ impl Screen<'_> {
             }
             let Some((i, _)) = due else { return Ok(()) };
             let pending = self.pending.remove(i);
-            with_inputs(&[&pending.value], |values| {
-                let value = values[0];
+            let args = if matches!(pending.target, Target::Handler(_)) {
+                pending
+                    .value
+                    .as_list()
+                    .unwrap_or_default()
+                    .iter()
+                    .collect::<Vec<_>>()
+            } else {
+                vec![&pending.value]
+            };
+            with_inputs(&args, |values| {
+                let value = values
+                    .first()
+                    .copied()
+                    .unwrap_or(loom_runtime::session::Input::Null);
                 let event = match pending.target {
+                    Target::Handler(ref name) => Event::Handler(name, values),
                     Target::Reply(request, branch, fail) => Event::Reply {
                         request,
                         branch,
