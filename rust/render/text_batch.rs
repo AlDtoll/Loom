@@ -14,11 +14,17 @@ fn style(face: Face<'_>, gap: f32, kern: f32) -> super::Style {
 }
 
 pub(in crate::desktop) fn push(text: &str, span: &Span<'_>) {
-    let style = style(span.face, span.gap, span.kern);
-    if text.contains('\0') {
-        super::push(&text.replace('\0', " "), style);
+    let replaced;
+    let plain = if text.contains('\0') {
+        replaced = text.replace('\0', " ");
+        replaced.as_str()
     } else {
-        super::push(text, style);
+        text
+    };
+    if let Some(width) = span.attachment {
+        super::push_attachment(plain, span.face.size, width, span.gap);
+    } else {
+        super::push(plain, style(span.face, span.gap, span.kern));
     }
 }
 
@@ -114,5 +120,95 @@ impl Drop for Retained {
         if !self.0.is_empty() {
             self.replace(std::iter::empty());
         }
+    }
+}
+
+use crate::desktop::runtime_render::{
+    BoxShape, Error, Picture, TableRange,
+    resources::{MeasuredLine, ShapedText},
+};
+use loom_render::inline::{Band, Mark, image_fragments};
+
+impl ShapedText {
+    pub fn measure_lines(&self, target: &mut Vec<MeasuredLine>) -> Result<[f64; 2], Error> {
+        let block = super::block(self.handle()).ok_or(Error::Resource)?;
+        target.clear();
+        target.extend(block.lines.iter().map(|line| MeasuredLine {
+            width: f64::from(line.width),
+            right_to_left: line.segments.iter().any(|segment| segment.rtl),
+        }));
+        Ok([f64::from(block.ascent), f64::from(block.descent)])
+    }
+
+    pub fn inline_pictures(
+        &self,
+        marks: &[Mark],
+        bands: &[Band],
+        pictures: &mut Vec<Picture>,
+    ) -> Result<TableRange, Error> {
+        let block = super::block(self.handle()).ok_or(Error::Resource)?;
+        if bands.len() != block.lines.len() {
+            return Err(Error::Index);
+        }
+        let start = pictures.len();
+        if start > loom_render::list::MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        let result = image_fragments(
+            marks,
+            false,
+            bands.len(),
+            |line| {
+                let range = &block.lines[line].row.range;
+                range.start as u32..range.end as u32
+            },
+            |fragment, mark| {
+                let line = &block.lines[fragment.line];
+                let bytes = fragment.bytes.start as usize..fragment.bytes.end as usize;
+                if line
+                    .row
+                    .cut
+                    .as_ref()
+                    .is_some_and(|cut| cut.start <= bytes.start && bytes.end <= cut.end)
+                {
+                    return Ok(());
+                }
+                let extent = line.extent(bytes);
+                let frame = bands[fragment.line].picture(
+                    mark,
+                    extent.left.into(),
+                    extent.right.into(),
+                    f64::from(block.ascent) + f64::from(block.descent),
+                )?;
+                if pictures.len() >= loom_render::list::MAX_COMMANDS {
+                    return Err(Error::Limit);
+                }
+                let picture = Picture {
+                    handle: fragment.image,
+                    time: 0.,
+                    image: frame,
+                    shape: BoxShape {
+                        frame,
+                        ..Default::default()
+                    },
+                    tint: mark.tint,
+                    opacity: mark.shown as f32,
+                    grows: 1.,
+                };
+                if !picture.valid() {
+                    return Err(Error::Geometry);
+                }
+                pictures.push(picture);
+                Ok(())
+            },
+        );
+        if let Err(error) = result {
+            pictures.truncate(start);
+            return Err(error);
+        }
+        Ok(TableRange {
+            start: start as u32,
+            count: (pictures.len() - start) as u32,
+        })
     }
 }

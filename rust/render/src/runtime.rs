@@ -25,6 +25,9 @@ pub trait Bindings {
     ) -> Result<&[TextLine], Error> {
         Err(Error::Resource)
     }
+    fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
+        Ok(&[])
+    }
     fn picture(&self, _layer: &DisplayLayer, _frame: Frame) -> Result<Picture, Error> {
         Err(Error::Resource)
     }

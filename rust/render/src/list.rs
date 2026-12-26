@@ -297,11 +297,7 @@ impl DisplayList<'_> {
                 }
                 Command::Picture(i) => {
                     let p = self.pictures.get(i as usize).ok_or(Error::Index)?;
-                    shape_ok(p.shape)
-                        && frame_ok(p.image)
-                        && p.time.is_finite()
-                        && opacity_ok(p.opacity)
-                        && p.grows.is_finite()
+                    p.valid()
                 }
                 Command::GradientPicture(i) => {
                     let p = self.gradients.get(i as usize).ok_or(Error::Index)?;
@@ -364,5 +360,15 @@ impl TextLine {
             && self.scale.is_finite()
             && self.scale > 0.0
             && opacity_ok(self.opacity)
+    }
+}
+
+impl Picture {
+    pub fn valid(self) -> bool {
+        shape_ok(self.shape)
+            && frame_ok(self.image)
+            && self.time.is_finite()
+            && opacity_ok(self.opacity)
+            && self.grows.is_finite()
     }
 }

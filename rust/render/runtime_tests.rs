@@ -417,3 +417,173 @@ fn flat_instance_tables_match_all_six_operations() {
     ));
     assert_eq!(window.expose().unwrap(), image);
 }
+
+#[test]
+fn inline_image_uses_its_shaped_run_and_only_one_appearance_fade() {
+    use loom_render::{
+        bindings::{Content, Instance, Prepared},
+        inline::{Band, Mark},
+    };
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(64., 32., 1.).unwrap();
+    let picture = resources::DecodedPicture::rgba(1, 1, &[255; 4]).unwrap();
+    let source = "a⭐z";
+    let face = resources::Face {
+        family: ".SystemUIFont",
+        size: 15.,
+        weight: 400.,
+        flags: 0,
+        color: 0xffffffff,
+    };
+    let make = |start, count, attachment| resources::Span {
+        bytes: TableRange { start, count },
+        face,
+        gap: 0.,
+        kern: 0.,
+        attachment,
+    };
+    let runs = [make(0, 1, None), make(1, 3, Some(14.)), make(4, 1, None)];
+    let rows = [resources::Row {
+        bytes: TableRange { start: 0, count: 5 },
+        cut: None,
+    }];
+    let shaped = resources::ShapedText::prepare(source, face, &runs, &rows).unwrap();
+    let mut metrics = vec![];
+    let [ascent, descent] = shaped.measure_lines(&mut metrics).unwrap();
+    assert_eq!(metrics.len(), 1);
+    assert!(metrics[0].width > 14.);
+    let bands = [Band {
+        origin: [3., 20.],
+        ascent,
+        descent,
+    }];
+    let mut mark = Mark {
+        bytes: runs[1].bytes,
+        image: Some(picture.handle().unwrap()),
+        height: Some(14.),
+        tint: Some(0x0088ff80),
+        ..Default::default()
+    };
+    let mut display = Display::default();
+    let frame = Frame {
+        x: 0.,
+        y: 0.,
+        width: 64.,
+        height: 32.,
+    };
+    display.layers.push(DisplayLayer {
+        element: 0,
+        instance: 0,
+        frame,
+        clip: frame,
+        opacity: 1.,
+        ops: 0,
+    });
+    display.ops.push(Op::Text {
+        frame,
+        color: [1.; 4],
+        align: Align::Start,
+    });
+    let lines = [TextLine {
+        block: shaped.handle(),
+        line: 0,
+        x: 3.,
+        baseline: 20.,
+        scale: 1.,
+        opacity: 1.,
+        tint: None,
+    }];
+    let mut pictures = Vec::new();
+    for (i, shown) in [0., 0.5, 1.].into_iter().enumerate() {
+        mark.shown = shown;
+        pictures.clear();
+        let attachments = shaped
+            .inline_pictures(&[mark], &bands, &mut pictures)
+            .unwrap();
+        assert_eq!(attachments.count, u32::from(i != 0));
+        if let Some(p) = pictures.first() {
+            assert_eq!(p.opacity as f64, shown);
+            assert_eq!(p.tint, mark.tint);
+            let extent = text::loom_text_extent(shaped.handle(), 0, 1, 4);
+            assert_eq!(
+                p.image.width,
+                f64::from(extent.right) - f64::from(extent.left)
+            );
+            assert_eq!(p.image.height, 14.);
+        }
+        let instances = [Instance {
+            content: Content::Text(TableRange { start: 0, count: 1 }),
+            attachments,
+            ..Default::default()
+        }];
+        let resources = Prepared {
+            instances: &instances,
+            pictures: &pictures,
+            lines: &lines,
+            ..Default::default()
+        };
+        let rev = Revision {
+            session: 1,
+            display: i as u64,
+            resources: 1,
+        };
+        let rendered = capture
+            .render(
+                rev,
+                RuntimeFrame {
+                    display: &display,
+                    resources: &resources,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        let commands = [Command::Text(0), Command::Picture(0)];
+        let expected = DisplayList {
+            commands: &commands[..1 + pictures.len()],
+            text: &lines,
+            pictures: &pictures,
+            ..Default::default()
+        };
+        let mut direct = Capture::open(64., 32., 1.).unwrap();
+        assert_eq!(rendered, direct.render(rev, expected).unwrap().unwrap());
+    }
+    let single = resources::ShapedText::prepare(
+        "⭐",
+        face,
+        &[make(0, 3, Some(14.))],
+        &[resources::Row {
+            bytes: TableRange { start: 0, count: 3 },
+            cut: None,
+        }],
+    )
+    .unwrap();
+    let mut alone = Vec::new();
+    single
+        .inline_pictures(
+            &[Mark {
+                bytes: TableRange { start: 0, count: 3 },
+                ..mark
+            }],
+            &bands,
+            &mut alone,
+        )
+        .unwrap();
+    assert_eq!(alone[0].image.width, 14.);
+    let hidden = resources::ShapedText::prepare(
+        source,
+        face,
+        &runs,
+        &[resources::Row {
+            cut: Some(runs[1].bytes),
+            ..rows[0]
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        hidden
+            .inline_pictures(&[mark], &bands, &mut pictures)
+            .unwrap()
+            .count,
+        0
+    );
+}

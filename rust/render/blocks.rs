@@ -107,6 +107,7 @@ fn shaped_blocks_expire_by_row_count_and_bypass_reuse_for_uncached_text() {
             bytes,
             gap: 0.,
             kern: 0.,
+            attachment: None,
         };
         let rows = vec![resources::Row { bytes, cut: None }; count];
         resources::ShapedText::prepare("A", face, &[span], &rows)

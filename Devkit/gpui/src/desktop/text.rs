@@ -2132,8 +2132,12 @@ pub fn loom_text_line(start: u32, end: u32, truncated: bool, head: u32, tail: u3
 
 #[ffi_export]
 pub fn loom_text_attachment(text: char_p::Ref<'_>, size: f32, width: f32, gap: f32) {
+    push_attachment(text.to_str(), size, width, gap);
+}
+
+fn push_attachment(text: &str, size: f32, width: f32, gap: f32) {
     push(
-        text.to_str(),
+        text,
         Style {
             font: font(".SystemUIFont"),
             size: finite(size).clamp(1., 400.),

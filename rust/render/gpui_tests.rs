@@ -74,6 +74,7 @@ impl Fixture {
                 face,
                 gap: 0.,
                 kern: 0.,
+                attachment: None,
             };
             let spans = [
                 span(0, first.len() as u32, base),

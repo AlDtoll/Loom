@@ -17,6 +17,7 @@ pub struct Span<'a> {
     pub face: Face<'a>,
     pub gap: f32,
     pub kern: f32,
+    pub attachment: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -72,14 +73,22 @@ impl ShapedText {
             }
             substring(source, span.bytes)?;
             next = end(span.bytes)?;
-            if !valid_face(span.face) || !span.gap.is_finite() || !span.kern.is_finite() {
+            if !valid_face(span.face)
+                || !span.gap.is_finite()
+                || !span.kern.is_finite()
+                || span.attachment.is_some_and(|w| !w.is_finite() || w < 0.)
+            {
                 return Err(Error::Geometry);
             }
         }
         if next as usize != source.len() {
             return Err(Error::Index);
         }
+        let mut remaining = 1usize << 20;
         for row in rows {
+            remaining = remaining
+                .checked_sub(row.bytes.count as usize)
+                .ok_or(Error::Limit)?;
             substring(source, row.bytes)?;
             if let Some(cut) = row.cut {
                 if cut.start < row.bytes.start || end(cut)? > end(row.bytes)? {
@@ -177,6 +186,7 @@ pub struct RunStyle<'a> {
     pub face: Face<'a>,
     pub gap: f32,
     pub kern: f32,
+    pub attachment: Option<f32>,
 }
 
 impl ShapedText {
@@ -199,12 +209,18 @@ impl ShapedText {
         let source = values.string(id).map_err(|_| Error::Index)?;
         scratch.clear();
         loom_render::text::for_each_run(source, runs, |bytes, attributes| {
-            let RunStyle { face, gap, kern } = style(attributes)?;
+            let RunStyle {
+                face,
+                gap,
+                kern,
+                attachment,
+            } = style(attributes)?;
             scratch.push(Span {
                 bytes,
                 face,
                 gap,
                 kern,
+                attachment,
             });
             Ok(())
         })?;

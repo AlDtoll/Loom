@@ -20,6 +20,7 @@ pub enum Content {
 pub struct Instance {
     pub corners: Option<u32>,
     pub content: Content,
+    pub attachments: TableRange,
 }
 
 #[derive(Default)]
@@ -63,6 +64,13 @@ impl Bindings for Prepared<'_> {
             return Err(Error::Resource);
         };
         range.slice(self.lines).ok_or(Error::Index)
+    }
+
+    fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
+        self.instance(layer)?
+            .attachments
+            .slice(self.pictures)
+            .ok_or(Error::Index)
     }
 
     fn picture(&self, layer: &DisplayLayer, _: Frame) -> Result<Picture, Error> {

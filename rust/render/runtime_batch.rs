@@ -177,6 +177,20 @@ fn draw(
                     }
                     batch.text(line, opacity)?;
                 }
+                let images = resources.attachments(layer)?;
+                batch.spend(images.len())?;
+                for mut image in images.iter().copied() {
+                    if let Some(t) = exact {
+                        if !t.straight() {
+                            return Err(Error::Effect);
+                        }
+                        image = image.transformed(t);
+                    }
+                    if !image.valid() {
+                        return Err(Error::Geometry);
+                    }
+                    batch.picture(image, opacity)?;
+                }
             }
             Op::Vector {
                 frame,
