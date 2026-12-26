@@ -137,9 +137,10 @@ impl<'a> From<&'a Display> for Input<'a> {
 }
 
 fn color_ok(color: Rgba) -> bool {
-    color.into_iter().all(f64::is_finite)
+    color.into_iter().fold(true, |ok, v| ok & v.is_finite())
 }
 
+#[inline]
 pub fn packed([r, g, b, a]: Rgba, opacity: f64) -> u32 {
     u32::from_be_bytes([r, g, b, a * opacity].map(|v| (v * 255.).round() as u8))
 }
@@ -179,7 +180,7 @@ impl Input<'_> {
             if layer.ops < last || layer.ops as usize > display.ops.len() {
                 return Err(Error::Index);
             }
-            if !frame_ok(layer.frame) || !frame_ok(layer.clip) || !layer.opacity.is_finite() {
+            if !(frame_ok(layer.frame) & frame_ok(layer.clip) & layer.opacity.is_finite()) {
                 return Err(Error::Geometry);
             }
             if let Some(first) = clip
@@ -201,7 +202,7 @@ impl Input<'_> {
                     color,
                     radius,
                     ..
-                } => frame_ok(frame) && color_ok(color) && (radius as f32).is_finite(),
+                } => frame_ok(frame) & color_ok(color) & (radius as f32).is_finite(),
                 Op::Stroke {
                     frame,
                     color,

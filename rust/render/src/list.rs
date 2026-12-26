@@ -194,6 +194,7 @@ impl Surface {
     }
 }
 
+#[inline]
 pub(crate) fn frame_ok(frame: Frame) -> bool {
     [
         frame.x,
@@ -203,10 +204,10 @@ pub(crate) fn frame_ok(frame: Frame) -> bool {
         frame.x + frame.width,
         frame.y + frame.height,
     ]
-    .iter()
-    .all(|&v| (v as f32).is_finite())
-        && frame.width >= 0.0
-        && frame.height >= 0.0
+    .into_iter()
+    .fold(true, |ok, v| ok & (v as f32).is_finite())
+        & (frame.width >= 0.0)
+        & (frame.height >= 0.0)
 }
 
 fn shape_ok(shape: BoxShape) -> bool {
