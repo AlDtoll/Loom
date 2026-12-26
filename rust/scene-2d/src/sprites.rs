@@ -67,6 +67,9 @@ pub struct Sprites {
     sheets: Vec<(SpriteSheet, [i64; 2])>,
     locomotion: Vec<[Option<usize>; 2]>,
     slots: Vec<Option<Slot>>,
+    ids: Vec<usize>,
+    next_id: usize,
+    vacant: usize,
     active: Vec<u64>,
     dirty: Vec<usize>,
     queued: Vec<bool>,
@@ -96,6 +99,9 @@ impl Sprites {
     }
     pub fn insert(&mut self, sheet: usize) -> Option<usize> {
         self.sheets.get(sheet)?;
+        let public = self.next_id;
+        self.next_id = self.next_id.checked_add(1)?;
+        self.ids.push(public);
         let id = self.slots.len();
         self.slots.push(Some(Slot {
             sheet,
@@ -115,7 +121,34 @@ impl Sprites {
         self.queued.push(false);
         self.mark(id);
         self.activity(id);
-        Some(id)
+        Some(public)
+    }
+    fn index(ids: &[usize], id: usize) -> Option<usize> {
+        if ids.get(id) == Some(&id) {
+            Some(id)
+        } else {
+            ids.binary_search(&id).ok()
+        }
+    }
+    fn compact(&mut self) {
+        if self.vacant < 64 || self.vacant < self.slots.len().div_ceil(2) {
+            return;
+        }
+        let mut i = 0;
+        self.ids.retain(|_| {
+            let keep = self.slots[i].is_some();
+            i += 1;
+            keep
+        });
+        self.slots.retain(Option::is_some);
+        self.queued.truncate(self.slots.len());
+        self.queued.fill(false);
+        self.active.truncate(self.slots.len().div_ceil(64));
+        self.active.fill(0);
+        for i in 0..self.slots.len() {
+            self.activity(i)
+        }
+        self.vacant = 0;
     }
     fn mark(&mut self, id: usize) {
         if !self.queued[id] {
@@ -143,7 +176,7 @@ impl Sprites {
         self.active.iter().any(|&word| word != 0)
     }
     pub fn picture(&self, id: usize) -> Option<SpritePicture> {
-        let slot = self.slots.get(id)?.as_ref()?;
+        let slot = self.slots.get(Self::index(&self.ids, id)?)?.as_ref()?;
         let (frame, flipped) = slot.shown?;
         let (sheet, size) = &self.sheets[slot.sheet];
         let part = sheet.source_rect(frame);
@@ -186,12 +219,15 @@ impl Sprites {
         let mut removed = false;
         for command in commands {
             use SpriteCommand::*;
-            let id = match command {
+            let public = match command {
                 Pose { id, .. }
                 | Configure { id, .. }
                 | Body { id, .. }
                 | Play { id, .. }
                 | Remove(id) => id,
+            };
+            let Some(id) = Self::index(&self.ids, public) else {
+                continue;
             };
             let Some(Some(slot)) = self.slots.get_mut(id) else {
                 continue;
@@ -212,17 +248,18 @@ impl Sprites {
                         rotation[1] as f64,
                     ];
                     if let Some((owner, last)) = self.output.poses.get_mut(slot.pose_index)
-                        && *owner == id
+                        && *owner == public
                     {
                         *last = pose;
                     } else {
                         slot.pose_index = self.output.poses.len();
-                        self.output.poses.push((id, pose));
+                        self.output.poses.push((public, pose));
                     }
                     continue;
                 }
                 Remove(_) => {
                     removed = true;
+                    self.vacant += 1;
                     self.slots[id] = None;
                     self.active[id / 64] &= !(1u64 << (id % 64));
                 }
@@ -241,7 +278,7 @@ impl Sprites {
                         slot.explicit = clip.map(str::to_owned);
                         if let Some(k) = clip.and_then(|n| sheet.clip_index(n)) {
                             slot.animator.play(k as i64, false);
-                            slot.animator.start(sheet, |c, n| note(id, c, Some(n)));
+                            slot.animator.start(sheet, |c, n| note(public, c, Some(n)));
                         }
                     }
                     slot.playing = playing;
@@ -267,7 +304,7 @@ impl Sprites {
                 Play { clip, restart, .. } => {
                     if let Some(k) = sheet.clip_index(clip) {
                         slot.animator.play(k as i64, restart);
-                        slot.animator.start(sheet, |c, n| note(id, c, Some(n)));
+                        slot.animator.start(sheet, |c, n| note(public, c, Some(n)));
                     }
                 }
             }
@@ -277,9 +314,9 @@ impl Sprites {
             }
         }
         if removed {
-            self.output
-                .poses
-                .retain(|(id, _)| self.slots[*id].is_some());
+            self.output.poses.retain(|(id, _)| {
+                Self::index(&self.ids, *id).is_some_and(|i| self.slots[i].is_some())
+            });
         }
         for &id in &self.dirty {
             self.active[id / 64] |= 1u64 << (id % 64);
@@ -288,6 +325,7 @@ impl Sprites {
             let mut pending = word;
             while pending != 0 {
                 let id = index * 64 + pending.trailing_zeros() as usize;
+                let public = self.ids[id];
                 pending &= pending - 1;
                 let Some(slot) = &mut self.slots[id] else {
                     continue;
@@ -310,14 +348,14 @@ impl Sprites {
                         || slot.animator.finished())
                 {
                     slot.animator.play(k as i64, false);
-                    slot.animator.start(sheet, |c, n| note(id, c, Some(n)));
+                    slot.animator.start(sheet, |c, n| note(public, c, Some(n)));
                 }
                 if slot.playing {
                     slot.animator.advance(
                         dt,
                         sheet,
-                        |c, n| note(id, c, Some(n)),
-                        |c| note(id, c, None),
+                        |c, n| note(public, c, Some(n)),
+                        |c| note(public, c, None),
                     );
                 }
                 if (before != slot.animator.frame(sheet) || slot.animator.finished())
@@ -334,7 +372,7 @@ impl Sprites {
             self.activity(id);
             self.queued[id] = false;
             let Some(slot) = &mut self.slots[id] else {
-                self.output.pictures.push((id, None));
+                self.output.pictures.push((self.ids[id], None));
                 continue;
             };
             let (sheet, size) = &self.sheets[slot.sheet];
@@ -344,7 +382,7 @@ impl Sprites {
                 slot.shown = Some((frame, flipped));
                 let part = sheet.source_rect(frame);
                 self.output.pictures.push((
-                    id,
+                    self.ids[id],
                     Some(SpritePicture {
                         sheet: slot.sheet,
                         part,
@@ -355,6 +393,9 @@ impl Sprites {
             }
         }
         self.dirty.clear();
+        if removed {
+            self.compact()
+        }
         &self.output
     }
 }

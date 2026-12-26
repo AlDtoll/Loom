@@ -332,3 +332,34 @@ fn lastPoseOfEachSurvivingSpriteIsShown() {
     );
     assert!(s.frame(&[], 0., false, false).poses.is_empty());
 }
+#[test]
+fn compactionPreservesLiveHandlesAndRegistrationOrder() {
+    let mut sprites = Sprites::default();
+    let k = sprites.sheet(SpriteSheet::new("a", [1, 1], 1, vec![]), [1, 1]);
+    let ids: Vec<_> = (0..256).map(|_| sprites.insert(k).unwrap()).collect();
+    sprites.frame(&[], 0., false, false);
+    let commands: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| id % 4 != 0)
+        .map(SpriteCommand::Remove)
+        .collect();
+    sprites.frame(&commands, 0., false, false);
+    let next = sprites.insert(k).unwrap();
+    assert!(next > ids[255]);
+    for id in ids {
+        assert_eq!(sprites.picture(id).is_some(), id % 4 == 0);
+    }
+    let pose = |id| SpriteCommand::Pose {
+        id,
+        position: [1., 2.],
+        rotation: [1., 0.],
+        scale: 1.,
+        center: [0.; 2],
+    };
+    let frame = sprites.frame(&[pose(253), pose(252), pose(next)], 0., false, false);
+    assert_eq!(
+        frame.poses.iter().map(|p| p.0).collect::<Vec<_>>(),
+        [252, next]
+    );
+}
