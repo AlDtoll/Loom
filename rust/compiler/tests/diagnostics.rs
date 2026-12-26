@@ -138,7 +138,7 @@ fn inline_loops_require_a_bounded_literal() {
 }
 
 #[test]
-fn expensive_loop_warning_is_opt_in() {
+fn host_growing_lists_make_expensive_loop_warning_opt_in() {
     let libraries = Libraries::standard();
     let options = Options {
         trust: loom_compiler::Trust::App,
@@ -150,6 +150,10 @@ fn expensive_loop_warning_is_opt_in() {
         pixels: false,
     };
     let page = "state items = []\non update(rows) { items = rows }\nVStack { for item in items { Text(str(item)) } }";
+    let standalone = compile(page, &options).unwrap();
+    assert!(standalone.warnings.iter().any(|w| w.message.contains("builds every row")));
+    let prelude = loom_compiler::Prelude::parse("let growingLists = [\"items\"]").unwrap();
+    let options = Options { prelude: Some(&prelude), ..options };
     let regular = compile(page, &options).unwrap();
     let checked = loom_compiler::compile_with_performance_checks(page, &options).unwrap();
     assert_eq!(regular.document.encoded().unwrap(), checked.document.encoded().unwrap());

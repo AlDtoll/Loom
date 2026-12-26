@@ -917,7 +917,8 @@ impl<'a> Codegen<'a> {
             }
             handlers.push(crate::Handler { name: h.name.as_str().into(), parameters: h.params.len(), action });
         }
-        if self.performance_checks && !self.dynamic_repeat_warnings.is_empty() {
+        let host_lists = matches!(self.module_values.get("@prelude.growingLists"), Some(Value::List(_)));
+        if (!host_lists || self.performance_checks) && !self.dynamic_repeat_warnings.is_empty() {
             let written = written_slots(&self.actions);
             self.warn_about_eager_repeats(root, &written);
         }
