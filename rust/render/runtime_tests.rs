@@ -180,3 +180,76 @@ fn runtime_clips_opacity_and_idle_revisions_match_command_tables() {
         Err(Error::Resource)
     );
 }
+
+#[test]
+fn retained_plain_boxes_use_less_than_a_quarter_of_the_item_storage() {
+    use super::super::super as host;
+    let mut bridge = Stage::default();
+    let surface = Surface {
+        width: 96.,
+        height: 72.,
+        scale: 1.,
+        effects: false,
+    };
+    let mut display = Display::default();
+    let clip = Frame {
+        x: 0.,
+        y: 0.,
+        width: 96.,
+        height: 72.,
+    };
+    host::swap(&mut bridge);
+    host::begin(rect(0., 0., 96., 72.), 1.);
+    for i in 0u32..4096 {
+        let frame = Frame {
+            x: f64::from(i % 92) + 0.25,
+            y: f64::from(i / 92) + 0.5,
+            width: 3.5,
+            height: 2.25,
+        };
+        let color = i.wrapping_mul(2654435761) | 255;
+        let [x, y, w, h] = placement(frame);
+        host::loom_quad(x, y, w, h, 0., 0., 0., 0., color, 0., 0);
+        display.layers.push(DisplayLayer {
+            element: i,
+            instance: i,
+            frame,
+            clip,
+            opacity: 1.,
+            ops: i,
+        });
+        display.ops.push(Op::Fill {
+            frame,
+            color: color.to_be_bytes().map(|v| f64::from(v) / 255.),
+            radius: 0.,
+            ellipse: false,
+        });
+    }
+    let baseline = host::end();
+    host::swap(&mut bridge);
+    let mut presenter = Presenter::default();
+    presenter
+        .update(
+            surface,
+            Revision {
+                session: 1,
+                display: 1,
+                resources: 1,
+            },
+            &display,
+        )
+        .unwrap();
+    let old = baseline.frame.as_ref().unwrap();
+    let new = presenter.scene.as_ref().unwrap().frame.as_ref().unwrap();
+    assert_eq!(old.items.len(), 4096);
+    assert_eq!(new.items.len(), 1);
+    let Shape::Specks(packed) = &new.items[0].shape else {
+        panic!()
+    };
+    assert_eq!(packed.len(), 4096);
+    let old_bytes = old.items.capacity() * std::mem::size_of::<Item>();
+    let new_bytes =
+        new.items.capacity() * std::mem::size_of::<Item>() + std::mem::size_of_val(packed.as_ref());
+    println!("retained items bytes, bridge {old_bytes}, runtime {new_bytes}");
+    assert!(new_bytes * 4 < old_bytes);
+}

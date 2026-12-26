@@ -105,3 +105,36 @@ fn malformed_runtime_tables_are_refused_before_indexing() {
     assert_eq!(rect.shape.radii, [5.; 4]);
     assert_eq!(rect.color, 0xff008040);
 }
+
+#[test]
+fn layer_pose_rotates_then_scales_about_the_absolute_center() {
+    let frame = Frame {
+        x: 5.,
+        y: 6.,
+        width: 20.,
+        height: 12.,
+    };
+    assert_eq!(
+        transform(frame, Pose::default()).unwrap(),
+        loom_render::geometry::Affine::IDENTITY
+    );
+    let pose = Pose {
+        offset: [4., -1.],
+        scale: [2., 0.25, 1.5],
+        rotation: 90.,
+    };
+    let t = transform(frame, pose).unwrap();
+    assert_eq!(t.apply(15., 12.), (19., 11.));
+    assert_eq!(t.apply(16., 12.), (19., 14.));
+    assert_eq!(t.apply(15., 16.), (17., 11.));
+    assert_eq!(
+        transform(
+            frame,
+            Pose {
+                rotation: f64::NAN,
+                ..pose
+            }
+        ),
+        Err(Error::Geometry)
+    );
+}

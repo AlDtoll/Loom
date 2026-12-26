@@ -2,16 +2,18 @@ use super::super as host;
 use super::{
     Batch, BoxShape, Command, DisplayList, Error, MAX_COMMANDS, Quad, layer, placement, stage,
 };
-use loom_render::runtime::{DisplayLayer, Op, RuntimeFrame, packed, rectangle};
+use loom_render::geometry::Affine;
+use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 
 pub(super) fn submit(frame: RuntimeFrame<'_>, effects: bool) -> Result<(), Error> {
     let display = frame.display;
+    let layout = frame.resources.layout();
+    let pose = |layer: &DisplayLayer| layout.map_or_else(Pose::default, |l| l.pose(layer.element));
     if display.ops.len() >= 32
         && let Some(first) = display.layers.first()
-        && display
-            .layers
-            .iter()
-            .all(|layer| layer.clip == first.clip && layer.opacity == 1.)
+        && display.layers.iter().all(|layer| {
+            layer.clip == first.clip && layer.opacity == 1. && pose(layer) == Pose::default()
+        })
         && display
             .ops
             .iter()
@@ -36,7 +38,8 @@ pub(super) fn submit(frame: RuntimeFrame<'_>, effects: bool) -> Result<(), Error
                 let ops = display.ops(i);
                 let alpha = layer.opacity.clamp(0., 1.);
                 if !ops.is_empty() && alpha > 0. {
-                    if (ops.len() > 1 && alpha < 1.)
+                    if pose(layer) != Pose::default()
+                        || (ops.len() > 1 && alpha < 1.)
                         || !ops
                             .iter()
                             .all(|op| matches!(op, Op::Fill { .. } | Op::Stroke { .. }))
@@ -64,12 +67,38 @@ pub(super) fn submit(frame: RuntimeFrame<'_>, effects: bool) -> Result<(), Error
         let [x, y, w, h] = placement(layer.clip);
         host::loom_clip_push(x, y, w, h);
         let alpha = layer.opacity.clamp(0., 1.);
+        let pose = pose(layer);
+        let mut render = |opacity| {
+            if pose == Pose::default() {
+                return draw(&mut batch, frame, layer, ops, opacity, None);
+            }
+            let t = transform(layer.frame, pose)?;
+            if t.straight() && t.a == 1. && t.d == 1. {
+                return draw(&mut batch, frame, layer, ops, opacity, Some(t));
+            }
+            if !host::soft::loom_turn_begin() {
+                return Err(Error::Effect);
+            }
+            draw(&mut batch, frame, layer, ops, 1., None)?;
+            if !host::soft::loom_turn_end(
+                t.a as f32,
+                t.b as f32,
+                t.c as f32,
+                t.d as f32,
+                t.tx as f32,
+                t.ty as f32,
+                opacity as f32,
+            ) {
+                draw(&mut batch, frame, layer, ops, opacity, Some(t))?;
+            }
+            Ok(())
+        };
         let group = alpha < 1. && ops.len() > 1 && layer::loom_fade_begin();
         if group {
-            draw(&mut batch, frame, layer, ops, 1.)?;
+            render(1.)?;
         }
         if !group || !layer::loom_fade_end(alpha as f32) {
-            draw(&mut batch, frame, layer, ops, alpha)?;
+            render(alpha)?;
         }
         host::loom_clip_pop();
         i += 1;
@@ -83,11 +112,20 @@ fn draw(
     layer: &DisplayLayer,
     ops: &[Op],
     opacity: f64,
+    exact: Option<Affine>,
 ) -> Result<(), Error> {
     let resources = input.resources;
+    let quad = |batch: &mut Batch<'_>, q: Quad| {
+        if let Some(t) = exact {
+            batch.exact_quad(q, t, 1.)
+        } else {
+            stage(|s| batch.emit(s, q, 1., [0., 1.]));
+            Ok(())
+        }
+    };
     for &op in ops {
         if let Some(q) = rectangle(op, opacity) {
-            stage(|s| batch.emit(s, q, 1., [0., 1.]));
+            quad(batch, q)?;
             continue;
         }
         match op {
@@ -105,12 +143,23 @@ fn draw(
                     color: packed(color, opacity),
                     ..Default::default()
                 };
-                stage(|s| batch.emit(s, q, 1., [0., 1.]));
+                quad(batch, q)?;
             }
             Op::Picture { frame, radius } => {
                 let mut image = resources.picture(layer, frame)?;
                 image.shape.frame = frame;
                 image.shape.radii = [radius.max(0.) as f32; 4];
+                if let Some(t) = exact {
+                    if !t.straight() {
+                        return Err(Error::Effect);
+                    }
+                    image.shape.frame = t.bounds(frame);
+                    image.shape.radii = image
+                        .shape
+                        .radii
+                        .map(|r| (f64::from(r) * t.magnitude()) as f32);
+                    image.image = t.bounds(image.image);
+                }
                 let list = DisplayList {
                     commands: &[Command::Picture(0)],
                     pictures: &[image],
@@ -126,7 +175,13 @@ fn draw(
             } => {
                 let lines = resources.text(layer, frame, color, align)?;
                 batch.spend(lines.len())?;
-                for &line in lines {
+                for mut line in lines.iter().copied() {
+                    if let Some(t) = exact {
+                        let (x, y) = t.apply(f64::from(line.x), f64::from(line.baseline));
+                        line.x = x as f32;
+                        line.baseline = y as f32;
+                        line.scale = (f64::from(line.scale) * t.magnitude()) as f32;
+                    }
                     if !line.valid() {
                         return Err(Error::Geometry);
                     }
@@ -146,7 +201,11 @@ fn draw(
                 list.validate()?;
                 let mut nested = Batch::new(list, batch.effects);
                 nested.remaining = batch.remaining;
-                nested.draw(list.commands, opacity)?;
+                if let Some(t) = exact {
+                    nested.exact(t, list.commands, opacity)?;
+                } else {
+                    nested.draw(list.commands, opacity)?;
+                }
                 batch.remaining = nested.remaining;
             }
             Op::Fill { .. } | Op::Stroke { .. } => unreachable!(),

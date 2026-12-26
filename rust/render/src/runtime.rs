@@ -3,11 +3,16 @@ use crate::{
     list::{BoxShape, DisplayList, Error, MAX_COMMANDS, Picture, Quad, TextLine, frame_ok},
 };
 pub use loom_runtime::{
-    display::{Display, DisplayLayer, Grid, Op, Rgba},
+    display::{Display, DisplayLayer, Grid, Op, Pose, Rgba},
+    layout::page::PageLayout,
     layout::style::Align,
 };
 
 pub trait Bindings {
+    fn layout(&self) -> Option<&PageLayout> {
+        None
+    }
+
     fn corners(&self, _layer: &DisplayLayer) -> Result<([f32; 4], bool), Error> {
         Err(Error::Resource)
     }
@@ -36,6 +41,47 @@ pub trait Bindings {
 }
 
 impl Bindings for () {}
+
+impl Bindings for PageLayout {
+    fn layout(&self) -> Option<&PageLayout> {
+        Some(self)
+    }
+}
+
+pub fn transform(frame: Frame, pose: Pose) -> Result<crate::geometry::Affine, Error> {
+    use crate::geometry::Affine;
+    let x = frame.x + frame.width * 0.5;
+    let y = frame.y + frame.height * 0.5;
+    let angle = pose.rotation * std::f64::consts::PI / 180.;
+    let (sin, cos) = angle.sin_cos();
+    let t = Affine {
+        tx: -x,
+        ty: -y,
+        ..Affine::IDENTITY
+    }
+    .then(Affine {
+        a: cos,
+        b: sin,
+        c: -sin,
+        d: cos,
+        ..Affine::IDENTITY
+    })
+    .then(Affine {
+        a: pose.scale[0] * pose.scale[1],
+        d: pose.scale[0] * pose.scale[2],
+        ..Affine::IDENTITY
+    })
+    .then(Affine {
+        tx: x + pose.offset[0],
+        ty: y + pose.offset[1],
+        ..Affine::IDENTITY
+    });
+    if t.is_finite() {
+        Ok(t)
+    } else {
+        Err(Error::Geometry)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct RuntimeFrame<'a> {

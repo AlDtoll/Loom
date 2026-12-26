@@ -128,6 +128,39 @@ impl Batch<'_> {
         Ok(())
     }
 
+    pub(super) fn exact_quad(
+        &mut self,
+        mut q: Quad,
+        transform: Affine,
+        opacity: f64,
+    ) -> Result<(), Error> {
+        let scale = transform.magnitude();
+        if transform.straight() {
+            q.shape.frame = transform.bounds(q.shape.frame);
+            q.shape.radii = q.shape.radii.map(|value| (f64::from(value) * scale) as f32);
+            q.border = (f64::from(q.border) * scale) as f32;
+            stage(|s| self.quad(s, q, opacity))?;
+            return Ok(());
+        }
+        if q.color & 255 != 0 || q.gradient.is_some() {
+            contour(q, 0., transform);
+            if let Some(gradient) = q.gradient {
+                self.brush(gradient, opacity)?;
+            }
+            host::loom_path_fill(faded(q.color, opacity), false);
+        }
+        if q.border > 0. {
+            contour(q, f64::from(q.border) / 2., transform);
+            host::loom_path_stroke(
+                faded(q.border_color, opacity),
+                (f64::from(q.border) * scale) as f32,
+                0,
+                0,
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn exact(
         &mut self,
         transform: Affine,
@@ -140,31 +173,7 @@ impl Batch<'_> {
         for command in children {
             match *command {
                 Command::Quad(i) => {
-                    let mut q = self.list.quads[i as usize];
-                    if straight {
-                        q.shape.frame = transform.bounds(q.shape.frame);
-                        q.shape.radii =
-                            q.shape.radii.map(|value| (f64::from(value) * scale) as f32);
-                        q.border = (f64::from(q.border) * scale) as f32;
-                        stage(|s| self.quad(s, q, opacity))?;
-                        continue;
-                    }
-                    if q.color & 255 != 0 || q.gradient.is_some() {
-                        contour(q, 0., transform);
-                        if let Some(gradient) = q.gradient {
-                            self.brush(gradient, opacity)?;
-                        }
-                        host::loom_path_fill(faded(q.color, opacity), false);
-                    }
-                    if q.border > 0. {
-                        contour(q, f64::from(q.border) / 2., transform);
-                        host::loom_path_stroke(
-                            faded(q.border_color, opacity),
-                            (f64::from(q.border) * scale) as f32,
-                            0,
-                            0,
-                        );
-                    }
+                    self.exact_quad(self.list.quads[i as usize], transform, opacity)?;
                 }
                 Command::Path(i) => {
                     let mut path = self.list.paths[i as usize];
