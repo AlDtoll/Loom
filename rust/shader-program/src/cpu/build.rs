@@ -9,6 +9,9 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
         p,
         code: vec![],
         prepare: vec![],
+        calls: vec![vec![]; p.functions.len()],
+        owner: None,
+        idle: false,
         frames: vec![],
         registers: vec![],
         stable: vec![],
@@ -35,7 +38,9 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
             b.copy(at + k * n, src, n);
         }
     }
-    for f in &p.functions {
+    let constants = std::mem::take(&mut b.prepare);
+    for (i, f) in p.functions.iter().enumerate() {
+        b.owner = Some(i);
         b.cost = 0.;
         b.deepest = 0;
         b.locals = f.locals.iter().map(|t| b.alloc(t.components())).collect::<Result<_>>()?;
@@ -59,20 +64,41 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
             cost: b.cost,
         });
     }
+    let mut used = vec![false; p.functions.len()];
+    if let Some(entry) = used.last_mut() {
+        *entry = true
+    }
+    for i in (0..used.len()).rev() {
+        if used[i] {
+            for &callee in &b.calls[i] {
+                used[callee] = true
+            }
+        }
+    }
+    let settled = constants.len();
+    let mut prepare: Vec<Op> = constants
+        .into_iter()
+        .chain(b.prepare)
+        .filter(|(owner, _)| owner.is_none_or(|i| used[i]))
+        .map(|(_, op)| op)
+        .collect();
     pack::pack(
         &b.widths,
         &mut b.registers,
-        &mut b.prepare,
+        (&mut prepare, settled),
         &mut b.code,
         &mut b.frames,
         (&mut b.inputs, b.literals.get(&0).copied()),
         &mut b.arguments,
     );
-    let registers = b.registers.into_iter().map(|v| [v; N]).collect();
+    let mut registers: Vec<_> = b.registers.into_iter().map(|v| [v; N]).collect();
+    let mut flow = Flow { active: u32::MAX, ..Flow::default() };
+    run(&prepare, 0..settled, &b.frames, &mut registers, &mut flow, &mut |_, _, _| [0.; 4]);
+    prepare.drain(..settled);
     Ok(Machine {
         kind: p.kind,
         code: b.code,
-        prepare: b.prepare,
+        prepare,
         frames: b.frames,
         registers,
         inputs: b.inputs,
@@ -101,7 +127,10 @@ fn writes(body: &[Stmt], counts: &mut [usize]) {
 struct Builder<'a> {
     p: &'a Program,
     code: Vec<Op>,
-    prepare: Vec<Op>,
+    prepare: Vec<(Option<usize>, Op)>,
+    calls: Vec<Vec<usize>>,
+    owner: Option<usize>,
+    idle: bool,
     frames: Vec<Frame>,
     registers: Vec<f32>,
     stable: Vec<bool>,
@@ -156,7 +185,9 @@ impl Builder<'_> {
     fn emit(&mut self, op: Op, dst: usize, n: usize, stable: bool) {
         if stable {
             self.stable[dst..dst + n].fill(true);
-            self.prepare.push(op)
+            if !self.idle {
+                self.prepare.push((self.owner, op))
+            }
         } else {
             self.code.push(op)
         }
@@ -236,7 +267,10 @@ impl Builder<'_> {
                     let outside = std::mem::take(&mut self.cost);
                     let pc = self.code.len();
                     self.code.push(Op::Result);
+                    let idle = self.idle;
+                    self.idle |= *count == 0;
                     self.block(body, d + 1)?;
+                    self.idle = idle;
                     self.cost = outside + if *count == 0 { 0. } else { (self.cost + 1.) * *count as f64 };
                     self.code[pc] = Op::Loop {
                         at: self.locals[*slot],
@@ -315,6 +349,7 @@ impl Builder<'_> {
                 } else {
                     let at = self.reserve(32, true);
                     let prior = std::mem::take(&mut self.prepare);
+                    let (owner, idle) = (self.owner.take(), std::mem::take(&mut self.idle));
                     for k in 0..8 {
                         if let Some(old) = self.arguments[k] {
                             self.copy(old, at + k * 4, 4)
@@ -322,6 +357,7 @@ impl Builder<'_> {
                         self.arguments[k] = Some(at + k * 4);
                     }
                     self.prepare.extend(prior);
+                    (self.owner, self.idle) = (owner, idle);
                     self.dynamic_arguments = Some(at);
                     at
                 };
@@ -409,6 +445,9 @@ impl Builder<'_> {
                 Ok(dst)
             }
             Expr::Call(i, args) => {
+                if !self.idle {
+                    self.calls[self.frames.len()].push(*i)
+                }
                 let f = &self.frames[*i];
                 let n = f.width;
                 self.deepest = self.deepest.max(depth + f.depth);

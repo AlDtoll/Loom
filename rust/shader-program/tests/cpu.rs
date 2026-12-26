@@ -272,3 +272,53 @@ fn work_without_end_is_never_counted_as_none() {
         }
     }
 }
+
+fn roots(count: usize, start: Expr) -> Expr {
+    (0..count).fold(start, |e, _| Expr::Intrinsic(Intrinsic::Sqrt, vec![e]))
+}
+
+#[test]
+fn work_that_never_runs_is_not_prepared() {
+    let time = || Expr::Input(Input::Time);
+    let mut unused = program(vec![], vec![color(roots(60, time()))]);
+    let entry = vec![color(op(Binary::Add, time(), Expr::Float(1.)))];
+    unused.functions.push(Function { parameters: 0, locals: vec![], returns: Type::FLOAT4, body: entry });
+    let mut idle = program(vec![Type::INT, Type::FLOAT4], vec![]);
+    idle.functions[0].body = vec![
+        Stmt::Loop {
+            slot: 0,
+            start: 0,
+            count: 0,
+            step: 1,
+            body: vec![Stmt::Assign(1, vec![], Expr::Construct(Type::FLOAT4, vec![roots(60, time())]))],
+        },
+        color(op(Binary::Add, time(), Expr::Float(1.))),
+    ];
+    for p in [unused, idle] {
+        let mut m = Machine::<8>::new(&p).unwrap();
+        let text = format!("{m:?}");
+        let prepared = &text[text.find("prepare: ").unwrap()..text.find("frames: ").unwrap()];
+        assert!(!prepared.contains("Sqrt"));
+        for time in [0.5, 2.] {
+            m.set(Input::Time, &[time]);
+            assert_eq!(m.run(255)[0], [time + 1.; 8]);
+        }
+    }
+}
+
+#[test]
+fn constants_are_worked_out_once_and_stay() {
+    let mut p = program(vec![], vec![]);
+    p.globals = vec![Type { count: 2, ..Type::FLOAT }, Type::FLOAT];
+    let negated = |v| Expr::Unary(Unary::Negate, Box::new(Expr::Float(v)));
+    p.global_values = vec![vec![negated(-3.), negated(-0.)], vec![Expr::Float(0.)]];
+    let part = |i, k| Expr::Index(Box::new(Expr::Global(i)), Box::new(Expr::Int(k)));
+    let sum = op(Binary::Add, op(Binary::Multiply, part(0, 0), Expr::Input(Input::Time)), part(0, 1));
+    p.functions[0].body = vec![color(op(Binary::Add, op(Binary::Add, sum, Expr::Global(1)), x()))];
+    let mut m = Machine::<4>::new(&p).unwrap();
+    m.set(Input::Position, &[0.5, 0.5]);
+    for time in [1., -2., 5., 5.] {
+        m.set(Input::Time, &[time]);
+        assert_eq!(m.run(15)[2], [time * 3. + 0.5; 4]);
+    }
+}

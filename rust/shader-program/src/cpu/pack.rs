@@ -62,7 +62,7 @@ impl Op {
 pub(super) fn pack(
     widths: &[usize],
     values: &mut Vec<f32>,
-    prepare: &mut [Op],
+    (prepare, settled): (&mut [Op], usize),
     code: &mut [Op],
     frames: &mut [Frame],
     (inputs, zero): (&mut [Option<usize>], Option<usize>),
@@ -109,6 +109,7 @@ pub(super) fn pack(
         if start != usize::MAX || fixed[at] {
             if fixed[at]
                 || width > 16
+                || start < settled && end >= settled
                 || start < prepare.len() && end >= prepare.len()
                 || values[at].to_bits() != 0
                 || start == usize::MAX
