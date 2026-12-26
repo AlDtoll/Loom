@@ -710,3 +710,33 @@ VStack {
     );
     assert_eq!(compiled.document.nodes.len(), 5);
 }
+
+#[test]
+fn inspection_keeps_named_functions_callable_by_expression_index() {
+    use loom_compiler::{DocumentFunction, Trust, compile_with_source_map};
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: true,
+        pixels: false,
+    };
+    let source = r#"state n = 2
+func double(x) = x * 2
+func half(x) = x / 2
+func unused(list) = map(list, x => half(x) + n)
+func change(x) { n = x }
+VStack { Text(str(double(n))) }"#;
+    let (compiled, _) = compile_with_source_map(source, &options, None, false).unwrap();
+    let built = compile(source, &options).unwrap();
+    assert!(compiled.document.exprs.len() > built.document.exprs.len());
+    assert!(built.document_functions.is_empty());
+    let functions = &compiled.document_functions;
+    assert_eq!(functions["double"], DocumentFunction::Pure { index: 0, arity: 1 });
+    assert_eq!(functions["half"], DocumentFunction::Pure { index: 1, arity: 1 });
+    assert_eq!(functions["unused"], DocumentFunction::Pure { index: 2, arity: 1 });
+    assert_eq!(functions["change"], DocumentFunction::Action { asynchronous: false });
+}

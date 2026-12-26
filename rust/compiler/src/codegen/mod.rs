@@ -401,7 +401,15 @@ struct ViewSites {
     nodes: BTreeMap<i32, u64>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DocumentFunction {
+    Pure { index: i32, arity: usize },
+    Action { asynchronous: bool },
+    HigherOrder,
+}
+
 pub struct Compiled {
+    pub document_functions: BTreeMap<String, DocumentFunction>,
     pub document: Document,
     pub warnings: Vec<CompileError>,
 }
@@ -579,7 +587,10 @@ pub(crate) fn compile<'a>(
         let found = scans::warnings(original.as_ref().unwrap_or(&codegen.file), source, &codegen);
         codegen.warnings.extend(found);
     }
-    if let (Some(map), Some(sites)) = (source_map, codegen.view_sites) {
+    let mut document_functions = BTreeMap::new();
+    if let Some(map) = source_map {
+        document_functions = codegen.document_function_table();
+        let sites = codegen.view_sites.take().unwrap_or_default();
         for (index, start) in sites.nodes {
             if let Some(&end) = codegen.file.spans.get(&start)
                 && start < end
@@ -588,7 +599,7 @@ pub(crate) fn compile<'a>(
             }
         }
     }
-    Ok(Compiled { document, warnings: codegen.warnings })
+    Ok(Compiled { document, document_functions, warnings: codegen.warnings })
 }
 
 pub(crate) fn contract<'a>(
@@ -907,6 +918,31 @@ impl<'a> Codegen<'a> {
         }
         self.functions.push(name.to_owned());
         Ok(self.functions.len() as i32 - 1)
+    }
+
+    fn document_function_table(&self) -> BTreeMap<String, DocumentFunction> {
+        let mut table = BTreeMap::new();
+        let mut add = |name: &str, function| {
+            if let Some((_, shown)) = name.strip_prefix('@').and_then(|name| name.split_once('.')) {
+                table.entry(shown.to_owned()).or_insert(function);
+            } else {
+                table.insert(name.to_owned(), function);
+            }
+        };
+        for (name, types) in &self.file.function_types {
+            if types.is_higher_order() {
+                add(name, DocumentFunction::HigherOrder);
+            }
+        }
+        for (name, action) in &self.resolved_action_functions {
+            add(name, DocumentFunction::Action { asynchronous: action.is_async });
+        }
+        let mut pure: Vec<_> = self.user_functions.iter().collect();
+        pure.sort_unstable_by_key(|(_, (index, _))| *index);
+        for (name, &(index, arity)) in pure {
+            add(name, DocumentFunction::Pure { index, arity });
+        }
+        table
     }
 
     fn refuse_file_features(&self) -> Result<()> {

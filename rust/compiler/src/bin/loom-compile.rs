@@ -42,6 +42,16 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
                 writeln!(file, "{node} {} {}", range.start, range.end)?;
             }
             file.flush()?;
+            let mut functions = io::BufWriter::new(fs::File::create(target.with_extension("functions"))?);
+            for (name, function) in out.document_functions {
+                use loom_compiler::DocumentFunction;
+                match function {
+                    DocumentFunction::Pure { index, arity } => writeln!(functions, "{name} pure {index} {arity}")?,
+                    DocumentFunction::Action { asynchronous } => writeln!(functions, "{name} action {asynchronous}")?,
+                    DocumentFunction::HigherOrder => writeln!(functions, "{name} higherOrder")?,
+                }
+            }
+            functions.flush()?;
         }
         if let Some(bytes) = out.bytes {
             fs::write(target.with_extension("loomb"), bytes)?;
