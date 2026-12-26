@@ -789,7 +789,7 @@ impl Codegen<'_> {
                         format!(
                             "unknown corner {label} (topLeading, topTrailing, bottomLeading, bottomTrailing, curve, clamp)"
                         ),
-                        Some(m.loc),
+                        a.loc.or(Some(m.loc)),
                     ));
                 }
                 fields.push((label, e.clone()));

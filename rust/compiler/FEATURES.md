@@ -96,12 +96,12 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `text`, `spans`, `lineHeightPoints` | Supported | Made from `Text(…)`, its spans and `lineHeight(points:)`. |
 | `Span.bold`, `Span.italic`, `Span.monospaced`, `Span.mono`, `Span.rounded`, `Span.fontWeight`, `Span.weight`, `Span.fontSize`, `Span.size`, `Span.font`, `Span.color`, `Span.foreground`, `Span.strikethrough`, `Span.underline`, `Span.image`, `Span.link` | Supported | A span whose link is `""` is no link. |
 | `Span.spoiler`, `revealsSpoilers` | Supported | A spoiler run is drawn under dust and revealed by a tap. `revealsSpoilers(false)` keeps it hidden and lets the tap through. `revealsSpoilers` is not in Swift Loom. |
-| `Span.background`, `Span.badge`, `Span.code`, `Span.emoji`, `Span.kerning` | Not yet | A span's own look, which `loom.h` has no place for yet. |
+| `Span.background`, `Span.badge`, `Span.code`, `Span.emoji`, `Span.kerning`, `Span.kern`, `Span.pill` | Supported | Span attributes in the document. |
 | `markdown`, `selectable`, `firstLineIndent`, `secretText` | Not yet | |
 | `counter`, `roll`, `counterCount`, `counterKerned`, `counterReversed` | Not yet | |
 | `kerning`, `glyphRange` | Not yet | Points after every character, and drawing only some of a text's glyphs. |
 | `smoothFonts`, `strikeStyle` | Not yet | |
-| `fontFeatures` | Not yet | OpenType features. |
+| `fontFeatures` | Supported | OpenType features. |
 
 ### Surfaces and colours
 
@@ -220,7 +220,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `hoverable`, `tag`, `events`, `part` | Supported | |
 | `footIK`, `lookAt`, `springBones`, `locomotion` | Not yet | Characters, for games. |
 | `ascii`, `sway` | Not yet | Glyph looks, for games. |
-| `origin` | Not yet | With `NavGrid`. |
+| `origin` | Supported | With `NavGrid`. |
 
 `position` is in the controls' table, because a name counts once. On a `Segments` it is `Segments.position`, which isn't supported yet.
 

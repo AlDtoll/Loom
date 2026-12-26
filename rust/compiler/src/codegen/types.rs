@@ -407,11 +407,11 @@ impl Codegen<'_> {
                 if let Some(member) = self.record_member_type(field, &ty) {
                     return member;
                 }
-                if ty == list(LoomType::Unknown) || ty == named("string") || ty.element().is_some() {
+                if ty == list(LoomType::Unknown) || ty == named("string") || ty.iterated().is_some() {
                     match field.as_str() {
                         "count" => return named("int"),
                         "isEmpty" => return named("bool"),
-                        "first" | "last" => return optional(ty.element().cloned().unwrap_or(LoomType::Unknown)),
+                        "first" | "last" => return optional(ty.iterated().cloned().unwrap_or(LoomType::Unknown)),
                         _ => {}
                     }
                 }
@@ -569,7 +569,7 @@ impl Codegen<'_> {
             }
             "first" | "last" | "find" | "minBy" | "maxBy" => arguments
                 .first()
-                .map_or(LoomType::Unknown, |a| infer(a).element().cloned().unwrap_or(LoomType::Unknown)),
+                .map_or(LoomType::Unknown, |a| infer(a).iterated().cloned().unwrap_or(LoomType::Unknown)),
             "str" | "string" | "trim" | "upper" | "lower" | "join" | "format" | "l10n" | "tr" => named("string"),
             "count" | "len" | "round" | "floor" | "ceil" => named("int"),
             "contains" | "isEmpty" | "startsWith" | "endsWith" | "regexMatches" if !user => named("bool"),

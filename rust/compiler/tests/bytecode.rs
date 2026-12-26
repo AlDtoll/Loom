@@ -484,6 +484,26 @@ fn swift_wire_format() {
             "state total = 2\ncomponent Tag(value, caption) { Text(caption(value)) }\nVStack {\n    let label = n => \"#\" + str(n)\n    Tag(value: total, caption: label)\n}\n",
             "4c4f4f4d0400030005746f74616c0123000101030400020600050202000003000409010106000601000b010b010f0000000003000400020300010001010000000001000100000700",
         ),
+        (
+            "state rows = [[\"done\": false, \"name\": \"Ada\"], [\"done\": true, \"name\": \"Bo\"]]\nVStack {\n    Text(str(count(rows, \"done\")))\n    Text(first(rows, \"done\").name)\n    Text(str(rows.count(\"done\")))\n}\n",
+            "4c4f4f4d0600060004726f777304646f6e65046e616d650341646102426f01020203000101060208000105040800020505000302020003020301000f0600000901010301000f0700000303000403000100010100030001000102000300010001010000000003000102030000070000",
+        ),
+        (
+            "Text(\"$5\").font(size: 24, weight: .bold, design: .rounded, features: [\"cv09\"])\n",
+            "4c4f4f4d0900050002243504626f6c6407726f756e64656404637630390000000000000103000500000501190003301a000502ac00050300040601050400000000070000",
+        ),
+        (
+            "type Message { title: string }\nstate messages: [string: Message] = [\"b\": [\"title\": \"Bee\"]]\non add { messages[\"a\"] = [\"title\": \"Ant\"] }\nVStack { for entry in messages { Text(entry.value.title) } }\n",
+            "4c4f4f4d06000a00086d657373616765730162057469746c6503426565036b65790576616c7565016103416e74036164640201020103000101080008010504000501010002020003050302000306030301000507020005080c010301010b000304030300010001020010000227010028010101000000000101020109000000070000",
+        ),
+        (
+            "type Message { height: int }\nstate messages: [string: Message] = [\"b\": [\"height\": 30]]\non add { messages[\"a\"] = [\"height\": 50] }\nScrollView { List { for entry in messages { Text(entry.key) }.rowHeight(entry.value.height) } }\n",
+            "4c4f4f4d09000800086d65737361676573016206686569676874036b65790576616c7565016103616464020102010300010108000801033c000501010002020003040302000305030301000506020003640c010301010b000304040300010001010010000327010028010122050201000d000001010c00000102030107000000070000",
+        ),
+        (
+            "Text { Span(\"x\").pill(\"red\", padding: 4).kerning(2) }\n",
+            "4c4f4f4d060008000a6261636b67726f756e64116261636b67726f756e6450616464696e67046b65726e0470696c6c0474657874037265640178010501020304050000000000010300017d000601080005060308030402050700000000070000",
+        ),
     ];
     for (source, expected) in cases {
         let result = compile(source, &options).unwrap();

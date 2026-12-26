@@ -582,7 +582,9 @@ impl Codegen<'_> {
                 return Ok(());
             }
             let has_closure = args.iter().any(|a| self.closure(a, scope).is_some());
-            if has_closure || (Builtin::named(name).is_none() && args.len() == 2) {
+            let field = matches!(op, EachOp::Count | EachOp::Find)
+                && matches!(args.get(1), Some(Ast::Literal(Value::String(_))));
+            if has_closure || (args.len() == 2 && (Builtin::named(name).is_none() || field)) {
                 refuse(Kind::Function, name, Some(l))?;
                 let wanted = if op == EachOp::Reduce { 3 } else { 2 };
                 if args.len() != wanted {
@@ -597,7 +599,7 @@ impl Codegen<'_> {
                     self.emit(a, scope, code)?;
                 }
                 let element =
-                    if self.checks_types() { self.type_of(&args[0], scope, 0).element().cloned() } else { None };
+                    if self.checks_types() { self.type_of(&args[0], scope, 0).iterated().cloned() } else { None };
                 let instr = self.lambda(op, &args[args.len() - 1], element, scope, l)?;
                 code.push(instr);
                 return Ok(());

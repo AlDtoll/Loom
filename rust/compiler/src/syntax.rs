@@ -250,6 +250,13 @@ impl LoomType {
         }
     }
 
+    pub fn iterated(&self) -> Option<&LoomType> {
+        match self.unwrapped() {
+            LoomType::List(element) => Some(element),
+            _ => None,
+        }
+    }
+
     pub fn element(&self) -> Option<&LoomType> {
         match self.unwrapped() {
             LoomType::List(element) | LoomType::Dictionary(_, element) => Some(element),

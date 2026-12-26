@@ -478,7 +478,7 @@ impl Codegen<'_> {
                         Some(*loc),
                     ));
                 };
-                let ty = if self.checks_types() { self.type_of(items, scope, 0).element().cloned() } else { None };
+                let ty = if self.checks_types() { self.type_of(items, scope, 0).iterated().cloned() } else { None };
                 let mut out = Vec::new();
                 for (position, element) in elements.into_iter().enumerate() {
                     self.expansion("inline", "for", Some(*loc))?;
@@ -521,7 +521,7 @@ impl Codegen<'_> {
         let base = scope.local_count();
         inner.set_local(item, base);
         if self.checks_types() || self.infers_types() {
-            inner.set_type(item, self.type_of(items, scope, 0).element().cloned());
+            inner.set_type(item, self.type_of(items, scope, 0).iterated().cloned());
         }
         if self.infers_types()
             && let Some(index) = index
@@ -920,8 +920,12 @@ impl Codegen<'_> {
                         }
                     }
                     "color" | "foreground" => push("color", value.ok_or_else(|| needs("a colour"))?),
-                    "background" | "fill" => {
+                    "kerning" | "kern" => push("kern", value.ok_or_else(|| needs("a spacing in points"))?),
+                    "background" | "fill" | "pill" => {
                         push("background", value.ok_or_else(|| needs("a colour"))?);
+                        if m.name == "pill" {
+                            push("pill", truthy());
+                        }
                         if let Some(pad) = values.iter().find(|v| v.0.as_deref() == Some("padding")) {
                             push("backgroundPadding", pad.1.clone());
                         }

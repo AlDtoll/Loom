@@ -488,6 +488,7 @@ const PROP_ALIASES: &[(&str, PropKey)] = &[
     ("color", PropKey::Foreground),
     ("corner", PropKey::CornerRadius),
     ("design", PropKey::FontDesign),
+    ("features", PropKey::FontFeatures),
     ("fill", PropKey::Background),
     ("frameHeight", PropKey::Height),
     ("frameWidth", PropKey::Width),
