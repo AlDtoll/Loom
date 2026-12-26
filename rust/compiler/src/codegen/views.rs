@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -680,15 +681,15 @@ impl Codegen<'_> {
         let Some(mut kind) = NodeKind::named(name) else {
             return Err(error(format!("unknown view {name}"), Some(loc)));
         };
-        let mut args = args.to_vec();
+        let mut args = Cow::Borrowed(args);
         if kind == NodeKind::List {
-            kind = axis_of(&mut args, NodeKind::List, NodeKind::Hlist, "List", loc)?;
+            kind = axis_of(args.to_mut(), NodeKind::List, NodeKind::Hlist, "List", loc)?;
         }
         if name == "LazyGrid" || name == "LazyVGrid" {
             if let Some(first) = args.iter().position(|a| a.label.is_none())
                 && matches!(args[first].value, ArgValue::Expr(_))
             {
-                args[first].label = Some("columns".into());
+                args.to_mut()[first].label = Some("columns".into());
             }
             let has_columns = args.iter().any(|a| matches!(a.label.as_deref(), Some("columns" | "minCellWidth")));
             if kind != NodeKind::List || !has_columns {
@@ -696,20 +697,20 @@ impl Codegen<'_> {
             }
         }
         if kind == NodeKind::Scroll {
-            kind = axis_of(&mut args, NodeKind::Scroll, NodeKind::Hscroll, "ScrollView", loc)?;
+            kind = axis_of(args.to_mut(), NodeKind::Scroll, NodeKind::Hscroll, "ScrollView", loc)?;
             if kind == NodeKind::Scroll && args.iter().any(|a| a.label.as_deref() == Some("reveal")) {
                 return Err(error("reveal: needs ScrollView(.horizontal)", Some(loc)));
             }
         }
-        let mut modifiers = modifiers.to_vec();
-        for m in &modifiers {
+        let mut modifiers = Cow::Borrowed(modifiers);
+        for m in modifiers.iter() {
             refuse(Kind::Modifier, &m.name, Some(m.loc))?;
             refuse(Kind::Modifier, &format!("{name}.{}", m.name), Some(m.loc))?;
         }
         if kind == NodeKind::Scene3D
             && let Some(at) = modifiers.iter().position(|m| m.name == "hoverPaused")
         {
-            let m = modifiers.remove(at);
+            let m = modifiers.to_mut().remove(at);
             if m.args.len() > 1
                 || m.args.first().is_some_and(|a| a.label.is_some())
                 || args.iter().any(|a| a.label.as_deref() == Some("hoverPaused"))
@@ -720,18 +721,18 @@ impl Codegen<'_> {
                 Some(ArgValue::Expr(e)) => e.clone(),
                 _ => Ast::Literal(Value::Bool(true)),
             };
-            args.push(Arg { loc: None, label: Some("hoverPaused".into()), value: ArgValue::Expr(value) });
+            args.to_mut().push(Arg { loc: None, label: Some("hoverPaused".into()), value: ArgValue::Expr(value) });
         }
         if kind == NodeKind::Scene3D
             && let Some(at) = modifiers.iter().position(|m| m.name == "ascii")
         {
-            let m = modifiers.remove(at);
+            let m = modifiers.to_mut().remove(at);
             if modifiers.iter().any(|other| other.name == "ascii")
                 || args.iter().any(|a| a.label.as_deref() == Some("ascii"))
             {
                 return Err(error("Scene3D takes one .ascii(…)", Some(m.loc)));
             }
-            args.push(Arg {
+            args.to_mut().push(Arg {
                 loc: None,
                 label: Some("ascii".into()),
                 value: ArgValue::Expr(super::scene3d::scene_ascii(&m)?),
@@ -739,21 +740,21 @@ impl Codegen<'_> {
         }
         let mut props: Vec<Prop> = Vec::new();
         let mut child_indices: Vec<i32> = Vec::new();
-        let mut plain = args.clone();
+        let mut plain: Cow<[Arg]> = Cow::Borrowed(&args);
         if matches!(name, "Tilemap" | "Sprite") {
             props.extend(self.game_view(name, &args, scope, loc)?);
-            plain.clear();
+            plain = Cow::Borrowed(&[]);
         }
         if name == "MetalView" {
             props.push(self.shader_prop(&args, true, "shader", scope, loc)?);
-            plain.clear();
+            plain = Cow::Borrowed(&[]);
         }
         if kind == NodeKind::GlassWave {
             const LABELS: [&str; 11] =
                 ["amplitude", "animated", "colors", "crests", "disc", "flat", "level", "max", "rest", "seed", "travel"];
             let mut seen = HashSet::new();
             let mut fields = Vec::new();
-            for a in &args {
+            for a in args.iter() {
                 let place = a.loc.or(Some(loc));
                 let (Some(label), ArgValue::Expr(e)) = (a.label.as_deref(), &a.value) else {
                     return Err(error(format!("GlassWave takes labelled values ({})", LABELS.join(", ")), place));
@@ -771,12 +772,12 @@ impl Codegen<'_> {
                 }
             }
             props.push(Prop::new(PropKey::GlassWave, self.prop_value(&Ast::Record(fields), scope)?));
-            plain.clear();
+            plain = Cow::Borrowed(&[]);
         }
         if name == "Pager" {
             props.push(Prop::new(PropKey::Pager, PropValue::Constant(Value::Bool(true))));
-            plain.clear();
-            for a in &args {
+            plain = Cow::Borrowed(&[]);
+            for a in args.iter() {
                 let (Some("selection"), ArgValue::Expr(e)) = (a.label.as_deref(), &a.value) else {
                     return Err(error(
                         "Pager takes selection: $page (or a value with .onChange) and its pages as children",
@@ -793,13 +794,13 @@ impl Codegen<'_> {
         let scene = kind == NodeKind::Scene3D && self.is_scene_3d(&args);
         if name == "Physics" {
             self.physics_props(&args, scope, loc, &mut props)?;
-            plain.clear();
+            plain = Cow::Borrowed(&[]);
         } else if scene {
             props.push(self.scene_3d_props(&args, scope, loc)?);
-            plain.clear();
+            plain = Cow::Borrowed(&[]);
         } else if matches!(kind, NodeKind::Scene3D | NodeKind::Particles) {
             if self.lints && kind == NodeKind::Scene3D {
-                for a in &args {
+                for a in args.iter() {
                     if let Some(label) = a.label.as_deref()
                         && label != "perspective"
                     {
@@ -815,13 +816,13 @@ impl Codegen<'_> {
                 }
             }
             let mut fields = Vec::new();
-            plain.clear();
-            for a in &args {
+            plain = Cow::Borrowed(&[]);
+            for a in args.iter() {
                 match &a.value {
                     ArgValue::Expr(e) if a.label.is_some() || kind == NodeKind::Scene3D => {
                         fields.push((a.label.clone().unwrap_or_else(|| "perspective".into()), e.clone()))
                     }
-                    _ => plain.push(a.clone()),
+                    _ => plain.to_mut().push(a.clone()),
                 }
             }
             if !fields.is_empty() {
@@ -830,7 +831,7 @@ impl Codegen<'_> {
             }
         }
         if matches!(kind, NodeKind::Chart | NodeKind::ChartPreview | NodeKind::ChartLegend) {
-            plain = self.chart_arguments(kind, &args, scope, loc, &mut props)?;
+            plain = Cow::Owned(self.chart_arguments(kind, &args, scope, loc, &mut props)?);
         }
         let mut button_exclusive = false;
         if kind == NodeKind::Button
@@ -844,7 +845,7 @@ impl Codegen<'_> {
                 return Err(error("exclusive: must be a constant Bool", Some(loc)));
             };
             button_exclusive = b;
-            plain.remove(idx);
+            plain.to_mut().remove(idx);
         }
         if self.lints
             && plain.len() > 1
@@ -868,7 +869,7 @@ impl Codegen<'_> {
                 true,
             );
         }
-        for a in &plain {
+        for a in plain.iter() {
             self.positional(kind, a, &mut props, &mut child_indices, scope, a.loc.unwrap_or(loc), button_exclusive)?;
         }
         if let Some(t) = trailing {
