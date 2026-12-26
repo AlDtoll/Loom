@@ -115,6 +115,7 @@ fn read_properties(
             233 => target.on_rotate = p.action,
             234 => target.on_press = p.action,
             235 => target.on_scroll = p.action,
+            243 => target.swallows_scroll = values.truth(v)?,
             238 => target.yields_to_controls = values.truth(v)?,
             253 => {
                 target.drag_threshold = values
@@ -167,6 +168,7 @@ impl ControlPage {
         if page.element(instances.len()).is_some() || page.element(0) != Some(page.root()) {
             return Err(Error::InvalidReference);
         }
+        let mut swallows = false;
         let mut hover_questions = 0u8;
         for (index, item) in instances.iter().enumerate() {
             let e = page
@@ -279,6 +281,7 @@ impl ControlPage {
             }
             self.nodes.push(node);
             self.focus.push(focus);
+            swallows |= target.swallows_scroll;
             hover_questions |= target.hover_mask();
             self.targets.push(target);
             self.rows.push(item.row_index.unwrap_or(n.row));
@@ -351,6 +354,7 @@ impl ControlPage {
             .ok_or(Error::InvalidReference)?;
         self.revision = session.revision();
         if let Some(root) = self.targets.first_mut() {
+            root.swallows_in_tree = swallows;
             root.hover_questions = Some(hover_questions);
         }
         self.ready = true;

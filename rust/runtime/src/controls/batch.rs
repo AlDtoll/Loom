@@ -25,6 +25,8 @@ pub struct Target {
     pub on_hover: Option<ActionId>,
     pub hover_point: bool,
     pub hover_color: bool,
+    pub swallows_scroll: bool,
+    pub swallows_in_tree: bool,
     pub hover_questions: Option<u8>,
     pub on_scroll: Option<ActionId>,
     pub on_drag: Option<ActionId>,
@@ -306,6 +308,9 @@ pub struct Controls {
     hover_point: Point,
     hover_color: Option<u32>,
     scroll: ScrollRoute,
+    wheel_router: super::chain::Router,
+    wheel_chain: Vec<super::chain::Target>,
+    wheel_owner: Option<u32>,
     scroll_point: Point,
     pinch_point: Point,
     pinches: [PinchTarget; 2],
@@ -710,6 +715,8 @@ impl Controls {
                     self.pinch(scene, Pinch::Rotate, self.pinch_point, Phase::Cancelled, 0.);
                 }
                 Input::CancelScroll => {
+                    self.wheel_router.reset();
+                    self.wheel_owner = None;
                     if let Some(instance) = self.scroll.cancel()
                         && let Some(t) = scene.targets.get(instance as usize)
                         && !t.control.disabled
@@ -810,17 +817,42 @@ impl Controls {
                     inverted,
                 } => {
                     self.scroll_point = point;
+                    if scene
+                        .targets
+                        .get(scene.root as usize)
+                        .is_some_and(|t| t.swallows_in_tree)
+                        && self.wheel_blocked(scene, point)
+                    {
+                        self.changes.push(Change::Consumed);
+                        continue;
+                    }
                     let mut route = std::mem::take(&mut self.scroll);
                     let outcome = route.route(phase, momentum, || {
                         self.hit(scene, point, |_, t| {
                             t.on_scroll.is_some() && !t.control.disabled
                         })
-                        .filter(|h| !self.yields(scene, h.instance, point, true))
+                        .filter(|h| {
+                            !scene.targets[h.instance as usize].control.busy
+                                && !self.yields(scene, h.instance, point, true)
+                        })
                         .map(|h| h.instance)
                     });
                     self.scroll = route;
                     match outcome {
-                        ScrollOutcome::Pass => (),
+                        ScrollOutcome::Pass => {
+                            if phase == Phase::Cancelled || momentum == Phase::Cancelled {
+                                self.wheel_router.reset();
+                                self.wheel_owner = None;
+                            } else {
+                                self.wheel_containers(
+                                    scene,
+                                    point,
+                                    Point { x: dx, y: dy },
+                                    precise,
+                                    input.time,
+                                );
+                            }
+                        }
                         ScrollOutcome::Swallow => self.changes.push(Change::Consumed),
                         ScrollOutcome::Deliver {
                             instance,
@@ -920,6 +952,10 @@ impl Controls {
                     if self.hover_color == Some(id) {
                         self.hover_color = None;
                         self.changes.push(Change::HoverColor(None));
+                    }
+                    if self.wheel_owner == Some(id) {
+                        self.wheel_owner = None;
+                        self.wheel_router.reset();
                     }
                     if self.hover == Some(id) {
                         self.hover = None;
@@ -1098,6 +1134,103 @@ impl Controls {
         .is_some_and(|h| !within(h.instance))
     }
 
+    fn wheel_blocked(&mut self, scene: &Scene<'_>, point: Point) -> bool {
+        let Some(hit) = self.hit(scene, point, |_, _| true) else {
+            return false;
+        };
+        if scene.targets[hit.instance as usize].control.busy {
+            return false;
+        }
+        let mut id = Some(hit.instance);
+        while let Some(i) = id {
+            if scene.targets[i as usize].swallows_scroll {
+                return true;
+            }
+            id = scene.tree.nodes[i as usize].parent.filter(|p| *p < i);
+        }
+        false
+    }
+
+    fn wheel_containers(
+        &mut self,
+        scene: &mut Scene<'_>,
+        point: Point,
+        delta: Point,
+        precise: bool,
+        time: f64,
+    ) {
+        use super::wheel::Axis;
+        if !precise || !self.wheel_router.locked(time) {
+            self.wheel_owner = None;
+        }
+        if self.wheel_owner.is_some_and(|id| {
+            scene
+                .targets
+                .get(id as usize)
+                .is_none_or(|t| t.control.busy || t.scroll.is_none_or(|s| s.furthest <= 0.))
+        }) {
+            self.wheel_owner = None;
+            self.wheel_router.reset();
+        }
+        let mut target = self.wheel_owner.or_else(|| {
+            self.hit(scene, point, |_, t| t.scroll.is_some())
+                .map(|h| h.instance)
+        });
+        self.wheel_chain.clear();
+        if target.is_some_and(|id| scene.targets[id as usize].control.busy) {
+            target = None;
+        }
+        while let Some(id) = target {
+            let t = &scene.targets[id as usize];
+            if let Some(s) = t.scroll
+                && !t.scroll_policy.pager
+            {
+                let axis = if s.horizontal {
+                    Axis::Horizontal
+                } else {
+                    Axis::Vertical
+                };
+                let mut entry =
+                    super::chain::Target::new(t.identity, id, axis, s.value, s.furthest);
+                if s.horizontal {
+                    let strip = t.scroll_policy.strip(s, t.rtl);
+                    entry.redirects = !strip.horizontal_only
+                        || !precise && strip.passing_distance(delta.y).is_some();
+                    entry.mirrored = !precise && t.rtl;
+                }
+                self.wheel_chain.push(entry);
+            }
+            target = scene.tree.nodes[id as usize].parent.filter(|p| *p < id);
+        }
+        let unit = if precise { 1. } else { 40. };
+        let pixels = Point {
+            x: delta.x * unit,
+            y: delta.y * unit,
+        };
+        let mut router = std::mem::take(&mut self.wheel_router);
+        let chain = std::mem::take(&mut self.wheel_chain);
+        let before = self.changes.len();
+        let (axis, left) = router.route(&chain, pixels, precise, time, |step| {
+            if let Some(s) = scene.targets[step.instance as usize].scroll.as_mut() {
+                s.settle(step.offset);
+                let state = *s;
+                self.dynamics.forget(step.instance);
+                self.publish_scroll(scene, step.instance, state);
+            }
+        });
+        if precise && self.wheel_owner.is_none() && router.axis == Some(axis) {
+            self.wheel_owner = chain
+                .iter()
+                .find(|t| t.axis == axis && t.limit > 0.)
+                .map(|t| t.instance);
+        }
+        if self.wheel_owner.is_some() && left == 0. && self.changes.len() == before {
+            self.changes.push(Change::Consumed);
+        }
+        self.wheel_router = router;
+        self.wheel_chain = chain;
+    }
+
     fn publish_scroll(&mut self, scene: &mut Scene<'_>, instance: u32, s: ScrollPosition) {
         if let Some(node) = scene.tree.nodes.get_mut(instance as usize) {
             let offset = node.scroll_offset.get_or_insert_default();
@@ -1250,7 +1383,7 @@ impl Controls {
 
 #[derive(Default)]
 pub struct CapturedInstances {
-    ids: [Option<crate::identity::InstanceId>; 10],
+    ids: [Option<crate::identity::InstanceId>; 11],
 }
 
 impl Controls {
@@ -1267,6 +1400,7 @@ impl Controls {
             self.pinches[0].instance,
             self.pinches[1].instance,
             self.hover_color,
+            self.wheel_owner,
         ];
         CapturedInstances {
             ids: active.map(|id| {
@@ -1281,7 +1415,7 @@ impl Controls {
         captured: CapturedInstances,
         instances: &[crate::session::Instance],
     ) {
-        let mut indices = [None; 10];
+        let mut indices = [None; 11];
         let mut unresolved = captured.ids.iter().filter(|i| i.is_some()).count();
         if unresolved != 0 {
             for (index, instance) in instances.iter().enumerate() {
@@ -1307,7 +1441,9 @@ impl Controls {
             magnify,
             rotate,
             color,
+            wheel_owner,
         ] = indices;
+        self.wheel_owner = wheel_owner;
         self.hover_color = color;
         self.pinches[0].instance = magnify;
         self.pinches[1].instance = rotate;

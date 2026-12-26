@@ -370,3 +370,76 @@ fn hover_color_and_handler_choose_their_own_targets() {
             .contains(&Change::HoverColor(None))
     );
 }
+
+#[test]
+fn wheel_on_child_moves_nearest_area_then_parent_in_the_same_turn() {
+    use super::{scroll::ScrollPosition, wheel::Phase};
+    use crate::identity::InstanceId;
+    let mut f = Fixture::default();
+    let mut c = Controls::default();
+    let mut scene = f.scene();
+    let state = ScrollPosition {
+        value: 10.,
+        horizontal: false,
+        furthest: 500.,
+        viewport: 30.,
+        page_length: 6.,
+        sticks_to_bottom: false,
+    };
+    scene.targets[0].scroll = Some(state);
+    scene.targets[1].scroll = Some(ScrollPosition {
+        value: 80.,
+        furthest: 100.,
+        ..state
+    });
+    scene.targets[1].identity = InstanceId(1);
+    let wheel = |point: Point, dy, precise| Input::Wheel {
+        point,
+        dx: 0.,
+        dy,
+        precise,
+        phase: Phase::None,
+        momentum: Phase::None,
+        modifiers: 0,
+        inverted: false,
+    };
+    let event = wheel(Point { x: 31., y: 1. }, -50., true);
+    assert_eq!(
+        c.batch(&mut scene, &[TimedInput { time: 1., event }]),
+        [
+            Change::Scroll {
+                instance: 1,
+                offset: 100.,
+                sticks_to_bottom: true
+            },
+            Change::Scroll {
+                instance: 0,
+                offset: 40.,
+                sticks_to_bottom: false
+            }
+        ]
+    );
+    assert_eq!(scene.tree.nodes[0].scroll_offset.unwrap().y, 40.);
+    assert_eq!(scene.tree.nodes[1].scroll_offset.unwrap().y, 100.);
+    let coarse = wheel(Point { x: 5., y: 5. }, 1., false);
+    assert_eq!(
+        c.batch(
+            &mut scene,
+            &[TimedInput {
+                time: 2.,
+                event: coarse
+            }]
+        ),
+        [Change::Scroll {
+            instance: 0,
+            offset: 0.,
+            sticks_to_bottom: false
+        }]
+    );
+    scene.targets[0].swallows_in_tree = true;
+    scene.targets[0].swallows_scroll = true;
+    assert_eq!(
+        c.batch(&mut scene, &[TimedInput { time: 3., event }]),
+        [Change::Consumed]
+    );
+}

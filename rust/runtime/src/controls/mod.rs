@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod batch;
 pub mod caret;
+pub mod chain;
 pub mod characters;
 pub mod clipboard;
 pub mod code_entry;
