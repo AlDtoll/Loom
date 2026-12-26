@@ -1,4 +1,5 @@
 import Foundation
+import LoomCompiler
 @testable import LoomCore
 @testable import Loom3D
 import LoomSIMD
@@ -204,7 +205,31 @@ func more(_ a:[Int]) {
     default: break
     }
 }
-if CommandLine.arguments.dropFirst().first == "model" { model(100000,bench:true) }
+func page(_ source: String, _ binary: String) throws {
+    let document = try LoomCompiler.compile(String(contentsOfFile: source, encoding: .utf8))
+    try Data(document.encoded()).write(to: URL(fileURLWithPath: binary))
+    let runtime = LoomRuntime(document: document, trust: .app)
+    let driver = SceneDriver3D(trust: .app)
+    for step in 0..<5 {
+        if step == 1 { _ = runtime.set(slot: 0, .int(5)) }
+        if step == 3 || step == 4 { _ = runtime.set(slot: 1, .bool(step == 4)) }
+        _ = runtime.flush()
+        guard let container = SceneDriver3D.containers(in: runtime.root).first else { throw CocoaError(.fileReadCorruptFile) }
+        container.frame=CGRect(x:0,y:0,width:64,height:64)
+        driver.sync(container)
+        _ = driver.draw(width:64,height:64)
+        dumpWords(words(driver.view.viewProj))
+        for n in driver.scene.nodes {
+            dumpWords(words(n.world)+words(n.instance))
+            if n.hasBounds { dumpWords(words(n.lo)+words(n.hi)) }
+        }
+        print(driver.pixels.map(String.init).joined(separator: " "))
+    }
+}
+if CommandLine.arguments.count==4 && CommandLine.arguments[1]=="page" {
+    try page(CommandLine.arguments[2],CommandLine.arguments[3])
+}
+else if CommandLine.arguments.dropFirst().first == "model" { model(100000,bench:true) }
 else if let arg = CommandLine.arguments.dropFirst().first, let n = Int(arg) { bench(n) }
 else {
     while let line = readLine() {

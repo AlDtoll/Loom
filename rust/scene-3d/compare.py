@@ -11,7 +11,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description="Compare retained 3D frames with Swift, word by word")
 parser.add_argument("out", type=Path)
 parser.add_argument("--reuse-reference", action="store_true")
-parser.add_argument("--suite", choices=["all","tree","camera","voxels","emitters","models","panels","ticks","terrain","sprites","phases","lighting"], default="all")
+parser.add_argument("--suite", choices=["all","tree","camera","voxels","emitters","models","panels","ticks","terrain","sprites","phases","lighting","page"], default="all")
 parser.add_argument("--bench", action="store_true")
 parser.add_argument("--bench-only", action="store_true")
 parser.add_argument("--reuse-modules", action="store_true")
@@ -172,6 +172,20 @@ def compare():
                 sys.exit("Rust driver failed")
     print(f"{args.suite}: {rows} rows, {words} equal words",flush=True)
 
+def compare_page():
+    import itertools
+    fixture = crate / "tests/fixtures/room.loom"
+    binary = out / "scene-page.loomb"
+    expected = subprocess.check_output([swift,"page",fixture,binary]).splitlines()
+    actual = subprocess.check_output([rust,"page",binary]).splitlines()
+    for row,(a,b) in enumerate(itertools.zip_longest(expected,actual)):
+        if a != b:
+            for k,(x,y) in enumerate(itertools.zip_longest((a or b"").split(),(b or b"").split())):
+                if x != y:
+                    sys.exit(f"page row {row}, word {k}, Swift {x}, Rust {y}")
+            sys.exit(f"page row {row} differs")
+    print(f"page: {len(expected)} rows, {sum(len(x.split()) for x in expected)} equal words",flush=True)
+
 def benchmark():
     mismatches = []
     for case in ["100", "1000", "model"]:
@@ -200,6 +214,9 @@ if not args.reuse_reference:
     build_reference()
 cargo("loom-scene-3d", "--example", "scene_compare")
 if not args.bench_only:
-    compare()
+    if args.suite != "page":
+        compare()
+    if args.suite in ("all","page"):
+        compare_page()
 if args.bench or args.bench_only:
     benchmark()

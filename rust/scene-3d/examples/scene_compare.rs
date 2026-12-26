@@ -52,7 +52,77 @@ fn bench(n: usize) {
     }
     println!("{sum}");
 }
+fn page(path: &str) -> Result<(), String> {
+    use loom_runtime::{
+        binary::DecodeProfile,
+        document::decode,
+        model::SlotId,
+        session::{Event, Input, Session},
+    };
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let doc = decode(&bytes, DecodeProfile::Bundled).map_err(|e| format!("{e:?}"))?;
+    let mut session =
+        Session::open(doc, loom_runtime::model::Trust::App).map_err(|e| format!("{e:?}"))?;
+    let mut scene = DocumentScene::new(Trust::App);
+    let mut renderer = loom_raster_3d::Renderer::default();
+    for step in 0..5 {
+        let events = match step {
+            1 => vec![Event::Set(SlotId(0), Input::Int(5))],
+            3 | 4 => vec![Event::Set(SlotId(1), Input::Bool(step == 4))],
+            _ => vec![],
+        };
+        if !events.is_empty() {
+            session.step(&events).map_err(|e| format!("{e:?}"))?;
+        }
+        let root = session
+            .instances()
+            .iter()
+            .position(|n| n.kind == 24)
+            .ok_or("missing scene")?;
+        let f = scene
+            .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+            .map_err(|e| format!("{e:?}"))?;
+        dump(
+            f.picture
+                .view
+                .view_proj
+                .into_iter()
+                .flatten()
+                .map(f32::to_bits),
+        );
+        for instance in session.instances() {
+            if let Some(p) = f
+                .snapshot
+                .authored(instance.identity.0)
+                .and_then(|id| f.snapshot.get(id))
+            {
+                dump(
+                    p.world
+                        .into_iter()
+                        .chain(p.instance)
+                        .flatten()
+                        .map(f32::to_bits),
+                );
+                if let Some(b) = p.bounds {
+                    dump(b.lo.into_iter().chain(b.hi).map(f32::to_bits));
+                }
+            }
+        }
+        let image = renderer
+            .draw(f.picture, 64, 64)
+            .map_err(|e| format!("{e:?}"))?;
+        dump(image.pixels.iter().copied().map(u32::from));
+    }
+    Ok(())
+}
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("page") {
+        if let Err(e) = page(&std::env::args().nth(2).unwrap_or_default()) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("model") {
         return model(100000, true);
     }
