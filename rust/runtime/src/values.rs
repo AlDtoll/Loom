@@ -16,6 +16,7 @@ pub enum Error {
     UnboundFunction(u32),
     MissingReply(u32),
     AccessDenied,
+    PageFault,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

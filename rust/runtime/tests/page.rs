@@ -1,0 +1,157 @@
+#![forbid(unsafe_code)]
+use loom_runtime::{
+    access::AccessHost,
+    host::Effect,
+    layout::{
+        box_model::Size,
+        engine::TextAnswer,
+        page::{TextHost, TextItem},
+    },
+    model::{Trust, Value},
+    page::{Page, Scroll, Surface},
+    session::{Event, OpenError},
+    values::Error,
+};
+
+fn document() -> Vec<u8> {
+    let hex = "4c4f4f4d09000600016e04526f772005726f7773200775706461746564046d6f72650000010103060005010100010200030005020200060003010000030206000300050301000600010200000304040104040300020001020b000328001000032701002801012204032801000d000001010c00000102030105000000070000";
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+#[derive(Default)]
+struct Host {
+    calls: usize,
+    fault: bool,
+}
+
+impl AccessHost for Host {}
+impl TextHost for Host {
+    fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer {
+        assert!(!self.fault);
+        self.calls += 1;
+        TextAnswer {
+            size: Size {
+                width: (item.text.len() as f64 * 7.).min(max_width),
+                height: 16.,
+            },
+            reusable: true,
+        }
+    }
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+
+fn surface() -> Surface {
+    Surface {
+        viewport: Size {
+            width: 320.,
+            height: 150.,
+        },
+        accessibility: true,
+        ..Surface::default()
+    }
+}
+
+#[test]
+fn rows_preserve_emitted_values_and_idle_reuses_the_snapshot() {
+    let data = document();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let first = page.snapshot().unwrap();
+    assert!(!first.display.layers.is_empty());
+    assert!(!first.access.is_empty());
+    let count = first.session.instances().len();
+    let updated = page
+        .step(&[Event::Handler("more", &[])], &[], surface(), &mut host)
+        .unwrap();
+    assert_eq!(updated.session.state()[0], Value::Int(4));
+    assert!(updated.session.instances().len() > count);
+    let [Effect::Emit { name, args }] = updated.session.effects() else {
+        panic!()
+    };
+    let values = updated.session.values();
+    assert_eq!(values.string(*name).unwrap(), "updated");
+    assert_eq!(values.text(args[0]).unwrap(), "rows 4");
+    let revision = updated.revision;
+    let layers = updated.display.layers.as_ptr();
+    let calls = host.calls;
+    assert!(calls > 0);
+    let idle = page
+        .step(&[Event::Clock(1.)], &[], surface(), &mut host)
+        .unwrap();
+    assert_eq!(idle.revision, revision);
+    assert_eq!(idle.display.layers.as_ptr(), layers);
+    assert_eq!(host.calls, calls);
+    assert!(idle.session.effects().is_empty());
+}
+
+#[test]
+fn presentation_keys_cover_resource_changes_and_new_sessions() {
+    let data = document();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let other = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let first = page.snapshot().unwrap();
+    assert_ne!(first.session_id, other.snapshot().unwrap().session_id);
+    let (mut revision, mut resources) = (first.revision, first.resources);
+    let mut next = surface();
+    for i in 0..3 {
+        match i {
+            0 => next.dark = true,
+            1 => next.grid.backing = 2.,
+            _ => next.resources += 1,
+        }
+        let calls = host.calls;
+        let view = page.step(&[], &[], next, &mut host).unwrap();
+        assert!(view.revision > revision && view.resources > resources);
+        assert!(host.calls > calls);
+        (revision, resources) = (view.revision, view.resources);
+    }
+    assert!(matches!(
+        page.step(
+            &[],
+            &[Scroll {
+                instance: u32::MAX,
+                distance: 1.
+            }],
+            next,
+            &mut host
+        ),
+        Err(Error::InvalidReference)
+    ));
+    next.grid.factor = f64::NAN;
+    assert!(matches!(
+        page.step(&[], &[], next, &mut host),
+        Err(Error::InvalidReference)
+    ));
+    assert_eq!(page.snapshot().unwrap().revision, revision);
+}
+
+#[test]
+fn malformed_open_and_failed_projection_cannot_publish_partial_output() {
+    let data = document();
+    let mut host = Host::default();
+    assert!(matches!(
+        Page::open_bytes(&data[..3], Trust::Untrusted, &[], &[], surface(), &mut host),
+        Err(OpenError::Decode(_))
+    ));
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    host.fault = true;
+    let next = Surface {
+        resources: 1,
+        ..surface()
+    };
+    assert!(matches!(
+        page.step(&[], &[], next, &mut host),
+        Err(Error::PageFault)
+    ));
+    assert!(matches!(page.snapshot(), Err(Error::PageFault)));
+    assert!(matches!(
+        page.step(&[], &[], surface(), &mut host),
+        Err(Error::PageFault)
+    ));
+}

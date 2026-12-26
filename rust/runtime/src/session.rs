@@ -166,6 +166,7 @@ struct FrameState {
 }
 
 pub struct Session<'a> {
+    projecting: bool,
     environment_revision: u64,
     slot_revisions: Vec<u64>,
     document: Document<'a>,
@@ -744,6 +745,7 @@ impl<'a> Session<'a> {
         turn.budget.check_time()?;
         let next_identity = turn.ids.next();
         Ok(Self {
+            projecting: false,
             environment_revision: 1,
             slot_revisions: vec![1; document.slots.len()],
             hosts,
@@ -866,6 +868,13 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub(crate) fn project<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        self.projecting = true;
+        let result = work(self);
+        self.projecting = false;
+        result
+    }
+
     pub fn animation_ms(&self) -> u32 {
         self.frame.animation_ms
     }
@@ -914,8 +923,10 @@ impl<'a> Session<'a> {
             _ => false,
         };
         if idle {
-            self.frame.effects.clear();
-            self.frame.animation_ms = 0;
+            if !self.projecting {
+                self.frame.effects.clear();
+                self.frame.animation_ms = 0;
+            }
             return Ok(());
         }
         if let [Event::Set(slot, input)] = events
@@ -926,7 +937,9 @@ impl<'a> Session<'a> {
             && self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 4
         {
             self.set_scalar_tree(*slot, *input)?;
-            self.frame.animation_ms = 0;
+            if !self.projecting {
+                self.frame.animation_ms = 0;
+            }
             return Ok(());
         }
         if self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 2
@@ -940,6 +953,13 @@ impl<'a> Session<'a> {
             }
         }
         let mut next = FrameState::default();
+        if self.projecting {
+            next.animation_ms = self.frame.animation_ms;
+            for effect in self.effects() {
+                next.effects
+                    .push(effect.transfer(self.values(), &mut next.arena)?);
+            }
+        }
         next.usage = self.frame.usage.clone();
         next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
         next.pending = self

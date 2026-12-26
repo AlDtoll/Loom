@@ -209,3 +209,48 @@ pub(crate) fn arguments_match(
     arena.rewind(mark);
     matched
 }
+
+impl Effect {
+    pub(crate) fn transfer(&self, values: Values<'_>, arena: &mut Arena) -> Result<Self> {
+        let mut copy = |args: &[Value]| {
+            args.iter()
+                .map(|&v| values.transfer(v, arena, 0))
+                .collect::<Result<Vec<_>>>()
+        };
+        Ok(match *self {
+            Self::Await {
+                request,
+                branch,
+                function,
+                ref args,
+                deadline,
+            } => Self::Await {
+                request,
+                branch,
+                function,
+                args: copy(args)?,
+                deadline,
+            },
+            Self::CancelAwait { request, branch } => Self::CancelAwait { request, branch },
+            Self::Action { function, ref args } => Self::Action {
+                function,
+                args: copy(args)?,
+            },
+            Self::Emit { name, ref args } => Self::Emit {
+                name,
+                args: copy(args)?,
+            },
+            Self::Subscribe {
+                slot,
+                function,
+                ref args,
+                generation,
+            } => Self::Subscribe {
+                slot,
+                function,
+                args: copy(args)?,
+                generation,
+            },
+        })
+    }
+}
