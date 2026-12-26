@@ -1063,6 +1063,36 @@ fn value_and_work_limits() {
 }
 
 #[test]
+fn literal_replacement_respects_exact_byte_capacity() {
+    let c = Constants::default();
+    for needle in ["ab", "π", "🙂"] {
+        let mut a = Arena::default();
+        let replacement = a.push_text("more!").unwrap();
+        let pattern = a.push_text(needle).unwrap();
+        let exact = "x".repeat(STRING_BYTES - 10);
+        let source = a.string(format!("{needle}{exact}{needle}")).unwrap();
+        let too_big = a.string(format!("{needle}{exact}{needle}x")).unwrap();
+        let before = a.used_bytes();
+        assert_eq!(
+            call(&c, &mut a, 45, &[too_big, pattern, replacement]),
+            Ok(Null)
+        );
+        assert_eq!(a.used_bytes(), before);
+        let String(id) = call(&c, &mut a, 45, &[source, pattern, replacement]).unwrap() else {
+            panic!()
+        };
+        let result = Values {
+            constants: &c,
+            arena: &a,
+        }
+        .string(id)
+        .unwrap();
+        assert_eq!(result.len(), STRING_BYTES);
+        assert_eq!(result, format!("more!{exact}more!"));
+    }
+}
+
+#[test]
 fn unchanged_results_keep_their_indices() {
     let c = Constants::default();
     let mut a = Arena::default();
@@ -1083,6 +1113,20 @@ fn unchanged_results_keep_their_indices() {
     }
     assert_eq!(a.used_bytes(), bytes);
     let one = a.list(&[original]).unwrap();
+    let single = a.push_text("A").unwrap();
+    let title = a.push_text("Hello World!").unwrap();
+    let crlf = a.push_text("\r\n").unwrap();
+    let before = a.used_bytes();
+    assert_eq!(call(&c, &mut a, 12, &[one]), Ok(original));
+    assert_eq!(
+        call(&c, &mut a, 14, &[Int(1), original, other]),
+        Ok(original)
+    );
+    assert_eq!(call(&c, &mut a, 20, &[one]), Ok(one));
+    assert_eq!(call(&c, &mut a, 20, &[single]), Ok(single));
+    assert_eq!(call(&c, &mut a, 20, &[crlf]), Ok(crlf));
+    assert_eq!(call(&c, &mut a, 105, &[title]), Ok(title));
+    assert_eq!(a.used_bytes(), before);
     let rich = spans::rich::parse(&c, &mut a, one).unwrap();
     let before = a.used_bytes();
     assert_eq!(call(&c, &mut a, 1, &[rich]), Ok(original));

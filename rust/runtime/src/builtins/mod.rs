@@ -148,8 +148,11 @@ pub(crate) fn call(
             _ => return collection::call(constants, arena, op, args),
         },
         12 => {
+            if let [item @ String(_)] = list {
+                return Ok(*item);
+            }
             let sep = if args.len() > 1 {
-                v.text(b)?
+                text::text(v, b)?
             } else {
                 ", ".into()
             };
@@ -199,7 +202,10 @@ pub(crate) fn call(
             } else {
                 forms.len() - 1
             };
-            let text = v.text(forms[index])?;
+            let text = text::text(v, forms[index])?;
+            if matches!(forms[index], String(_)) && !text.contains('#') {
+                return Ok(forms[index]);
+            }
             let value = n.to_string();
             if text.len() + text.matches('#').count() * (value.len() - 1) > STRING_BYTES {
                 return Ok(Null);
@@ -312,6 +318,7 @@ pub(crate) fn call(
             sum
         }
         20 if matches!(a, String(_)) => return text::call(constants, arena, op, args),
+        20 if matches!(a, List(_)) && list.len() <= 1 => a,
         20 => arena.list(&list.iter().rev().copied().collect::<Vec<_>>())?,
         21 => {
             let List(mut range) = a else { return Ok(Null) };

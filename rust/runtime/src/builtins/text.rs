@@ -200,6 +200,9 @@ pub(super) fn call(
     }
     let result = match op {
         20 => {
+            if source.len() <= 1 || source == "\r\n" {
+                return Ok(a);
+            }
             plain(&source)?;
             let mut out = std::string::String::with_capacity(source.len());
             let mut end = source.len();
@@ -309,10 +312,10 @@ pub(super) fn call(
             }
             if needle.len() == 1 {
                 let byte = needle.as_bytes()[0];
-                let count = source.bytes().filter(|&b| b == byte).count();
-                if count == 0 {
+                if !source.as_bytes().contains(&byte) {
                     return Ok(a);
                 }
+                let count = source.bytes().filter(|&b| b == byte).count();
                 let size = source.len() - count + count * replacement.len();
                 if size > STRING_BYTES {
                     return Ok(Null);
@@ -345,12 +348,17 @@ pub(super) fn call(
                     std::string::String::from_utf8(out).map_err(|_| Error::InvalidReference)?,
                 );
             }
-            let count = source.matches(needle).count();
-            if count == 0 {
+            if !source.contains(needle) {
                 return Ok(a);
             }
-            if source.len() - count * needle.len() + count * replacement.len() > STRING_BYTES {
-                return Ok(Null);
+            if replacement.len() > needle.len() {
+                let extra = replacement.len() - needle.len();
+                let capacity = (STRING_BYTES - source.len()) / extra;
+                if capacity < source.len() / needle.len()
+                    && source.matches(needle).nth(capacity).is_some()
+                {
+                    return Ok(Null);
+                }
             }
             source.replace(needle, replacement)
         }
@@ -364,7 +372,7 @@ pub(super) fn call(
         }
         105 => {
             let mut start = true;
-            let mut out = std::string::String::with_capacity(source.len());
+            let mut out = std::string::String::new();
             let bytes = source.as_bytes();
             for (i, &b) in bytes.iter().enumerate() {
                 let ch = match b {
@@ -388,9 +396,23 @@ pub(super) fn call(
                     }
                     _ => return Err(Error::Unsupported("Foundation capitalization")),
                 };
+                if out.is_empty() {
+                    if ch == b {
+                        continue;
+                    }
+                    out.reserve(source.len());
+                    out.push_str(&source[..i]);
+                }
                 out.push(ch as char);
             }
-            out
+            if out.is_empty() {
+                if matches!(a, String(_)) {
+                    return Ok(a);
+                }
+                source.into_owned()
+            } else {
+                out
+            }
         }
         108 => {
             let mode = match b {
