@@ -179,6 +179,29 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Snapshot<'_, 'doc>> {
+        self.reconfigure(surface, host, |session| {
+            session.refresh_environment(environment)
+        })
+    }
+
+    pub fn suspend_sources(&mut self) -> Vec<(SlotId, u64)> {
+        self.session.suspend_sources()
+    }
+
+    pub fn activate_sources(
+        &mut self,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<Snapshot<'_, 'doc>> {
+        self.reconfigure(surface, host, Session::activate_sources)
+    }
+
+    fn reconfigure(
+        &mut self,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        update: impl FnOnce(&mut Session<'doc>) -> Result<()>,
+    ) -> Result<Snapshot<'_, 'doc>> {
         if self.failed {
             return Err(Error::PageFault);
         }
@@ -188,7 +211,7 @@ impl<'doc> Page<'doc> {
                 .interaction
                 .as_ref()
                 .map(|state| state.controls.capture_instances(self.session.instances()));
-            self.session.refresh_environment(environment)?;
+            update(&mut self.session)?;
             self.present(surface, host, true)?;
             if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
                 state

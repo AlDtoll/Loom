@@ -152,6 +152,12 @@ pub enum Event<'a> {
         value: Input<'a>,
     },
     Handler(&'a str, &'a [Input<'a>]),
+    SourceHandler {
+        slot: SlotId,
+        generation: u64,
+        name: &'a str,
+        arguments: &'a [Input<'a>],
+    },
     ActivateWith {
         instance: u32,
         property: u16,
@@ -217,6 +223,7 @@ pub struct Session<'a> {
     document: Document<'a>,
     hosts: Hosts<'a>,
     live_sources: bool,
+    source_floor: u64,
     trust: Trust,
     frame: FrameState,
     revision: u64,
@@ -327,20 +334,25 @@ impl Turn<'_, '_> {
         Ok(())
     }
 
-    fn sources(&mut self, previous: Option<(&[Subscription], Option<Values<'_>>)>) -> Result<()> {
-        let mut delivered = self.subscribe(previous)?;
+    fn sources(
+        &mut self,
+        floor: u64,
+        previous: Option<(&[Subscription], Option<Values<'_>>)>,
+    ) -> Result<()> {
+        let mut delivered = self.subscribe(floor, previous)?;
         for _ in 0..if previous.is_some() { 7 } else { 8 } {
             if !delivered {
                 break;
             }
             let prior = std::mem::take(&mut self.state.subscriptions);
-            delivered = self.subscribe(Some((&prior, None)))?;
+            delivered = self.subscribe(floor, Some((&prior, None)))?;
         }
         Ok(())
     }
 
     fn subscribe(
         &mut self,
+        floor: u64,
         previous: Option<(&[Subscription], Option<Values<'_>>)>,
     ) -> Result<bool> {
         let mut delivered = false;
@@ -369,7 +381,7 @@ impl Turn<'_, '_> {
             let mut reads = self.state.reads.clone();
             reads.sort_unstable_by_key(|s| s.0);
             reads.dedup();
-            let mut generation = 1;
+            let mut generation = floor;
             let mut changed = true;
             if let Some((s, v)) = prior {
                 changed = s.args.len() != args.len();
@@ -380,19 +392,32 @@ impl Turn<'_, '_> {
                             Some(values) => values.transfer(old, &mut self.state.arena, 0)?,
                             None => old,
                         };
-                        if !self.values().equivalent(old, new)? {
+                        if std::mem::discriminant(&old) != std::mem::discriminant(&new)
+                            || !self.values().equivalent(old, new)?
+                        {
                             changed = true;
                             break;
                         }
                     }
                     self.state.arena.rewind(mark);
                 }
-                generation = s
-                    .generation
-                    .checked_add(u64::from(changed))
-                    .ok_or(Error::Limit("subscription generation"))?;
+                generation = s.generation;
             }
             if changed {
+                let highest = |list: &[Subscription]| {
+                    self.doc
+                        .sources
+                        .iter()
+                        .zip(list)
+                        .filter(|(other, _)| other.slot == source.slot)
+                        .map(|(_, sub)| sub.generation)
+                        .max()
+                        .unwrap_or(floor)
+                };
+                generation = highest(&self.state.subscriptions)
+                    .max(previous.map_or(floor, |(list, _)| highest(list)))
+                    .checked_add(1)
+                    .ok_or(Error::Limit("subscription generation"))?;
                 self.state.effects.push(Effect::Subscribe {
                     slot: source.slot,
                     function: call.function,
@@ -891,7 +916,7 @@ impl<'a> Session<'a> {
             budget: Budget::frame(),
         };
         if live_sources {
-            turn.sources(None)?;
+            turn.sources(0, None)?;
         }
         turn.build(document.root, None, &[], 0)?;
         turn.budget.check_time()?;
@@ -907,6 +932,7 @@ impl<'a> Session<'a> {
             projecting: false,
             environment_revision: 1,
             slot_revisions: vec![1; document.slots.len()],
+            source_floor: 0,
             hosts,
             live_sources,
             next_identity,
@@ -1128,6 +1154,40 @@ impl<'a> Session<'a> {
         self.dispatch(events, &[])
     }
 
+    pub fn active_subscriptions(&self) -> usize {
+        self.frame.subscriptions.len()
+    }
+
+    pub fn suspend_sources(&mut self) -> Vec<(SlotId, u64)> {
+        self.live_sources = false;
+        let retired = self
+            .document
+            .sources
+            .iter()
+            .zip(self.frame.subscriptions.drain(..))
+            .map(|(source, sub)| {
+                self.source_floor = self.source_floor.max(sub.generation);
+                (source.slot, sub.generation)
+            })
+            .collect();
+        self.frame
+            .effects
+            .retain(|effect| !matches!(effect, Effect::Subscribe { .. }));
+        retired
+    }
+
+    pub fn activate_sources(&mut self) -> Result<()> {
+        if self.live_sources {
+            return Ok(());
+        }
+        self.live_sources = true;
+        if let Err(error) = self.step(&[Event::Refresh]) {
+            self.live_sources = false;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn accepts_source(&self, slot: SlotId, generation: u64) -> bool {
         self.document
             .sources
@@ -1167,6 +1227,11 @@ impl<'a> Session<'a> {
             ] => !self.frame.pending.waiting(*request, *branch),
             [
                 Event::Source {
+                    slot, generation, ..
+                },
+            ]
+            | [
+                Event::SourceHandler {
                     slot, generation, ..
                 },
             ]
@@ -1409,7 +1474,19 @@ impl<'a> Session<'a> {
                     let value = input.value(&self.document.constants, &mut turn.state.arena)?;
                     turn.assign(slot, value)?;
                 }
-                Event::Handler(name, args) => {
+                Event::Handler(name, args)
+                | Event::SourceHandler {
+                    name,
+                    arguments: args,
+                    ..
+                } => {
+                    if let Event::SourceHandler {
+                        slot, generation, ..
+                    } = *event
+                        && !self.accepts_source(slot, generation)
+                    {
+                        continue;
+                    }
                     let Some(h) = self
                         .document
                         .handlers
@@ -1480,7 +1557,7 @@ impl<'a> Session<'a> {
             }
         }
         if self.live_sources {
-            turn.sources(Some((&self.frame.subscriptions, prior)))?;
+            turn.sources(self.source_floor, Some((&self.frame.subscriptions, prior)))?;
         }
         turn.state.reads.clear();
         turn.build(self.document.root, None, &[], 0)?;
