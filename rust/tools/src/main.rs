@@ -11,6 +11,25 @@ use std::{
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "lsp" => {
+            if let Some(arg) = args.iter().find(|a| a.as_str() != "--stdio") {
+                if arg.starts_with('-') {
+                    eprintln!("unknown option {arg} for loomc lsp")
+                } else {
+                    eprintln!("wrong number of arguments for loomc lsp. Run loomc help.")
+                }
+                return ExitCode::from(2);
+            }
+            ExitCode::from(
+                loom_tools::lsp::stream::serve(
+                    io::stdin(),
+                    io::stdout().lock(),
+                    Default::default(),
+                )
+                .unwrap_or(1),
+            )
+        }
+
         [cmd, args @ ..] if cmd == "check" => check_command::run(args),
         [cmd, args @ ..] if cmd == "docs" => {
             use loom_tools::docs::{lookup, quote, topics};

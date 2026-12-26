@@ -285,12 +285,33 @@ pub fn lookup(query: &str) -> Option<Cow<'static, str>> {
     }
     let words: Vec<_> = query.split_whitespace().collect();
     match words.as_slice() {
+        ["reference"] | ["reference", _] if words.len() == 1 || words[1].parse::<i64>().is_ok() => {
+            let part = words
+                .get(1)
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(1)
+                .max(1) as usize;
+            Some(Cow::Owned(
+                bounded("reference", &reference::reference(), part).into_owned(),
+            ))
+        }
+        ["grep", terms @ ..] if !terms.is_empty() => {
+            sections::grep(&terms.join(" "), "").map(Cow::Owned)
+        }
         [topic] => Some(bounded(topic, page(topic)?, 1)),
-        [topic, number] => Some(bounded(
+        [topic, number] if number.parse::<i64>().is_ok() => Some(bounded(
             topic,
             page(topic)?,
             number.parse::<i64>().ok()?.max(1) as usize,
         )),
+        [topic, rest @ ..] if !rest.is_empty() => {
+            sections::section(page(topic)?, &rest.join(" ")).map(Cow::Owned)
+        }
         _ => None,
     }
 }
+pub mod index_sources;
+pub mod reference;
+pub mod search;
+mod sections;
+mod vocabulary;

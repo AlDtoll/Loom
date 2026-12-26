@@ -73,6 +73,8 @@ pub struct Report {
     nodes: usize,
     issues: Vec<Issue>,
     costs: BTreeMap<PathBuf, Cost>,
+    budgets: BTreeMap<PathBuf, crate::budget::Budget>,
+    regressions: BTreeMap<PathBuf, Vec<String>>,
 }
 
 impl Report {
@@ -94,14 +96,71 @@ impl Report {
                     .map(|(path, cost)| format!(
                         "{}:{}",
                         quote(&path.to_string_lossy()),
-                        cost.json(false)
+                        cost.json(self.regressions.contains_key(path))
                     ))
                     .collect::<Vec<_>>()
                     .join(",")
             ),
         };
+        let extra = |key: &str, values: Vec<(&PathBuf, String)>| {
+            if values.is_empty() {
+                return String::new();
+            }
+            let body = if self.costs.len() == 1 {
+                values[0].1.clone()
+            } else {
+                format!(
+                    "{{{}}}",
+                    values
+                        .into_iter()
+                        .map(|(file, v)| format!("{}:{v}", quote(&file.to_string_lossy())))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            };
+            format!(",{}:{body}", quote(key))
+        };
+        let limits = extra(
+            "costLimit",
+            self.budgets
+                .iter()
+                .map(|(f, b)| (f, b.cost_json()))
+                .collect(),
+        );
+        let sources = extra(
+            "costLimitSource",
+            self.budgets
+                .keys()
+                .map(|f| {
+                    (
+                        f,
+                        quote(
+                            &f.with_extension("budget.json")
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy(),
+                        ),
+                    )
+                })
+                .collect(),
+        );
+        let regressions = extra(
+            "costRegressions",
+            self.regressions
+                .iter()
+                .map(|(f, items)| {
+                    (
+                        f,
+                        format!(
+                            "[{}]",
+                            items.iter().map(|s| quote(s)).collect::<Vec<_>>().join(",")
+                        ),
+                    )
+                })
+                .collect(),
+        );
         format!(
-            "{{\"checked\":{}{cost},\"files\":{},\"issues\":[{}],\"nodes\":{},\"ok\":{}}}",
+            "{{\"checked\":{}{cost}{limits}{sources}{regressions},\"files\":{},\"issues\":[{}],\"nodes\":{},\"ok\":{}}}",
             self.checked,
             self.files,
             self.issues
@@ -175,8 +234,10 @@ impl Report {
             }
             lines.push(line);
         }
-        if self.costs.len() == 1
-            && let Some((file, cost)) = self.costs.first_key_value()
+        for (file, cost) in self
+            .costs
+            .iter()
+            .filter(|(file, _)| self.costs.len() == 1 || self.regressions.contains_key(*file))
         {
             lines.push(cost.text(&file.to_string_lossy()));
             lines.extend(cost.top.iter().map(|c| c.text()));
@@ -193,7 +254,7 @@ fn is_sidecar(path: &Path) -> bool {
     })
 }
 
-fn files(path: &Path) -> Result<Vec<PathBuf>, String> {
+pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     if path.is_file() {
         let mut found = vec![path.to_owned()];
         if !is_sidecar(path) && path.extension().is_some_and(|e| e == "loom") {
@@ -316,11 +377,14 @@ impl Environment {
         } else {
             &self.libraries
         };
+        let root = crate::files::module_root(file);
+        let resolve =
+            |name: &str, importer: Option<&str>| crate::files::module(root, name, importer);
         let options = Options {
             trust: self.trust,
             prelude: self.prelude.as_ref(),
             libraries,
-            resolver: None,
+            resolver: Some(&resolve),
             source_id: file.to_str(),
             lints: true,
             pixels: false,
@@ -333,30 +397,43 @@ impl Environment {
                 .map(|e| Issue::compiler(file, if e.strict { "error" } else { "warning" }, e)),
         );
         report.nodes += compiled.document.nodes.len();
-        report.costs.insert(
-            file.to_owned(),
-            Cost::estimate(&compiled.document, |_| None),
-        );
-        if file.with_extension("budget.json").exists() {
-            return Err(Issue::new(
-                file,
-                "error",
-                "budget validation is unavailable in the Rust tools",
-            ));
+        let cost = Cost::estimate(&compiled.document, |_| None);
+        let presentation = compiled
+            .document
+            .meta
+            .get("presentation")
+            .and_then(|v| v.as_str())
+            .unwrap_or("screen");
+        let budget = crate::budget::Budget::load(&file.with_extension("budget.json"), presentation)
+            .map_err(|e| Issue::new(file, "error", e))?;
+        if !budget.costs.is_empty() {
+            let over = budget.regressions(&cost);
+            if !over.is_empty() {
+                report.issues.extend(
+                    over.iter()
+                        .map(|s| Issue::new(file, "warning", format!("screen cost budget: {s}"))),
+                );
+                report.regressions.insert(file.into(), over);
+            }
+            report.budgets.insert(file.into(), budget);
         }
+        report.costs.insert(file.into(), cost);
         report.checked += 1;
         Ok(())
     }
 
     pub fn check(&self, path: &Path) -> Result<Report, String> {
-        let paths = files(path)?;
+        self.check_files(&input_files(path)?)
+    }
+
+    pub fn check_files(&self, paths: &[PathBuf]) -> Result<Report, String> {
         let all = paths.iter().map(PathBuf::as_path).collect();
         let mut report = Report {
             files: paths.len(),
             sidecars: paths.iter().filter(|p| is_sidecar(p)).count(),
             ..Default::default()
         };
-        for file in &paths {
+        for file in paths {
             let result = fs::read_to_string(file)
                 .map_err(|e| Issue::new(file, "error", e.to_string()))
                 .and_then(|s| {
