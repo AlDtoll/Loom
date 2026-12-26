@@ -1136,3 +1136,48 @@ fn emit_counts_only_nested_handlers_then_forwards_at_the_swift_boundary() {
     assert!(page.effects().is_empty());
     assert_eq!(page.state()[0], Value::Int(12));
 }
+
+#[test]
+fn updated_local_reaches_row_expressions_and_taps_and_rebuilds_at_branch_flip() {
+    let data = bytes(
+        "4c4f4f4d0400040008706f736974696f6e0474617073044d6f7265000201030002030000060301000003040602020200090101010201040200020106000901010302000201060003020000031406090101000104080300010001010003000200010323030000100102270003042801020101030001000005030013000001030f000126010501041c00012701000300020500000001060700000700",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let labels = |s: &Session<'_>| {
+        s.properties()
+            .iter()
+            .filter(|p| p.key == 0)
+            .map(|p| s.values().text(p.value).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let ptr = page.instances().as_ptr();
+    for n in [2, 4] {
+        page.step(&[Event::Set(SlotId(0), Input::Int(n))]).unwrap();
+        assert_eq!(page.instances().as_ptr(), ptr);
+        assert_eq!(
+            labels(&page),
+            [n * 2, n * 2, n * 2 + 1].map(|v| v.to_string())
+        );
+    }
+    let tap = page
+        .instances()
+        .iter()
+        .rposition(|i| {
+            i.properties
+                .slice(page.properties())
+                .unwrap()
+                .iter()
+                .any(|p| p.key == 35)
+        })
+        .unwrap();
+    page.step(&[Event::Activate {
+        instance: tap as u32,
+        property: 35,
+    }])
+    .unwrap();
+    assert_eq!(page.state()[1], Value::Int(9));
+    page.step(&[Event::Set(SlotId(0), Input::Int(6))]).unwrap();
+    assert!(page.changed().is_none());
+    assert_eq!(labels(&page), ["12", "12", "13", "More"]);
+}

@@ -1,5 +1,6 @@
 mod changes;
 mod edits;
+mod locals;
 mod row_facts;
 mod row_inputs;
 pub use row_facts::RowFacts;
@@ -152,6 +153,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    local_plan: Option<locals::Plan>,
     usage: restricted::StateUsage,
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
@@ -415,7 +417,11 @@ impl Turn<'_, '_> {
                     dependency: self.state.reads.iter().copied().min_by_key(|s| s.0),
                 });
             }
-            if node.kind == 28 || matches!(prop.key, 39 | 40 | 276 | 290) {
+            let single_local = node.kind == 28
+                && props.len() == 1
+                && node.locals as usize == scope.len()
+                && prop.key == 39;
+            if !single_local && (node.kind == 28 || matches!(prop.key, 39 | 40 | 276 | 290)) {
                 self.state.dependencies.require_rebuild(&self.state.reads);
             } else {
                 self.state.dependencies.add(
@@ -893,10 +899,12 @@ impl<'a> Session<'a> {
                 budget: Budget::frame(),
             };
             let mut patches = Vec::new();
+            let mut local_update = None;
             for n in 0..turn.state.dependencies.affected(slot).len() {
                 let id = turn.state.dependencies.affected(slot)[n];
                 let consumer = turn.state.dependencies.consumer(id);
                 let property = consumer.property;
+                let owner = consumer.instance;
                 turn.state.reads.clear();
                 let value = match consumer.source {
                     PropertyValue::Expression(expr) => {
@@ -917,15 +925,34 @@ impl<'a> Session<'a> {
                     return Ok(None);
                 }
                 patches.push((id, property, value, turn.state.reads.clone()));
+                if turn.state.instances[owner as usize].kind == 28 && value != prior.value {
+                    if local_update.is_some() {
+                        rebuild = true;
+                        return Ok(None);
+                    }
+                    local_update = locals::Plan::stage(&mut turn, owner, value)?;
+                    if local_update.is_none() {
+                        rebuild = true;
+                        return Ok(None);
+                    }
+                }
             }
             turn.budget.check_time()?;
-            Ok(Some(patches))
+            Ok(Some((patches, local_update)))
         })();
         match result {
-            Ok(Some(patches)) => {
+            Ok(Some((patches, local_update))) => {
                 self.frame.reused.clear();
                 let changed = self.frame.changed.get_or_insert_with(Vec::new);
                 changed.clear();
+                if let (Some(plan), Some(update)) = (&self.frame.local_plan, local_update) {
+                    plan.apply(
+                        update,
+                        &mut self.frame.locals,
+                        &mut self.frame.properties,
+                        changed,
+                    );
+                }
                 for (id, property, value, reads) in patches {
                     if self.frame.properties[property].key != 38
                         && self.frame.properties[property].value != value
