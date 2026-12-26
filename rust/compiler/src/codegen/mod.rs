@@ -8,6 +8,7 @@ mod modifiers;
 mod modules;
 mod pixels;
 mod repair;
+mod scans;
 mod scene3d;
 mod shaders;
 mod types;
@@ -523,7 +524,8 @@ pub use prelude::Prelude;
 pub type Resolver<'r> = &'r dyn Fn(&str, Option<&str>) -> std::result::Result<ModuleSource, String>;
 
 pub(crate) fn compile(source: &str, options: &crate::Options, performance_checks: bool) -> Result<Compiled> {
-    let mut codegen = codegen(source, options, options.lints)?;
+    let scans = performance_checks && options.lints && !source.as_bytes().contains(&1);
+    let (mut codegen, original) = codegen(source, options, options.lints, scans)?;
     let before_codegen = codegen.warnings.len();
     codegen.performance_checks = performance_checks && options.lints;
     let result = codegen.run(source);
@@ -535,12 +537,16 @@ pub(crate) fn compile(source: &str, options: &crate::Options, performance_checks
         }
         codegen.placed(e)
     })?;
+    if scans {
+        let found = scans::warnings(original.as_ref().unwrap_or(&codegen.file), source, &codegen);
+        codegen.warnings.extend(found);
+    }
     Ok(Compiled { document, warnings: codegen.warnings })
 }
 
 pub(crate) fn contract(source: &str, options: &crate::Options) -> Result<Contract> {
     let libraries = options.libraries;
-    let mut codegen = codegen(source, options, false)?;
+    let (mut codegen, _) = codegen(source, options, false, false)?;
     codegen.notes = Some(Notes::default());
     let result = codegen.run(source);
     codegen.spend(0, None)?;
@@ -558,12 +564,18 @@ pub(crate) fn contract(source: &str, options: &crate::Options) -> Result<Contrac
     Ok(Contract::new(&codegen.file, &document, notes, imported.into_iter().collect(), type_of))
 }
 
-fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Result<Codegen<'a>> {
+fn codegen<'a>(
+    source: &str,
+    options: &crate::Options<'a>,
+    lints: bool,
+    scans: bool,
+) -> Result<(Codegen<'a>, Option<FileAst>)> {
     let crate::Options { trust, prelude, libraries, resolver, source_id, pixels, .. } = *options;
     if trust != crate::Trust::App && source.len() > 1 << 20 {
         return Err(CompileError::new("source is larger than 1 MiB", 1, 1));
     }
     let (mut file, warnings) = crate::parser::document(source, lints)?;
+    let original = (scans && (pixels || prelude.is_some() || !file.module_imports.is_empty())).then(|| file.clone());
     let source_is_module = modules::is_module(&file);
     let mut pixel_lets = HashMap::new();
     if pixels {
@@ -651,7 +663,7 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
     codegen.pixels = pixels;
     codegen.scale_slot = codegen.file.state.len() as i32;
     codegen.pixel_lets = pixel_lets;
-    Ok(codegen)
+    Ok((codegen, original))
 }
 
 impl<'a> Codegen<'a> {

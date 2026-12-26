@@ -508,8 +508,10 @@ impl Parser {
                 self.expect(")")?;
             }
             let body = self.view_block()?;
-            f.components
-                .insert(name.clone(), std::rc::Rc::new(Component { name, params, body, param_types: annotations }));
+            f.components.insert(
+                name.clone(),
+                std::rc::Rc::new(Component { name, params, body, param_types: annotations, loc: declaration }),
+            );
         } else {
             if self.is_symbol("}") {
                 return Err(self.surplus_brace());

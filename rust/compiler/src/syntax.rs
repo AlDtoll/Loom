@@ -110,6 +110,7 @@ pub enum View {
 
 #[derive(Clone, Debug)]
 pub struct Component {
+    pub loc: Location,
     pub name: String,
     pub params: Vec<(String, Option<Expr>)>,
     pub body: Vec<View>,

@@ -95,3 +95,93 @@ impl Repair {
         Some(Box::new(Fix(vec![Edit { offset: line.start, old: self.text(line.start..end), new: String::new() }])))
     }
 }
+
+use std::collections::{HashMap, HashSet};
+
+pub(super) struct Shared<'a> {
+    pub search: &'a str,
+    pub offset: usize,
+    pub pass: usize,
+    pub inner: HashSet<&'a str>,
+}
+
+pub(super) struct Hoist<'a> {
+    repair: Repair,
+    taken: HashSet<&'a str>,
+    names: HashMap<(usize, String), String>,
+}
+
+impl Repair {
+    fn statement(&self, offset: usize) -> Option<(usize, &'static str)> {
+        let tail = self.units.get(offset..)?;
+        if tail.starts_with(&[102, 111, 114, 32]) {
+            return Some((offset, "for"));
+        }
+        let line = self.line(offset);
+        let start = line.start + self.units[line.clone()].iter().take_while(|&&c| c == 32 || c == 9).count();
+        (start > line.start && start < offset && self.units[start..].starts_with(&[108, 101, 116, 32]))
+            .then_some((start, "let"))
+    }
+}
+
+impl<'a> Hoist<'a> {
+    pub fn new(source: &'a str) -> Self {
+        Self { repair: Repair::new(source), taken: words(source).collect(), names: HashMap::new() }
+    }
+
+    pub fn fix(&mut self, target: &Shared<'_>, shared: &[(usize, Shared<'_>)]) -> Option<Box<Fix>> {
+        let r = &self.repair;
+        let (place, word) = r.statement(target.pass)?;
+        if place >= target.offset {
+            return None;
+        }
+        let name = target.search;
+        let first = r.call(name, target.offset)?;
+        let expression = r.text(first.clone());
+        let mut offsets: Vec<usize> = shared
+            .iter()
+            .filter_map(|(_, s)| {
+                if s.search != name
+                    || words(&expression).any(|w| s.inner.contains(w))
+                    || r.statement(s.pass)?.0 != place
+                {
+                    return None;
+                }
+                let range = r.call(name, s.offset)?;
+                (r.units[range] == r.units[first.clone()]).then_some(s.offset)
+            })
+            .collect();
+        if !offsets.contains(&target.offset) {
+            return None;
+        }
+        offsets.sort_unstable();
+        let key = (place, expression.clone());
+        let local = if let Some(known) = self.names.get(&key) {
+            known.clone()
+        } else {
+            let mut chars = name.chars();
+            let base = format!("shared{}{}", chars.next()?.to_uppercase(), chars.as_str());
+            let fresh = (1..=99)
+                .map(|i| if i == 1 { base.clone() } else { format!("{base}{i}") })
+                .find(|s| !self.taken.contains(s.as_str()) && !self.names.values().any(|v| v == s))?;
+            self.names.insert(key, fresh.clone());
+            fresh
+        };
+        if word == "for" {
+            let head = r.text(place..first.start);
+            if let Some(index) = head.find(&format!(" in {expression} ")) {
+                offsets.push(place + head[..index].encode_utf16().count() + 4);
+            }
+        }
+        let line = r.text(r.line(place));
+        let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+        let end = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+        let mut edits = vec![Edit {
+            offset: place,
+            old: word.into(),
+            new: format!("let {local} = {expression}{end}{indent}{word}"),
+        }];
+        edits.extend(offsets.into_iter().map(|offset| Edit { offset, old: expression.clone(), new: local.clone() }));
+        Some(Box::new(Fix(edits)))
+    }
+}

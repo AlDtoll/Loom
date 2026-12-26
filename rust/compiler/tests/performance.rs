@@ -90,3 +90,36 @@ fn remove_only_an_unused_unambiguous_clock_declaration() {
         assert!(found.iter().any(|w| w.message.contains("keeps waking") && w.fix.is_none()));
     }
 }
+
+fn scans(source: &str, performance: bool) -> Vec<CompileError> {
+    let input = format!("state items = []\nstate others = []\nstate me = 1\nstate open = false\n{source}");
+    warnings(&input, performance).into_iter().filter(|w| w.message.contains("goes through the whole list ")).collect()
+}
+
+#[test]
+fn repeated_search_analysis_honors_work_limits() {
+    for (count, depth, expected) in [(8, 4, 1), (33, 60, 0)] {
+        let mut source = String::from("func f0(a) = sum(items, x => x.size)\n");
+        for i in (1..count).rev() {
+            source += &format!("func f{i}(a) = {}f{}(a){}\n", "abs(".repeat(depth), i - 1, ")".repeat(depth));
+        }
+        source += &format!(
+            "ScrollView {{ List {{ for row in items key row.id {{ Text(str(f{}(row.id - row.id)))\nText(str(sum(items, x => x.size))) }} }} }}",
+            count - 1
+        );
+        assert_eq!(scans(&source, true).len(), expected);
+        assert!(scans(&source, false).is_empty());
+    }
+    let terms = (0..70).map(|n| n.to_string()).collect::<Vec<_>>().join(" + ");
+    let source = format!(
+        "ScrollView {{ List {{ for row in items key row.id {{ Text(str(sum(items, x => x.size)))\nText(str({terms})) }} }} }}"
+    );
+    assert!(scans(&source, true).is_empty());
+}
+
+#[test]
+fn control_bytes_preclude_suggesting_source_offsets() {
+    let search = "str(count(filter(items, x => any(items, y => y.parent == x.id))))";
+    assert_eq!(scans(&format!(r#"VStack {{ Text("\({search}) \(me)") }}"#), true).len(), 1);
+    assert!(scans(&format!("VStack {{ Text(\"\u{1}{search}\u{2} \\(me)\") }}"), true).is_empty());
+}
