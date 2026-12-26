@@ -8,6 +8,7 @@ pub struct Pose {
     pub offset: [f64; 2],
     pub scale: [f64; 3],
     pub rotation: f64,
+    pub flips: bool,
 }
 
 impl Default for Pose {
@@ -16,6 +17,7 @@ impl Default for Pose {
             offset: [0.0; 2],
             scale: [1.0; 3],
             rotation: 0.0,
+            flips: false,
         }
     }
 }
@@ -34,6 +36,7 @@ pub struct Paint {
     pub align: Align,
     pub clips: bool,
     pub corners: bool,
+    pub natural: bool,
 }
 
 impl Default for Paint {
@@ -51,6 +54,7 @@ impl Default for Paint {
             align: Align::Start,
             clips: false,
             corners: false,
+            natural: false,
         }
     }
 }
@@ -74,6 +78,7 @@ pub(crate) mod key {
     pub const SCALE_X: u16 = 146;
     pub const SCALE_Y: u16 = 147;
     pub const Z_INDEX: u16 = 174;
+    pub const FLIPS: u16 = 258;
 }
 
 fn or(value: f64, default: f64) -> f64 {
@@ -96,6 +101,7 @@ impl Paint {
             key::OPACITY => self.opacity = or(value.finite(), 1.0),
             key::Z_INDEX => self.depth = or(value.double().unwrap_or(0.0), -1000.0).clamp(-1000.0, 1000.0),
             key::TEXT_ALIGN => {
+                self.natural = value.text() == Some("natural");
                 self.align = match value.text().unwrap_or("") {
                     "center" | "middle" => Align::Center,
                     "trailing" | "bottom" | "end" => Align::End,
@@ -124,11 +130,26 @@ impl Pose {
             key::SCALE_X => self.scale[1] = or(number, 1.0),
             key::SCALE_Y => self.scale[2] = or(number, 1.0),
             key::ROTATION => self.rotation = or(number, 0.0),
+            key::FLIPS => self.flips = value.truthy(),
             _ => {}
         }
     }
 
+    pub(crate) fn is_still(&self) -> bool {
+        let still = Self::default();
+        let bits = |pose: &Self| {
+            let [x, y] = pose.offset.map(f64::to_bits);
+            let [all, across, down] = pose.scale.map(f64::to_bits);
+            [x, y, all, across, down, pose.rotation.to_bits()]
+        };
+        !self.flips && bits(self) == bits(&still)
+    }
+
+    pub(crate) fn is_distorted(&self, mirrored: bool) -> bool {
+        self.rotation != 0.0 || self.scale != [1.0; 3] || self.flips && mirrored
+    }
+
     pub(crate) fn has(key: u16) -> bool {
-        matches!(key, key::OFFSET_X..=key::ROTATION | key::SCALE_X | key::SCALE_Y)
+        matches!(key, key::OFFSET_X..=key::ROTATION | key::SCALE_X | key::SCALE_Y | key::FLIPS)
     }
 }

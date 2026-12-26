@@ -556,6 +556,25 @@ impl Tree {
         span
     }
 
+    fn nth_laid(&self, e: u32, left: &mut usize) -> Option<u32> {
+        self.lists.slice(self.n(e).kids).iter().find_map(|&child| {
+            if self.style(child).has(flag::HIDDEN) {
+                None
+            } else if self.n(child).kind.transparent() {
+                self.nth_laid(child, left)
+            } else if *left == 0 {
+                Some(child)
+            } else {
+                *left -= 1;
+                None
+            }
+        })
+    }
+
+    pub fn chosen(&self, fits: u32) -> u32 {
+        self.nth_laid(fits, &mut (self.n(fits).choice as usize)).unwrap_or(NIL)
+    }
+
     fn append_laid(&self, e: u32, ids: &mut Vec<u32>) {
         for &child in self.lists.slice(self.n(e).kids) {
             if self.style(child).has(flag::HIDDEN) {

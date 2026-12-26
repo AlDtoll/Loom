@@ -1,7 +1,7 @@
 use super::box_model::Size;
 use super::page::{PageLayout, TextHost};
 use super::style::flag;
-use super::tree::{Kind, NIL, Tree};
+use super::tree::{Kind, NIL, Tree, bit};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Event, Session};
@@ -52,6 +52,7 @@ impl Margins {
 pub(super) struct Window {
     pub top: f64,
     pub length: f64,
+    moved: f64,
     pub scrolled: bool,
     pub across: bool,
 }
@@ -84,11 +85,25 @@ fn furthest(tree: &Tree, scroll: u32) -> f64 {
     }
 }
 
+fn starts_right(tree: &Tree, scroll: u32) -> bool {
+    tree.n(scroll).kind == Kind::HScroll && tree.n(scroll).has(bit::RTL)
+}
+
+pub(super) fn leading_offset(tree: &Tree, scroll: u32) -> f64 {
+    let x = tree.offset(scroll).x;
+    if starts_right(tree, scroll) && !tree.is_pager(scroll) {
+        furthest(tree, scroll) - x
+    } else {
+        x
+    }
+}
+
 fn list_place(tree: &Tree, rows: u32) -> Option<(u32, f64)> {
     let list = tree.host(rows)?;
     let across = tree.n(list).kind == Kind::HList;
     let padding = tree.style(list).padding;
-    let mut place = if across { padding.leading } else { padding.top };
+    let leading = if across { padding.leading } else { padding.top };
+    let mut place = leading;
     let mut node = list;
     loop {
         let frame = tree.n(node).frame;
@@ -96,44 +111,19 @@ fn list_place(tree: &Tree, rows: u32) -> Option<(u32, f64)> {
         let parent = tree.host(node)?;
         let kind = tree.n(parent).kind;
         if matches!(kind, Kind::Scroll | Kind::HScroll) {
-            let fits = (kind == Kind::HScroll) == across && !tree.is_pager(parent);
+            let along = tree.n(parent).has(bit::RTL) == tree.n(list).has(bit::RTL);
+            let fits = (kind == Kind::HScroll) == across
+                && !tree.is_pager(parent)
+                && (!across || along);
+            let place = if starts_right(tree, parent) {
+                tree.n(parent).frame.width + 2.0 * leading - tree.n(list).frame.width - place
+            } else {
+                place
+            };
             return fits.then_some((parent, place));
         }
         node = parent;
     }
-}
-
-fn window(tree: &Tree, rows: u32, viewport: Size) -> Option<Window> {
-    let list = tree.host(rows)?;
-    let state = tree.rows(rows);
-    if state.count() == 0 || state.offsets.len() != state.count() {
-        return None;
-    }
-    let across = tree.n(list).kind == Kind::HList;
-    let padding = tree.style(list).padding;
-    let mut origin = if across { padding.leading } else { padding.top };
-    let mut node = list;
-    let mut scroll = None;
-    loop {
-        let frame = tree.n(node).frame;
-        origin += if across { frame.x } else { frame.y };
-        let Some(parent) = tree.host(node) else { break };
-        if tree.n(parent).kind == if across { Kind::HScroll } else { Kind::Scroll } {
-            scroll = Some(parent);
-            break;
-        }
-        node = parent;
-    }
-    let (width, height) = scroll.map_or((viewport.width, viewport.height), |s| {
-        let frame = tree.n(s).frame;
-        (frame.width, frame.height)
-    });
-    Some(Window {
-        top: scroll.map_or(0.0, |s| position(tree, s)) - origin,
-        length: if across { width } else { height },
-        scrolled: scroll.is_some(),
-        across,
-    })
 }
 
 fn is_grid(tree: &Tree, rows: u32) -> bool {
@@ -147,17 +137,6 @@ fn first_row(tree: &Tree, rows: u32, from: f64) -> usize {
     }
     let row = state.offsets.partition_point(|&o| o <= from).saturating_sub(1);
     if is_grid(tree, rows) { state.row_start(row) } else { row }
-}
-
-fn concealed(tree: &Tree, rows: u32) -> bool {
-    let mut node = rows;
-    while node != NIL {
-        if tree.style(node).has(flag::HIDDEN) {
-            return true;
-        }
-        node = tree.n(node).parent;
-    }
-    false
 }
 
 fn holds_scrolled(tree: &Tree, e: u32) -> bool {
@@ -273,6 +252,83 @@ fn split(built: Vec<u32>, wanted: &Range<u32>) -> (Range<u32>, Vec<u32>) {
 }
 
 impl PageLayout {
+    fn window(&self, rows: u32, viewport: Size) -> Option<Window> {
+        let tree = &self.layout.tree;
+        let list = tree.host(rows)?;
+        let state = tree.rows(rows);
+        if state.count() == 0 || state.offsets.len() != state.count() {
+            return None;
+        }
+        let across = tree.n(list).kind == Kind::HList;
+        let padding = tree.style(list).padding;
+        let mut origin = if across { padding.leading } else { padding.top };
+        let mut node = list;
+        let mut scroll = None;
+        let (mut moved, mut distorted) = (0.0, false);
+        loop {
+            let frame = tree.n(node).frame;
+            origin += if across { frame.x } else { frame.y };
+            if self.poses.contains_key(&node) {
+                let pose = self.pose(node);
+                moved += pose.offset[usize::from(!across)];
+                distorted |= pose.is_distorted(tree.n(node).has(bit::RTL));
+            }
+            let Some(parent) = tree.host(node) else { break };
+            if tree.n(parent).kind == if across { Kind::HScroll } else { Kind::Scroll } {
+                scroll = Some(parent);
+                break;
+            }
+            node = parent;
+        }
+        let (width, height) = scroll.map_or((viewport.width, viewport.height), |s| {
+            let frame = tree.n(s).frame;
+            (frame.width, frame.height)
+        });
+        let offset = scroll.map_or(0.0, |s| position(tree, s));
+        let shown = if across { width } else { height };
+        let top = if distorted {
+            0.0
+        } else if across && tree.n(list).has(bit::RTL) {
+            let extent = tree.n(list).frame.width - 2.0 * padding.leading;
+            extent - offset + origin + moved - shown
+        } else {
+            offset - origin - moved
+        };
+        Some(Window {
+            top,
+            length: if distorted { f64::INFINITY } else { shown },
+            moved,
+            scrolled: scroll.is_some(),
+            across,
+        })
+    }
+
+    pub(super) fn is_left_out(&self, e: u32, hidden: bool) -> bool {
+        let tree = &self.layout.tree;
+        let mut child = e;
+        loop {
+            if hidden && tree.style(child).has(flag::HIDDEN) {
+                return true;
+            }
+            let parent = tree.n(child).parent;
+            if parent == NIL {
+                return false;
+            }
+            let kind = tree.n(parent).kind;
+            let owner = if kind == Kind::Fits {
+                Some(parent)
+            } else if kind.transparent() {
+                tree.host(parent).filter(|&h| tree.n(h).kind == Kind::Fits)
+            } else {
+                None
+            };
+            if owner.is_some_and(|fits| !self.holds(child, tree.chosen(fits))) {
+                return true;
+            }
+            child = parent;
+        }
+    }
+
     fn row_top(&self, pin: &PinnedRow, scroll: u32) -> Option<f64> {
         let tree = &self.layout.tree;
         if !tree.is_live(pin.list) || !tree.is_lazy(pin.list) {
@@ -304,14 +360,14 @@ impl PageLayout {
                 && state.offsets_placed
                 && state.offsets.len() == count
                 && state.heights.len() == count;
-            if !placed || concealed(tree, rows) {
+            if !placed || self.is_left_out(rows, true) {
                 continue;
             }
             let Some((scroll, top)) = list_place(tree, rows) else { continue };
             if except.iter().any(|p| p.scroll == scroll) {
                 continue;
             }
-            let Some(seen) = window(tree, rows, viewport).filter(|w| w.length.is_finite()) else {
+            let Some(seen) = self.window(rows, viewport).filter(|w| w.length.is_finite()) else {
                 continue;
             };
             let at = pins.iter().position(|p| p.scroll == scroll).unwrap_or_else(|| {
@@ -321,6 +377,8 @@ impl PageLayout {
                     offset,
                     edge: if tree.anchors_bottom(scroll) {
                         tree.sticks_to_bottom(scroll)
+                    } else if starts_right(tree, scroll) {
+                        offset >= furthest(tree, scroll) - 0.5
                     } else {
                         offset <= 0.5
                     },
@@ -330,14 +388,18 @@ impl PageLayout {
                 pins.len() - 1
             });
             let pin = &mut pins[at].rows;
-            let (first, last) = (seen.top, seen.top + seen.length);
+            let shown = position(tree, scroll) - seen.moved;
+            let first = if starts_right(tree, scroll) { -shown } else { shown } - top;
+            let frame = tree.n(scroll).frame;
+            let last = first + if seen.across { frame.width } else { frame.height };
             let grid = is_grid(tree, rows);
+            let sticky = self.pinned(rows, &seen).map_or(usize::MAX, |row| row as usize);
             let low = state.offsets.partition_point(|&o| o < first).saturating_sub(1);
             let mut index = if grid { state.row_start(low) } else { low };
             while index < count && state.offsets[index] < last && pin.len() < limit {
                 let (row, height) = (state.elements[index], state.heights[index]);
                 let shown = height > 0.5 && state.offsets[index] + height > first + 0.5;
-                if row != NIL && shown && !(grid && state.section_start(index).1) {
+                if row != NIL && index != sticky && shown && !(grid && state.section_start(index).1) {
                     pin.push(PinnedRow {
                         row,
                         identity: self.identity(row),
@@ -362,7 +424,7 @@ impl PageLayout {
             let low = state.offsets.partition_point(|&o| o <= first).saturating_sub(1);
             let index = if grid { state.row_start(low) } else { low };
             let row = state.elements[index];
-            if row != NIL {
+            if row != NIL && index != sticky {
                 pin.push(PinnedRow {
                     row,
                     identity: self.identity(row),
@@ -392,7 +454,8 @@ impl PageLayout {
         let across = tree.n(pin.scroll).kind == Kind::HScroll;
         let beyond = tree.scroll(pin.scroll).is_some_and(|s| s.elastic)
             && (pin.offset < 0.0 || pin.offset > pin.furthest + 0.5);
-        let mut target = pin.offset + (y - pin.rows[index].y);
+        let shift = y - pin.rows[index].y;
+        let mut target = pin.offset + if starts_right(tree, pin.scroll) { -shift } else { shift };
         if !beyond {
             target = target.max(0.0).min(limit);
         }
@@ -417,7 +480,7 @@ impl PageLayout {
         for &rows in &self.lists {
             let id = self.identity(rows);
             let Some((count, now)) = session.lazy_rows(id) else { continue };
-            if count == 0 || concealed(tree, rows) {
+            if count == 0 || self.is_left_out(rows, true) {
                 continue;
             }
             let retained = session.retained_rows(id).unwrap_or_default();
@@ -427,8 +490,8 @@ impl PageLayout {
             built.extend_from_slice(&retained[..split_at]);
             built.extend(now);
             built.extend_from_slice(&retained[split_at..]);
-            let seen = window(tree, rows, viewport);
-            let header = seen.as_ref().and_then(|seen| self.header(session, rows, seen));
+            let seen = self.window(rows, viewport);
+            let header = seen.as_ref().and_then(|seen| self.header(rows, seen));
             if let Some(seen) = &seen
                 && releases
             {
@@ -486,12 +549,7 @@ impl PageLayout {
         host: &mut H,
         viewport: Size,
     ) -> Result<()> {
-        let mut held = std::mem::take(&mut self.held);
-        for pin in &mut held {
-            if self.layout.tree.is_live(pin.scroll) {
-                pin.offset = position(&self.layout.tree, pin.scroll);
-            }
-        }
+        let mut held = self.pins(viewport, PINNED_ROWS, &[]);
         self.learn(session)?;
         self.layout(session, host, viewport)?;
         held.retain_mut(|pin| self.restore(pin));
@@ -500,15 +558,15 @@ impl PageLayout {
             let asked = self.ask(session, viewport, releases);
             releases = false;
             if asked.is_empty() {
-                self.held = self.pins(viewport, PINNED_ROWS, &[]);
                 return Ok(());
             }
             for Asked { id, range, retained } in asked {
                 session.step(&[Event::RowsWith(id, range, &retained)])?;
                 self.note(session);
             }
-            let mut pins = self.pins(viewport, 1, &held);
             self.learn(session)?;
+            self.sync(session)?;
+            let mut pins = self.pins(viewport, 1, &held);
             self.layout(session, host, viewport)?;
             for pin in held.iter_mut().chain(&mut pins) {
                 self.restore(pin);

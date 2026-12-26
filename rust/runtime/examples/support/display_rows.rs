@@ -198,7 +198,7 @@ pub fn rows(
             row(format!("display.{ordinal}"), payload);
             ordinal += 1;
         }
-        let Pose { offset: [x, y], scale: [all, across, down], rotation } = page.pose(layer.element);
+        let Pose { offset: [x, y], scale: [all, across, down], rotation, .. } = page.pose(layer.element);
         row("paint.transform".into(), numbers(&[x, y, all, across, down, rotation]));
         let image = values.text(last(&[IMAGE])).unwrap();
         row("paint.image".into(), text(&image));

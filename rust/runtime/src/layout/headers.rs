@@ -3,7 +3,6 @@ use super::rows::{DEFAULT_ROW, is_measured};
 use super::style::flag;
 use super::tree::{Kind, NIL, Tree};
 use super::window::Window;
-use crate::session::Session;
 
 struct Span {
     lead: f64,
@@ -12,7 +11,6 @@ struct Span {
 
 struct Headers<'a> {
     layout: &'a PageLayout,
-    session: &'a Session<'a>,
     rows: u32,
     sticky: &'a [usize],
     nodes: &'a [u32],
@@ -51,7 +49,7 @@ impl Headers<'_> {
             let kind = tree.n(child).kind;
             if kind.transparent() && kind != Kind::ForEach {
                 self.views(child, views, mixed);
-            } else if self.nodes.contains(&self.layout.node(self.session, child)) {
+            } else if self.nodes.contains(&self.layout.node(child)) {
                 views.push(child);
             } else {
                 *mixed = true;
@@ -111,12 +109,15 @@ impl Headers<'_> {
 }
 
 impl PageLayout {
-    fn node(&self, session: &Session<'_>, e: u32) -> u32 {
-        let instance = self.instance_of(e) as usize;
-        session.instances()[instance].node.0
+    pub(super) fn header(&self, rows: u32, seen: &Window) -> Option<u32> {
+        self.sticking(rows, seen).map(|(row, _)| row)
     }
 
-    pub(super) fn header(&self, session: &Session<'_>, rows: u32, seen: &Window) -> Option<u32> {
+    pub(super) fn pinned(&self, rows: u32, seen: &Window) -> Option<u32> {
+        self.sticking(rows, seen).and_then(|(row, moved)| moved.then_some(row))
+    }
+
+    fn sticking(&self, rows: u32, seen: &Window) -> Option<(u32, bool)> {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         let tree = &self.layout.tree;
         let list = tree.host(rows)?;
@@ -135,11 +136,13 @@ impl PageLayout {
         }
         let headers = Headers {
             layout: self,
-            session,
             rows,
             sticky: &facts.sticky,
             nodes: &facts.sticky_nodes,
         };
-        headers.at(seen.top + inset(tree, rows)).map(|row| row as u32)
+        let top = seen.top + inset(tree, rows);
+        let row = headers.at(top)?;
+        let moved = top.min(end - headers.span(row).end) > state.offsets[row];
+        Some((row as u32, moved))
     }
 }

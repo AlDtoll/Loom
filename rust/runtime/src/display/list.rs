@@ -218,11 +218,7 @@ impl PageLayout {
             return;
         }
         let chosen = match kind {
-            Kind::Fits => {
-                let laid = self.layout.tree.laid(e);
-                let choice = self.layout.tree.n(e).choice as usize;
-                Some(if choice < laid.len() { self.layout.tree.id(laid, choice) } else { u32::MAX })
-            }
+            Kind::Fits => Some(self.layout.tree.chosen(e)),
             _ if transparent => chosen,
             _ => None,
         };
@@ -324,7 +320,12 @@ impl PageLayout {
             Kind::Text => ops.push(Op::Text {
                 frame: r,
                 color: theme.color(foreground, "text"),
-                align: paint.align,
+                align: match paint.align {
+                    align if paint.natural || !self.layout.tree.n(e).has(bit::RTL) => align,
+                    Align::Start => Align::End,
+                    Align::End => Align::Start,
+                    align => align,
+                },
             }),
             Kind::Image => ops.push(Op::Picture {
                 frame: r,

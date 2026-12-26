@@ -4,10 +4,12 @@ use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
-use loom_runtime::model::Trust;
+use loom_runtime::layout::tree::Kind;
+use loom_runtime::model::{Trust, Value};
 use loom_runtime::session::{Event, Session};
 
 const PAGE: &[u8] = include_bytes!("../../../Tests/Fixtures/format/format.v6.loomb");
+const STRIP: &str = "4c4f4f4d040003000178047365656e0002010300020300000201020103010100030206000101000101041100020a00038c010b000328001000022700060903000302030403060308030a030c030e031028010001000100010100030001011e0004e40003000a000390030b00032824030001020300000700";
 const TAP: u16 = 35;
 
 #[derive(Default)]
@@ -48,6 +50,18 @@ fn fresh(session: &Session<'_>, viewport: Size) -> Vec<[u64; 4]> {
     page.layout.scale = 1.0;
     page.layout(session, &mut Cells::default(), viewport).unwrap();
     frames(&page, session)
+}
+
+fn bytes(hex: &str) -> Vec<u8> {
+    let digits = (0..hex.len()).step_by(2);
+    digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
+}
+
+fn scroll_of(page: &PageLayout, session: &Session<'_>) -> u32 {
+    let elements = (0..session.instances().len()).map(|i| page.element(i).unwrap());
+    let mut scrolls =
+        elements.filter(|&e| matches!(page.layout.n(e).kind, Kind::Scroll | Kind::HScroll));
+    scrolls.next().unwrap()
 }
 
 fn tap(session: &mut Session<'_>) {
@@ -94,4 +108,23 @@ fn an_idle_frame_measures_and_places_nothing() {
     page.layout(&session, &mut host, viewport).unwrap();
     assert_eq!(host.asked, asked);
     assert_eq!((page.layout.measure_count, page.layout.arrange_count), work);
+}
+
+#[test]
+fn a_strip_from_right_to_left_tells_the_page_how_far_it_is_from_the_right() {
+    let data = bytes(STRIP);
+    let document = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    page.layout.right_to_left = true;
+    let mut host = Cells::default();
+    let viewport = Size { width: 300.0, height: 400.0 };
+    page.show(&mut session, &mut host, viewport).unwrap();
+    let strip = scroll_of(&page, &session);
+    assert_eq!(page.layout.offset(strip).x, 330.0);
+    assert_eq!(session.state()[..2], [Value::Int(0), Value::Int(0)]);
+    page.scroll_by(strip, -100.0);
+    page.show(&mut session, &mut host, viewport).unwrap();
+    assert_eq!(page.layout.offset(strip).x, 230.0);
+    assert_eq!(session.state()[..2], [Value::Int(100), Value::Int(1)]);
 }

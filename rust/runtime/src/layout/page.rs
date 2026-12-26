@@ -5,7 +5,7 @@ use super::legend::Legend;
 use super::shapes;
 use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
-use super::window::{Margins, Pin};
+use super::window::Margins;
 use crate::hashing::{Map, WordHasher};
 use crate::display::{Paint, Pose, Theme};
 use crate::identity::InstanceId;
@@ -80,6 +80,7 @@ struct Dirty {
 #[derive(Clone, Copy)]
 struct Bound {
     identity: InstanceId,
+    node: u32,
     instance: u32,
     content: u64,
 }
@@ -117,7 +118,6 @@ pub struct PageLayout {
     removed: Vec<u32>,
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
-    pub(super) held: Vec<Pin>,
     keys: Map<u32, (u64, Vec<u64>)>,
     pub(super) targets: Vec<Target>,
     pub(super) facts: Map<InstanceId, Learned>,
@@ -154,7 +154,6 @@ impl Default for PageLayout {
             removed: Vec::new(),
             lists: Vec::new(),
             margins: Margins::default(),
-            held: Vec::new(),
             keys: Map::default(),
             targets: Vec::new(),
             facts: Map::default(),
@@ -505,7 +504,11 @@ impl PageLayout {
     }
 
     pub fn pose(&self, e: u32) -> Pose {
-        self.poses.get(&e).copied().unwrap_or_default()
+        let mut pose = self.poses.get(&e).copied().unwrap_or_default();
+        if self.layout.tree.n(e).has(bit::MIRRORED) {
+            pose.offset[0] = -pose.offset[0];
+        }
+        pose
     }
 
     pub fn root(&self) -> u32 {
@@ -518,6 +521,10 @@ impl PageLayout {
 
     pub(crate) fn instance_of(&self, element: u32) -> u32 {
         self.bound[element as usize].instance
+    }
+
+    pub(super) fn node(&self, element: u32) -> u32 {
+        self.bound[element as usize].node
     }
 
     pub(super) fn identity(&self, element: u32) -> InstanceId {
@@ -645,6 +652,7 @@ impl PageLayout {
                     let e = self.layout.tree.create(kind, LayoutStyle::default());
                     let bound = Bound {
                         identity: instance.identity,
+                        node: instance.node.0,
                         instance: 0,
                         content: 0,
                     };
@@ -681,7 +689,7 @@ impl PageLayout {
         let kind = tree.n(e).kind;
         let next = describe(session, &mut self.theme, kind, props)?;
         self.paints[e as usize] = next.paint;
-        if next.pose != Pose::default() {
+        if !next.pose.is_still() {
             self.poses.insert(e, next.pose);
         } else if !self.poses.is_empty() {
             self.poses.remove(&e);

@@ -1,6 +1,7 @@
 use super::page::PageLayout;
 use super::style::flag;
 use super::tree::{Kind, NIL};
+use super::window::leading_offset;
 use crate::identity::InstanceId;
 use crate::model::{SlotId, Value};
 use crate::session::{Event, Input, Session};
@@ -112,16 +113,17 @@ impl PageLayout {
             host = tree.host(h);
         }
         let (offset, content) = (tree.offset(e), tree.content(e));
+        let along = leading_offset(tree, e);
         [
             content.height,
             content.width,
             (tree.max_offset(e) - offset.y).max(0.0),
-            (content.width - frame.width - offset.x).max(0.0),
+            (content.width - frame.width - along).max(0.0),
             frame.height,
             x,
             y,
             frame.width,
-            offset.x,
+            along,
             offset.y,
         ]
     }
@@ -129,7 +131,9 @@ impl PageLayout {
     fn unseen(&self, e: u32) -> bool {
         let tree = &self.layout.tree;
         let node = tree.n(e);
-        tree.style(e).has(flag::HIDDEN) || (node.parent == NIL && e != self.root())
+        tree.style(e).has(flag::HIDDEN)
+            || (node.parent == NIL && e != self.root())
+            || self.is_left_out(e, false)
     }
 
     pub(super) fn publish(&mut self, session: &mut Session<'_>) -> Result<bool> {

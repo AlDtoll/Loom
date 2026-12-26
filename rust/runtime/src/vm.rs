@@ -6,6 +6,7 @@ use crate::model::{ExprId, SlotId, Trust, Value};
 use crate::operations::binary;
 use crate::values::{Arena, Error, Result, Values};
 
+const IMAGE_SIZE: u8 = 107;
 const CALL_DEPTH: usize = 32;
 const TAIL_DEPTH: usize = 96;
 const DEPTH_UNIT: usize = 128;
@@ -367,7 +368,11 @@ impl Machine<'_, '_> {
                         self.environment_calls(code, &mut pc, base, &locals, op, start)?;
                         continue;
                     }
-                    let value = crate::builtin_table::call(&doc.constants, self.arena, op, args)?;
+                    let value = match self.hosts.environment.as_deref() {
+                        Some(env) if op == IMAGE_SIZE => env.image_size(&doc.constants, self.arena, args)?,
+                        None if op == IMAGE_SIZE => Value::Null,
+                        _ => crate::builtin_table::call(&doc.constants, self.arena, op, args)?,
+                    };
                     self.stack.truncate(start);
                     value
                 }

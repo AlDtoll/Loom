@@ -149,6 +149,7 @@ mod tests {
                 offset: [40., 0.],
                 scale: [1., 2., 0.5],
                 rotation: 90.,
+                flips: false,
             },
             Point { x: 10., y: 10. },
         )];

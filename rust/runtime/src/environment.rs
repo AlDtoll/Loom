@@ -112,6 +112,36 @@ impl<'a> Environment<'a> {
         self
     }
 
+    pub(crate) fn image_size(
+        &self,
+        c: &Constants<'_>,
+        a: &mut Arena,
+        args: &[Value],
+    ) -> Result<Value> {
+        let values = Values {
+            constants: c,
+            arena: a,
+        };
+        let (Some(host), Some(&Value::String(name))) = (self.pure, args.first()) else {
+            return Ok(Value::Null);
+        };
+        if values.string(name)?.is_empty() {
+            return Ok(Value::Null);
+        }
+        let Some(Input::List(&[width, height])) = host.reply("image.size", values, &args[..1])? else {
+            return Ok(Value::Null);
+        };
+        let side = |input| match input {
+            Input::Int(side) if side >= 0 => Some(Value::Int(side)),
+            Input::Double(side) if side.is_finite() && side >= 0.0 => Some(exact(side)),
+            _ => None,
+        };
+        match (side(width), side(height)) {
+            (Some(width), Some(height)) => a.list(&[width, height]),
+            _ => Ok(Value::Null),
+        }
+    }
+
     pub fn with_library_facts(mut self, entries: &[LibraryFact<'a>]) -> Result<Self> {
         if entries.len() > COLLECTION_LIMIT {
             return Err(Error::Limit("library entries"));
@@ -210,6 +240,14 @@ impl<'a> Environment<'a> {
         args.insert(0, format);
         args.extend(req.arguments.iter().skip(skip).copied());
         crate::builtin_table::call(c, a, 48, &args)
+    }
+}
+
+fn exact(side: f64) -> Value {
+    if side.round() == side && side < 1e9 {
+        Value::Int(side as i64)
+    } else {
+        Value::Double(side)
     }
 }
 
