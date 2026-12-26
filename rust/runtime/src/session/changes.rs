@@ -9,7 +9,79 @@ pub(super) struct Watch {
 
 type Prior = HashMap<(InstanceId, usize), Value>;
 
+fn same_property(
+    values: Values<'_>,
+    a: &EvaluatedProperty,
+    b: &EvaluatedProperty,
+    remaining: &mut usize,
+) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Value::String(x), Value::String(y)) = (a.value, b.value) else {
+        return false;
+    };
+    if a.key != b.key || a.binding != b.binding || a.action != b.action {
+        return false;
+    }
+    let (Ok(x), Ok(y)) = (values.string(x), values.string(y)) else {
+        return false;
+    };
+    if x.len() != y.len() || x.len() > *remaining {
+        return false;
+    }
+    *remaining -= x.len();
+    x == y
+}
+
 impl FrameState {
+    pub(super) fn compare_tree(
+        &mut self,
+        prior: &mut Self,
+        constants: &crate::binary::Constants<'_>,
+    ) {
+        if self.instances.len() != prior.instances.len()
+            || self.properties.len() != prior.properties.len()
+        {
+            return;
+        }
+        let values = Values {
+            constants,
+            arena: &self.arena,
+        };
+        let mut remaining = crate::values::STRING_BYTES;
+        let mut changed = prior.changed.take().unwrap_or_default();
+        changed.clear();
+        for (index, (current, old)) in self.instances.iter().zip(&prior.instances).enumerate() {
+            if current.identity != old.identity
+                || current.node != old.node
+                || current.kind != old.kind
+                || current.parent != old.parent
+                || current.row_index != old.row_index
+                || current.properties != old.properties
+            {
+                return;
+            }
+            if current.properties.count == 0 {
+                continue;
+            }
+            let (Some(a), Some(b)) = (
+                current.properties.slice(&self.properties),
+                old.properties.slice(&prior.properties),
+            ) else {
+                return;
+            };
+            if !a
+                .iter()
+                .zip(b)
+                .all(|(x, y)| same_property(values, x, y, &mut remaining))
+            {
+                changed.push(index as u32);
+            }
+        }
+        self.changed = Some(changed);
+    }
+
     fn observed(&self) -> Prior {
         self.watches
             .iter()

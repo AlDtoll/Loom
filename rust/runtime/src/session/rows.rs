@@ -561,6 +561,7 @@ impl Session<'_> {
         }
         next.views = std::mem::take(&mut self.frame.views);
         next.usage = std::mem::take(&mut self.frame.usage);
+        next.list_nodes = std::mem::take(&mut self.frame.list_nodes);
         next.pending = std::mem::take(&mut self.frame.pending);
         next.timers = std::mem::take(&mut self.frame.timers);
         next.subscriptions = std::mem::take(&mut self.frame.subscriptions);

@@ -182,7 +182,7 @@ pub struct Instance {
     pub locals: TableRange,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EvaluatedProperty {
     pub key: u16,
     pub value: Value,
@@ -1343,6 +1343,9 @@ impl<'a> Session<'a> {
                     }
                     return Err(error);
                 }
+            }
+            if reuse {
+                next.compare_tree(&mut self.frame, &self.document.constants);
             }
             for slot in next.written.drain(..) {
                 self.slot_revisions[slot.0 as usize] = revision;

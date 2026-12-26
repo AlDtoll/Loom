@@ -1506,3 +1506,36 @@ fn independent_source_publications_patch_only_their_readers() {
         .unwrap();
     assert_eq!(session.state().as_ptr(), slots);
 }
+
+#[test]
+fn full_handlers_report_changed_properties_only_on_an_unchanged_tree() {
+    let data = bytes(
+        "4c4f4f4d04000900016e07666c697070656406737461626c65056f746865720764656661756c74047469636b04666c69700473616d65000201030002010005010101020100090101030100000302060002010105000101000301000002010001030100000408030001000005030003000100000504001300000101030001000005050013000001030f000126010002020403000100010100000000030005060703060000070001080002000700",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let identities = |s: &Session<'_>| s.instances().iter().map(|i| i.identity).collect::<Vec<_>>();
+    let tree = identities(&page);
+    let last = tree.len() as u32 - 1;
+    for n in 1..=5 {
+        page.step(&[Event::Handler("tick", &[])]).unwrap();
+        assert_eq!(identities(&page), tree);
+        assert_eq!(page.changed(), Some([last].as_slice()));
+        assert_eq!(
+            page.values()
+                .text(page.properties().last().unwrap().value)
+                .unwrap(),
+            n.to_string()
+        );
+    }
+    page.step(&[Event::Handler("same", &[])]).unwrap();
+    assert_eq!(page.changed(), Some([].as_slice()));
+    page.step(&[Event::Handler("flip", &[])]).unwrap();
+    assert_eq!(page.instances().len(), tree.len());
+    assert_ne!(identities(&page), tree);
+    assert_eq!(page.changed(), None);
+    page.step(&[Event::Handler("tick", &[])]).unwrap();
+    assert_eq!(page.changed(), Some([last].as_slice()));
+    page.step(&[Event::Refresh]).unwrap();
+    assert_eq!(page.changed(), None);
+}
