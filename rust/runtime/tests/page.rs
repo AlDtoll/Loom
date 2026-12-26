@@ -199,3 +199,32 @@ fn focus_survives_a_control_action_and_a_new_presentation() {
         .unwrap();
     assert!(matches!(changes, [Change::Activate { .. }]));
 }
+
+#[test]
+fn new_environment_and_direction_invalidate_measurement_and_keep_the_session() {
+    use loom_runtime::environment::Environment;
+    let data = document();
+    let mut host = Host::default();
+    let mut config = surface();
+    config.row_keep = Some(4.);
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], config, &mut host).unwrap();
+    let first = page.snapshot().unwrap();
+    let (id, initial) = (first.session_id, first.resources);
+    config.right_to_left = true;
+    let rtl = page.step(&[], &[], config, &mut host).unwrap();
+    assert!(rtl.layout.layout.right_to_left);
+    assert_eq!(rtl.layout.row_keep, Some(4.));
+    assert!(rtl.resources > initial);
+    let prior = rtl.resources;
+    let calls = host.calls;
+    let changed = page
+        .refresh_environment(Environment::default(), config, &mut host)
+        .unwrap();
+    assert!(changed.resources > prior && host.calls > calls);
+    assert_eq!(changed.session_id, id);
+    config.row_keep = Some(f64::INFINITY);
+    assert!(matches!(
+        page.step(&[], &[], config, &mut host),
+        Err(Error::InvalidReference)
+    ));
+}

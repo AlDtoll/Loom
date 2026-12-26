@@ -29,6 +29,8 @@ pub struct Surface {
     pub viewport: Size,
     pub grid: Grid,
     pub dark: bool,
+    pub right_to_left: bool,
+    pub row_keep: Option<f64>,
     pub resources: u64,
     pub accessibility: bool,
 }
@@ -36,9 +38,10 @@ pub struct Surface {
 impl Surface {
     fn validate(self) -> Result<()> {
         let density = self.grid.factor * self.grid.backing;
-        if ![self.viewport.width, self.viewport.height]
-            .into_iter()
-            .all(|n| (0.0..=1e7).contains(&n))
+        if self.row_keep.is_some_and(|n| !n.is_finite() || n < 0.)
+            || ![self.viewport.width, self.viewport.height]
+                .into_iter()
+                .all(|n| (0.0..=1e7).contains(&n))
             || ![self.grid.factor, self.grid.backing, density]
                 .into_iter()
                 .all(|n| n.is_finite() && n > 0.0 && (n * 1e7).is_finite() && n.recip().is_finite())
@@ -128,7 +131,7 @@ impl<'doc> Page<'doc> {
             revision: 0,
             failed: false,
         };
-        catch_unwind(AssertUnwindSafe(|| page.present(surface, host)))
+        catch_unwind(AssertUnwindSafe(|| page.present(surface, host, false)))
             .unwrap_or(Err(Error::PageFault))?;
         Ok(page)
     }
@@ -160,6 +163,39 @@ impl<'doc> Page<'doc> {
         }
         match catch_unwind(AssertUnwindSafe(|| {
             self.advance(events, scrolls, surface, host)
+        })) {
+            Ok(result) => result?,
+            Err(_) => {
+                self.failed = true;
+                return Err(Error::PageFault);
+            }
+        }
+        self.snapshot()
+    }
+
+    pub fn refresh_environment(
+        &mut self,
+        environment: crate::environment::Environment<'doc>,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<Snapshot<'_, 'doc>> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        surface.validate()?;
+        match catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+            let captured = self
+                .interaction
+                .as_ref()
+                .map(|state| state.controls.capture_instances(self.session.instances()));
+            self.session.refresh_environment(environment)?;
+            self.present(surface, host, true)?;
+            if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
+                state
+                    .controls
+                    .rebind_instances(captured, self.session.instances());
+            }
+            Ok(())
         })) {
             Ok(result) => result?,
             Err(_) => {
@@ -213,7 +249,7 @@ impl<'doc> Page<'doc> {
                 let captured = interaction
                     .controls
                     .capture_instances(self.session.instances());
-                self.present(surface, host)?;
+                self.present(surface, host, false)?;
                 if let Some(state) = self.interaction.as_mut() {
                     state
                         .controls
@@ -264,7 +300,7 @@ impl<'doc> Page<'doc> {
             changed |= self.layout.scroll_by(e, scroll.distance);
         }
         if changed {
-            self.present(surface, host)?;
+            self.present(surface, host, false)?;
             if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
                 state
                     .controls
@@ -274,9 +310,16 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 
-    fn present(&mut self, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+    fn present(
+        &mut self,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        environment_changed: bool,
+    ) -> Result<()> {
         self.failed = true;
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
+        self.layout.layout.right_to_left = surface.right_to_left;
+        self.layout.row_keep = surface.row_keep;
         let theme_changed = surface.dark != self.surface.dark;
         if self.revision == 0 {
             self.layout.theme = Theme::standard(surface.dark);
@@ -286,7 +329,9 @@ impl<'doc> Page<'doc> {
                 .wear(Theme::standard(surface.dark), &self.session)?;
         }
         if self.revision == 0
+            || environment_changed
             || theme_changed
+            || surface.right_to_left != self.surface.right_to_left
             || surface.resources != self.surface.resources
             || surface.grid != self.surface.grid
         {
