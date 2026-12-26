@@ -9,6 +9,35 @@ impl Characters for FixtureCharacters {
         while !remaining.is_empty() {
             let sample = [
                 "👨‍👩‍👧‍👦",
+                "👨‍👩‍👧",
+                "🇩🇪",
+                "🇫🇷",
+                "🇷🇺",
+                "\u{1100}\u{1161}\u{11a8}",
+                "b\u{301}",
+                "日\u{301}",
+                "न",
+                "म",
+                "स्ते",
+                "क्‍ष",
+                "क्‍",
+                "ক্ষি",
+                "நி",
+                "ที่",
+                "မြ",
+                "န်",
+                "ខ្មែ",
+                "مَّ",
+                "ل",
+                "ا",
+                "م",
+                "ی‌",
+                "שָׁ",
+                "א\u{301}",
+                "\u{1112}\u{1161}\u{11ab}",
+                "a\u{302}\u{301}",
+                "1\u{fe0f}\u{20e3}",
+                "❤️",
                 "🇯🇵",
                 "🇺🇳",
                 "🇧🇷",
@@ -33,6 +62,14 @@ impl Characters for FixtureCharacters {
                 "ん",
                 "本",
                 "\u{301}",
+                "o\u{301}",
+                "и\u{306}\u{301}",
+                "и\u{306}",
+                "й",
+                "א",
+                "क्",
+                "ष",
+                "👍🏽\u{301}",
                 "👍🏽",
                 "e\u{301}",
                 "\r\n",
@@ -48,8 +85,28 @@ impl Characters for FixtureCharacters {
             let ch = remaining.chars().next()?;
             let size = if let Some(s) = sample {
                 s.len()
-            } else if ch.is_ascii() {
-                1
+            } else if "’١٢٣٤٬צה״גירפח׳\u{ad}·👨👩👧🇯🇵".contains(ch)
+                || ch.is_ascii()
+                || matches!(
+                    ch,
+                    'ש' | 'ל'
+                        | 'ו'
+                        | 'ם'
+                        | 'т'
+                        | 'р'
+                        | 'и'
+                        | '۲'
+                        | '٫'
+                        | '٤'
+                        | '۵'
+                        | '\u{85}'
+                        | '\u{2028}'
+                        | '\u{2029}'
+                        | '語'
+                        | '\u{200d}'
+                )
+            {
+                ch.len_utf8()
             } else {
                 return None;
             };
@@ -58,12 +115,13 @@ impl Characters for FixtureCharacters {
                 letter: ch.is_alphabetic(),
                 number: ch.is_numeric(),
                 decimal: match ch {
-                    '𝟚' => Some(2),
+                    '𝟚' | '۲' => Some(2),
                     '۳' => Some(3),
-                    '４' => Some(4),
+                    '４' | '٤' => Some(4),
+                    '۵' => Some(5),
                     _ => ch.to_digit(10).map(|d| d as u8),
                 },
-                newline: matches!(ch, '\n' | '\r'),
+                newline: matches!(ch, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'),
                 whitespace: ch.is_whitespace(),
             });
             remaining = &remaining[size..];
@@ -1179,3 +1237,6 @@ fn ascii_fast_paths_preserve_crlf_graphemes() {
         .unwrap();
     assert_eq!(edit.text(), "acdb");
 }
+
+#[path = "text_edit_tests.rs"]
+mod text_edit;
