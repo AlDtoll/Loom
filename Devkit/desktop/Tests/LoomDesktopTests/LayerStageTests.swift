@@ -25,13 +25,7 @@ final class LayerStageTests: OpenStageTestCase {
 
     private func draw() { stageFrames(size, 2, step: 0.5) }
 
-    private func shown(_ key: String) -> [LoomRecord] {
-        guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
-        return items.compactMap { item in
-            guard case let .record(record) = item, record[key] != .string("") else { return nil }
-            return record
-        }
-    }
+    private func shown(_ key: String) -> [LoomRecord] { stage.shown(key) }
 
     func testALayerUnderTheViewsInsideIsDrawnUnderThem() throws {
         let host = LoomHostView(frame: CGRect(origin: .zero, size: size)), photo = LoomHostView(frame: CGRect(x: 100, y: 50, width: 80, height: 60))

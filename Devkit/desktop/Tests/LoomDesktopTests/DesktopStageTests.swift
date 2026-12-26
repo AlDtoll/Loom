@@ -1481,13 +1481,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(scales, [1, 0.5, 1, 1])
     }
 
-    private func shown(_ key: String) -> [LoomRecord] {
-        guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
-        return items.compactMap { item in
-            guard case let .record(record) = item, record[key] != .string("") else { return nil }
-            return record
-        }
-    }
+    private func shown(_ key: String) -> [LoomRecord] { stage.shown(key) }
 
     private func show(_ view: LoomHostView) throws {
         window = LoomViewWindow(size: size)
