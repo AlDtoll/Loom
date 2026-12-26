@@ -421,11 +421,7 @@ fn number(v: Values<'_>, op: u8, a: Value, b: Value) -> Value {
             _ => (),
         }
     }
-    let double = |value| match value {
-        String(id) => numeric::parse_double(v.string(id).ok()?),
-        _ => v.double(value),
-    };
-    let Some(x) = double(a) else { return Null };
+    let Some(x) = v.double(a) else { return Null };
     let d = match op {
         6 => x.abs(),
         7 => x.round(),
@@ -434,9 +430,10 @@ fn number(v: Values<'_>, op: u8, a: Value, b: Value) -> Value {
         34 => x.sin(),
         35 => x.cos(),
         36 => x.tan(),
-        37 => return double(b).map_or(Null, |y| Double(x.atan2(y))),
+        37 => return v.double(b).map_or(Null, |y| Double(x.atan2(y))),
         38 => {
-            return double(b)
+            return v
+                .double(b)
                 .map(|y| x.powf(y))
                 .filter(|d| d.is_finite())
                 .map_or(Null, Double);
