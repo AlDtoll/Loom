@@ -174,6 +174,37 @@ pub fn target(selected: i64, offset: f64, width: f64, speed: f64) -> i64 {
     if change { next } else { selected }
 }
 
+pub fn glide_plan(now: f64, speed: f64, scale: f64) -> loom_motion::GlidePlan {
+    loom_motion::GlidePlan::new(
+        now,
+        0.,
+        speed,
+        loom_motion::Edges {
+            furthest: 1e8,
+            length: 1.,
+            bounces_at_start: false,
+            bounces_at_end: false,
+        },
+        scale,
+        None,
+    )
+}
+
+impl Glide for loom_motion::GlidePlan {
+    fn finish(&self) -> f64 {
+        self.finish()
+    }
+    fn offset(&self, now: f64) -> f64 {
+        self.offset(now)
+    }
+}
+
+impl Fling<loom_motion::GlidePlan> {
+    pub fn start(&mut self, now: f64, scale: f64) {
+        self.lift(now, scale, glide_plan)
+    }
+}
+
 pub trait Glide {
     fn finish(&self) -> f64;
     fn offset(&self, now: f64) -> f64;
@@ -185,7 +216,7 @@ struct Course<G> {
     travelled: f64,
 }
 
-pub struct Fling<G> {
+pub struct Fling<G = loom_motion::GlidePlan> {
     moves: Vec<(f64, Point)>,
     course: Option<Course<G>>,
 }

@@ -1,10 +1,54 @@
 use super::{Point, gesture::SwipeSamples, swift_max, swift_min};
 use crate::{model::Frame, session::Input};
+use loom_motion::{SwipeMotion, SwipeParameters, SwipeState};
 
 pub const FRAME_RATE: f64 = 120.;
 pub const FILL_HOLD: f64 = 0.3;
 pub const UPDATE_TIMEOUT: f64 = 0.5;
 
+impl Motion for SwipeMotion {
+    type Parameters = SwipeParameters;
+    fn configure(&mut self, p: SwipeParameters) -> f64 {
+        self.configure(p);
+        p.open_distance()
+    }
+    fn open_or_opening(&self) -> bool {
+        matches!(
+            self.state(),
+            SwipeState::Open | SwipeState::Settling { open: true }
+        )
+    }
+    fn filling(&self) -> bool {
+        self.state() == SwipeState::Filling
+    }
+    fn armed(&self) -> bool {
+        self.is_armed()
+    }
+    fn at_rest(&self) -> bool {
+        self.is_at_rest()
+    }
+    fn body(&self) -> (f64, f64) {
+        (
+            SwipeMotion::body(self).value,
+            SwipeMotion::body(self).velocity,
+        )
+    }
+    fn advance(&mut self, dt: f64) {
+        self.advance(dt)
+    }
+    fn begin(&mut self) {
+        SwipeMotion::begin(self, 0.)
+    }
+    fn change(&mut self, t: f64, v: f64, e: f64, r: bool) {
+        self.change(t, v, e, r)
+    }
+    fn end(&mut self, t: f64, v: f64, c: bool, a: bool) -> bool {
+        self.end(t, v, c, a)
+    }
+    fn settle(&mut self, t: f64, v: f64, a: bool, f: bool) {
+        self.settle(t, v, a, f)
+    }
+}
 pub trait Motion {
     type Parameters;
     fn configure(&mut self, parameters: Self::Parameters) -> f64;
@@ -27,7 +71,7 @@ pub enum Resume {
     Continues,
 }
 
-pub struct Run<M> {
+pub struct Run<M = SwipeMotion> {
     pub direction: f64,
     pub time: f64,
     pub motion: M,
