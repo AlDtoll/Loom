@@ -75,7 +75,7 @@ pub struct Layout {
     pub visible_reflow_only: bool,
     pub resize_margin: f64,
     pub right_to_left: bool,
-    pub legends: std::collections::HashMap<u32, super::legend::Legend>,
+    pub legends: crate::hashing::Map<u32, super::legend::Legend>,
     pub holds_hidden_pages: bool,
     pub measure_count: usize,
     pub place_count: usize,

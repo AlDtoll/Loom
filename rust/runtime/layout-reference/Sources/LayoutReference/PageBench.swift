@@ -71,7 +71,12 @@ private final class OpenPage {
         update()
     }
 
-    func update() { _ = session.layout(in: viewport) }
+    func update() {
+        for _ in 0...4 {
+            _ = session.layout(in: viewport)
+            guard session.runtime.publishGeometry(feedback: .heldUntilSettled) else { return }
+        }
+    }
 
     func scrollable(_ e: Element) -> Element? {
         if e.style.hidden { return nil }

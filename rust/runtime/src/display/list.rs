@@ -99,6 +99,7 @@ pub struct Display {
     above: Vec<[f64; 2]>,
     order: Vec<(f64, u32)>,
     overflow: bool,
+    shown: Option<([u64; 5], Size, Grid)>,
 }
 
 impl Display {
@@ -152,7 +153,12 @@ impl PageLayout {
         &self.paints[e as usize]
     }
 
-    pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) {
+    pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) -> bool {
+        let shown = Some((self.stamp(), viewport, grid));
+        if into.shown == shown {
+            return false;
+        }
+        into.shown = shown;
         into.layers.clear();
         into.ops.clear();
         into.above.clear();
@@ -167,6 +173,7 @@ impl PageLayout {
         if self.root() != crate::layout::tree::NIL {
             self.show_element(self.root(), clip, Ink::NONE, None, grid, into);
         }
+        true
     }
 
     fn show_element(

@@ -460,6 +460,10 @@ impl PageLayout {
         host: &mut H,
         viewport: Size,
     ) -> Result<()> {
+        if self.resting(session, viewport) {
+            return Ok(());
+        }
+        self.passes += 1;
         self.show_rows(session, host, viewport)?;
         for _ in 0..PUBLISHING_ROUNDS {
             if self.targets.is_empty() || !self.publish(session)? {
@@ -467,6 +471,7 @@ impl PageLayout {
             }
             self.show_rows(session, host, viewport)?;
         }
+        self.resting(session, viewport);
         Ok(())
     }
 

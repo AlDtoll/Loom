@@ -346,6 +346,7 @@ pub struct Tree {
     pub lists: Lists,
     pub styles: StyleTable,
     memos: Slab<Memo>,
+    pub(crate) scroll_edits: u64,
     scrolls: Slab<ScrollState>,
     rows: Slab<super::rows::Rows>,
     free: Vec<u32>,
@@ -613,6 +614,7 @@ impl Tree {
     }
 
     pub fn own_scroll(&mut self, e: u32) -> &mut ScrollState {
+        self.scroll_edits += 1;
         if self.n(e).scroll == NIL {
             let state = self.scrolls.insert(ScrollState::default());
             self.m(e).scroll = state;

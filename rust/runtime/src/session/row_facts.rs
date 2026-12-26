@@ -21,26 +21,29 @@ fn property(doc: &Document<'_>, node: &Node, key: u16) -> Option<PropertyValue> 
     props.iter().rev().find(|p| p.key == key).map(|p| p.value)
 }
 
-fn has_header(doc: &Document<'_>, id: NodeId, depth: usize) -> Result<bool> {
+fn headed_nodes(doc: &Document<'_>, id: NodeId, found: &mut Vec<u32>, depth: usize) -> Result<bool> {
     if depth > TEMPLATE_DEPTH {
         return Err(Error::Limit("element depth"));
     }
     let node = doc.tree.node(id).ok_or(Error::InvalidReference)?;
-    if !matches!(node.kind, 15 | 19 | 28) {
-        return Ok([SECTION, STICKY]
-            .iter()
-            .any(|&key| property(doc, node, key).is_some()));
-    }
-    let children = node
-        .children
-        .slice(&doc.tree.children)
-        .ok_or(Error::InvalidReference)?;
-    for &child in children {
-        if has_header(doc, child, depth + 1)? {
-            return Ok(true);
+    let mut headed = false;
+    if matches!(node.kind, 15 | 19 | 28) {
+        let children = node
+            .children
+            .slice(&doc.tree.children)
+            .ok_or(Error::InvalidReference)?;
+        for &child in children {
+            headed |= headed_nodes(doc, child, found, depth + 1)?;
         }
+    } else {
+        headed = [SECTION, STICKY]
+            .iter()
+            .any(|&key| property(doc, node, key).is_some());
     }
-    Ok(false)
+    if headed {
+        found.push(id.0);
+    }
+    Ok(headed)
 }
 
 fn sticky_nodes(
@@ -93,29 +96,28 @@ impl Turn<'_, '_> {
     fn header(
         &mut self,
         id: NodeId,
-        key: u16,
+        headed: &[u32],
         scope: &mut Vec<Value>,
-        depth: usize,
-    ) -> Result<Option<Value>> {
+        found: &mut Header,
+    ) -> Result<()> {
         self.budget.charge(1)?;
-        if !has_header(self.doc, id, depth)? {
-            return Ok(None);
+        if headed.binary_search(&id.0).is_err() {
+            return Ok(());
         }
-        let node = *self.doc.tree.node(id).ok_or(Error::InvalidReference)?;
         let doc = self.doc;
+        let node = *doc.tree.node(id).ok_or(Error::InvalidReference)?;
         let children = node
             .children
             .slice(&doc.tree.children)
             .ok_or(Error::InvalidReference)?;
         let base = scope.len();
-        let found = match node.kind {
+        match node.kind {
             15 => {
                 let condition = property(doc, &node, CONDITION).ok_or(Error::InvalidReference)?;
                 let value = self.resolved(condition, scope)?;
                 let branch = usize::from(!self.values().truth(value)?);
-                match children.get(branch) {
-                    Some(&child) => self.header(child, key, scope, depth + 1)?,
-                    None => None,
+                if let Some(&child) = children.get(branch) {
+                    self.header(child, headed, scope, found)?;
                 }
             }
             19 | 28 => {
@@ -130,34 +132,50 @@ impl Turn<'_, '_> {
                         scope.push(value);
                     }
                 }
-                let mut found = None;
-                for &child in children {
-                    found = self.header(child, key, scope, depth + 1)?;
-                    if found.is_some() {
-                        break;
-                    }
-                }
-                found
+                self.headers(children, headed, scope, found)?;
             }
-            _ => match property(doc, &node, key) {
-                Some(value) => Some(self.resolved(value, scope)?),
-                None => None,
-            },
-        };
+            _ => {
+                if found.sticky.is_none()
+                    && let Some(value) = property(doc, &node, STICKY)
+                {
+                    let value = self.resolved(value, scope)?;
+                    found.sticky = Some(value);
+                    found.sticks = self.values().truth(value)?;
+                }
+                if !found.sticks
+                    && found.section.is_none()
+                    && let Some(value) = property(doc, &node, SECTION)
+                {
+                    found.section = Some(self.resolved(value, scope)?);
+                }
+            }
+        }
         scope.resize(base, Value::Null);
-        Ok(found)
+        Ok(())
+    }
+
+    fn headers(
+        &mut self,
+        children: &[NodeId],
+        headed: &[u32],
+        scope: &mut Vec<Value>,
+        found: &mut Header,
+    ) -> Result<()> {
+        for &child in children {
+            if found.sticks || found.sticky.is_some() && found.section.is_some() {
+                break;
+            }
+            self.header(child, headed, scope, found)?;
+        }
+        Ok(())
     }
 }
 
-impl Turn<'_, '_> {
-    fn first_header(&mut self, children: &[NodeId], key: u16, scope: &mut Vec<Value>) -> Result<Option<Value>> {
-        for &child in children {
-            if let Some(value) = self.header(child, key, scope, 0)? {
-                return Ok(Some(value));
-            }
-        }
-        Ok(None)
-    }
+#[derive(Default)]
+struct Header {
+    sticky: Option<Value>,
+    section: Option<Value>,
+    sticks: bool,
 }
 
 impl Session<'_> {
@@ -176,13 +194,17 @@ impl Session<'_> {
             .slice(&self.document.tree.children)
             .ok_or(Error::InvalidReference)?
             .to_vec();
-        let mut headed = false;
-        let mut facts = RowFacts::default();
-        let mut sticks = false;
+        let mut headed = Vec::new();
+        let mut facts = RowFacts {
+            keys: Vec::with_capacity(count as usize),
+            ..RowFacts::default()
+        };
         for &child in &children {
-            headed |= has_header(&self.document, child, 0)?;
-            sticks |= sticky_nodes(&self.document, self.values(), child, &mut facts.sticky_nodes, 0)?;
+            headed_nodes(&self.document, child, &mut headed, 0)?;
+            sticky_nodes(&self.document, self.values(), child, &mut facts.sticky_nodes, 0)?;
         }
+        headed.sort_unstable();
+        headed.dedup();
         let mut scope = instance
             .locals
             .slice(&self.frame.locals)
@@ -200,18 +222,16 @@ impl Session<'_> {
                     let known = (0.0..=i32::MAX as f64).contains(&height);
                     facts.heights.push(if known { height } else { 0.0 });
                 }
-                if !headed {
+                if headed.is_empty() {
                     continue;
                 }
-                if sticks && let Some(value) = turn.first_header(&children, STICKY, &mut scope)?
-                    && turn.values().truth(value)?
-                {
+                let mut found = Header::default();
+                turn.headers(&children, &headed, &mut scope, &mut found)?;
+                if let Some(value) = found.sticky.filter(|_| found.sticks) {
                     facts.fixed |= matches!(value, Value::String(id) if turn.values().string(id)? == "fixed");
                     facts.sticky.push(index as usize);
                     facts.sections.push(index as usize);
-                    continue;
-                }
-                if let Some(value) = turn.first_header(&children, SECTION, &mut scope)?
+                } else if let Some(value) = found.section
                     && turn.values().truth(value)?
                 {
                     facts.sections.push(index as usize);

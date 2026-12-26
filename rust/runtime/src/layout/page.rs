@@ -4,15 +4,16 @@ use super::geometry::Target;
 use super::legend::Legend;
 use super::shapes;
 use super::style::{Input, LayoutStyle, flag};
-use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree};
+use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Margins, Pin};
+use crate::hashing::{Map, WordHasher};
 use crate::display::{Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{EvaluatedProperty, Instance, RowFacts, Session};
 use crate::values::{Error, Result, Values};
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const TEXT: u16 = 0;
 const VALUE: u16 = 30;
@@ -61,6 +62,14 @@ pub(super) struct Learned {
     version: u64,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Rest {
+    revision: u64,
+    scroll_edits: u64,
+    numbers: [u64; 6],
+    flags: [bool; 5],
+}
+
 #[derive(Default)]
 struct Dirty {
     revision: u64,
@@ -90,13 +99,17 @@ pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
     pub theme: Theme,
+    worn: u64,
+    pub(super) passes: u64,
+    rest: Option<Rest>,
+    serial: u64,
     pub(crate) paints: Vec<Paint>,
-    pub(crate) poses: HashMap<u32, Pose>,
+    pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
     root: u32,
     bound: Vec<Bound>,
     elements: Vec<u32>,
-    by_identity: HashMap<InstanceId, u32>,
+    by_identity: Map<InstanceId, u32>,
     first_child: Vec<u32>,
     next_sibling: Vec<u32>,
     last_child: Vec<u32>,
@@ -105,9 +118,9 @@ pub struct PageLayout {
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
     pub(super) held: Vec<Pin>,
-    keys: HashMap<u32, (u64, Vec<u64>)>,
+    keys: Map<u32, (u64, Vec<u64>)>,
     pub(super) targets: Vec<Target>,
-    pub(super) facts: HashMap<InstanceId, Learned>,
+    pub(super) facts: Map<InstanceId, Learned>,
     learned: u64,
     versions: u64,
     relearned: bool,
@@ -115,19 +128,25 @@ pub struct PageLayout {
     revision: u64,
 }
 
+static PAGES: AtomicU64 = AtomicU64::new(1);
+
 impl Default for PageLayout {
     fn default() -> Self {
         Self {
             layout: Layout::default(),
             row_keep: None,
             theme: Theme::standard(false),
+            worn: 0,
+            passes: 0,
+            rest: None,
+            serial: PAGES.fetch_add(1, Ordering::Relaxed),
             paints: Vec::new(),
-            poses: HashMap::new(),
+            poses: Map::default(),
             pictures: 0,
             root: NIL,
             bound: Vec::new(),
             elements: Vec::new(),
-            by_identity: HashMap::new(),
+            by_identity: Map::default(),
             first_child: Vec::new(),
             next_sibling: Vec::new(),
             last_child: Vec::new(),
@@ -136,9 +155,9 @@ impl Default for PageLayout {
             lists: Vec::new(),
             margins: Margins::default(),
             held: Vec::new(),
-            keys: HashMap::new(),
+            keys: Map::default(),
             targets: Vec::new(),
-            facts: HashMap::new(),
+            facts: Map::default(),
             learned: 0,
             versions: 0,
             relearned: false,
@@ -188,7 +207,7 @@ fn describe(
     let mut paint = Paint::default();
     let mut pose = Pose::default();
     let mut style = LayoutStyle::default();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = WordHasher::default();
     let mut value = 0.0;
     let mut elastic = false;
     let mut edges = [0.0; 2];
@@ -272,7 +291,7 @@ fn label(text: &str) -> Option<u32> {
     if text.is_empty() {
         return None;
     }
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = WordHasher::default();
     text.hash(&mut hasher);
     Some((hasher.finish() % EMPTY_REVEAL as u64) as u32)
 }
@@ -337,7 +356,7 @@ fn hash_value(values: Values<'_>, value: Value, into: &mut impl Hasher, depth: u
 }
 
 pub(crate) fn fingerprint(values: Values<'_>, value: Value) -> Result<u64> {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = WordHasher::default();
     hash_value(values, value, &mut hasher, 0)?;
     Ok(hasher.finish())
 }
@@ -436,10 +455,48 @@ impl PageLayout {
 
     pub fn wear(&mut self, theme: Theme, session: &Session<'_>) -> Result<()> {
         self.theme = theme;
+        self.worn += 1;
         for index in 0..self.elements.len() {
             self.refresh(session, index)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn stamp(&self) -> [u64; 5] {
+        let edits = self.layout.tree.scroll_edits;
+        [self.serial, self.revision, self.worn, edits, self.passes]
+    }
+
+    pub(super) fn resting(&mut self, session: &Session<'_>, viewport: Size) -> bool {
+        let layout = &self.layout;
+        let flags = [
+            layout.fractional_frames,
+            layout.visible_resize_only,
+            layout.visible_reflow_only,
+            layout.right_to_left,
+            layout.holds_hidden_pages,
+        ];
+        let numbers = [
+            layout.scale,
+            layout.interface_scale,
+            layout.resize_margin,
+            self.row_keep.unwrap_or(f64::NEG_INFINITY),
+            viewport.width,
+            viewport.height,
+        ];
+        let now = Some(Rest {
+            revision: session.revision(),
+            scroll_edits: layout.tree.scroll_edits,
+            numbers: numbers.map(f64::to_bits),
+            flags,
+        });
+        let calm = self.rest == now
+            && self.root != NIL
+            && layout.tree.boundaries.is_empty()
+            && layout.deferred.is_empty()
+            && layout.tree.n(self.root).bits & bit::PENDING == 0;
+        self.rest = now;
+        calm
     }
 
     pub fn pose(&self, e: u32) -> Pose {
@@ -707,6 +764,7 @@ impl PageLayout {
         for e in self.removed.drain(..) {
             self.keys.remove(&e);
             self.poses.remove(&e);
+            self.layout.legends.remove(&e);
             self.layout.tree.remove(e);
         }
         self.layout.tree.recycle();
@@ -735,7 +793,7 @@ impl PageLayout {
             tree.forget_laid(e);
             tree.mark(e, true, ParentChange::None);
             let rows = tree.rows_mut(e);
-            let places: HashMap<u64, usize> =
+            let places: Map<u64, usize> =
                 known.iter().enumerate().rev().map(|(at, &key)| (key, at)).collect();
             let heights = (0..count).map(|at| {
                 let old = keys.get(at).and_then(|key| places.get(key));
