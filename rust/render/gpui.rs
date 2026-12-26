@@ -5,6 +5,9 @@ use crate::desktop::{glass, media, text};
 use gpui::{App, CornerCurve, Edges, Window, px, rgba};
 pub use loom_render::{Frame, TableRange, list::*};
 
+#[path = "transform.rs"]
+mod transform;
+
 #[path = "damage.rs"]
 mod damage;
 pub use damage::Damage;
@@ -97,9 +100,11 @@ impl Presenter {
 
 impl Drop for Presenter {
     fn drop(&mut self) {
-        super::swap(&mut self.stage);
-        drop(self.scene.take());
-        super::swap(&mut self.stage);
+        let _ = super::STAGE.try_with(|_| {
+            super::swap(&mut self.stage);
+            drop(self.scene.take());
+            super::swap(&mut self.stage);
+        });
     }
 }
 
@@ -199,7 +204,7 @@ impl<'a> Batch<'a> {
             commands = rest;
             match head {
                 Command::Quad(_) => unreachable!(),
-                Command::Path(i) => self.path(self.list.paths[i as usize], opacity)?,
+                Command::Path(i) => self.path(self.list.paths[i as usize], opacity, 1.)?,
 
                 Command::Group { layer, children } => {
                     let (inside, after) = rest.split_at(children as usize);
@@ -230,7 +235,7 @@ impl<'a> Batch<'a> {
                 }
                 Command::Text(i) => {
                     let t = self.list.text[i as usize];
-                    if text::block(t.block).is_none() {
+                    if !text::batch::has_line(t.block, t.line) {
                         return Err(Error::Resource);
                     }
                     super::loom_text_paint(
@@ -331,7 +336,7 @@ impl<'a> Batch<'a> {
         Ok(())
     }
 
-    fn path(&self, path: Path, opacity: f64) -> Result<(), Error> {
+    fn path(&self, path: Path, opacity: f64, scale: f32) -> Result<(), Error> {
         let t = path.transform;
         let verbs = path.verbs.slice(self.list.verbs).ok_or(Error::Index)?;
         let points = path
@@ -365,7 +370,7 @@ impl<'a> Batch<'a> {
                 dash,
             } => {
                 let dashes = dash.slice(self.list.dashes).ok_or(Error::Index)?;
-                stage(|s| s.dash.extend(dashes.iter().map(|v| v.max(0.01))));
+                stage(|s| s.dash.extend(dashes.iter().map(|v| (v * scale).max(0.01))));
                 super::loom_path_miter(miter);
                 super::loom_path_stroke(color, width, cap, join);
             }
@@ -432,16 +437,24 @@ impl<'a> Batch<'a> {
                     t.ty as f32,
                     opacity as f32,
                 ) {
-                    return Err(Error::Effect);
+                    return self.exact(t, children, opacity);
                 }
+                Ok(())
+            }
+            Layer::ContentShadow {
+                offset,
+                sigma,
+                color,
+            } => {
+                soft::loom_shade_begin();
+                self.draw(children, opacity)?;
+                soft::loom_shade_end(offset[0], offset[1], sigma, color);
                 Ok(())
             }
             Layer::Blur(sigma) => {
                 soft::loom_blur_begin();
                 self.draw(children, opacity)?;
-                if !soft::loom_blur_end(sigma) {
-                    return Err(Error::Effect);
-                }
+                soft::loom_blur_end(sigma);
                 Ok(())
             }
         }

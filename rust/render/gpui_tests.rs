@@ -89,7 +89,19 @@ impl Fixture {
                 cut: None,
             }];
             let shaped = resources::ShapedText::prepare(&source, base, &spans, &rows)?;
-            line.block = shaped.handle();
+            *line = TextLine::placed(
+                shaped.handle(),
+                resources::PlacedLine {
+                    line: 0,
+                    x: 0.,
+                    baseline: 0.,
+                },
+                [f64::from(line.x), f64::from(line.baseline)],
+            )?;
+            let width = shaped.measured_line(0, false)?.width;
+            if width <= 0. || !width.is_finite() {
+                return Err(Error::Resource);
+            }
             self.text_blocks.push(shaped);
         }
         for (draw, pixels) in self
@@ -302,6 +314,11 @@ impl Fixture {
                         "clip" => Layer::Clip(frame()),
                         "rounded" => Layer::RoundedClip(shape()),
                         "opacity" => Layer::Opacity(f(1)),
+                        "shade" => Layer::ContentShadow {
+                            offset: [f(1), f(2)],
+                            sigma: f(3),
+                            color: color(4),
+                        },
                         "blur" => Layer::Blur(f(1)),
                         "transform" => Layer::Transform(Affine {
                             a: n(1),
@@ -361,6 +378,29 @@ extern "C" fn step(_: u32) -> bool {
 fn swift_canvas_and_rust_batch_have_equal_rgba() {
     let directory =
         PathBuf::from(std::env::var_os("LOOM_SWIFT_RENDER_SHOTS").expect("Swift oracle directory"));
+    let mut failures = Vec::new();
+    captures(|name, scale, file, candidate| {
+        let reference = image::open(directory.join(file)).unwrap().into_rgba8();
+        assert_eq!(reference.dimensions(), candidate.dimensions());
+        let unequal = reference
+            .pixels()
+            .zip(candidate.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        if unequal > 0 {
+            failures.push(format!("{name} at {scale}x: {unequal} pixels"));
+        }
+    });
+    assert!(failures.is_empty(), "{}", failures.join(", "));
+}
+
+#[test]
+#[ignore = "requires a writable LOOM_RENDER_OUT directory"]
+fn native_batches_match_retained_window_pixels() {
+    captures(|_, _, _, _| {});
+}
+
+fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
     let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     std::fs::create_dir_all(&out).unwrap();
     for (name, source) in [
@@ -388,9 +428,7 @@ fn swift_canvas_and_rust_batch_have_equal_rgba() {
                 step
             ));
             assert_eq!(ERROR.take(), None);
-            let reference = image::open(directory.join(file)).unwrap().into_rgba8();
             let candidate = image::open(&path).unwrap().into_rgba8();
-            assert_eq!(reference.dimensions(), candidate.dimensions());
             let presented = presenter_tests::capture(source, scale);
             assert_eq!(presented.dimensions(), candidate.dimensions());
             let presentation_errors = presented
@@ -420,17 +458,7 @@ fn swift_canvas_and_rust_batch_have_equal_rgba() {
                     assert_eq!(white.last().map(|x| x + 1), Some(bounds.right as u32));
                 }
             }
-            let unequal = reference
-                .pixels()
-                .zip(candidate.pixels())
-                .filter(|(a, b)| a != b)
-                .count();
-            assert_eq!(
-                unequal,
-                0,
-                "{name} at {scale}x, {} pixels",
-                reference.pixels().len()
-            );
+            compare(name, scale, &file, &candidate);
         }
     }
 }

@@ -128,12 +128,19 @@ func draw(_ range: Range<Int>, _ canvas: Canvas) {
             let inner = group(Int(row[2])!)
             loom_blur_begin()
             draw(inner, canvas)
-            precondition(loom_blur_end(Float(n(1))))
+            _ = loom_blur_end(Float(n(1)))
+        case "shade":
+            let inner = group(Int(row[5])!)
+            canvas.shaded(dx:n(1),dy:n(2),radius:n(3),color(4)) { draw(inner,canvas) }
         case "transform":
             let inner = group(Int(row[7])!)
             precondition(loom_turn_begin())
             draw(inner, canvas)
-            precondition(loom_turn_end(Float(n(1)),Float(n(2)),Float(n(3)),Float(n(4)),Float(n(5)),Float(n(6)),Float(canvas.alpha)))
+            if !loom_turn_end(Float(n(1)),Float(n(2)),Float(n(3)),Float(n(4)),Float(n(5)),Float(n(6)),Float(canvas.alpha)) {
+                var transformed = canvas
+                transformed.t = Affine(a:n(1),b:n(2),c:n(3),d:n(4),tx:n(5),ty:n(6)).then(canvas.t)
+                draw(inner,transformed)
+            }
         default: fatalError("unknown drawing command")
         }
     }

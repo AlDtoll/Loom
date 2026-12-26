@@ -116,7 +116,7 @@ impl ShapedText {
 
 impl Drop for ShapedText {
     fn drop(&mut self) {
-        text::loom_text_free(self.handle);
+        text::batch::release(self.handle);
     }
 }
 
@@ -156,12 +156,62 @@ impl DecodedPicture {
 
 impl Drop for DecodedPicture {
     fn drop(&mut self) {
-        if self.session == media::loom_image_session() {
-            media::loom_image_close(self.handle);
-        }
+        media::release_hosted(self.session, self.handle);
     }
 }
 
 #[path = "paragraphs.rs"]
 mod paragraphs;
 pub use paragraphs::{Cluster, Paragraphs};
+
+pub use loom_render::text::{MeasuredLine, PlacedLine, Value, Values};
+
+#[derive(Clone, Copy)]
+pub struct RunStyle<'a> {
+    pub face: Face<'a>,
+    pub gap: f32,
+    pub kern: f32,
+}
+
+impl ShapedText {
+    pub fn prepare_runtime<'a>(
+        values: Values<'a>,
+        value: Value,
+        base: Face<'a>,
+        rows: &[Row],
+        scratch: &mut Vec<Span<'a>>,
+        mut style: impl FnMut(Value) -> Result<RunStyle<'a>, Error>,
+    ) -> Result<Self, Error> {
+        let (id, runs) = match value {
+            Value::Spans(id) => {
+                let spans = values.spans(id).map_err(|_| Error::Index)?;
+                (spans.text, spans.runs)
+            }
+            Value::String(id) => (id, &[][..]),
+            _ => return Err(Error::Resource),
+        };
+        let source = values.string(id).map_err(|_| Error::Index)?;
+        scratch.clear();
+        loom_render::text::for_each_run(source, runs, |bytes, attributes| {
+            let RunStyle { face, gap, kern } = style(attributes)?;
+            scratch.push(Span {
+                bytes,
+                face,
+                gap,
+                kern,
+            });
+            Ok(())
+        })?;
+        Self::prepare(source, base, scratch, rows)
+    }
+
+    pub fn measured_line(&self, line: u32, right_to_left: bool) -> Result<MeasuredLine, Error> {
+        if !text::batch::has_line(self.handle, line) {
+            return Err(Error::Index);
+        }
+        Ok(MeasuredLine {
+            width: f64::from(text::loom_text_line_width(self.handle, line)),
+            right_to_left,
+        })
+    }
+}

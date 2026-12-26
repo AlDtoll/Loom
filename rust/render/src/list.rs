@@ -101,7 +101,15 @@ pub enum Layer {
     Opacity(f32),
     Transform(Affine),
     Blur(f32),
-    Blend { mode: u32, linear: bool },
+    ContentShadow {
+        offset: [f32; 2],
+        sigma: f32,
+        color: u32,
+    },
+    Blend {
+        mode: u32,
+        linear: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -217,6 +225,9 @@ impl DisplayList<'_> {
                         Layer::Opacity(value) => opacity_ok(value),
                         Layer::Transform(t) => t.is_finite(),
                         Layer::Blend { mode, .. } => (1..=19).contains(&mode),
+                        Layer::ContentShadow { offset, sigma, .. } => {
+                            offset.iter().all(|v| v.is_finite()) && sigma.is_finite() && sigma >= 0.
+                        }
                         Layer::Blur(sigma) => sigma.is_finite() && sigma >= 0.0,
                     }
                 }

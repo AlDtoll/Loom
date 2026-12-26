@@ -48,3 +48,16 @@ pub(in crate::desktop) fn shape(
     }
     shaped
 }
+
+pub(in crate::desktop) fn has_line(handle: u32, line: u32) -> bool {
+    super::STATE.with_borrow(|state| {
+        state
+            .blocks
+            .get(&handle)
+            .is_some_and(|block| (line as usize) < block.lines.len())
+    })
+}
+
+pub(in crate::desktop) fn release(handle: u32) {
+    let _ = super::STATE.try_with(|_| super::loom_text_free(handle));
+}
