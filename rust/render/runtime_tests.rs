@@ -686,3 +686,96 @@ fn flat_glass_respects_the_view_corners_and_force_blur_tint() {
         );
     }
 }
+
+#[test]
+fn effects_can_wrap_runtime_layers_without_copying_operations() {
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(96., 72., 1.5).unwrap();
+    let mut direct = Capture::open(96., 72., 1.5).unwrap();
+    let fixture = Fixture::read(
+        "quad 0 0 96 72 0 112233ff 0 00000000\nquad 4 5 46 50 3 dd7733ff 0 00000000\nquad 22 12 52 53 0 88bb55ff 0 00000000",
+    );
+    let display = runtime(&fixture);
+    let frame = Frame {
+        x: 8.,
+        y: 7.,
+        width: 64.,
+        height: 43.,
+    };
+    let shape = BoxShape {
+        frame,
+        radii: [12.; 4],
+        smooth: false,
+    };
+    let shadow = Shadow {
+        shape,
+        offset: [1., 2.],
+        blur: 5.,
+        spread: 0.,
+        inset: false,
+        color: 0x00000088,
+    };
+    let range = |start, count| Command::Layers(TableRange { start, count });
+    let group = |children| Command::Group { layer: 0, children };
+    let commands = [range(0, 1), Command::Shadow(0), group(1), range(1, 2)];
+    let plain = [
+        Command::Quad(0),
+        Command::Shadow(0),
+        group(2),
+        Command::Quad(1),
+        Command::Quad(2),
+    ];
+    for (display_id, layer) in [
+        Layer::Opacity(0.55),
+        Layer::Clip(frame),
+        Layer::RoundedClip(shape),
+        Layer::Blend {
+            mode: 1,
+            linear: false,
+        },
+        Layer::Blur(2.),
+        Layer::Transform(Affine {
+            tx: 0.5,
+            ty: 2.,
+            ..Affine::IDENTITY
+        }),
+        Layer::ContentShadow {
+            offset: [1., 1.],
+            sigma: 3.,
+            color: 0x000000aa,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let list = DisplayList {
+            layers: &[layer],
+            shadows: &[shadow],
+            commands: &commands,
+            ..Default::default()
+        };
+        let frame = RuntimeFrame {
+            display: &display,
+            resources: &fixture,
+        };
+        let rev = Revision {
+            session: 1 + display_id as u64,
+            display: 0,
+            resources: 0,
+        };
+        let got = capture.render(rev, frame.compose(list)).unwrap().unwrap();
+        assert!(capture.render(rev, frame.compose(list)).unwrap().is_none());
+        let expected = direct
+            .render(
+                rev,
+                DisplayList {
+                    commands: &plain,
+                    quads: &fixture.quads,
+                    ..list
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(got, expected, "{layer:?}");
+    }
+}

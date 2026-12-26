@@ -11,12 +11,6 @@ pub(super) fn submit(
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
     let display = frame.display;
-    let layout = frame.resources.layout();
-    let pose = |layer: &DisplayLayer| {
-        layout.map_or_else(Pose::default, |l| {
-            loom_render::runtime::layer_pose(l, layer)
-        })
-    };
     if let Some(clip) = solid_clip {
         super::solids(
             Some(clip),
@@ -30,14 +24,44 @@ pub(super) fn submit(
         return Ok(());
     }
     let mut batch = Batch::new(DisplayList::default(), effects);
-    let mut i = 0;
-    while i < display.layers.len() {
+    layers(
+        &mut batch,
+        frame,
+        super::TableRange {
+            start: 0,
+            count: display.layers.len() as u32,
+        },
+        1.,
+        None,
+    )
+}
+
+pub(super) fn layers(
+    batch: &mut Batch<'_>,
+    frame: RuntimeFrame<'_>,
+    range: super::TableRange,
+    parent_alpha: f64,
+    parent: Option<Affine>,
+) -> Result<(), Error> {
+    let display = frame.display;
+    let layout = frame.resources.layout();
+    let pose = |layer: &DisplayLayer| {
+        layout.map_or_else(Pose::default, |l| {
+            loom_render::runtime::layer_pose(l, layer)
+        })
+    };
+    let layers = range.slice(&display.layers).ok_or(Error::Index)?;
+    batch.spend(layers.len())?;
+    let mut cursor = 0;
+    while cursor < layers.len() {
         stage(|s| {
-            while let Some(layer) = display.layers.get(i) {
+            while let Some(layer) = layers.get(cursor) {
+                let i = range.start as usize + cursor;
                 let ops = display.ops(i);
-                let alpha = layer.opacity.clamp(0., 1.);
+                let alpha = layer.opacity.clamp(0., 1.) * parent_alpha;
                 if !ops.is_empty() && alpha > 0. {
-                    if pose(layer) != Pose::default()
+                    if parent.is_some()
+                        || pose(layer) != Pose::default()
                         || (ops.len() > 1 && alpha < 1.)
                         || !ops
                             .iter()
@@ -51,34 +75,40 @@ pub(super) fn submit(
                     s.clips.push(clip);
                     for &op in ops {
                         if let Some(q) = rectangle(op, alpha) {
-                            batch.emit(s, q, 1., [0., 1.]);
+                            batch.quad(s, q, 1.)?;
                         }
                     }
                     s.clips.pop();
                 }
-                i += 1;
+                cursor += 1;
             }
-        });
-        let Some(layer) = display.layers.get(i) else {
+            Ok::<_, Error>(())
+        })?;
+        let i = range.start as usize + cursor;
+        let Some(layer) = layers.get(cursor) else {
             break;
         };
         let ops = display.ops(i);
-        let [x, y, w, h] = placement(layer.clip);
+        let [x, y, w, h] = placement(parent.map_or(layer.clip, |t| t.bounds(layer.clip)));
         host::loom_clip_push(x, y, w, h);
-        let alpha = layer.opacity.clamp(0., 1.);
+        let alpha = layer.opacity.clamp(0., 1.) * parent_alpha;
         let pose = pose(layer);
         let mut render = |opacity| {
+            if let Some(parent) = parent {
+                let t = transform(layer.frame, pose)?.then(parent);
+                return draw(batch, frame, layer, ops, opacity, Some(t));
+            }
             if pose == Pose::default() {
-                return draw(&mut batch, frame, layer, ops, opacity, None);
+                return draw(batch, frame, layer, ops, opacity, None);
             }
             let t = transform(layer.frame, pose)?;
             if t.straight() && t.a == 1. && t.d == 1. {
-                return draw(&mut batch, frame, layer, ops, opacity, Some(t));
+                return draw(batch, frame, layer, ops, opacity, Some(t));
             }
             if !host::soft::loom_turn_begin() {
                 return Err(Error::Effect);
             }
-            draw(&mut batch, frame, layer, ops, 1., None)?;
+            draw(batch, frame, layer, ops, 1., None)?;
             if !host::soft::loom_turn_end(
                 t.a as f32,
                 t.b as f32,
@@ -88,7 +118,7 @@ pub(super) fn submit(
                 t.ty as f32,
                 opacity as f32,
             ) {
-                draw(&mut batch, frame, layer, ops, opacity, Some(t))?;
+                draw(batch, frame, layer, ops, opacity, Some(t))?;
             }
             Ok(())
         };
@@ -100,7 +130,7 @@ pub(super) fn submit(
             render(alpha)?;
         }
         host::loom_clip_pop();
-        i += 1;
+        cursor += 1;
     }
     Ok(())
 }
@@ -118,8 +148,7 @@ fn draw(
         if let Some(t) = exact {
             batch.exact_quad(q, t, 1.)
         } else {
-            stage(|s| batch.emit(s, q, 1., [0., 1.]));
-            Ok(())
+            stage(|s| batch.quad(s, q, 1.))
         }
     };
     for &op in ops {
@@ -205,6 +234,8 @@ fn draw(
                 list.validate()?;
                 let mut nested = Batch::new(list, batch.effects);
                 nested.remaining = batch.remaining;
+                nested.depth = batch.depth;
+                nested.clips = batch.clips;
                 if let Some(t) = exact {
                     nested.exact(t, list.commands, opacity)?;
                 } else {

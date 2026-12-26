@@ -174,6 +174,13 @@ impl Batch<'_> {
             self.spend(1)?;
             commands = rest;
             match command {
+                Command::Layers(range) => super::runtime_batch::layers(
+                    self,
+                    self.runtime.ok_or(Error::Resource)?,
+                    range,
+                    opacity,
+                    Some(transform),
+                )?,
                 Command::Group { layer, children } => {
                     let (inside, after) = rest.split_at(children as usize);
                     let layer = match self.list.layers[layer as usize] {

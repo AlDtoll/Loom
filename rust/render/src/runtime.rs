@@ -114,9 +114,16 @@ pub struct RuntimeFrame<'a> {
     pub resources: &'a dyn Bindings,
 }
 
+impl<'a> RuntimeFrame<'a> {
+    pub fn compose(self, commands: DisplayList<'a>) -> Input<'a> {
+        Input::Composed(self, commands)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Input<'a> {
     Runtime(RuntimeFrame<'a>),
+    Composed(RuntimeFrame<'a>, DisplayList<'a>),
     Commands(DisplayList<'a>),
 }
 
@@ -157,6 +164,10 @@ impl Input<'_> {
         let frame = match self {
             Self::Commands(list) => return list.validate().map(|_| None),
             Self::Runtime(frame) => frame,
+            Self::Composed(frame, commands) => {
+                commands.validate_layers(frame.display.layers.len())?;
+                frame
+            }
         };
         let display = frame.display;
         if !display.is_complete()
@@ -175,7 +186,7 @@ impl Input<'_> {
         let mut clip = display
             .layers
             .first()
-            .filter(|_| display.ops.len() >= 32)
+            .filter(|_| display.ops.len() >= 32 && matches!(self, Self::Runtime(_)))
             .map(|l| l.clip);
         let layout = frame.resources.layout();
         let mut last = 0;
@@ -269,4 +280,67 @@ pub fn rectangle(op: Op, opacity: f64) -> Option<Quad> {
         border_color,
         gradient: None,
     })
+}
+
+pub use loom_runtime::layout::box_model::Size;
+
+pub struct DisplayCache {
+    display: Display,
+    revision: crate::list::Revision,
+}
+
+impl DisplayCache {
+    pub fn new(session: u64) -> Self {
+        Self {
+            display: Display::default(),
+            revision: crate::list::Revision {
+                session,
+                display: 0,
+                resources: 0,
+            },
+        }
+    }
+
+    pub fn refresh(
+        &mut self,
+        layout: &mut PageLayout,
+        viewport: Size,
+        grid: Grid,
+        resources: u64,
+    ) -> Result<bool, Error> {
+        if !viewport.width.is_finite()
+            || !viewport.height.is_finite()
+            || viewport.width < 0.
+            || viewport.height < 0.
+            || grid.factor <= 0.
+            || grid.backing <= 0.
+            || !(grid.factor * grid.backing).is_finite()
+            || grid.factor * grid.backing == 0.
+        {
+            return Err(Error::Surface);
+        }
+        let rebuilt = layout.display(viewport, grid, &mut self.display);
+        if !self.display.is_complete() {
+            return Err(Error::Limit);
+        }
+        let changed = rebuilt || resources != self.revision.resources;
+        if rebuilt {
+            self.revision.display = self.revision.display.wrapping_add(1);
+        }
+        self.revision.resources = resources;
+        Ok(changed)
+    }
+
+    pub fn revision(&self) -> crate::list::Revision {
+        self.revision
+    }
+    pub fn display(&self) -> &Display {
+        &self.display
+    }
+    pub fn frame<'a>(&'a self, resources: &'a dyn Bindings) -> RuntimeFrame<'a> {
+        RuntimeFrame {
+            display: &self.display,
+            resources,
+        }
+    }
 }

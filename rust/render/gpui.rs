@@ -88,6 +88,11 @@ impl Presenter {
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let compiled = match list {
             Input::Commands(commands) => Batch::new(commands, surface.effects).submit(),
+            Input::Composed(frame, commands) => {
+                let mut batch = Batch::new(commands, surface.effects);
+                batch.runtime = Some(frame);
+                batch.submit()
+            }
             Input::Runtime(frame) => runtime_batch::submit(frame, surface.effects, solid_clip),
         };
         let committed = compiled.map(|()| {
@@ -182,6 +187,7 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
+    runtime: Option<RuntimeFrame<'a>>,
     list: DisplayList<'a>,
     effects: bool,
     remaining: usize,
@@ -192,6 +198,7 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
+            runtime: None,
             list,
             effects,
             remaining: MAX_COMMANDS * 2,
@@ -299,6 +306,13 @@ impl<'a> Batch<'a> {
             self.spend(1)?;
             commands = rest;
             match head {
+                Command::Layers(range) => runtime_batch::layers(
+                    self,
+                    self.runtime.ok_or(Error::Resource)?,
+                    range,
+                    opacity,
+                    None,
+                )?,
                 Command::Quad(_) => unreachable!(),
                 Command::Path(i) => self.path(self.list.paths[i as usize], opacity, 1.)?,
 
@@ -521,7 +535,9 @@ impl<'a> Batch<'a> {
             Layer::Opacity(0.) => Ok(()),
             Layer::Opacity(1.) | Layer::Blur(0.) => draw(self, children, opacity),
             Layer::Opacity(alpha) => {
-                if children.len() > 1 && layer::loom_fade_begin() {
+                if (children.len() > 1 || matches!(children, [Command::Layers(_)]))
+                    && layer::loom_fade_begin()
+                {
                     draw(self, children, 1.)?;
                     if layer::loom_fade_end((opacity * f64::from(alpha)) as f32) {
                         return Ok(());
@@ -610,7 +626,7 @@ impl<'a> Batch<'a> {
                 let [a, b, c, d] = shape.radii;
                 super::loom_clip_push(x, y, w, h);
                 layer::loom_round_begin();
-                self.clips[self.depth] = clip;
+                *self.clips.get_mut(self.depth).ok_or(Error::Limit)? = clip;
                 self.depth += 1;
                 draw(self, children, opacity)?;
                 self.depth -= 1;

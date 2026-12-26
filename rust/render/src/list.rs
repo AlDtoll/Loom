@@ -140,6 +140,7 @@ pub enum Layer {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Command {
+    Layers(TableRange),
     Quad(u32),
     Path(u32),
     Shadow(u32),
@@ -222,6 +223,11 @@ fn opacity_ok(value: f32) -> bool {
 
 impl DisplayList<'_> {
     pub fn validate(&self) -> Result<(), Error> {
+        self.validate_layers(0)
+    }
+
+    pub(crate) fn validate_layers(&self, layers: usize) -> Result<(), Error> {
+        let mut covered = 0usize;
         if self.commands.len() > MAX_COMMANDS {
             return Err(Error::Limit);
         }
@@ -236,6 +242,16 @@ impl DisplayList<'_> {
                 depth -= 1;
             }
             let valid = match *command {
+                Command::Layers(range) => {
+                    if range.start as usize != covered || range.count == 0 {
+                        return Err(Error::Index);
+                    }
+                    covered = covered
+                        .checked_add(range.count as usize)
+                        .filter(|&n| n <= layers)
+                        .ok_or(Error::Index)?;
+                    true
+                }
                 Command::Group { layer, children } => {
                     let end = (index + 1)
                         .checked_add(children as usize)
@@ -327,6 +343,9 @@ impl DisplayList<'_> {
             if !valid {
                 return Err(Error::Geometry);
             }
+        }
+        if covered != layers {
+            return Err(Error::Index);
         }
         Ok(())
     }

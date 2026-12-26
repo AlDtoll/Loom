@@ -290,3 +290,139 @@ fn directional_images_flip_about_the_center_only_in_right_to_left_layouts() {
         }
     }
 }
+
+#[test]
+fn composed_ranges_consume_the_display_once_in_order() {
+    use loom_render::{
+        TableRange,
+        list::{Command, DisplayList, Layer},
+    };
+    let mut d = Display::default();
+    let frame = Frame {
+        x: 0.,
+        y: 0.,
+        width: 20.,
+        height: 20.,
+    };
+    for i in 0..3 {
+        d.layers.push(DisplayLayer {
+            element: i,
+            instance: i,
+            frame,
+            clip: frame,
+            opacity: 1.,
+            ops: i,
+        });
+        d.ops.push(Op::Fill {
+            frame,
+            color: [1.; 4],
+            radius: 0.,
+            ellipse: false,
+        });
+    }
+    let range = |start, count| Command::Layers(TableRange { start, count });
+    let validate = |commands: &[Command]| {
+        let list = DisplayList {
+            commands,
+            layers: &[Layer::Opacity(0.5)],
+            ..Default::default()
+        };
+        RuntimeFrame {
+            display: &d,
+            resources: &(),
+        }
+        .compose(list)
+        .validate()
+    };
+    let group = Command::Group {
+        layer: 0,
+        children: 1,
+    };
+    assert_eq!(validate(&[range(0, 1), group, range(1, 2)]), Ok(()));
+    for commands in [
+        [range(0, 1), range(2, 1)],
+        [range(0, 2), range(1, 2)],
+        [range(0, 1), range(1, 1)],
+        [range(0, 0), range(0, 3)],
+        [range(0, 2), range(2, u32::MAX)],
+    ] {
+        assert_eq!(validate(&commands), Err(Error::Index));
+    }
+    assert!(
+        DisplayList {
+            commands: &[range(0, 3)],
+            ..Default::default()
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[test]
+fn real_session_skips_all_idle_work_and_keeps_its_buffers() {
+    let bytes = include_bytes!("../../../Tests/Fixtures/format/format.v9.loomb");
+    let mut session =
+        Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut cache = DisplayCache::new(9);
+    let size = Size {
+        width: 400.,
+        height: 700.,
+    };
+    let grid = Grid::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    assert!(cache.refresh(&mut page, size, grid, 3).unwrap());
+    let first = cache.revision();
+    let ops = cache.display().ops.as_ptr();
+    let layers = cache.display().layers.as_ptr();
+    for _ in 0..10_000 {
+        assert!(!cache.refresh(&mut page, size, grid, 3).unwrap());
+        assert_eq!(cache.revision(), first);
+        assert_eq!(cache.display().layers.as_ptr(), layers);
+        assert_eq!(cache.display().ops.as_ptr(), ops);
+    }
+    assert!(cache.refresh(&mut page, size, grid, 4).unwrap());
+    assert_eq!(cache.revision().display, first.display);
+    assert_eq!(cache.revision().resources, 4);
+    assert_eq!(cache.display().ops.as_ptr(), ops);
+    assert!(
+        cache
+            .refresh(
+                &mut page,
+                size,
+                Grid {
+                    factor: 1.,
+                    backing: 2.
+                },
+                4
+            )
+            .unwrap()
+    );
+    assert_eq!(cache.revision().display, first.display + 1);
+    assert!(
+        cache
+            .refresh(&mut page, Size { height: 1., ..size }, grid, 4)
+            .unwrap()
+    );
+    assert_eq!(cache.revision().display, first.display + 2);
+    assert!(
+        cache
+            .frame(&page)
+            .display
+            .layers
+            .iter()
+            .all(|l| l.clip.height <= 1.)
+    );
+    assert!(matches!(
+        cache.refresh(
+            &mut page,
+            size,
+            Grid {
+                factor: f64::NAN,
+                backing: 1.
+            },
+            4
+        ),
+        Err(Error::Surface)
+    ));
+}
