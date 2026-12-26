@@ -55,6 +55,16 @@ impl Driver {
     pub fn texture(&mut self, name: &str, texture: Option<&loom_raster_3d::Texture>) {
         self.picture.texture(name, texture)
     }
+    pub fn model_asset(
+        &mut self,
+        id: u32,
+        asset: Option<ModelAsset<'_>>,
+    ) -> Result<(), loom_raster_3d::Error> {
+        let bounds = asset.as_ref().and_then(|a| a.bounds);
+        self.picture.model(id, asset)?;
+        self.scene.install_bounds(id, bounds);
+        Ok(())
+    }
     pub fn mesh(&mut self, id: u32, asset: Option<&loom_raster_3d::Mesh>) -> bool {
         self.picture.mesh(id, asset)
     }

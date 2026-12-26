@@ -101,6 +101,7 @@ pub struct AuthoredNode {
     pub node: Node,
     pub motion: Option<Motion>,
     pub surface: Option<Surface>,
+    pub model: Option<u32>,
     pub light: Option<Lamp>,
 }
 
@@ -172,6 +173,8 @@ struct Tables {
     keys: Vec<Option<u64>>,
     tags: Vec<Option<u32>>,
     models: Vec<(Id, u32)>,
+    model_slots: Vec<Option<u32>>,
+    model_bounds: std::collections::HashMap<u32, Bounds>,
     model_changes: Vec<(Id, Bounds)>,
     surfaces: Vec<Option<Surface>>,
     links: Vec<Link>,
@@ -214,6 +217,13 @@ impl Snapshot<'_> {
     }
     pub fn authored(&self, key: u64) -> Option<Id> {
         self.data.authored.get(&key).copied()
+    }
+    pub fn model(&self, id: Id) -> Option<u32> {
+        self.data
+            .model_slots
+            .get(self.data.resolve(id)?)
+            .copied()
+            .flatten()
     }
     pub fn models(&self) -> &[(Id, u32)] {
         &self.data.models
@@ -293,6 +303,23 @@ impl Scene {
             trust,
             limits: trust.limits(),
             data: Tables::default(),
+        }
+    }
+    pub(crate) fn install_bounds(&mut self, asset: u32, bounds: Option<Bounds>) {
+        let d = &mut self.data;
+        if let Some(b) = bounds {
+            d.model_bounds.insert(asset, b);
+        } else {
+            d.model_bounds.remove(&asset);
+        }
+        for j in 0..d.models.len() {
+            let (id, index) = d.models[j];
+            if index == asset {
+                if let Some(i) = d.resolve(id) {
+                    d.nodes[i].shape = bounds;
+                    d.queue(i);
+                }
+            }
         }
     }
     pub fn frame(
@@ -466,6 +493,17 @@ impl Tables {
                 self.command(Command::Move(id, authored.motion), time, limit)?;
                 self.command(Command::Surface(id, authored.surface), time, limit)?;
                 self.command(Command::Lamp(id, authored.light), time, limit)?;
+                if authored.model.is_some()
+                    || self
+                        .model_slots
+                        .get(id.index as usize)
+                        .is_some_and(Option::is_some)
+                {
+                    self.command(Command::Model(id, authored.model), time, limit)?;
+                    if authored.model.is_none() {
+                        self.nodes[id.index as usize].shape = authored.node.shape;
+                    }
+                }
             }
             Command::Detach(key) => {
                 let id = *self.authored.get(&key)?;
@@ -492,6 +530,16 @@ impl Tables {
             }
             Command::Model(id, asset) => {
                 let i = self.resolve(id)?;
+                if self.model_slots.len() <= i {
+                    self.model_slots.resize(i + 1, None);
+                }
+                let previous = self.model_slots[i];
+                self.model_slots[i] = asset;
+                if let Some(b) = asset.and_then(|k| self.model_bounds.get(&k)) {
+                    self.nodes[i].shape = Some(*b);
+                } else if previous.is_some_and(|k| self.model_bounds.contains_key(&k)) {
+                    self.nodes[i].shape = None;
+                }
                 if let Some(a) = asset {
                     if let Some(pair) = self.models.iter_mut().find(|x| x.0 == id) {
                         pair.1 = a
@@ -563,6 +611,9 @@ impl Tables {
                     self.stop_tween(j);
                     self.stop_motion(j);
                     self.removed.push(self.id(j));
+                    if let Some(s) = self.model_slots.get_mut(j) {
+                        *s = None;
+                    }
                     if let Some(key) = self.keys.get_mut(j).and_then(Option::take) {
                         self.authored.remove(&key);
                     }

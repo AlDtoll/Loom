@@ -59,3 +59,62 @@ fn generated_and_model_meshes_keep_their_render_attributes() {
     assert_eq!(v.uv, [0., 1.]);
     assert_eq!(v.normal, [0., 0., 1.]);
 }
+
+#[test]
+fn arriving_model_replaces_all_submeshes_in_one_snapshot() {
+    let mut words = vec![0x334d4754, 1, 1, 0, 2];
+    words.extend([
+        1f32.to_bits(),
+        0,
+        0,
+        1f32.to_bits(),
+        0,
+        0.5f32.to_bits(),
+        u32::MAX,
+        1,
+        1,
+    ]);
+    for x in [0f32, 4.] {
+        words.extend([3, 1, 0, 0]);
+        words.extend([x, 0., 0., x + 1., 0., 0., x, 1., 0.].map(f32::to_bits));
+        words.extend([0, 1, 2]);
+    }
+    let bytes: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+    let model = loom_model_payload::decode(&bytes, Trust::App.payload_limits()).unwrap();
+    let asset = ModelAsset::prepare(&model, Trust::App).unwrap();
+    let mut d = Driver::new(Trust::App);
+    let id = Id {
+        index: 0,
+        generation: 1,
+    };
+    let f = d.frame(
+        0.,
+        [60.; 2],
+        &[
+            Command::Add(None, Node::default()),
+            Command::Model(id, Some(7)),
+        ],
+        &mut NoPhysics,
+        &mut Rest,
+    );
+    assert!(f.picture.instances.is_empty());
+    d.model_asset(7, Some(asset)).unwrap();
+    let f = d.frame(0., [60.; 2], &[], &mut NoPhysics, &mut Rest);
+    assert_eq!(f.picture.instances.len(), 2);
+    assert_eq!(f.snapshot.get(id).unwrap().bounds.unwrap().hi, [5., 1., 0.]);
+    assert_eq!(f.picture.instances[0].mesh.indices(), [0, 1, 2]);
+    assert_eq!(
+        f.picture.instances[1].mesh.vertices()[0].position,
+        [4., 0., 0.]
+    );
+    assert!(
+        f.picture
+            .instances
+            .iter()
+            .all(|i| i.color == 0xff0000ff && !i.surface.culls && i.surface.flips_back)
+    );
+    d.model_asset(7, None).unwrap();
+    let f = d.frame(0., [60.; 2], &[], &mut NoPhysics, &mut Rest);
+    assert!(f.picture.instances.is_empty());
+    assert!(f.snapshot.get(id).unwrap().bounds.is_none());
+}

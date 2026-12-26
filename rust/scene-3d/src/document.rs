@@ -144,6 +144,7 @@ pub struct DocumentScene {
     voxel_slots: HashMap<u64, u32>,
     free_meshes: Vec<u32>,
     next_mesh: u32,
+    model_names: HashMap<String, u32>,
     pub driver: Driver,
     trust: Trust,
     stamp: Option<(u64, u64, u64)>,
@@ -207,6 +208,7 @@ impl DocumentScene {
             voxel_slots: Default::default(),
             free_meshes: Vec::new(),
             next_mesh: 4,
+            model_names: HashMap::new(),
             driver: Driver::new(trust),
             trust,
             stamp: None,
@@ -215,6 +217,22 @@ impl DocumentScene {
             geometry: [None; 4],
             updates: vec![],
         }
+    }
+    pub fn model_asset(
+        &mut self,
+        name: &str,
+        asset: Option<ModelAsset<'_>>,
+    ) -> Result<(), loom_raster_3d::Error> {
+        let id = self.model_id(name)?;
+        self.driver.model_asset(id, asset)
+    }
+    fn model_id(&mut self, name: &str) -> Result<u32, loom_raster_3d::Error> {
+        if let Some(id) = self.model_names.get(name) {
+            return Ok(*id);
+        }
+        let id = u32::try_from(self.model_names.len()).map_err(|_| loom_raster_3d::Error::Limit)?;
+        self.model_names.insert(name.to_owned(), id);
+        Ok(id)
     }
     fn primitive(&mut self, name: &str) -> Result<(u32, Bounds), DocumentError> {
         let (index, primitive) = match name {
@@ -335,6 +353,7 @@ impl DocumentScene {
             },
             motion: None,
             surface: None,
+            model: None,
             light: None,
         };
         let color = r.color(r.get("color"), u32::MAX);
@@ -343,6 +362,14 @@ impl DocumentScene {
         }
         match r.text("kind").unwrap_or("group") {
             "group" => (),
+            "model" => {
+                if let Some(name) = r.text("asset").filter(|s| !s.is_empty()) {
+                    item.model = Some(
+                        self.model_id(name)
+                            .map_err(|_| DocumentError::InvalidGeometry)?,
+                    );
+                }
+            }
             kind @ ("voxels" | "mesh")
                 if r.get("geometry").unwrap_or(Value::Null) == Value::Null =>
             {
