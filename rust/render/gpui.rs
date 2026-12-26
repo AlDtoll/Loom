@@ -191,6 +191,7 @@ struct Batch<'a> {
     list: DisplayList<'a>,
     effects: bool,
     remaining: usize,
+    hosted_depth: usize,
     clips: [RoundedRect; MAX_GROUP_DEPTH],
     depth: usize,
 }
@@ -202,6 +203,7 @@ impl<'a> Batch<'a> {
             list,
             effects,
             remaining: MAX_COMMANDS * 2,
+            hosted_depth: 0,
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
             depth: 0,
         }
