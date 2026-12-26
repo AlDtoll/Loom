@@ -139,7 +139,7 @@ struct Keyboard {
 
 pub(super) struct Screen<'a> {
     pub sites: &'a [Option<Value>],
-    functions: &'a super::functions::Functions,
+    functions: &'a super::Functions,
     pub viewport: super::viewport::Viewport,
     pub doc: &'a Document,
     pub runtime: Session<'a>,
@@ -762,9 +762,9 @@ impl Resolver for std::cell::RefCell<&mut Screen<'_>> {
 
 impl Screen<'_> {
     fn invoke(&mut self, name: &str, args: &[Value]) -> Result<Value, String> {
-        use super::functions::Function;
+        use loom_compiler::DocumentFunction as Function;
         match self.functions.get(name).copied() {
-            Some(Function::Pure(expr, arity)) => {
+            Some(Function::Pure { index, arity }) => {
                 if args.len() != arity {
                     let plural = if arity == 1 { "" } else { "s" };
                     return Err(format!(
@@ -774,16 +774,20 @@ impl Screen<'_> {
                 }
                 let value = with_inputs(&args.iter().collect::<Vec<_>>(), |a| {
                     self.runtime
-                        .evaluate(expr, a, |values, v| Ok(export(values, v)))
+                        .evaluate(loom_runtime::model::ExprId(index as u32), a, |values, v| {
+                            Ok(export(values, v))
+                        })
                         .map_err(|_| format!("{name} could not run in this test"))?
                 })?;
                 self.mocks.take(&mut self.calls)?;
                 Ok(value)
             }
-            Some(Function::Action(true)) => Err(format!(
+            Some(Function::Action { asynchronous: true }) => Err(format!(
                 "{name} is an async func, and a test expression calls only pure functions; mock its library calls in the mock file, run the on handler that awaits it with handle(…), advance(ms), then expect the state it sets"
             )),
-            Some(Function::Action(false)) => Err(format!(
+            Some(Function::Action {
+                asynchronous: false,
+            }) => Err(format!(
                 "{name} is an action function (it assigns state, emits or calls actions), and a test expression calls only pure functions; run it through its on handler with handle(…) and expect the state it sets, or move the value it computes into a pure func"
             )),
             Some(Function::HigherOrder) => Err(format!(
