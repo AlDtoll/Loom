@@ -471,6 +471,10 @@ pub(crate) struct ArenaMark {
 }
 
 impl Arena {
+    pub(crate) fn compaction_threshold(&self) -> usize {
+        self.bytes + ((STATE_BYTES - self.bytes) / 2).min(STATE_BYTES / 4)
+    }
+
     pub(crate) fn used_bytes(&self) -> usize {
         self.bytes
     }

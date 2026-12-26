@@ -174,6 +174,7 @@ struct FrameState {
 }
 
 pub struct Session<'a> {
+    compact_at: usize,
     projecting: bool,
     environment_revision: u64,
     slot_revisions: Vec<u64>,
@@ -759,6 +760,7 @@ impl<'a> Session<'a> {
         turn.budget.check_time()?;
         let next_identity = turn.ids.next();
         Ok(Self {
+            compact_at: frame.arena.compaction_threshold(),
             projecting: false,
             environment_revision: 1,
             slot_revisions: vec![1; document.slots.len()],
@@ -1009,15 +1011,18 @@ impl<'a> Session<'a> {
             && (!self.live_sources || self.document.sources.is_empty())
             && (self.projecting || self.frame.effects.is_empty())
             && !self.frame.dependencies.rebuilds(*slot)
-            && self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 4
-            && self.set_scalar_tree(*slot, *input)?
+            && self.frame.arena.used_bytes() < self.compact_at
+            && match self.set_scalar_tree(*slot, *input) {
+                Err(Error::Limit("value arena")) => false,
+                result => result?,
+            }
         {
             if !self.projecting {
                 self.frame.animation_ms = 0;
             }
             return Ok(());
         }
-        if self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 2
+        if self.frame.arena.used_bytes() < self.compact_at
             && events
                 .iter()
                 .all(|e| matches!(e, Event::Rows(..) | Event::RowsWith(..)))
@@ -1195,6 +1200,7 @@ impl<'a> Session<'a> {
         for slot in next.written.drain(..) {
             self.slot_revisions[slot.0 as usize] = revision;
         }
+        self.compact_at = next.arena.compaction_threshold();
         self.frame = next;
         self.revision = revision;
         Ok(())

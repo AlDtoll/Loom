@@ -1091,3 +1091,28 @@ fn geometry_only_rebuilds_when_the_condition_changes_truth() {
     update(&mut session, 0);
     assert_eq!(session.instances().len(), size);
 }
+
+#[test]
+fn large_initial_state_does_not_trigger_compaction_on_each_geometry_report() {
+    let data = bytes(
+        "4c4f4f4d0600050001670a66726f6d426f74746f6d0474657874046261636b010102000201080003000305040003030100030209010101010104010003020003900306090005030001000100000300010001010013000001010f00012601020102000000020003040000070000",
+    );
+    let chunk = "a".repeat(1 << 20);
+    let items = [Input::Text(&chunk); 9];
+    let mut page = Session::open_with_state(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(SlotId(1), Input::List(&items))],
+    )
+    .unwrap();
+    let slots = page.state().as_ptr();
+    for n in 1..100 {
+        page.step(&[Event::Set(
+            SlotId(0),
+            Input::Record(&[("fromBottom", Input::Int(n))]),
+        )])
+        .unwrap();
+        assert_eq!(page.state().as_ptr(), slots);
+        assert_eq!(page.changed(), Some([1].as_slice()));
+    }
+}
