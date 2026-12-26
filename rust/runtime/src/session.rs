@@ -156,7 +156,6 @@ struct FrameState {
     effects: Vec<Effect>,
     subscriptions: Vec<Subscription>,
     dependencies: crate::dependencies::Dependencies,
-    structural: bool,
     arena: Arena,
     slots: Vec<Value>,
     instances: Vec<Instance>,
@@ -214,6 +213,21 @@ impl Turn<'_, '_> {
     }
 
     fn eval(&mut self, expr: ExprId, locals: &[Value]) -> Result<Value> {
+        self.eval_scope(expr, locals, None)
+    }
+
+    fn eval_scope(
+        &mut self,
+        expr: ExprId,
+        locals: &[Value],
+        scope: Option<TableRange>,
+    ) -> Result<Value> {
+        let locals = match scope {
+            Some(range) => range
+                .slice(&self.state.locals)
+                .ok_or(Error::InvalidReference)?,
+            None => locals,
+        };
         Machine {
             hosts: self.hosts,
             document: self.doc,
@@ -331,7 +345,6 @@ impl Turn<'_, '_> {
             return Err(Error::Limit("element depth"));
         }
         let node = *self.doc.tree.node(index).ok_or(Error::InvalidReference)?;
-        self.state.structural |= matches!(node.kind, 15 | 16 | 28);
         let mut locals = std::borrow::Cow::Borrowed(scope);
         if node.kind == 28 {
             locals.to_mut().resize(node.locals as usize, Value::Null);
@@ -383,7 +396,6 @@ impl Turn<'_, '_> {
             if prop.key == 276
                 && let Some(action) = callbacks.next()
             {
-                self.state.structural = true;
                 self.state.watches.push(changes::Watch {
                     instance: id,
                     property: self.state.properties.len(),
@@ -391,7 +403,9 @@ impl Turn<'_, '_> {
                     dependency: self.state.reads.iter().copied().min_by_key(|s| s.0),
                 });
             }
-            if !self.state.structural {
+            if node.kind == 28 || matches!(prop.key, 38 | 39 | 40 | 276 | 290) {
+                self.state.dependencies.require_rebuild(&self.state.reads);
+            } else {
                 self.state.dependencies.add(
                     id,
                     self.state.properties.len(),
@@ -814,7 +828,10 @@ impl<'a> Session<'a> {
                 let property = consumer.property;
                 turn.state.reads.clear();
                 let value = match consumer.source {
-                    PropertyValue::Expression(expr) => turn.eval(expr, &[])?,
+                    PropertyValue::Expression(expr) => {
+                        let scope = turn.state.instances[consumer.instance as usize].locals;
+                        turn.eval_scope(expr, &[], Some(scope))?
+                    }
                     PropertyValue::Binding(slot) => {
                         turn.state.reads.push(slot);
                         turn.state.slots[slot.0 as usize]
@@ -823,6 +840,7 @@ impl<'a> Session<'a> {
                 };
                 patches.push((id, property, value, turn.state.reads.clone()));
             }
+            turn.budget.check_time()?;
             Ok(Some(patches))
         })();
         match result {
@@ -901,9 +919,10 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         if let [Event::Set(slot, input)] = events
-            && !self.live_sources
+            && self.trust == Trust::App
+            && (!self.live_sources || self.document.sources.is_empty())
             && self.frame.effects.is_empty()
-            && !self.frame.structural
+            && !self.frame.dependencies.rebuilds(*slot)
             && self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 4
         {
             self.set_scalar_tree(*slot, *input)?;

@@ -144,7 +144,9 @@ impl Turn<'_, '_> {
             .slice(&self.doc.tree.children)
             .ok_or(Error::InvalidReference)?;
         for i in window.indices() {
+            self.state.reads.clear();
             let key = self.row(node, items, i, &mut scope)?;
+            self.state.dependencies.require_rebuild(&self.state.reads);
             let row = self.add(index, 19, Some(id), &scope, Some((i, key)))?;
             for &child in children {
                 self.build(child, Some(row), &scope, depth + 1)?;

@@ -80,7 +80,6 @@ impl Turn<'_, '_> {
             self.state.locals.clear();
             self.state.properties.clear();
             self.state.dependencies = Default::default();
-            self.state.structural = false;
             self.build(self.doc.root, None, &[], 0)?;
         }
         Ok(())

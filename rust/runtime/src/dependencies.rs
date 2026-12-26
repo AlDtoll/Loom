@@ -10,10 +10,25 @@ pub(crate) struct Consumer {
 #[derive(Default)]
 pub(crate) struct Dependencies {
     consumers: Vec<Consumer>,
+    rebuild: Vec<bool>,
     by_slot: Vec<Vec<usize>>,
 }
 
 impl Dependencies {
+    pub(crate) fn require_rebuild(&mut self, reads: &[SlotId]) {
+        for &slot in reads {
+            let index = slot.0 as usize;
+            if index >= self.rebuild.len() {
+                self.rebuild.resize(index + 1, false);
+            }
+            self.rebuild[index] = true;
+        }
+    }
+
+    pub(crate) fn rebuilds(&self, slot: SlotId) -> bool {
+        self.rebuild.get(slot.0 as usize).copied().unwrap_or(false)
+    }
+
     pub(crate) fn add(
         &mut self,
         instance: u32,

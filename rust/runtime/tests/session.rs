@@ -660,3 +660,41 @@ fn moving_a_window_keeps_dynamic_item_storage_and_failed_builds_rollback() {
     s.step(&[Event::Rows(id, 500..502)]).unwrap();
     assert_eq!(s.instances()[2].row_key, Some(Value::Int(500)));
 }
+
+#[test]
+fn changing_text_inside_rows_keeps_row_scope_and_replaces_dynamic_dependencies() {
+    let data = bytes(
+        "4c4f4f4d04000a0006737566666978012108737769746368657209616c7465726e617465013f066f6666736574016101620163000401050203020405050603020002030201010306000702000101080501000706010206000003030001000101001000022700060305070508050928010001000d000001010200000700",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Standard).unwrap(), Trust::App).unwrap();
+    let id = page.instances()[1].identity;
+    page.step(&[Event::Rows(id, 1..3)]).unwrap();
+    let instances = page.instances().as_ptr();
+    let texts = |s: &Session<'_>| {
+        s.properties()
+            .iter()
+            .filter(|p| p.key == 0)
+            .map(|p| s.values().text(p.value).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(&page), ["b!", "c!"]);
+    page.step(&[Event::Set(SlotId(0), Input::Text("."))])
+        .unwrap();
+    assert_eq!(page.changed(), Some([3, 5].as_slice()));
+    assert_eq!(texts(&page), ["b.", "c."]);
+    page.step(&[Event::Set(SlotId(1), Input::Bool(false))])
+        .unwrap();
+    assert_eq!(texts(&page), ["b?", "c?"]);
+    page.step(&[Event::Set(SlotId(0), Input::Text("unused"))])
+        .unwrap();
+    assert_eq!(page.changed(), Some([].as_slice()));
+    page.step(&[Event::Set(SlotId(2), Input::Text("x"))])
+        .unwrap();
+    assert_eq!(texts(&page), ["bx", "cx"]);
+    assert_eq!(page.instances().as_ptr(), instances);
+    let prior = page.instances()[4].identity;
+    page.step(&[Event::Set(SlotId(3), Input::Int(2))]).unwrap();
+    assert!(page.changed().is_none());
+    assert_eq!(page.instances()[2].identity, prior);
+}
