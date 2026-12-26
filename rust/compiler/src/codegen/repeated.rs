@@ -80,6 +80,7 @@ struct Use {
 struct Built {
     nodes: Range<usize>,
     calls: Range<usize>,
+    sites: Range<usize>,
     roots: Vec<i32>,
     expansions: usize,
     depth: usize,
@@ -90,6 +91,8 @@ struct Built {
 
 #[derive(Default)]
 pub(super) struct Repeated {
+    pub(super) calls: usize,
+    pub(super) sites: Vec<i32>,
     parts: HashMap<Part, i32>,
     built: HashMap<Use, Option<Rc<Built>>>,
     largest: HashMap<(i32, u64), usize>,
@@ -219,7 +222,7 @@ impl Codegen<'_> {
     }
 
     pub(super) fn component_views(&mut self, comp: &Component, scope: &Scope) -> Result<Vec<i32>> {
-        if self.view_sites.is_none() {
+        if self.notes.is_some() || self.performance_checks {
             return self.views(&comp.body, scope);
         }
         let place = (scope.module(), comp.loc.offset);
@@ -244,7 +247,8 @@ impl Codegen<'_> {
         let expanded = self.expansions;
         let unique = self.unique_count();
         let panels = self.panel_3d;
-        let calls = self.view_sites.as_ref().unwrap().symbols.calls.len();
+        let calls = self.repeated.calls;
+        let sites = self.repeated.sites.len();
         let names = self.branches.view_names.get();
         let roots = self.views(&comp.body, scope)?;
         let size = self.nodes.len() - start;
@@ -253,16 +257,16 @@ impl Codegen<'_> {
         if let Some(key) = key
             && !matches!(known, Some(None))
         {
-            let sites = self.view_sites.as_ref().unwrap();
             let built = (unique == self.unique_count() && panels == self.panel_3d).then(|| {
                 Rc::new(Built {
                     nodes: start..self.nodes.len(),
-                    calls: calls..sites.symbols.calls.len(),
+                    calls: calls..self.repeated.calls,
+                    sites: sites..self.repeated.sites.len(),
                     roots: roots.clone(),
                     expansions: self.expansions - expanded,
                     depth: self.expansion_depth,
                     replacements: self.repeated.replacements,
-                    site: sites.caller,
+                    site: self.view_sites.as_ref().and_then(|sites| sites.caller),
                     names: names != self.branches.view_names.get(),
                 })
             });
@@ -297,20 +301,30 @@ impl Codegen<'_> {
                 next += 1;
             }
         }
-        let sites = self.view_sites.as_ref().unwrap();
-        let site_count = sites.symbols.node_sites.range(start..built.nodes.end as i32).count();
-        self.spend(next as usize - self.nodes.len() + (places.len() >> 4) + built.calls.len() + site_count, None)?;
-        let sites = self.view_sites.as_mut().unwrap();
-        let delta = sites.symbols.calls.len() as i32 - built.calls.start as i32;
-        let parent = sites.active_call;
+        self.spend(
+            next as usize - self.nodes.len() + (places.len() >> 4) + built.calls.len() + built.sites.len(),
+            None,
+        )?;
+        let delta = self.repeated.calls as i32 - built.calls.start as i32;
+        let parent = self.view_sites.as_ref().and_then(|sites| sites.active_call);
         let moved = |id: Option<i32>| match id {
             Some(id) if id >= built.calls.start as i32 => Some(id + delta),
             _ => parent,
         };
-        for i in built.calls.clone() {
-            let mut call = sites.symbols.calls[i].clone();
-            call.parent = moved(call.parent);
-            sites.symbols.calls.push(call);
+        if let Some(sites) = &mut self.view_sites {
+            for i in built.calls.clone() {
+                let mut call = sites.symbols.calls[i].clone();
+                call.parent = moved(call.parent);
+                sites.symbols.calls.push(call);
+            }
+        }
+        self.repeated.calls += built.calls.len();
+        for i in built.sites.clone() {
+            let old = self.repeated.sites[i];
+            let index = places[(old - start) as usize];
+            if index >= 0 {
+                self.repeated.sites.push(index);
+            }
         }
         for (offset, &index) in places.iter().enumerate() {
             if index < 0 {
@@ -322,6 +336,7 @@ impl Codegen<'_> {
                 *child = places[(*child - start) as usize];
             }
             self.nodes.push(node);
+            let Some(sites) = &mut self.view_sites else { continue };
             if let Some(call) = moved(sites.symbols.node_calls.get(&old).copied()) {
                 sites.symbols.node_calls.insert(index, call);
             }
