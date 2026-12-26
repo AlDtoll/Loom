@@ -199,6 +199,7 @@ impl ControlPage {
         }
         let mut swallows = false;
         let mut swipes = false;
+        let mut scroll_handlers = false;
         let mut reveal_rows = false;
         let mut hover_questions = 0u8;
         for (index, item) in instances.iter().enumerate() {
@@ -314,6 +315,7 @@ impl ControlPage {
             self.focus.push(focus);
             swallows |= target.swallows_scroll;
             swipes |= target.on_swipe.is_some();
+            scroll_handlers |= target.on_scroll.is_some();
             reveal_rows |= target.reveal_sides != 0;
             hover_questions |= target.hover_mask();
             self.targets.push(target);
@@ -395,6 +397,7 @@ impl ControlPage {
             root.swallows_in_tree = swallows;
             root.has_swipe_handlers = Some(swipes || reveal_rows);
             root.has_reveal_rows = reveal_rows;
+            root.has_scroll_handlers = Some(scroll_handlers);
             root.hover_questions = Some(hover_questions);
         }
         self.ready = true;

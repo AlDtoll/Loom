@@ -37,6 +37,7 @@ pub struct Target {
     pub reveal_sides: u8,
     pub has_reveal_rows: bool,
     pub has_swipe_handlers: Option<bool>,
+    pub has_scroll_handlers: Option<bool>,
     pub on_drag: Option<ActionId>,
     pub on_press: Option<ActionId>,
     pub on_double_tap: Option<ActionId>,
@@ -56,7 +57,7 @@ pub enum Pinch {
 }
 
 impl Pinch {
-    fn action(self, t: Target) -> Option<ActionId> {
+    fn action(self, t: &Target) -> Option<ActionId> {
         match self {
             Self::Magnify => t.on_magnify,
             Self::Rotate => t.on_rotate,
@@ -344,7 +345,7 @@ pub struct Controls {
 }
 
 impl Target {
-    pub(super) fn hover_mask(self) -> u8 {
+    pub(super) fn hover_mask(&self) -> u8 {
         u8::from(self.on_hover.is_some())
             | (u8::from(self.hover_color) << 1)
             | (u8::from(self.state_content) << 2)
@@ -384,13 +385,13 @@ impl Controls {
         &mut self,
         scene: &Scene<'_>,
         p: Point,
-        check: impl Fn(u32, Target) -> bool,
+        check: impl Fn(u32, &Target) -> bool,
     ) -> Option<Hit> {
         self.walk.first(&scene.tree, scene.root, p, |h| {
             scene
                 .targets
                 .get(h.instance as usize)
-                .is_some_and(|t| check(h.instance, *t))
+                .is_some_and(|t| check(h.instance, t))
         })
     }
 
@@ -897,6 +898,13 @@ impl Controls {
                     }
                     let mut route = std::mem::take(&mut self.scroll);
                     let outcome = route.route(phase, momentum, || {
+                        if scene
+                            .targets
+                            .get(scene.root as usize)
+                            .is_some_and(|t| t.has_scroll_handlers == Some(false))
+                        {
+                            return None;
+                        }
                         self.hit(scene, point, |_, t| {
                             t.on_scroll.is_some() && !t.control.disabled
                         })
@@ -1061,7 +1069,7 @@ impl Controls {
         &self.changes
     }
 
-    fn active_pointer(&self, scene: &Scene<'_>, handles: impl Fn(Target) -> bool) -> Option<u32> {
+    fn active_pointer(&self, scene: &Scene<'_>, handles: impl Fn(&Target) -> bool) -> Option<u32> {
         [
             self.drag.as_ref().map(|d| d.instance),
             self.press_handler.map(|p| p.0),
@@ -1072,7 +1080,7 @@ impl Controls {
             scene
                 .targets
                 .get(id as usize)
-                .is_some_and(|t| !t.control.disabled && !t.control.busy && handles(*t))
+                .is_some_and(|t| !t.control.disabled && !t.control.busy && handles(t))
         })
     }
 
@@ -1116,7 +1124,7 @@ impl Controls {
             self.pinches[index] = PinchTarget::default();
         }
         if let Some(instance) = target.instance
-            && let Some(&t) = scene.targets.get(instance as usize)
+            && let Some(t) = scene.targets.get(instance as usize)
             && let Some(action) = kind.action(t)
             && let Some(local) = self.logical_local(scene, instance, point)
         {
