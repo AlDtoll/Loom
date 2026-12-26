@@ -4,6 +4,7 @@ use super::flights::Flights;
 use super::geometry::{Report, Target};
 use super::legend::Legend;
 use super::shapes;
+use super::rows::NONE_ROW;
 use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
@@ -877,7 +878,15 @@ impl PageLayout {
         if restyled {
             let vertical = tree.host_kind(e) == Some(Kind::VStack);
             change = old.parent_change(&next.style, vertical);
+            let spaced = old.spacing.to_bits() != next.style.spacing.to_bits();
             tree.set_style(e, next.style);
+            if spaced && (kind == Kind::HList || kind == Kind::List && !tree.style(e).has(flag::GRID)) {
+                for &list in &self.lists {
+                    if tree.host(list) == Some(e) {
+                        tree.rows_mut(list).request_reflow(0, NONE_ROW, false);
+                    }
+                }
+            }
         }
         if hides || spreads || clipped != next.paint.clips {
             tree.forget_reach(e);
