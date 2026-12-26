@@ -53,47 +53,7 @@ pub(crate) fn description(d: f64) -> String {
 }
 
 pub fn parse_double(text: &str) -> Option<f64> {
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    if let Some(hex) = unsigned.strip_prefix("0x").or_else(|| unsigned.strip_prefix("0X")) {
-        let value = parse_hex(hex)?;
-        return Some(if text.starts_with('-') { -value } else { value });
-    }
-    if unsigned.starts_with(['+', '-']) {
-        return None;
-    }
-    text.parse().ok()
-}
-
-fn parse_hex(text: &str) -> Option<f64> {
-    let (body, power) = match text.split_once(['p', 'P']) {
-        Some((body, power)) => {
-            let digits = power.strip_prefix(['+', '-']).unwrap_or(power);
-            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            let magnitude = digits.parse::<i64>().unwrap_or(i64::MAX).min(100_000);
-            (body, if power.starts_with('-') { -magnitude } else { magnitude })
-        }
-        None => (text, 0),
-    };
-    let (whole, fraction) = body.split_once('.').unwrap_or((body, ""));
-    if whole.is_empty() && fraction.is_empty() {
-        return None;
-    }
-    let mut mantissa: u64 = 0;
-    let mut exponent = power;
-    for (index, c) in whole.chars().chain(fraction.chars()).enumerate() {
-        let digit = c.to_digit(16)? as u64;
-        if mantissa >> 60 == 0 {
-            mantissa = mantissa << 4 | digit;
-            if index >= whole.len() {
-                exponent -= 4;
-            }
-        } else if index < whole.len() {
-            exponent += 4;
-        }
-    }
-    Some(mantissa as f64 * 2f64.powi(exponent.clamp(-2000, 2000) as i32))
+    crate::builtins::numeric::parse_double(text)
 }
 
 pub fn parse_int(text: &str) -> Option<i64> {
@@ -136,9 +96,17 @@ mod tests {
             (6103021453049119613, "1e+100"),
         ];
         for (bits, text) in cases {
-            assert_eq!(double_text(f64::from_bits(*bits)), *text, "{}", f64::from_bits(*bits));
+            assert_eq!(
+                double_text(f64::from_bits(*bits)),
+                *text,
+                "{}",
+                f64::from_bits(*bits)
+            );
         }
-        assert_eq!(description(9_007_199_254_740_994.0), "9.007199254740994e+15");
+        assert_eq!(
+            description(9_007_199_254_740_994.0),
+            "9.007199254740994e+15"
+        );
         assert_eq!(description(0.00009999), "9.999e-05");
         assert_eq!(description(-1e16), "-1e+16");
         assert_eq!(description(8.5e15), "8500000000000000.0");
@@ -153,6 +121,8 @@ mod tests {
             ("-5", Some(13840687554816376832), Some(-5)),
             ("1e3", Some(4652007308841189376), None),
             ("0x10", Some(4625196817309499392), None),
+            ("0x1p-1074", Some(1), None),
+            ("0x0p2000", Some(0), None),
             ("0x1p3", Some(4620693217682128896), None),
             ("inf", Some(9218868437227405312), None),
             ("Infinity", Some(9218868437227405312), None),
@@ -164,7 +134,11 @@ mod tests {
             ("", None, None),
             ("00012", Some(4622945017495814144), Some(12)),
             ("9223372036854775808", Some(4890909195324358656), None),
-            ("-9223372036854775808", Some(14114281232179134464), Some(i64::MIN)),
+            (
+                "-9223372036854775808",
+                Some(14114281232179134464),
+                Some(i64::MIN),
+            ),
             ("1e400", Some(9218868437227405312), None),
             ("1e-400", Some(0), None),
             ("0b101", None, None),
