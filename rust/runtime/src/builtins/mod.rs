@@ -9,6 +9,7 @@ mod numeric;
 #[path = "../spans/mod.rs"]
 pub(crate) mod spans;
 mod text;
+mod wire;
 
 use crate::binary::Constants;
 use crate::model::Value::{self, *};
@@ -388,18 +389,7 @@ pub(crate) fn call(
             return Err(Error::Unsupported("LoomRegex provider"));
         }
         63 => return json::encode(constants, arena, a),
-        51..=54 | 62 | 64 => {
-            let String(id) = a else { return Ok(Null) };
-            let limit = match op {
-                53 => STRING_BYTES / 4 * 3,
-                62 | 64 => 65_536,
-                _ => STRING_BYTES,
-            };
-            if v.string(id)?.len() > limit {
-                return Ok(Null);
-            }
-            return Err(Error::Unsupported("LoomWireBytes provider"));
-        }
+        51..=54 | 62 | 64 => return wire::call(constants, arena, op, args),
         _ => return Err(Error::Builtin(op)),
     })
 }
