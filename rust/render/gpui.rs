@@ -304,30 +304,11 @@ impl<'a> Batch<'a> {
 
                 Command::Group { layer, children } => {
                     let (inside, after) = rest.split_at(children as usize);
-                    self.group(self.list.layers[layer as usize], inside, opacity)?;
+                    self.group(self.list.layers[layer as usize], inside, opacity, None)?;
                     commands = after;
                 }
                 Command::Shadow(i) => {
-                    let s = self.list.shadows[i as usize];
-                    let [x, y, w, h] = placement(s.shape.frame);
-                    let [a, b, c, d] = s.shape.radii;
-                    super::loom_smooth_corners(s.shape.smooth);
-                    super::loom_shadow(
-                        x,
-                        y,
-                        w,
-                        h,
-                        a,
-                        b,
-                        c,
-                        d,
-                        s.offset[0],
-                        s.offset[1],
-                        s.blur,
-                        s.spread,
-                        s.inset,
-                        faded(s.color, opacity),
-                    );
+                    self.shadow(self.list.shadows[i as usize], opacity);
                 }
                 Command::Text(i) => {
                     let t = self.list.text[i as usize];
@@ -479,24 +460,57 @@ impl<'a> Batch<'a> {
         Ok(())
     }
 
-    fn group(&mut self, layer: Layer, children: &[Command], opacity: f64) -> Result<(), Error> {
+    fn shadow(&self, s: Shadow, opacity: f64) {
+        let [x, y, w, h] = placement(s.shape.frame);
+        let [a, b, c, d] = s.shape.radii;
+        super::loom_smooth_corners(s.shape.smooth);
+        super::loom_shadow(
+            x,
+            y,
+            w,
+            h,
+            a,
+            b,
+            c,
+            d,
+            s.offset[0],
+            s.offset[1],
+            s.blur,
+            s.spread,
+            s.inset,
+            faded(s.color, opacity),
+        );
+        super::loom_smooth_corners(false);
+    }
+
+    fn group(
+        &mut self,
+        layer: Layer,
+        children: &[Command],
+        opacity: f64,
+        exact: Option<loom_render::geometry::Affine>,
+    ) -> Result<(), Error> {
+        let draw = |batch: &mut Self, items: &[Command], alpha| match exact {
+            Some(t) => batch.exact(t, items, alpha),
+            None => batch.draw(items, alpha),
+        };
         match layer {
             Layer::Opacity(0.) => Ok(()),
-            Layer::Opacity(1.) | Layer::Blur(0.) => self.draw(children, opacity),
+            Layer::Opacity(1.) | Layer::Blur(0.) => draw(self, children, opacity),
             Layer::Opacity(alpha) => {
                 if children.len() > 1 && layer::loom_fade_begin() {
-                    self.draw(children, 1.)?;
+                    draw(self, children, 1.)?;
                     if layer::loom_fade_end((opacity * f64::from(alpha)) as f32) {
                         return Ok(());
                     }
                 }
-                self.draw(children, opacity * f64::from(alpha))
+                draw(self, children, opacity * f64::from(alpha))
             }
             Layer::Blend { mode, linear } => {
                 if !layer::loom_fade_begin() {
                     return Err(Error::Effect);
                 }
-                self.draw(children, 1.)?;
+                draw(self, children, 1.)?;
                 if !layer::loom_mix_end(mode, linear, opacity as f32) {
                     return Err(Error::Effect);
                 }
@@ -521,12 +535,12 @@ impl<'a> Batch<'a> {
                     return if visible { Err(Error::Effect) } else { Ok(()) };
                 }
                 let (body, stencil) = children.split_at(content as usize);
-                self.draw(body, opacity)?;
+                draw(self, body, opacity)?;
                 super::loom_group_next();
                 let saved = self.clips;
                 let depth = self.depth;
                 self.depth = 0;
-                self.draw(stencil, 1.)?;
+                draw(self, stencil, 1.)?;
                 self.clips = saved;
                 self.depth = depth;
                 if !super::loom_group_end(0, 1.) {
@@ -537,19 +551,19 @@ impl<'a> Batch<'a> {
             Layer::CrossFade { before, progress } => {
                 let (old, new) = children.split_at(before as usize);
                 if progress == 0. {
-                    return self.draw(old, opacity);
+                    return draw(self, old, opacity);
                 }
                 if progress == 1. {
-                    return self.draw(new, opacity);
+                    return draw(self, new, opacity);
                 }
                 if !layer::loom_fade_begin() {
                     return Err(Error::Effect);
                 }
-                self.draw(old, opacity)?;
+                draw(self, old, opacity)?;
                 if !layer::loom_fade_begin() {
                     return Err(Error::Effect);
                 }
-                self.draw(new, opacity)?;
+                draw(self, new, opacity)?;
                 if !layer::loom_cross_end(progress) {
                     return Err(Error::Effect);
                 }
@@ -558,7 +572,7 @@ impl<'a> Batch<'a> {
             Layer::Clip(f) => {
                 let [x, y, w, h] = placement(f);
                 super::loom_clip_push(x, y, w, h);
-                self.draw(children, opacity)?;
+                draw(self, children, opacity)?;
                 super::loom_clip_pop();
                 Ok(())
             }
@@ -575,7 +589,7 @@ impl<'a> Batch<'a> {
                 layer::loom_round_begin();
                 self.clips[self.depth] = clip;
                 self.depth += 1;
-                self.draw(children, opacity)?;
+                draw(self, children, opacity)?;
                 self.depth -= 1;
                 layer::loom_round_end(x, y, w, h, a, b, c, d, s.smooth);
                 super::loom_clip_pop();
@@ -605,13 +619,13 @@ impl<'a> Batch<'a> {
                 color,
             } => {
                 soft::loom_shade_begin();
-                self.draw(children, opacity)?;
+                draw(self, children, opacity)?;
                 soft::loom_shade_end(offset[0], offset[1], sigma, color);
                 Ok(())
             }
             Layer::Blur(sigma) => {
                 soft::loom_blur_begin();
-                self.draw(children, opacity)?;
+                draw(self, children, opacity)?;
                 soft::loom_blur_end(sigma);
                 Ok(())
             }

@@ -220,9 +220,12 @@ impl Fixture {
                         )
                     } else {
                         let d = fixture.dashes.len();
-                        fixture
-                            .dashes
-                            .extend(values[7].split(',').map(|v| v.parse::<f32>().unwrap()));
+                        fixture.dashes.extend(
+                            values[7]
+                                .split(',')
+                                .filter(|v| !v.is_empty())
+                                .map(|v| v.parse::<f32>().unwrap()),
+                        );
                         (
                             PathStyle::Stroke {
                                 width: f(3),
@@ -423,6 +426,7 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
     for (name, source) in [
         ("runtime", RUNTIME),
         ("tints", include_str!("proof/pixels/tints.tsv")),
+        ("scaled", include_str!("proof/pixels/scaled.tsv")),
         ("tiles", include_str!("proof/pixels/tiles.tsv")),
         ("masks", include_str!("proof/pixels/masks.tsv")),
         ("rings", include_str!("proof/pixels/rings.tsv")),

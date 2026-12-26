@@ -62,7 +62,7 @@ func draw(_ range: Range<Int>, _ canvas: Canvas) {
             var cursor = fill ? 4 : 8
             func point() -> (Double,Double) {
                 defer { cursor += 2 }
-                return (n(cursor), n(cursor+1))
+                return canvas.t.apply(n(cursor), n(cursor+1))
             }
             var anchor = (0.0,0.0), last = anchor
             loom_path_begin()
@@ -94,14 +94,14 @@ func draw(_ range: Range<Int>, _ canvas: Canvas) {
             precondition(cursor == row.count)
             if fill { loom_path_fill(color(2).faded(canvas.alpha).packed, n(3) != 0) }
             else {
-                for dash in row[7].split(separator: ",") { loom_path_dash(Float(dash)!) }
+                for dash in row[7].split(separator: ",") { loom_path_dash(Float(Double(dash)! * canvas.t.magnitude)) }
                 loom_path_miter(Float(n(6)))
-                loom_path_stroke(color(2).faded(canvas.alpha).packed,Float(n(3)),UInt32(n(4)),UInt32(n(5)))
+                loom_path_stroke(color(2).faded(canvas.alpha).packed,Float(n(3) * canvas.t.magnitude),UInt32(n(4)),UInt32(n(5)))
             }
         case "mask":
             let inner = group(Int(row[6])!)
             let cut = inner.lowerBound + Int(n(5))
-            precondition(canvas.grouped(Area(rect()), clears: false) {
+            precondition(canvas.grouped(canvas.t.area(rect()), clears: false) {
                 draw(inner.lowerBound..<cut, canvas)
                 loom_group_next()
                 var stencil = canvas.opaque(1)

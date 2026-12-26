@@ -291,3 +291,130 @@ fn a_transparent_tint_hides_a_bitmap() {
         }
     }
 }
+
+fn wedge(degrees: f64, join: u32, miter: u32) -> String {
+    let side = 100. * (degrees * 0.5).to_radians().tan();
+    format!(
+        "pathStroke 011 000000ff 8 0 {join} {miter} , {} 180 100 80 {} 180",
+        100. - side,
+        100. + side
+    )
+}
+
+fn height(body: &str) -> i32 {
+    let source = format!("quad 0 0 200 200 0 ffffffff 0 00000000\n{body}");
+    let shot = capture_fixture(Fixture::read(&source), 1., [200., 200.]);
+    let row = shot
+        .rows()
+        .position(|mut row| row.any(|pixel| pixel[0] < 200))
+        .unwrap();
+    80 - row as i32
+}
+
+fn masked(path: &str) -> String {
+    format!("mask 0 0 200 200 1 2\nquad 0 0 200 200 0 000000ff 0 00000000\n{path}")
+}
+
+#[test]
+fn a_path_keeps_its_point_up_to_the_limit_of_loom_ui() {
+    for (angle, reach) in [
+        (11., 0..=5),
+        (12., 34..=39),
+        (19.75, 21..=24),
+        (28., 14..=17),
+        (60., 6..=8),
+    ] {
+        let stroke = wedge(angle, 0, 10);
+        let points = stroke
+            .split_whitespace()
+            .skip(8)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let group = format!("opacity 0.5 2\npathFill 011 000000ff 0 {points}\n{stroke}");
+        for body in [&stroke, &group, &masked(&stroke)] {
+            let actual = height(body);
+            assert!(
+                reach.contains(&actual),
+                "{angle} degrees, {actual} pixels for {body}"
+            );
+        }
+    }
+    for join in [1, 2] {
+        assert!(height(&wedge(19.75, join, 10)) <= 5);
+    }
+}
+
+#[test]
+fn a_mask_scaled_on_one_axis_stretches_its_cut_point() {
+    let mask = masked("pathStroke 011 000000ff 8 0 0 10 , 97 180 100 80 103 180");
+    let scale = "transform 4 0 0 1 -300 0";
+    assert_eq!(height(&format!("{scale} 3\n{mask}")), height(&mask));
+    let blended = height(&format!("{scale} 4\nblend 1 1 3\n{mask}"));
+    assert!((60..=68).contains(&blended), "{blended}");
+}
+
+#[test]
+fn a_drawing_keeps_its_own_miter_limit() {
+    assert!(height(&wedge(28., 0, 4)) <= 5);
+    assert!(height(&wedge(30., 0, 4)) > 12);
+    assert!(height(&wedge(28., 0, 10)) > 13);
+    assert!(height(&wedge(60., 0, 1)) <= 5);
+}
+
+#[test]
+fn a_change_is_painted_like_a_fresh_screen() {
+    let _guard = media::tests::exclusive();
+    let background = "quad 0 0 96 72 0 ffffffff 0 00000000";
+    let back = "quad 28 16 40 40 0 335599a0 0 00000000";
+    let front = "quad 28 16 40 40 0 ff9944ff 0 00000000\nquad 30 20 10 5 0 228866ff 0 00000000";
+    for rtl in [false, true] {
+        let plain = format!("{back}\n{front}");
+        let mut screen = Capture::open(96., 72., 1.).unwrap();
+        let mut revision = Revision {
+            session: 1,
+            display: 0,
+            resources: 0,
+        };
+        let frame = |body: &str| Fixture::read(&format!("{background}\n{body}"));
+        let mut latest = |body: &str| {
+            let fixture = frame(body);
+            revision.display += 1;
+            let image = screen.render(revision, fixture.list()).unwrap().unwrap();
+            assert!(screen.render(revision, fixture.list()).unwrap().is_none());
+            assert_eq!(screen.expose().unwrap(), image);
+            image
+        };
+        let original = latest(&plain);
+        let mut seen = vec![original.clone()];
+        let padding = if rtl { -15 } else { 15 };
+        let states = [
+            format!("{front}\n{back}"),
+            format!("{back}\nopacity 0.5 2\n{front}"),
+            back.to_owned(),
+            format!("{back}\ntransform 1 0 0 1 10 0 2\n{front}"),
+            format!("{back}\ntransform 2 0 0 2 -48 -36 2\n{front}"),
+            format!("{back}\ntransform 0 1 -1 0 84 -12 2\n{front}"),
+            format!("{back}\ntransform 1 0 0 1 {padding} 0 2\n{front}"),
+            format!("{plain}\nquad 38 26 20 20 0 8833ddff 0 00000000"),
+            String::new(),
+        ];
+        for changed in states {
+            let mut fresh = Capture::open(96., 72., 1.).unwrap();
+            let expected = fresh
+                .render(
+                    Revision {
+                        session: 2,
+                        display: 0,
+                        resources: 0,
+                    },
+                    frame(&changed).list(),
+                )
+                .unwrap()
+                .unwrap();
+            assert!(!seen.contains(&expected), "{changed}");
+            assert_eq!(latest(&changed), expected, "{changed}");
+            assert_eq!(latest(&plain), original, "{changed}");
+            seen.push(expected);
+        }
+    }
+}

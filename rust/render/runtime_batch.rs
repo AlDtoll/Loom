@@ -167,12 +167,8 @@ fn draw(
                 batch.spend(lines.len())?;
                 for mut line in lines.iter().copied() {
                     if let Some(t) = exact {
-                        let (x, y) = t.apply(f64::from(line.x), f64::from(line.baseline));
-                        line.x = x as f32;
-                        line.baseline = y as f32;
-                        line.scale = (f64::from(line.scale) * t.magnitude()) as f32;
-                    }
-                    if !line.valid() {
+                        line = line.transformed(t)?;
+                    } else if !line.valid() {
                         return Err(Error::Geometry);
                     }
                     batch.text(line, opacity)?;

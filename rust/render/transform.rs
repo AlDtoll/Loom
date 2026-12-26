@@ -1,5 +1,5 @@
 use super::super::{self as host, Step};
-use super::{Batch, Command, Error, PathStyle, Quad, faded, stage};
+use super::{Batch, Command, Error, Layer, PathStyle, Quad, faded, stage};
 use loom_render::geometry::Affine;
 
 pub(super) fn contour(q: Quad, inset: f64, transform: Affine) {
@@ -167,11 +167,82 @@ impl Batch<'_> {
         children: &[Command],
         opacity: f64,
     ) -> Result<(), Error> {
-        self.spend(children.len())?;
+        let mut commands = children;
         let scale = transform.magnitude();
         let straight = transform.straight();
-        for command in children {
-            match *command {
+        while let Some((&command, rest)) = commands.split_first() {
+            self.spend(1)?;
+            commands = rest;
+            match command {
+                Command::Group { layer, children } => {
+                    let (inside, after) = rest.split_at(children as usize);
+                    let layer = match self.list.layers[layer as usize] {
+                        Layer::Mask { bounds, content } => Layer::Mask {
+                            bounds: transform.bounds(bounds),
+                            content,
+                        },
+                        Layer::Clip(f) if straight => Layer::Clip(transform.bounds(f)),
+                        Layer::RoundedClip(mut s) if straight => {
+                            s.frame = transform.bounds(s.frame);
+                            s.radii = s.radii.map(|r| (f64::from(r) * scale) as f32);
+                            Layer::RoundedClip(s)
+                        }
+                        Layer::Clip(_) | Layer::RoundedClip(_) => return Err(Error::Effect),
+                        Layer::Transform(t) => Layer::Transform(t.then(transform)),
+                        Layer::Blur(sigma) => Layer::Blur((f64::from(sigma) * scale) as f32),
+                        Layer::ContentShadow {
+                            offset,
+                            sigma,
+                            color,
+                        } => {
+                            let [dx, dy] = offset.map(f64::from);
+                            Layer::ContentShadow {
+                                offset: [
+                                    (dx * transform.a + dy * transform.c) as f32,
+                                    (dx * transform.b + dy * transform.d) as f32,
+                                ],
+                                sigma: (f64::from(sigma) * scale) as f32,
+                                color,
+                            }
+                        }
+                        layer => layer,
+                    };
+                    self.group(layer, inside, opacity, Some(transform))?;
+                    commands = after;
+                }
+                Command::Shadow(i) => {
+                    let mut s = self.list.shadows[i as usize];
+                    s.blur = (f64::from(s.blur) * scale) as f32;
+                    if straight {
+                        s.shape.frame = transform.bounds(s.shape.frame);
+                        s.shape.radii = s.shape.radii.map(|r| (f64::from(r) * scale) as f32);
+                        s.offset = s.offset.map(|v| (f64::from(v) * scale) as f32);
+                        s.spread = (f64::from(s.spread) * scale) as f32;
+                        self.shadow(s, opacity);
+                    } else if !s.inset && s.spread == 0. {
+                        s.shape.frame.x += f64::from(s.offset[0]);
+                        s.shape.frame.y += f64::from(s.offset[1]);
+                        host::soft::loom_blur_begin();
+                        self.exact_quad(
+                            Quad {
+                                shape: s.shape,
+                                color: s.color,
+                                ..Default::default()
+                            },
+                            transform,
+                            opacity,
+                        )?;
+                        host::soft::loom_blur_end(s.blur);
+                    } else {
+                        return Err(Error::Effect);
+                    }
+                }
+                Command::Text(i) => {
+                    self.text(self.list.text[i as usize].transformed(transform)?, opacity)?;
+                }
+                Command::Glass(i) if !self.effects => {
+                    self.exact_quad(self.list.glass[i as usize].panel, transform, opacity)?;
+                }
                 Command::Quad(i) => {
                     self.exact_quad(self.list.quads[i as usize], transform, opacity)?;
                 }

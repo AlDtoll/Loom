@@ -57,6 +57,14 @@ pub fn for_each_run(
 }
 
 impl TextLine {
+    pub fn transformed(mut self, transform: crate::geometry::Affine) -> Result<Self, Error> {
+        let (x, y) = transform.apply(f64::from(self.x), f64::from(self.baseline));
+        self.x = x as f32;
+        self.baseline = y as f32;
+        self.scale = (f64::from(self.scale) * transform.magnitude()) as f32;
+        self.valid().then_some(self).ok_or(Error::Geometry)
+    }
+
     pub fn placed(block: u32, line: PlacedLine, origin: [f64; 2]) -> Result<Self, Error> {
         let x = (line.x + origin[0]) as f32;
         let baseline = (line.baseline + origin[1]) as f32;
@@ -73,4 +81,36 @@ impl TextLine {
             tint: None,
         })
     }
+}
+
+pub use loom_runtime::layout::text::{TextAlignment, TextFlow};
+
+pub fn place_lines(
+    target: &mut Vec<TextLine>,
+    block: u32,
+    flow: &TextFlow<'_>,
+    origin: [f64; 2],
+    alignment: TextAlignment,
+    natural: bool,
+) -> Result<TableRange, Error> {
+    let lines = flow.place(alignment, natural);
+    let start = target.len();
+    let count = lines.len();
+    if start.saturating_add(count) > crate::list::MAX_COMMANDS {
+        return Err(Error::Limit);
+    }
+    target.reserve(count);
+    for line in lines {
+        match TextLine::placed(block, line, origin) {
+            Ok(item) => target.push(item),
+            Err(error) => {
+                target.truncate(start);
+                return Err(error);
+            }
+        }
+    }
+    Ok(TableRange {
+        start: start as u32,
+        count: count as u32,
+    })
 }
