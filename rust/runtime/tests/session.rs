@@ -1433,3 +1433,76 @@ fn immediate_source_answers_feed_later_subscriptions_and_restart_earlier_ones() 
         );
     }
 }
+
+#[test]
+fn independent_source_publications_patch_only_their_readers() {
+    use loom_runtime::{
+        document::{HostCall, Source},
+        host::{Binding, Effect, Kind},
+        model::TableRange,
+    };
+    let data = bytes(
+        "4c4f4f4d0400030001730c746578742e6d65617375726500010105000102010301000d00010901010001030001000100000000000700",
+    );
+    let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    doc.program.instructions.truncate(1);
+    doc.program.expressions[0].count = 1;
+    doc.sources.push(Source {
+        slot: SlotId(0),
+        call: HostCall {
+            function: 0,
+            arguments: TableRange::default(),
+        },
+    });
+    let mut session = Session::open_with_host(
+        doc,
+        Trust::App,
+        &[],
+        &[Binding {
+            name: "text.measure",
+            kind: Kind::Source,
+            access: Trust::App,
+            min_arguments: 0,
+            max_arguments: 0,
+            replies: &[],
+        }],
+    )
+    .unwrap();
+    assert!(matches!(
+        session.effects(),
+        [Effect::Subscribe { generation: 1, .. }]
+    ));
+    let slots = session.state().as_ptr();
+    for n in 1..100 {
+        session
+            .step(&[Event::Source {
+                slot: SlotId(0),
+                generation: 1,
+                value: Input::Int(n),
+            }])
+            .unwrap();
+        assert_eq!(session.state().as_ptr(), slots);
+        assert!(session.effects().is_empty());
+        assert_eq!(session.changed(), Some([0].as_slice()));
+        assert_eq!(
+            session
+                .values()
+                .text(session.properties()[0].value)
+                .unwrap(),
+            n.to_string()
+        );
+    }
+    let revision = session.revision();
+    session
+        .step(&[Event::Source {
+            slot: SlotId(0),
+            generation: 1,
+            value: Input::Int(99),
+        }])
+        .unwrap();
+    assert_eq!(session.revision(), revision);
+    session
+        .step(&[Event::Set(SlotId(0), Input::Text("local"))])
+        .unwrap();
+    assert_eq!(session.state().as_ptr(), slots);
+}

@@ -1186,10 +1186,26 @@ impl<'a> Session<'a> {
             }
             return Ok(());
         }
-        if let [Event::Set(slot, input)] = events
+        let write = match events {
+            [Event::Set(slot, value)] => Some((slot, value)),
+            [Event::Source { slot, value, .. }]
+                if !self
+                    .document
+                    .handlers
+                    .iter()
+                    .any(|h| self.document.constants.string(h.name) == Some("change")) =>
+            {
+                Some((slot, value))
+            }
+            _ => None,
+        };
+        if let Some((slot, input)) = write
             && self.trust == Trust::App
-            && (!self.live_sources || self.document.sources.is_empty())
-            && (self.projecting || self.frame.effects.is_empty())
+            && !self
+                .frame
+                .subscriptions
+                .iter()
+                .any(|sub| sub.reads.binary_search_by_key(&slot.0, |id| id.0).is_ok())
             && !self.frame.dependencies.rebuilds(*slot)
             && self.frame.arena.used_bytes() < self.compact_at
             && match self.set_scalar_tree(*slot, *input) {
@@ -1198,6 +1214,7 @@ impl<'a> Session<'a> {
             }
         {
             if !self.projecting {
+                self.frame.effects.clear();
                 self.frame.animation_ms = 0;
             }
             return Ok(());
