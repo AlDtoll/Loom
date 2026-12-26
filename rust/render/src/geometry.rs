@@ -79,3 +79,42 @@ impl Affine {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edges {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+impl Edges {
+    pub fn device(self, scale: f64, exact: bool) -> Self {
+        fn rounded(value: f64) -> f64 {
+            let nearest = ((value.abs() - 1.0 / 256.0).abs() - 0.5).ceil();
+            if value < 0.0 { -nearest } else { nearest }
+        }
+        let axis = |start: f64, end: f64| {
+            let low = f64::from(start as f32 * scale as f32);
+            let high = f64::from(end as f32 * scale as f32);
+            if exact {
+                return (low, low.max(high));
+            }
+            let from = rounded(low);
+            let to = rounded(high);
+            if from == to && (0.49..1.).contains(&(high - low)) {
+                (low.floor(), low.floor() + 1.0)
+            } else {
+                (from, from.max(to))
+            }
+        };
+        let (left, right) = axis(self.left, self.right);
+        let (top, bottom) = axis(self.top, self.bottom);
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+}

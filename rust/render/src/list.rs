@@ -41,6 +41,14 @@ pub struct Gradient {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub struct GradientPicture {
+    pub shape: BoxShape,
+    pub gradient: Gradient,
+    pub center: [f64; 2],
+    pub radius: Option<[f64; 2]>,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct ColorStop {
     pub at: f32,
     pub color: u32,
@@ -100,6 +108,7 @@ pub enum Command {
     Text(u32),
     Picture(u32),
     Glass(u32),
+    GradientPicture(u32),
     Group { layer: u32, children: u32 },
 }
 
@@ -111,6 +120,7 @@ pub struct DisplayList<'a> {
     pub text: &'a [TextLine],
     pub pictures: &'a [Picture],
     pub glass: &'a [Glass],
+    pub gradients: &'a [GradientPicture],
     pub layers: &'a [Layer],
     pub stops: &'a [ColorStop],
     pub programs: &'a [u8],
@@ -229,6 +239,18 @@ impl DisplayList<'_> {
                         && p.time.is_finite()
                         && opacity_ok(p.opacity)
                         && p.grows.is_finite()
+                }
+                Command::GradientPicture(i) => {
+                    let p = self.gradients.get(i as usize).ok_or(Error::Index)?;
+                    let quad = Quad {
+                        shape: p.shape,
+                        gradient: Some(p.gradient),
+                        ..Default::default()
+                    };
+                    self.quad_ok(quad, &mut stop_work)?
+                        && p.center.iter().all(|&v| (v as f32).is_finite())
+                        && p.radius
+                            .is_none_or(|r| r.iter().all(|&v| v > 0. && (v as f32).is_finite()))
                 }
                 Command::Glass(i) => {
                     let glass = self.glass.get(i as usize).ok_or(Error::Index)?;
