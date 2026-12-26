@@ -644,3 +644,27 @@ fn suggestions_and_property_lookup_exclude_compiler_fields() {
     let warnings = theme_lints("Rect().me(width: 8)");
     assert_eq!(warnings[0].message, "unknown modifier .me; its labels set properties of the view itself");
 }
+
+#[test]
+fn component_calls_and_scene_arguments_report_the_call_site() {
+    for (source, line, column, message) in [
+        ("Scene3D(sh@ows: false) { Panel3D(.texture, width: 2) { Rect() } }", 1, 26, "unknown view Panel3D"),
+        ("component Panel() { slot body }\nVStack { Panel() }", 2, 10, "missing slot body for Panel"),
+        (
+            "Scene3D(camera: .ortho(size: 4)) { Light(.xambient) }",
+            1,
+            42,
+            "Light is one of .ambient, .directional, .point",
+        ),
+        (
+            "state text = \"\"\nVStack { SearchField(text: $text.ext) }",
+            2,
+            28,
+            "expected a $binding: text: takes $slot, a whole state slot, or a component parameter that was given one; a field or a list item cannot be bound; keep the text in a slot of its own and copy it into the item in .onChange { … newValue … }",
+        ),
+    ] {
+        let error = compiled(source).err().unwrap();
+        assert_eq!((error.line, error.column, error.message.as_str()), (line, column, message));
+    }
+    assert!(compiled("Scene3D(camera: .ortho(size: 4)) { Model(asset: \"a\") }").is_ok());
+}

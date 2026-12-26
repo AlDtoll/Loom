@@ -16,19 +16,8 @@ const SCALAR_ELEMENT_TYPES: [&str; 6] = ["string", "int", "double", "number", "b
 
 const OPAQUE_SCREENS: [&str; 2] = ["Screen", "FillScreen"];
 const MAX_SPANS: usize = 256;
-const SCENE_VIEWS: [&str; 11] = [
-    "Panel3D",
-    "Sprites3D",
-    "Emitter3D",
-    "Mesh",
-    "Light",
-    "Voxels",
-    "Terrain",
-    "Model",
-    "GlyphGrass",
-    "NavGrid",
-    "Particles3D",
-];
+const SCENE_VIEWS: [&str; 10] =
+    ["Sprites3D", "Emitter3D", "Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D"];
 
 #[derive(Clone, PartialEq)]
 pub(super) enum LoopIdentity {
@@ -86,16 +75,6 @@ pub(super) fn is_binding(e: &Ast, scope: &Scope) -> bool {
         Ast::Field(..) | Ast::Index(..) => literal_member(e, scope, 0).is_some_and(|(v, s)| is_binding(&v, &s)),
         Ast::Ident(name, _) => scope.lookup_param(name).is_some_and(|(ast, s)| is_binding(&ast, &s)),
         _ => false,
-    }
-}
-
-fn part_of_state(e: &Ast) -> Option<&str> {
-    match e {
-        Ast::Index(base, _) | Ast::Field(base, _, _) => match &**base {
-            Ast::Binding(state, _) => Some(state),
-            inner => part_of_state(inner),
-        },
-        _ => None,
     }
 }
 
@@ -1016,7 +995,7 @@ impl Codegen<'_> {
 
     fn expand(
         &mut self,
-        comp: &Component,
+        comp: &Rc<Component>,
         args: &[Arg],
         children: Option<&[View]>,
         modifiers: &[Modifier],
@@ -1037,7 +1016,7 @@ impl Codegen<'_> {
 
     fn expand_inner(
         &mut self,
-        comp: &Component,
+        comp: &Rc<Component>,
         args: &[Arg],
         children: Option<&[View]>,
         modifiers: &[Modifier],
@@ -1045,7 +1024,7 @@ impl Codegen<'_> {
         loc: Location,
         module: i32,
     ) -> Result<Vec<i32>> {
-        let inner = Scope::component(module);
+        let inner = Scope::component(module, comp.clone(), loc);
         inner.set_local_count(scope.local_count());
         let mut positional_index = 0;
         let mut positional = Vec::new();
@@ -1417,12 +1396,6 @@ impl Codegen<'_> {
             return self.binding_slot(&value, loc, Some(&origin), advice);
         }
         let rule = advice.unwrap_or_else(|| binding_advice(None, "binding"));
-        if let Some(state) = part_of_state(e) {
-            return Err(error(
-                format!("a control binds a whole state, not a part of {state}"),
-                location_of(e).or(Some(loc)),
-            ));
-        }
         let Ast::Binding(name, l) = e else {
             return Err(error(format!("expected a $binding: {rule}"), location_of(e).or(Some(loc))));
         };
@@ -1449,7 +1422,7 @@ impl Codegen<'_> {
         scope: &Scope,
         loc: Option<Location>,
     ) -> Result<Vec<i32>> {
-        if loc.is_some() && !scope.in_component() {
+        if loc.is_some() && scope.component_call().is_none() {
             return Err(error(format!("slot {name} must be inside a component"), loc));
         }
         let slots = scope.slots_in_scope();
@@ -1457,7 +1430,12 @@ impl Codegen<'_> {
             let binding = s.bindings.get(name).map(|b| (b.parameters.clone(), b.body.clone()));
             binding.map(|b| (s, b))
         }) else {
-            let Some(fallback) = fallback else { return Err(error(format!("missing slot {name}"), loc)) };
+            let Some(fallback) = fallback else {
+                if let Some((component, call)) = scope.component_call() {
+                    return Err(error(format!("missing slot {name} for {}", component.name), Some(*call)));
+                }
+                return Err(error(format!("missing slot {name}"), loc));
+            };
             return self.views(fallback, scope);
         };
         self.expansion("slot", name, loc)?;

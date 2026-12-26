@@ -28,7 +28,9 @@ use crate::CompileError;
 use crate::contract::{Contract, Notes};
 use crate::features::{self, Kind, Status};
 use crate::libraries::{FunctionKind, Libraries};
-use crate::syntax::{ActionFunction, Expr as Ast, FileAst, Location, LoomType, PureBinding, PureFunction, View};
+use crate::syntax::{
+    ActionFunction, Component, Expr as Ast, FileAst, Location, LoomType, PureBinding, PureFunction, View,
+};
 
 pub use modules::ModuleSource;
 pub(crate) use modules::{ModuleGraph, is_module};
@@ -57,11 +59,11 @@ pub(crate) struct ScopeData {
     mutables: RefCell<HashSet<String>>,
     depth: usize,
     module: i32,
-    in_component: bool,
+    call: Option<(Rc<Component>, Location)>,
 }
 
 impl Scope {
-    fn make(parent: Option<&Scope>, module: i32, in_component: bool) -> Scope {
+    fn make(parent: Option<&Scope>, module: i32, call: Option<(Rc<Component>, Location)>) -> Scope {
         Scope(Rc::new(ScopeData {
             parent: parent.cloned(),
             reads: None,
@@ -76,20 +78,20 @@ impl Scope {
             mutables: RefCell::default(),
             depth: parent.map_or(0, |p| p.0.depth) + 1,
             module: parent.map_or(module, |p| p.0.module),
-            in_component: parent.map_or(in_component, |p| p.0.in_component),
+            call,
         }))
     }
 
     pub(crate) fn root(module: i32) -> Scope {
-        Scope::make(None, module, false)
+        Scope::make(None, module, None)
     }
 
-    pub(crate) fn component(module: i32) -> Scope {
-        Scope::make(None, module, true)
+    pub(crate) fn component(module: i32, component: Rc<Component>, loc: Location) -> Scope {
+        Scope::make(None, module, Some((component, loc)))
     }
 
     pub(crate) fn child(&self) -> Scope {
-        Scope::make(Some(self), 0, false)
+        Scope::make(Some(self), 0, None)
     }
 
     pub(crate) fn same(&self, other: &Scope) -> bool {
@@ -104,8 +106,12 @@ impl Scope {
         self.0.depth
     }
 
-    pub(crate) fn in_component(&self) -> bool {
-        self.0.in_component
+    fn component_call(&self) -> Option<&(Rc<Component>, Location)> {
+        let mut scope = self;
+        while let Some(parent) = &scope.0.parent {
+            scope = parent;
+        }
+        scope.0.call.as_ref()
     }
 
     pub(crate) fn local_count(&self) -> i32 {

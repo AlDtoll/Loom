@@ -277,6 +277,7 @@ impl Codegen<'_> {
             "Light" => {
                 set_field("kind", string("light"), &mut fields);
                 for (i, a) in args.iter().enumerate() {
+                    let loc = a.loc.unwrap_or(loc);
                     let ArgValue::Expr(e) = &a.value else { return Err(error("Light takes values", Some(loc))) };
                     match a.label.as_deref() {
                         None if i == 0 => {
@@ -303,9 +304,10 @@ impl Codegen<'_> {
                 set_field("kind", string("model"), &mut fields);
                 let mut has_asset = false;
                 for (i, a) in args.iter().enumerate() {
+                    let loc = a.loc.unwrap_or(loc);
                     let ArgValue::Expr(e) = &a.value else { return Err(error("Model takes values", Some(loc))) };
                     match a.label.as_deref() {
-                        None if i == 0 => {
+                        label if label == Some("asset") || (i == 0 && label.is_none()) => {
                             set_field("asset", e.clone(), &mut fields);
                             has_asset = true;
                         }
