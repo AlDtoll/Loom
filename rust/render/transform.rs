@@ -77,6 +77,49 @@ fn contour(q: Quad, inset: f64, transform: Affine) {
 }
 
 impl Batch<'_> {
+    pub(super) fn gradient_picture(
+        &self,
+        i: u32,
+        transform: Affine,
+        opacity: f64,
+    ) -> Result<(), Error> {
+        let p = self.list.gradients[i as usize];
+        let Some(placed) = p.placement(transform, opacity) else {
+            return Ok(());
+        };
+        self.brush(p.gradient, if p.radius.is_some() { 1. } else { opacity })?;
+        if !host::conic::placed(placed) {
+            if p.radius.is_some() {
+                return Err(Error::Effect);
+            }
+            if let Some(stop) = p
+                .gradient
+                .stops
+                .slice(self.list.stops)
+                .and_then(|s| s.last())
+            {
+                let q = Quad {
+                    shape: p.shape,
+                    color: stop.color,
+                    ..Default::default()
+                };
+                if transform.straight() {
+                    let mut quad = q;
+                    quad.shape.frame = transform.bounds(q.shape.frame);
+                    quad.shape.radii = q
+                        .shape
+                        .radii
+                        .map(|r| (f64::from(r) * transform.magnitude()) as f32);
+                    stage(|s| self.quad(s, quad, opacity));
+                } else {
+                    contour(q, 0., transform);
+                    host::loom_path_fill(faded(q.color, opacity), false);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn exact(
         &mut self,
         transform: Affine,
@@ -84,13 +127,8 @@ impl Batch<'_> {
         opacity: f64,
     ) -> Result<(), Error> {
         self.spend(children.len())?;
-        let scale = (transform.a * transform.d - transform.b * transform.c)
-            .abs()
-            .sqrt();
-        let straight = transform.b.abs() < 1e-9
-            && transform.c.abs() < 1e-9
-            && transform.a > 0.
-            && transform.d > 0.;
+        let scale = transform.magnitude();
+        let straight = transform.straight();
         for command in children {
             match *command {
                 Command::Quad(i) => {
@@ -127,6 +165,14 @@ impl Batch<'_> {
                         *width = (f64::from(*width) * scale) as f32;
                     }
                     self.path(path, opacity, scale as f32)?;
+                }
+                Command::GradientPicture(i) => self.gradient_picture(i, transform, opacity)?,
+                Command::Picture(i) if straight => {
+                    let mut p = self.list.pictures[i as usize];
+                    p.shape.frame = transform.bounds(p.shape.frame);
+                    p.image = transform.bounds(p.image);
+                    p.shape.radii = p.shape.radii.map(|r| (f64::from(r) * scale) as f32);
+                    self.picture(p, opacity)?;
                 }
                 _ => return Err(Error::Effect),
             }

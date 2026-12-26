@@ -250,58 +250,10 @@ impl<'a> Batch<'a> {
                     );
                 }
                 Command::Picture(i) => {
-                    let p = self.list.pictures[i as usize];
-                    let [x, y, w, h] = placement(p.shape.frame);
-                    let [ix, iy, iw, ih] = placement(p.image);
-                    let [a, b, c, d] = p.shape.radii;
-                    super::loom_smooth_corners(p.shape.smooth);
-                    let drawn = media::loom_image_paint(
-                        p.handle,
-                        p.time,
-                        x,
-                        y,
-                        w,
-                        h,
-                        ix,
-                        iy,
-                        iw,
-                        ih,
-                        a,
-                        b,
-                        c,
-                        d,
-                        p.tint,
-                        (f64::from(p.opacity) * opacity) as f32,
-                        p.grows,
-                    );
-                    super::loom_smooth_corners(false);
-                    if !drawn {
-                        return Err(Error::Resource);
-                    }
+                    self.picture(self.list.pictures[i as usize], opacity)?;
                 }
                 Command::GradientPicture(i) => {
-                    let p = self.list.gradients[i as usize];
-                    let steady = |v: f64| ((v * 1_048_576.).round() / 1_048_576. + 0.) as f32;
-                    let radius = p
-                        .radius
-                        .map(|r| r.map(|v| steady(v).max(1. / 1_048_576.)))
-                        .unwrap_or([0.; 2]);
-                    let color_alpha = if p.radius.is_some() { 1. } else { opacity };
-                    let image_alpha = if p.radius.is_some() {
-                        opacity as f32
-                    } else {
-                        1.
-                    };
-                    self.brush(p.gradient, color_alpha)?;
-                    if !super::conic::aligned(
-                        placement(p.shape.frame),
-                        p.center.map(steady),
-                        radius,
-                        p.shape.radii,
-                        image_alpha,
-                    ) {
-                        return Err(Error::Effect);
-                    }
+                    self.gradient_picture(i, loom_render::geometry::Affine::IDENTITY, opacity)?;
                 }
                 Command::Glass(i) => {
                     let g = self.list.glass[i as usize];
@@ -318,6 +270,37 @@ impl<'a> Batch<'a> {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn picture(&self, p: Picture, opacity: f64) -> Result<(), Error> {
+        let [x, y, w, h] = placement(p.shape.frame);
+        let [ix, iy, iw, ih] = placement(p.image);
+        let [a, b, c, d] = p.shape.radii;
+        super::loom_smooth_corners(p.shape.smooth);
+        let drawn = media::loom_image_paint(
+            p.handle,
+            p.time,
+            x,
+            y,
+            w,
+            h,
+            ix,
+            iy,
+            iw,
+            ih,
+            a,
+            b,
+            c,
+            d,
+            p.tint,
+            (f64::from(p.opacity) * opacity) as f32,
+            p.grows,
+        );
+        super::loom_smooth_corners(false);
+        if !drawn {
+            return Err(Error::Resource);
         }
         Ok(())
     }

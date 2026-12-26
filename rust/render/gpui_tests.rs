@@ -404,6 +404,7 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
     let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     std::fs::create_dir_all(&out).unwrap();
     for (name, source) in [
+        ("turns", include_str!("proof/pixels/turns.tsv")),
         ("paths", include_str!("proof/pixels/paths.tsv")),
         ("gradients", include_str!("proof/pixels/gradients.tsv")),
         ("edges", include_str!("proof/pixels/edges.tsv")),
