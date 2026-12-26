@@ -1,6 +1,7 @@
+use super::numeric::parse_double;
 use crate::binary::Constants;
 use crate::model::Value;
-use crate::number::{double_text, parse_double};
+use crate::number::double_text;
 use crate::values::{Arena, Error, Result, Values};
 
 #[derive(Clone)]

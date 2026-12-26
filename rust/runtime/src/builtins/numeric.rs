@@ -50,13 +50,115 @@ fn bits(op: u8, args: &[Value]) -> Value {
     })
 }
 
-pub(crate) fn parse_double(text: &str) -> Option<f64> {
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let Some(hex) = unsigned
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FloatSyntax {
+    Darwin,
+    Linux,
+    Windows,
+}
+fn nan_bits(unsigned: &str, sign: u64, syntax: FloatSyntax) -> Option<f64> {
+    let (name, payload) = unsigned
+        .split_once('(')
+        .map_or((unsigned, None), |(name, body)| (name, Some(body)));
+    let signaling = name.eq_ignore_ascii_case("snan");
+    if !signaling && !name.eq_ignore_ascii_case("nan") {
+        return None;
+    }
+    if syntax == FloatSyntax::Windows {
+        if signaling && payload.is_some() {
+            return None;
+        }
+        let tag = match payload {
+            Some(body) => body.strip_suffix(')')?,
+            None => "",
+        };
+        if !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return None;
+        }
+        let bits = if signaling || tag.eq_ignore_ascii_case("snan") {
+            0x7ff0_0000_0000_0001
+        } else if tag.eq_ignore_ascii_case("ind") {
+            0xfff8_0000_0000_0000
+        } else {
+            0x7fff_ffff_ffff_ffff
+        };
+        return Some(f64::from_bits(sign | bits));
+    }
+    let marker = if signaling {
+        0x7ff4_0000_0000_0000
+    } else {
+        0x7ff8_0000_0000_0000
+    };
+    let Some(payload) = payload else {
+        return Some(f64::from_bits(sign | marker));
+    };
+    let payload = payload.strip_suffix(')')?;
+    let portable = syntax == FloatSyntax::Linux;
+    if portable
+        && (signaling
+            || !payload
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    {
+        return None;
+    }
+    let (digits, base) = if let Some(hex) = payload
         .strip_prefix("0x")
-        .or_else(|| unsigned.strip_prefix("0X"))
-    else {
-        return crate::number::parse_double(text);
+        .or_else(|| payload.strip_prefix("0X").filter(|_| portable))
+    {
+        (hex, 16)
+    } else if payload.starts_with('0') {
+        (payload, 8)
+    } else {
+        (payload, 10)
+    };
+    let mut bits = 0u64;
+    for ch in digits.chars() {
+        let Some(digit) = ch.to_digit(base) else {
+            if portable {
+                bits = 0;
+                break;
+            }
+            return None;
+        };
+        bits = if portable {
+            bits.saturating_mul(base as u64)
+                .saturating_add(digit as u64)
+        } else {
+            bits.wrapping_mul(base as u64).wrapping_add(digit as u64)
+        };
+    }
+    let mask = if portable {
+        (1 << 51) - 1
+    } else {
+        (1 << 50) - 1
+    };
+    Some(f64::from_bits(sign | marker | (bits & mask)))
+}
+
+pub(crate) fn parse_double(text: &str) -> Option<f64> {
+    let syntax = if cfg!(target_os = "windows") {
+        FloatSyntax::Windows
+    } else if cfg!(target_os = "linux") {
+        FloatSyntax::Linux
+    } else {
+        FloatSyntax::Darwin
+    };
+    parse_with_syntax(text, syntax)
+}
+
+pub(super) fn parse_with_syntax(text: &str, syntax: FloatSyntax) -> Option<f64> {
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let sign = u64::from(text.starts_with('-')) << 63;
+    if unsigned.starts_with(['n', 'N', 's', 'S']) {
+        return nan_bits(unsigned, sign, syntax);
+    }
+    let Some(hex) = unsigned.strip_prefix("0x").or_else(|| {
+        unsigned
+            .strip_prefix("0X")
+            .filter(|_| syntax != FloatSyntax::Darwin)
+    }) else {
+        return text.parse().ok();
     };
     let (digits, power) = hex.split_once(['p', 'P']).unwrap_or((hex, "0"));
     let exponent_digits = power.strip_prefix(['+', '-']).unwrap_or(power);
@@ -65,7 +167,7 @@ pub(crate) fn parse_double(text: &str) -> Option<f64> {
     }
     let magnitude = exponent_digits
         .bytes()
-        .fold(0i32, |n, c| (10 * n + i32::from(c - b'0')).min(10000));
+        .fold(0i32, |n, c| (10 * n + i32::from(c - b'0')).min(8_388_608));
     let power = if power.starts_with('-') {
         -magnitude
     } else {
@@ -93,9 +195,13 @@ pub(crate) fn parse_double(text: &str) -> Option<f64> {
             }
         }
     }
-    let sign = u64::from(text.starts_with('-')) << 63;
     if significant == 0 {
         return Some(f64::from_bits(sign));
+    }
+    if syntax == FloatSyntax::Windows && magnitude > 5200 {
+        return Some(f64::from_bits(
+            sign | if power > 0 { 0x7ff0_0000_0000_0000 } else { 0 },
+        ));
     }
     let high = power - 4 * i32::try_from(fraction.len()).ok()? + significant - 1;
     if high < -1075 {
@@ -115,6 +221,14 @@ pub(crate) fn parse_double(text: &str) -> Option<f64> {
         retained
             + u64::from(top & round != 0 && (top & (round - 1) != 0 || sticky || retained & 1 != 0))
     };
+    if syntax == FloatSyntax::Windows && high == -1023 && mantissa == 1 << 52 {
+        let extra = if significant <= 53 {
+            0
+        } else {
+            1 + (significant - 54) % 4
+        };
+        return Some(f64::from_bits(sign | ((extra as u64) << 52)));
+    }
     let biased = (high + 1022).max(0) as u64;
     Some(f64::from_bits(sign | ((biased << 52) + mantissa)))
 }

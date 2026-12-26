@@ -259,6 +259,40 @@ fn compare(corpus: &str, overrides: &str) {
         let expected = facts.next().unwrap();
         let result = if let Some(large) = oversized {
             text::transform(op, &unhex(large)).and_then(|out| arena.string(out.into_owned()))
+        } else if op == 215 {
+            let String(id) = args[0] else { panic!() };
+            let source = Values {
+                constants: &constants,
+                arena: &arena,
+            }
+            .string(id)
+            .unwrap();
+            use numeric::FloatSyntax::*;
+            let answers = [Darwin, Linux, Windows].map(|syntax| {
+                numeric::parse_with_syntax(source, syntax).map_or(Null, |d| Double(d.abs()))
+            });
+            arena.list(&answers)
+        } else if op == 214 {
+            let mut inputs = args[2..].to_vec();
+            if args[1] == Bool(true) {
+                for arg in &mut inputs {
+                    *arg = spans::rich::parse(&constants, &mut arena, *arg).unwrap();
+                }
+            }
+            let v = Values {
+                constants: &constants,
+                arena: &arena,
+            };
+            let charge = |arg: Value| {
+                let Int(function) = arg else { panic!() };
+                Int(cost(v, function.try_into().unwrap(), &inputs).unwrap() as i64)
+            };
+            if let List(range) = args[0] {
+                let charges: Vec<_> = v.list(range).unwrap().iter().copied().map(charge).collect();
+                arena.list(&charges)
+            } else {
+                Ok(charge(args[0]))
+            }
         } else if op == 213 {
             color::canonical(&constants, &mut arena, args[0], false)
         } else if op == 212 {
@@ -667,6 +701,8 @@ fn swift_reference() {
     compare(include_str!("rich-tests.tsv"), "");
     compare(include_str!("unicode-records.tsv"), "");
     compare(include_str!("colors.tsv"), "");
+    compare(include_str!("numbers.tsv"), "");
+    compare(include_str!("work.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }
