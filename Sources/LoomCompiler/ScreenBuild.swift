@@ -53,11 +53,11 @@ public enum LoomScreenBuild {
             if let importer, !contains(URL(fileURLWithPath: importer).standardizedFile) { throw Failure(description: "module importer leaves the source directory") }
             let file = moduleFile(path, importedBy: importer, root: root).resolvedFile
             guard contains(file) else { throw Failure(description: "module path leaves the source directory") }
-            let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            guard let info = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]) else { throw Failure(description: "module file not found or unreadable") }
             guard info.isRegularFile == true, let size = info.fileSize, size <= 1_048_576 else {
                 throw Failure(description: "module must be a regular file of at most 1 MiB")
             }
-            let bytes = try Data(contentsOf: file)
+            guard let bytes = try? Data(contentsOf: file) else { throw Failure(description: "module file not found or unreadable") }
             guard bytes.count <= 1_048_576, let text = String(data: bytes, encoding: .utf8) else {
                 throw Failure(description: "module must be UTF-8 and at most 1 MiB")
             }

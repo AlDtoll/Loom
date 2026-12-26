@@ -49,7 +49,7 @@ final class WindowsShareTests: XCTestCase {
         let files = LoomScreenBuild.moduleFiles(root: share.appendingPathComponent("Loom", isDirectory: true))
         XCTAssertEqual(try files("pages/../parts.loom", nil).id, built.inputs.last?.path)
         XCTAssertThrowsError(try files("../outside.loom", nil)) { XCTAssertTrue("\($0)".contains("leaves the source directory"), "\($0)") }
-        XCTAssertThrowsError(try files("missing.loom", nil)) { XCTAssertFalse("\($0)".contains("leaves the source directory"), "\($0)") }
+        XCTAssertThrowsError(try files("missing.loom", nil)) { XCTAssertEqual("\($0)", "module file not found or unreadable") }
     }
     #endif
 }
