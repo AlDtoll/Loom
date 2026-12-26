@@ -404,6 +404,15 @@ impl Host for &Environment<'_> {
                     Reply::Value(Value::Null)
                 }
                 None if matches!(req.opcode, 13 | 61) => Reply::Value(self.localize(c, a, req)?),
+                None if crate::text_facts::supported(req.opcode) => crate::text_facts::reply(
+                    Values {
+                        constants: c,
+                        arena: a,
+                    },
+                    req.opcode,
+                    req.arguments,
+                    &mut remaining,
+                )?,
                 None => return Err(Error::Unsupported("missing environment answer")),
             });
         }

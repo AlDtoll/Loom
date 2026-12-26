@@ -9,6 +9,7 @@ pub mod model;
 pub mod number;
 pub mod values;
 mod operations;
+mod text_facts;
 mod builtins;
 mod vm;
 pub mod session;
