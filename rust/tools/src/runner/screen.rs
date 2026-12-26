@@ -176,21 +176,22 @@ impl Screen<'_> {
             else {
                 continue;
             };
-            if f.kind == FunctionKind::Pure
-                && !scenario.libraries.contains_key(&**name)
-                && (name.starts_with("format.")
-                    || name.starts_with("text.")
-                    || name.starts_with("time."))
+            let script = scenario.libraries.get(&**name);
+            let result = if f.kind != FunctionKind::Pure {
+                None
+            } else if let Some(v) = script {
+                values.push(v);
+                Some(values.len() - 1)
+            } else if &**name == "time.media" {
+                None
+            } else if name.starts_with("format.")
+                || name.starts_with("text.")
+                || name.starts_with("time.")
             {
                 continue;
-            }
-            let result = if f.kind == FunctionKind::Pure {
-                {
-                    values.push(scenario.libraries.get(&**name).unwrap_or(&Value::Null));
-                    Some(values.len() - 1)
-                }
             } else {
-                None
+                values.push(&Value::Null);
+                Some(values.len() - 1)
             };
             functions.push((f, result));
         }

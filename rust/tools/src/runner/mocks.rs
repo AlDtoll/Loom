@@ -6,7 +6,11 @@ use loom_runtime::{
     session::Input,
     values::{Error, Result, Values},
 };
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, OnceLock},
+    time::Instant,
+};
 
 fn field<'a>(value: Input<'a>, name: &str) -> Option<Input<'a>> {
     let Input::Record(entries) = value else {
@@ -54,6 +58,11 @@ impl<'a> Mocks<'a> {
 }
 impl PureHost for Mocks<'_> {
     fn reply(&self, name: &str, values: Values<'_>, args: &[Runtime]) -> Result<Option<Input<'_>>> {
+        if name == "time.media" && !self.scripts.contains_key(name) {
+            static ORIGIN: OnceLock<Instant> = OnceLock::new();
+            let media = ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64();
+            return Ok(Some(Input::Double(media)));
+        }
         let args = args
             .iter()
             .map(|&v| export(values, v).map_err(|_| Error::InvalidReference))

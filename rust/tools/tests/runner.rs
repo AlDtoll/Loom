@@ -163,3 +163,35 @@ test "escape" { focus("one") key("escape") key("space") expect(chosen == "") }
     fs::remove_dir_all(&dir).unwrap();
     assert_eq!(report.summary(), "5 passed, 0 failed");
 }
+
+#[test]
+fn unmocked_media_clock_is_monotonic_and_a_scenario_can_replace_it() {
+    let dir = std::env::temp_dir().join(format!("loom-media-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("clock.loom");
+    fs::write(
+        &path,
+        r#"import time
+state instant = -1.0
+state prior = -1.0
+on read() { prior = instant instant = time.media() }
+Text(instant)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "clock" { handle("read") handle("read") expect(prior >= 0 && instant >= prior) }
+test "mock" { scenario("fixed") advance(1000) handle("read") expect(instant == 7) }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("mock.json"),
+        r#"{"scenarios":{"fixed":{"libraries":{"time.media":7}}}}"#,
+    )
+    .unwrap();
+    let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(report.summary(), "2 passed, 0 failed", "{}", report.json());
+}

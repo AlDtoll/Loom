@@ -84,6 +84,11 @@ test "absent control" { focus("no") }
     yield [main]
     for probe in ("button","next","previous","navigation","escape","unknown key","absent control"):
         yield [main,"--filter",probe]
+    main.write_text('import time\nstate instant = -1.0\non read() { instant = time.media() }\nText(instant)\n')
+    tests.write_text('test "media" { handle("read") expect(instant >= 0) }\ntest "fixed" { scenario("fixed") advance(1000) handle("read") expect(instant == 7) }\n')
+    (folder / "counter.mock.json").write_text(json.dumps({"scenarios": {"fixed": {"libraries": {"time.media": 7}}}}))
+    yield [main]
+    yield [main, "--filter", "fixed"]
     tests.write_text('test "compile" { expect(true) }')
     main.write_text('Text(unknown)\n')
     yield [main]
