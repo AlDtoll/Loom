@@ -1,7 +1,12 @@
+from frame_reference import extend
+from effect_reference import extend as effects
+from collider_reference import extend as colliders
 import argparse
 import os
 import random
 import struct
+import shutil
+import sys
 import subprocess
 from pathlib import Path
 
@@ -91,7 +96,7 @@ while let line = readLine() {
     if let op = fields.first { print(answer(op,fields.dropFirst().compactMap { Int($0) })) }
 }
 """
-    return code
+    return colliders(effects(extend(code, source, portable), source, portable), source, portable)
 
 
 def bits(x):
@@ -112,10 +117,15 @@ def cases():
             a = [0, 0, 1, 1, 8, 8]
             a[i] = n
             yield "r", *a
+    for i, dt in enumerate(edge + [rng.random() for _ in range(100)]):
+        yield "s", bits(dt), i
+        yield "b", i % 5, (i % 8) << 29 | (i % 3), single(max(0.01, rng.random()*64)), single(1+rng.random()*100)
+        yield "e", i+1, i%13, i%2, i%84, single(dt)
+        yield "v", bits(dt), bits(rng.uniform(-100,100)), bits(200.), bits(90.), single(rng.choice([0.1,1.,2.,8.])), bits(rng.random()), bits(rng.random())
     for i in range(args.cases):
         def number(value):
             return rng.choice(edge) if rng.randrange(8) == 0 else value
-        yield "l", rng.randint(1, 1000), rng.randint(1, 1000), rng.randint(1, 64), rng.randint(1, 64), bits(number(rng.random())), bits(number(rng.random())), single(number(rng.random()*4)), bits(number(rng.uniform(-500, 5000))), bits(number(rng.uniform(-500, 5000))), bits(number(rng.uniform(0, 1500))), bits(number(rng.uniform(0, 1000)))
+        yield "l", rng.randint(1, 1000), rng.randint(1, 1000), rng.randint(1, 64), rng.randint(1, 64), bits(number(rng.random())), bits(number(rng.random())), single(number(rng.random()*4)), bits(number(rng.uniform(-500, 5000))), bits(number(rng.uniform(-500, 5000))), bits(number(rng.uniform(-400, 1500))), bits(number(rng.uniform(-350, 1000)))
         flip = rng.choice([-2, -1]) if i % 5 == 0 else int(i % 19 != 0)
         part = [0, 0, 8, 4] if flip < 0 else [rng.randint(-3, 8), rng.randint(-3, 8), rng.randint(0, 18), rng.randint(0, 16)]
         yield "p", rng.getrandbits(63), *part, rng.randint(0, 36), rng.randint(0, 32), flip, single(number(rng.random())), single(number(rng.random())), *(rng.choice([0, 1, 2, 3]) | rng.randrange(8) << 29 for _ in range(24))
@@ -135,7 +145,14 @@ def compare(rows):
 if not args.reuse_swift:
     main = out / "main.swift"
     main.write_text(reference())
-    subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-package-name", "loom", main, "-o", swift], check=True, cwd=out)
+    swift_args = ["-O", "-wmo", "-package-name", "loom", main, "-o", swift]
+    if os.environ.get("FW_SLOT"):
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(shutil.which("fw")).resolve().parent))
+        from fwlib import build, slots
+        build.heavy(slots.current(), ["swiftc", *swift_args], "scene-reference", cwd=out)
+    else:
+        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *swift_args], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "-j", "5", "--target-dir", out / "target", "--example", "scene_compare"], cwd=crate, check=True)
 rows = list(cases())
 for start in range(0, len(rows), 256):

@@ -1,0 +1,383 @@
+use crate::{Rect, unit_rect};
+use loom_game::{Frame, SpriteAnimator, SpriteSheet};
+use std::cell::RefCell;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpritePicture {
+    pub sheet: usize,
+    pub part: Frame,
+    pub flipped: bool,
+    pub unit: Option<Rect>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpriteNote {
+    pub id: usize,
+    pub clip: i64,
+    pub event: Option<String>,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum SpriteCommand<'a> {
+    Configure {
+        id: usize,
+        clip: Option<&'a str>,
+        flip: Option<bool>,
+        playing: bool,
+        speed: f32,
+    },
+    Body {
+        id: usize,
+        mode: Option<&'a str>,
+        walking: bool,
+        facing: f32,
+    },
+    Play {
+        id: usize,
+        clip: &'a str,
+        restart: bool,
+    },
+    Pose {
+        id: usize,
+        position: [f32; 2],
+        rotation: [f32; 2],
+        scale: f32,
+        center: [f64; 2],
+    },
+    Remove(usize),
+}
+#[derive(Default)]
+pub struct SpriteFrame {
+    pub pictures: Vec<(usize, Option<SpritePicture>)>,
+    pub events: Vec<SpriteNote>,
+    pub poses: Vec<(usize, [f64; 4])>,
+}
+struct Slot {
+    sheet: usize,
+    animator: SpriteAnimator,
+    explicit: Option<String>,
+    flip: Option<bool>,
+    body_flip: bool,
+    body_mode: Option<usize>,
+    playing: bool,
+    shown: Option<(i32, bool)>,
+}
+#[derive(Default)]
+pub struct Sprites {
+    sheets: Vec<(SpriteSheet, [i64; 2])>,
+    slots: Vec<Option<Slot>>,
+    active: Vec<u64>,
+    dirty: Vec<usize>,
+    queued: Vec<bool>,
+    output: SpriteFrame,
+}
+impl Sprites {
+    pub fn sheet(&mut self, sheet: SpriteSheet, size: [i64; 2]) -> usize {
+        let id = self.sheets.len();
+        self.sheets.push((sheet, size));
+        id
+    }
+    pub fn atlas(&mut self, sheet: usize, size: [i64; 2]) {
+        let Some(entry) = self.sheets.get_mut(sheet) else {
+            return;
+        };
+        entry.1 = size;
+        for id in 0..self.slots.len() {
+            if let Some(slot) = &mut self.slots[id]
+                && slot.sheet == sheet
+            {
+                slot.shown = None;
+                self.mark(id)
+            }
+        }
+    }
+    pub fn insert(&mut self, sheet: usize) -> Option<usize> {
+        self.sheets.get(sheet)?;
+        let id = self.slots.len();
+        self.slots.push(Some(Slot {
+            sheet,
+            animator: SpriteAnimator::new(0),
+            explicit: None,
+            flip: None,
+            body_flip: false,
+            body_mode: None,
+            playing: true,
+            shown: None,
+        }));
+        if id % 64 == 0 {
+            self.active.push(0)
+        }
+        self.queued.push(false);
+        self.mark(id);
+        self.activity(id);
+        Some(id)
+    }
+    fn mark(&mut self, id: usize) {
+        if !self.queued[id] {
+            self.queued[id] = true;
+            self.dirty.push(id)
+        }
+    }
+    fn activity(&mut self, id: usize) {
+        if self.slots[id].as_ref().is_some_and(|s| {
+            s.playing
+                && s.animator.speed > 0.
+                && !s.animator.finished()
+                && self.sheets[s.sheet]
+                    .0
+                    .clips
+                    .get(s.animator.clip() as usize)
+                    .is_some_and(|c| c.is_animated())
+        }) {
+            self.active[id / 64] |= 1u64 << (id % 64);
+        } else {
+            self.active[id / 64] &= !(1u64 << (id % 64));
+        }
+    }
+    pub fn wants_clock(&self) -> bool {
+        self.active.iter().any(|&word| word != 0)
+    }
+    pub fn picture(&self, id: usize) -> Option<SpritePicture> {
+        let slot = self.slots.get(id)?.as_ref()?;
+        let (frame, flipped) = slot.shown?;
+        let (sheet, size) = &self.sheets[slot.sheet];
+        let part = sheet.source_rect(frame);
+        Some(SpritePicture {
+            sheet: slot.sheet,
+            part,
+            flipped,
+            unit: unit_rect(part, size[0], size[1]),
+        })
+    }
+    pub fn frame(
+        &mut self,
+        commands: &[SpriteCommand],
+        dt: f64,
+        events: bool,
+        ends: bool,
+    ) -> &SpriteFrame {
+        self.frame_iter(commands.iter().copied(), dt, events, ends)
+    }
+    pub(crate) fn frame_iter<'a>(
+        &mut self,
+        commands: impl Iterator<Item = SpriteCommand<'a>>,
+        dt: f64,
+        events: bool,
+        ends: bool,
+    ) -> &SpriteFrame {
+        self.output.events.clear();
+        self.output.poses.clear();
+        self.output.pictures.clear();
+        let notes = RefCell::new(&mut self.output.events);
+        let note = |id, clip, name: Option<&str>| {
+            if (if name.is_some() { events } else { ends }) && notes.borrow().len() < 16 {
+                notes.borrow_mut().push(SpriteNote {
+                    id,
+                    clip,
+                    event: name.map(str::to_owned),
+                });
+            }
+        };
+        for command in commands {
+            use SpriteCommand::*;
+            let id = match command {
+                Pose { id, .. }
+                | Configure { id, .. }
+                | Body { id, .. }
+                | Play { id, .. }
+                | Remove(id) => id,
+            };
+            let Some(Some(slot)) = self.slots.get_mut(id) else {
+                continue;
+            };
+            let sheet = &self.sheets[slot.sheet].0;
+            match command {
+                Pose {
+                    position,
+                    rotation,
+                    scale,
+                    center,
+                    ..
+                } => {
+                    self.output.poses.push((
+                        id,
+                        [
+                            position[0] as f64 * scale as f64 - center[0],
+                            position[1] as f64 * scale as f64 - center[1],
+                            rotation[0] as f64,
+                            rotation[1] as f64,
+                        ],
+                    ));
+                    continue;
+                }
+                Remove(_) => {
+                    self.slots[id] = None;
+                    self.active[id / 64] &= !(1u64 << (id % 64));
+                }
+                Configure {
+                    clip,
+                    flip,
+                    playing,
+                    speed,
+                    ..
+                } => {
+                    if !match (slot.explicit.as_deref(), clip) {
+                        (Some(a), Some(b)) => loom_strings::equal(a, b),
+                        (None, None) => true,
+                        _ => false,
+                    } {
+                        slot.explicit = clip.map(str::to_owned);
+                        if let Some(k) = clip.and_then(|n| sheet.clip_index(n)) {
+                            slot.animator.play(k as i64, false);
+                            slot.animator.start(sheet, |c, n| note(id, c, Some(n)));
+                        }
+                    }
+                    slot.playing = playing;
+                    slot.flip = flip;
+                    slot.animator.speed = crate::bounded(speed, 1., 0., 16.);
+                }
+                Body {
+                    mode,
+                    walking,
+                    facing,
+                    ..
+                } => {
+                    slot.body_flip = facing < 0.;
+                    slot.body_mode = mode
+                        .or(if walking {
+                            Some("walk")
+                        } else if sheet.clip_index("walk") == Some(slot.animator.clip() as usize) {
+                            Some("idle")
+                        } else {
+                            None
+                        })
+                        .and_then(|m| sheet.clip_index(m));
+                }
+                Play { clip, restart, .. } => {
+                    if let Some(k) = sheet.clip_index(clip) {
+                        slot.animator.play(k as i64, restart);
+                        slot.animator.start(sheet, |c, n| note(id, c, Some(n)));
+                    }
+                }
+            }
+            if !self.queued[id] {
+                self.queued[id] = true;
+                self.dirty.push(id)
+            }
+        }
+        for &id in &self.dirty {
+            self.active[id / 64] |= 1u64 << (id % 64);
+        }
+        for (index, &word) in self.active.iter().enumerate() {
+            let mut pending = word;
+            while pending != 0 {
+                let id = index * 64 + pending.trailing_zeros() as usize;
+                pending &= pending - 1;
+                let Some(slot) = &mut self.slots[id] else {
+                    continue;
+                };
+                let sheet = &self.sheets[slot.sheet].0;
+                let before = slot.animator.frame(sheet);
+                if slot.explicit.is_none()
+                    && let Some(k) = slot.body_mode
+                    && k != slot.animator.clip() as usize
+                    && (sheet
+                        .clips
+                        .get(slot.animator.clip() as usize)
+                        .is_none_or(|c| c.repeats)
+                        || slot.animator.finished())
+                {
+                    slot.animator.play(k as i64, false);
+                    slot.animator.start(sheet, |c, n| note(id, c, Some(n)));
+                }
+                if slot.playing {
+                    slot.animator.advance(
+                        dt,
+                        sheet,
+                        |c, n| note(id, c, Some(n)),
+                        |c| note(id, c, None),
+                    );
+                }
+                if (before != slot.animator.frame(sheet) || slot.animator.finished())
+                    && !self.queued[id]
+                {
+                    self.queued[id] = true;
+                    self.dirty.push(id)
+                }
+            }
+        }
+        self.dirty.sort_unstable();
+        for at in 0..self.dirty.len() {
+            let id = self.dirty[at];
+            self.activity(id);
+            self.queued[id] = false;
+            let Some(slot) = &mut self.slots[id] else {
+                self.output.pictures.push((id, None));
+                continue;
+            };
+            let (sheet, size) = &self.sheets[slot.sheet];
+            let frame = slot.animator.frame(sheet);
+            let flipped = slot.flip.unwrap_or(slot.body_flip);
+            if slot.shown != Some((frame, flipped)) {
+                slot.shown = Some((frame, flipped));
+                let part = sheet.source_rect(frame);
+                self.output.pictures.push((
+                    id,
+                    Some(SpritePicture {
+                        sheet: slot.sheet,
+                        part,
+                        flipped,
+                        unit: unit_rect(part, size[0], size[1]),
+                    }),
+                ));
+            }
+        }
+        self.dirty.clear();
+        &self.output
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SpriteBudget {
+    pub sprites: usize,
+    pub pixels: usize,
+    pub frames: usize,
+}
+impl Default for SpriteBudget {
+    fn default() -> Self {
+        Self {
+            sprites: 64,
+            pixels: 256 * 256,
+            frames: 64,
+        }
+    }
+}
+impl SpriteBudget {
+    pub fn admits(
+        self,
+        sheet: &SpriteSheet,
+        art: Option<&loom_game::PixelArt>,
+        shown: usize,
+        atlas_pixels: usize,
+        known: bool,
+    ) -> bool {
+        let Some(area) = art.and_then(|a| a.width.checked_mul(a.height)) else {
+            return false;
+        };
+        area <= self.pixels
+            && shown < self.sprites
+            && sheet
+                .clips
+                .iter()
+                .try_fold(0usize, |n, c| n.checked_add(c.frames.len()))
+                .is_some_and(|n| n <= self.frames)
+            && (known
+                || atlas_pixels
+                    .checked_add(area)
+                    .is_some_and(|n| n <= self.pixels.saturating_mul(4)))
+    }
+}
+pub fn atlas_key(image: &str, art: Option<&loom_game::PixelArt>) -> String {
+    match art {
+        None => format!("image:{image}"),
+        Some(art) => format!("pixels:{image}:{}:{}", art.indices.len(), art.palette.len()),
+    }
+}

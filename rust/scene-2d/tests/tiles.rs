@@ -237,3 +237,92 @@ fn damagedAndBudgetedMaps() {
     m.width = i64::MAX;
     assert!(Tiles::new(m, Options::default(), false).is_none());
 }
+
+fn inputs() -> FrameInput {
+    FrameInput {
+        size: [100.; 2],
+        world_size: None,
+        device_scale: 2.,
+        physics_scale: 10.,
+        target: None,
+        velocity: [0.; 2],
+        gravity: [0., 300.],
+        bounds: false,
+        paused: false,
+        dt: 1. / 120.,
+        alpha: 1.,
+        trust: Trust::Untrusted,
+        seed: 1,
+        particle_budget: Some(5),
+        other_particles: 0,
+        sprite_events: true,
+        sprite_ends: true,
+    }
+}
+#[test]
+fn testParticleBudgetIsSharedAcrossContainers() {
+    let mut scenes = [Scene::default(), Scene::default()];
+    let mut input = inputs();
+    let mut w = World::default();
+    for scene in &mut scenes {
+        let s = scene.frame(&[Command::Confetti(5)], &input, &mut w);
+        input.other_particles += s.particles.len();
+    }
+    assert_eq!(scenes.len(), 2);
+    assert_eq!(
+        scenes
+            .iter()
+            .map(|s| s.particles.items().len())
+            .sum::<usize>(),
+        5
+    );
+}
+#[test]
+fn frameBatchesEditsAndRetainsStableMapIndices() {
+    let mut scene = Scene::default();
+    let mut world = World::default();
+    let input = inputs();
+    let a = scene.add_map(tiles(board(17, 1, 8)));
+    let b = scene.add_map(tiles(board(17, 1, 8)));
+    let s = scene.frame(
+        &[
+            Command::Tile {
+                map: b,
+                point: [12., 4.],
+                layer: None,
+                gid: 1,
+            },
+            Command::Burst {
+                at: [2., 3.],
+                count: 6,
+                power: 900.,
+                palette: &[],
+            },
+        ],
+        &input,
+        &mut world,
+    );
+    assert_eq!(
+        s.tiles
+            .iter()
+            .filter(|a| matches!(a.1, Action::Draw(_)))
+            .count(),
+        4
+    );
+    assert_eq!(s.particles.len(), 5);
+    scene.remove_map(a, &mut world);
+    assert_eq!(scene.map(b).unwrap().tile([12., 4.], None), Some(1));
+    assert!(scene.map(a).is_none());
+    assert!(scene.frame(&[], &input, &mut world).tiles.is_empty());
+}
+#[test]
+fn totalLayerCellsAreBoundedAcrossLayers() {
+    let mut map = board(1024, 1024, 1);
+    map.layers.push(TileLayer {
+        width: 1,
+        height: 1,
+        gids: vec![1],
+        ..Default::default()
+    });
+    assert!(Tiles::new(map, Options::default(), false).is_none());
+}
