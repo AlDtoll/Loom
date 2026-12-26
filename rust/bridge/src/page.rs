@@ -342,16 +342,16 @@ pub fn with_page_snapshot<T>(
 pub(crate) fn frame(id: u64) -> LoomBridgeAnswer {
     bytes(|| {
         let page = find::<PageHandle>(id)?;
-        let guard = page.lock().ok()?;
+        let guard = page.try_lock().ok()?;
         frame::encode(guard.as_ref()?.page.snapshot().ok()?)
     })
 }
 
-pub(crate) fn step(id: u64, commands: Option<&[u8]>) -> LoomBridgeAnswer {
+pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> LoomBridgeAnswer {
     let result = (|| {
         let data = commands?;
         let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.lock().ok()?;
+        let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
         let result = if let Some(time) = data.strip_prefix(b"LPI0") {
             let now = f64::from_le_bytes(time.try_into().ok()?);
@@ -373,6 +373,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>) -> LoomBridgeAnswer {
                 if needs_clock { &clock } else { &[] },
                 &[],
                 &mut Measurements::default(),
+                encode_frame,
             )
         } else {
             let result = packet(data, |root| {
@@ -398,7 +399,14 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>) -> LoomBridgeAnswer {
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
-                Some(perform(live, surface, &events, &scrolls, &mut host))
+                Some(perform(
+                    live,
+                    surface,
+                    &events,
+                    &scrolls,
+                    &mut host,
+                    encode_frame,
+                ))
             })?;
             result
         };
@@ -423,6 +431,7 @@ fn perform(
     events: &[Event<'_>],
     scrolls: &[Scroll],
     host: &mut Measurements<'_>,
+    encode_frame: bool,
 ) -> Option<Option<Vec<u8>>> {
     let before = live.page.snapshot().ok()?.revision;
     let snap = live.page.step(events, scrolls, surface, host).ok()?;
@@ -430,7 +439,7 @@ fn perform(
         return None;
     }
     live.surface = surface;
-    if before == snap.revision && snap.session.effects().is_empty() {
+    if !encode_frame || before == snap.revision && snap.session.effects().is_empty() {
         return Some(None);
     }
     frame::encode(snap).map(Some)

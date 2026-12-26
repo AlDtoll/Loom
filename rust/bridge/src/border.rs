@@ -167,7 +167,14 @@ extern "C" fn loom_page_frame(id: u64) -> LoomBridgeAnswer {
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_step(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(commands, length, |data| crate::page::step(id, data))
+        lend(commands, length, |data| crate::page::step(id, data, true))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_advance(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(commands, length, |data| crate::page::step(id, data, false))
     })
 }
 
@@ -458,6 +465,7 @@ mod page_tests {
                     s.session.state()[0],
                     loom_runtime::model::Value::List(_)
                 ));
+                assert_eq!(loom_page_frame(page.id).state, REFUSED);
                 assert!(crate::with_page_snapshot(page.id, |_| ()).is_none());
             })
             .is_some()
@@ -495,6 +503,13 @@ mod page_tests {
             assert_ne!(first[12..20], next[12..20]);
             assert_ne!(first[30..], next[30..]);
             assert_eq!(next, frame(loom_page_frame(page.id)));
+            let change = packet(list(&[list(&[int(0), int(0), int(47)])]), list(&[]));
+            let advanced = loom_page_advance(page.id, change.as_ptr(), change.len());
+            assert_eq!((advanced.id, advanced.length, advanced.state), (0, 0, DONE));
+            assert_eq!(
+                crate::with_page_snapshot(page.id, |s| s.session.state()[0]),
+                Some(loom_runtime::model::Value::Int(47))
+            );
             assert!(loom_bridge_free(page.id));
             assert_eq!(loom_page_frame(page.id).state, REFUSED);
         }
