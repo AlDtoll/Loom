@@ -1,6 +1,12 @@
 use crate::{
     access::{AccessHost, AccessNode},
     binary::DecodeProfile,
+    controls::{
+        Point,
+        actions::{Actions, Tap},
+        batch::{Change, Controls, TimedInput},
+        page::ControlPage,
+    },
     display::{Display, Grid, Theme},
     document::decode,
     host::Binding,
@@ -59,7 +65,16 @@ pub struct Snapshot<'s, 'doc> {
     pub access: &'s [AccessNode],
 }
 
+#[derive(Default)]
+struct Interaction {
+    controls: Controls,
+    actions: Actions,
+    view: ControlPage,
+    revision: u64,
+}
+
 pub struct Page<'doc> {
+    interaction: Option<Box<Interaction>>,
     session: Session<'doc>,
     layout: PageLayout,
     display: Display,
@@ -100,6 +115,7 @@ impl<'doc> Page<'doc> {
     ) -> Result<Self> {
         surface.validate()?;
         let mut page = Self {
+            interaction: None,
             session,
             layout: PageLayout::default(),
             display: Display::default(),
@@ -154,6 +170,70 @@ impl<'doc> Page<'doc> {
         self.snapshot()
     }
 
+    pub fn step_inputs(
+        &mut self,
+        events: &[Event<'_>],
+        inputs: &[TimedInput<'_>],
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
+    ) -> Result<(Snapshot<'_, 'doc>, &[Change])> {
+        if inputs.is_empty() {
+            return self
+                .step(events, &[], surface, host)
+                .map(|snapshot| (snapshot, &[][..]));
+        }
+        if inputs.iter().any(|input| !input.time.is_finite())
+            || inputs.windows(2).any(|pair| pair[0].time > pair[1].time)
+        {
+            return Err(Error::InvalidReference);
+        }
+        self.step(events, &[], surface, host)?;
+        self.failed = true;
+        let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
+            let interaction = self.interaction.get_or_insert_with(Box::default);
+            if interaction.revision != self.revision {
+                interaction.view.sync(&self.session, &mut self.layout)?;
+                interaction.revision = self.revision;
+            }
+            let before = self.session.revision();
+            let changed = self.session.project(|session| {
+                let changes = interaction.view.step(
+                    &mut interaction.controls,
+                    &mut interaction.actions,
+                    session,
+                    &mut self.layout,
+                    inputs,
+                    tap,
+                )?;
+                Ok(changes.iter().any(|c| matches!(c, Change::Scroll { .. }))
+                    || before != session.revision())
+            })?;
+            if changed {
+                let captured = interaction
+                    .controls
+                    .capture_instances(self.session.instances());
+                self.present(surface, host)?;
+                if let Some(state) = self.interaction.as_mut() {
+                    state
+                        .controls
+                        .rebind_instances(captured, self.session.instances());
+                }
+            }
+            Ok(())
+        }))
+        .unwrap_or(Err(Error::PageFault));
+        self.failed = result.is_err();
+        result?;
+        let changes = self
+            .interaction
+            .as_ref()
+            .ok_or(Error::PageFault)?
+            .controls
+            .changes();
+        Ok((self.snapshot()?, changes))
+    }
+
     fn advance(
         &mut self,
         events: &[Event<'_>],
@@ -169,6 +249,10 @@ impl<'doc> Page<'doc> {
                 return Err(Error::InvalidReference);
             }
         }
+        let captured = self
+            .interaction
+            .as_ref()
+            .map(|state| state.controls.capture_instances(self.session.instances()));
         let prior = self.session.revision();
         self.session.step(events)?;
         let mut changed = prior != self.session.revision() || self.surface != surface;
@@ -181,6 +265,11 @@ impl<'doc> Page<'doc> {
         }
         if changed {
             self.present(surface, host)?;
+            if let (Some(state), Some(captured)) = (&mut self.interaction, captured) {
+                state
+                    .controls
+                    .rebind_instances(captured, self.session.instances());
+            }
         }
         Ok(())
     }

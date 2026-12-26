@@ -155,3 +155,47 @@ fn malformed_open_and_failed_projection_cannot_publish_partial_output() {
         Err(Error::PageFault)
     ));
 }
+
+#[test]
+fn focus_survives_a_control_action_and_a_new_presentation() {
+    use loom_runtime::controls::batch::{Change, Input, TimedInput};
+    let data = include_bytes!("../../../Tests/Fixtures/format/format.v6.loomb");
+    let mut host = Host::default();
+    let mut surface = surface();
+    surface.viewport = Size {
+        width: 400.,
+        height: 700.,
+    };
+    let mut page = Page::open_bytes(data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let input = |event| TimedInput { time: 1., event };
+    let initial = page.snapshot().unwrap().revision;
+    let (after, changes) = page
+        .step_inputs(
+            &[Event::Clock(1.)],
+            &[
+                input(Input::Traverse { forward: true }),
+                input(Input::Key("return")),
+            ],
+            surface,
+            &mut host,
+            |_, _, _| unreachable!(),
+        )
+        .unwrap();
+    assert!(matches!(
+        changes,
+        [Change::Focus(Some(_)), Change::Activate { .. }]
+    ));
+    assert!(after.revision > initial);
+    surface.dark = true;
+    page.step(&[], &[], surface, &mut host).unwrap();
+    let (_, changes) = page
+        .step_inputs(
+            &[],
+            &[input(Input::Key("return"))],
+            surface,
+            &mut host,
+            |_, _, _| unreachable!(),
+        )
+        .unwrap();
+    assert!(matches!(changes, [Change::Activate { .. }]));
+}
