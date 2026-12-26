@@ -1,6 +1,8 @@
 use super::box_model::Size;
 use super::engine::{Layout, Measurer, TextAnswer};
 use super::geometry::Target;
+use super::legend::Legend;
+use super::shapes;
 use super::style::{Input, LayoutStyle, flag};
 use super::tree::{Kind, NIL, ParentChange, Tree};
 use super::window::{Margins, Pin};
@@ -20,6 +22,9 @@ const ELASTIC: u16 = 225;
 const BINDING: u16 = 37;
 const STEPS: u16 = 65;
 const CONTENT_INSETS: u16 = 245;
+const SERIES: u16 = 207;
+const CHART_OPTIONS: u16 = 211;
+const GLASS_WAVE: u16 = 279;
 const SPANS: u16 = 125;
 const MAX_SPANS: usize = 512;
 const PAINT_ONLY: [u64; 5] = [
@@ -150,6 +155,7 @@ struct Described {
     insets: [f64; 2],
     paint: Paint,
     pose: Pose,
+    legend: Option<Legend>,
 }
 
 fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
@@ -183,6 +189,8 @@ fn describe(
     let mut value = 0.0;
     let mut elastic = false;
     let mut edges = [0.0; 2];
+    let mut legend = None;
+    let mut wave = Value::Null;
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
         if Pose::has(prop.key) {
@@ -199,6 +207,15 @@ fn describe(
                 }
             }
             ELASTIC => elastic = v.truthy(),
+            SERIES if kind == Kind::ChartLegend => {
+                hash_value(values, prop.value, &mut hasher, 0)?;
+                legend = Some(shapes::legend(values, prop.value)?);
+            }
+            CHART_OPTIONS if kind == Kind::Chart => {
+                hash_value(values, prop.value, &mut hasher, 0)?;
+                legend = shapes::placeholder(values, prop.value)?;
+            }
+            GLASS_WAVE => wave = prop.value,
             CONTENT_INSETS => edges = insets(values, prop.value)?,
             38..=40 | 290 => {}
             STEPS if matches!(kind, Kind::Segments | Kind::StepSlider) => {
@@ -220,6 +237,14 @@ fn describe(
             height: p.height as f64,
         });
     }
+    if kind == Kind::GlassWave {
+        let (height, disc) = shapes::wave(values, wave)?;
+        style.leaf.height = height;
+        style.set_flag(flag::DISC, disc);
+    }
+    if kind == Kind::ChartLegend && legend.is_none() {
+        legend = Some(Legend::default());
+    }
     Ok(Described {
         style: style.derived(),
         content: hasher.finish(),
@@ -228,6 +253,7 @@ fn describe(
         insets: edges,
         paint,
         pose,
+        legend,
     })
 }
 
@@ -577,6 +603,12 @@ impl PageLayout {
         } else if !self.poses.is_empty() {
             self.poses.remove(&e);
         }
+        if let Some(legend) = next.legend {
+            self.layout.legends.insert(e, legend);
+        } else if kind == Kind::Chart {
+            self.layout.legends.remove(&e);
+        }
+        let tree = &mut self.layout.tree;
         let old = tree.style(e);
         let restyled = *old != next.style;
         let rewritten = self.bound[e as usize].content != next.content;

@@ -96,7 +96,7 @@ fn trim(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || c == '\u{200b}')
 }
 
-fn named(values: Values<'_>, record: Value, name: &str) -> Result<Option<Value>> {
+pub(crate) fn named(values: Values<'_>, record: Value, name: &str) -> Result<Option<Value>> {
     let Value::Record(id) = record else { return Ok(None) };
     let (keys, fields) = values.record(id)?;
     for (&key, &field) in keys.iter().zip(fields) {
