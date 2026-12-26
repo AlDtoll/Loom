@@ -41,6 +41,7 @@ fn standard(name: &str) -> Option<Resolved<'_>> {
         | "format.dateTime"
         | "format.time"
         | "format.double"
+        | "text.withoutEmoji"
         | "text.trimCharacters"
         | "text.double"
         | "text.digits"
@@ -50,7 +51,9 @@ fn standard(name: &str) -> Option<Resolved<'_>> {
         }
         "format.currency" => (2, 3),
         "text.find" => (2, 2),
-        "text.replacing" => (3, 3),
+        "text.replacing" | "time.dayStart" => (3, 3),
+        "time.dateParts" => (1, 2),
+        "time.tzOffset" => (0, 1),
         _ => return None,
     };
     Some(Resolved {
@@ -136,7 +139,14 @@ impl<'a> Hosts<'a> {
     ) -> Result<Value> {
         let b = self.get(function, Kind::Pure, args.len(), trust)?;
         if self.functions[function as usize].is_some_and(|f| f.standard) {
-            return crate::builtins::standard::call(&doc.constants, arena, b.name, args);
+            let result = crate::builtins::standard::call(&doc.constants, arena, b.name, args);
+            if matches!(result, Err(Error::Unsupported(_)))
+                && let Some(env) = self.environment.as_deref()
+                && let Some(value) = env.library(&doc.constants, arena, b.name, args)?
+            {
+                return Ok(value);
+            }
+            return result;
         }
         for reply in b.replies {
             if arguments_match(&doc.constants, arena, reply.arguments, args)? {

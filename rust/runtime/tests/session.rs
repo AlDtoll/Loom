@@ -766,3 +766,77 @@ fn swift_literal_limits_count_repeated_subtrees_and_record_depth() {
         }
     }
 }
+
+#[test]
+fn standard_calendar_facts_respect_bound_overrides_refresh_and_utc() {
+    use loom_runtime::{
+        environment::{Environment, LibraryFact},
+        host::{Binding, Kind, Reply},
+    };
+    let data = bytes(
+        "4c4f4f4d04000900057374616d7004776f72640248690d74696d652e747a4f66667365740d74696d652e64617953746172740e74696d652e64617465506172747311746578742e776974686f7574456d6f6a69047965617200020103000205030404050607040201000d0001040003a01f0003020003020d010304010000020d020203080201010d030100050300010001000003000100010100030001000102000300010001030000000004000102030400000700",
+    );
+    let offset = LibraryFact {
+        name: "time.tzOffset",
+        arguments: &[Input::Int(0)],
+        facts: &[Input::Int(3600)],
+    };
+    let start = LibraryFact {
+        name: "time.dayStart",
+        arguments: &[Input::Int(2000), Input::Int(1), Input::Int(1)],
+        facts: &[Input::Int(3600), Input::Int(3600)],
+    };
+    let env = Environment::default()
+        .with_library_facts(&[offset, start])
+        .unwrap();
+    let mut page = Session::open_with_environment(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[],
+        &[],
+        env,
+    )
+    .unwrap();
+    let props = |page: &Session<'_>| {
+        page.properties()
+            .iter()
+            .map(|p| page.values().text(p.value).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(props(&page), ["3600", "946681200", "1970", "Hi"]);
+    let invalid = LibraryFact {
+        facts: &[Input::Int(86401)],
+        ..offset
+    };
+    assert_eq!(
+        page.refresh_environment(
+            Environment::default()
+                .with_library_facts(&[invalid, start])
+                .unwrap()
+        ),
+        Err(Error::InvalidReference)
+    );
+    assert_eq!(props(&page)[0], "3600");
+    let bindings = [Binding {
+        name: "time.tzOffset",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 0,
+        max_arguments: 1,
+        replies: &[Reply {
+            arguments: &[Input::Int(0)],
+            value: Input::Int(-1),
+        }],
+    }];
+    let bound = Session::open_with_environment(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[],
+        &bindings,
+        Environment::default()
+            .with_library_facts(&[invalid, start])
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(props(&bound)[0], "-1");
+}

@@ -25,8 +25,16 @@ pub struct Fact<'a> {
     pub answer: Answer<'a>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct LibraryFact<'a> {
+    pub name: &'a str,
+    pub arguments: &'a [Input<'a>],
+    pub facts: &'a [Input<'a>],
+}
+
 #[derive(Default)]
 pub struct Environment<'a> {
+    libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
     strings: HashMap<&'a str, &'a str>,
     facts: HashMap<u8, Vec<Fact<'a>>>,
 }
@@ -56,6 +64,52 @@ impl<'a> Environment<'a> {
             env.facts.entry(fact.opcode).or_default().push(*fact);
         }
         Ok(env)
+    }
+
+    pub fn with_library_facts(mut self, entries: &[LibraryFact<'a>]) -> Result<Self> {
+        if entries.len() > COLLECTION_LIMIT {
+            return Err(Error::Limit("library entries"));
+        }
+        self.libraries.clear();
+        let mut remaining = STATE_BYTES;
+        for entry in entries {
+            if entry.arguments.len() > 16
+                || entry.facts.len() > COLLECTION_LIMIT
+                || entry.name.len() > STRING_BYTES
+            {
+                return Err(Error::InvalidReference);
+            }
+            remaining = remaining
+                .checked_sub(
+                    entry.name.len() + size_of_val(entry.arguments) + size_of_val(entry.facts),
+                )
+                .ok_or(Error::Limit("library facts"))?;
+            self.libraries.entry(entry.name).or_default().push(*entry);
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn library(
+        &self,
+        c: &Constants<'_>,
+        a: &mut Arena,
+        name: &str,
+        args: &[Value],
+    ) -> Result<Option<Value>> {
+        let Some(entries) = self.libraries.get(name) else {
+            return Ok(None);
+        };
+        for entry in entries {
+            if crate::host::arguments_match(c, a, entry.arguments, args)? {
+                let facts = entry
+                    .facts
+                    .iter()
+                    .map(|v| v.value(c, a))
+                    .collect::<Result<Vec<_>>>()?;
+                return crate::builtins::standard::resolve(c, a, name, args, &facts).map(Some);
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn handles(&self, op: u8) -> bool {
