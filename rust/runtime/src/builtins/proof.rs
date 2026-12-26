@@ -259,6 +259,8 @@ fn compare(corpus: &str, overrides: &str) {
         let expected = facts.next().unwrap();
         let result = if let Some(large) = oversized {
             text::transform(op, &unhex(large)).and_then(|out| arena.string(out.into_owned()))
+        } else if op == 213 {
+            color::canonical(&constants, &mut arena, args[0], false)
         } else if op == 212 {
             let String(id) = args[0] else { panic!() };
             match spans::emphasis::parse(&constants, &mut arena, id) {
@@ -664,6 +666,7 @@ fn swift_reference() {
     compare(include_str!("span-tests.tsv"), "");
     compare(include_str!("rich-tests.tsv"), "");
     compare(include_str!("unicode-records.tsv"), "");
+    compare(include_str!("colors.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }

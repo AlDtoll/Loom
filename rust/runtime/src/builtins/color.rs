@@ -24,8 +24,16 @@ pub(crate) enum Blend {
     Hsb,
 }
 
+fn prefix<'a>(s: &'a str, marker: &str) -> Option<&'a str> {
+    s.strip_prefix(marker).filter(|tail| {
+        !tail
+            .chars()
+            .next()
+            .is_some_and(super::unicode::joins_letter_before)
+    })
+}
 fn fits(s: &str) -> bool {
-    s.len() <= 64 || s.len() <= 160 && (s.starts_with("mix") || s.contains("|mix"))
+    s.len() <= 64 || s.len() <= 160 && (prefix(s, "mix").is_some() || s.contains("|mix"))
 }
 fn components(packed: u32) -> [f64; 4] {
     packed.to_be_bytes().map(|v| v as f64 / 255.0)
@@ -70,10 +78,9 @@ impl<'a> Color<'a> {
         Self::side(s)
     }
     fn side(s: &'a str) -> Option<Self> {
-        if let Some((kind, body)) = s
-            .strip_prefix("mix(")
+        if let Some((kind, body)) = prefix(s, "mix(")
             .map(|v| (Blend::Rgb, v))
-            .or_else(|| s.strip_prefix("mixhsb(").map(|v| (Blend::Hsb, v)))
+            .or_else(|| prefix(s, "mixhsb(").map(|v| (Blend::Hsb, v)))
         {
             let (a, rest) = nested_argument(body)?;
             let (b, rest) = nested_argument(rest)?;
@@ -114,7 +121,7 @@ impl<'a> Color<'a> {
         if base.is_empty() {
             return None;
         }
-        let mut c = if let Some(hex) = base.strip_prefix('#') {
+        let mut c = if let Some(hex) = prefix(base, "#") {
             let v = u32::from_str_radix(hex, 16).ok()?;
             Self::Rgba(match hex.len() {
                 3 => ((v >> 8) * 17) << 24 | ((v >> 4 & 15) * 17) << 16 | (v & 15) * 17 << 8 | 255,
@@ -523,7 +530,12 @@ pub(super) fn call(
     let Some(color) = result else { return Ok(Null) };
     let mut output = std::string::String::new();
     color.write(&mut output);
-    if (op == 88 && output.len() <= 160) || fits(&output) {
+    let allowed = match op {
+        29 => fits(&output),
+        88 => output.len() <= 160,
+        _ => output.len() <= 64,
+    };
+    if allowed {
         arena.string(output)
     } else {
         Ok(Null)
@@ -550,10 +562,72 @@ pub(crate) fn canonical(
     let Some(color) = Color::parse(s) else {
         return Ok(Value::Null);
     };
-    if matches!(color, Color::Token(_)) {
-        return Ok(item);
+    if let Color::Token(token) = color {
+        return if token.len() == s.len() {
+            Ok(item)
+        } else {
+            a.string(token.to_owned())
+        };
     }
     let mut out = String::new();
     color.write(&mut out);
     if out == s { Ok(item) } else { a.string(out) }
+}
+
+#[test]
+fn packed_colors_and_compound_fractions() {
+    let mut samples = vec![0, u32::MAX, 0x1234_5678, 0x00ff_00ff, 0xff, 0xabcd_ef01];
+    for bit in 0..32 {
+        samples.extend([1 << bit, (1 << bit) - 1]);
+    }
+    let mut state = 2_463_534_242u32;
+    for step in 0..20000 {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        samples.push(state >> (step % 32));
+    }
+    for (i, n) in samples.into_iter().enumerate() {
+        let mut full = String::new();
+        Color::Rgba(n).write(&mut full);
+        assert_eq!(full, format!("#{n:08x}"));
+        let six = format!("#{:06x}", n & 0xff_ffff);
+        let short = format!("{:03X}", n & 0xfff);
+        let expanded = short.chars().flat_map(|c| [c, c]).collect::<String>() + "ff";
+        for (text, expected) in [
+            (full, n),
+            (six, (n << 8) | 255),
+            (
+                format!("#{short}"),
+                u32::from_str_radix(&expanded, 16).unwrap(),
+            ),
+        ] {
+            assert!(
+                matches!(Color::parse(&text),Some(Color::Rgba(value)) if value==expected),
+                "{text}"
+            );
+        }
+        if i < 4000 {
+            for text in [format!("0.{n}"), format!("0.{n}{n}")] {
+                let input = format!("mix(a,b,{text})");
+                let Some(Color::Mix(_, Blend::Rgb, t)) = Color::parse(&input) else {
+                    panic!("{input}")
+                };
+                assert_eq!(t.to_bits(), text.parse::<f64>().unwrap().to_bits());
+            }
+        }
+    }
+    for k in [Adjustment::Opacity, Adjustment::Fixed, Adjustment::Shade] {
+        let wrapped = Color::Adjust(
+            Box::new(Color::parse("mix(accent,text,0.5)").unwrap()),
+            k,
+            0.5,
+        );
+        for (a, b) in [
+            (wrapped.clone(), Color::Token("bg")),
+            (Color::Token("bg"), wrapped),
+        ] {
+            assert!(a.blend(b, Blend::Premultiplied, 0.5).is_none());
+        }
+    }
 }
