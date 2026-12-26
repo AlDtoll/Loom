@@ -444,3 +444,16 @@ fn page_scroll_uses_the_frame_clock_and_stops_on_manual_scroll_or_reduced_motion
         Err(Error::InvalidReference)
     ));
 }
+
+#[test]
+fn owned_page_survives_the_document_buffer_for_both_trust_levels() {
+    for trust in [Trust::App, Trust::Untrusted] {
+        let mut host = Host::default();
+        let mut page =
+            Page::open_owned(&document(), trust, &[], &[], surface(), &mut host).unwrap();
+        let session_id = page.snapshot().unwrap().session_id;
+        let snapshot = page.step(&[], &[], surface(), &mut host).unwrap();
+        assert_eq!(snapshot.session_id, session_id);
+        assert!(!snapshot.display.ops.is_empty());
+    }
+}

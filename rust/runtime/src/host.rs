@@ -37,57 +37,43 @@ struct Resolved<'a> {
     standard: bool,
 }
 
-pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
-    match name {
-        "scroll.to" => Some((1, 4)),
-        "scroll.by" | "scroll.toOffset" => Some((2, 3)),
-        "scroll.reveal" => Some((1, 3)),
-        _ => None,
-    }
-}
-
-fn standard(name: &str) -> Option<Resolved<'_>> {
-    if let Some((min_arguments, max_arguments)) = scroll_arity(name) {
-        return Some(Resolved {
-            binding: Binding {
-                name,
-                kind: Kind::Action,
-                access: Trust::Untrusted,
-                min_arguments,
-                max_arguments,
-                replies: &[],
-            },
-            standard: true,
-        });
-    }
-    let (min_arguments, max_arguments) = match name {
-        "format.bytes"
-        | "format.duration"
-        | "format.number"
-        | "format.dateTime"
-        | "format.time"
-        | "format.double"
-        | "text.withoutEmoji"
-        | "text.trimCharacters"
-        | "text.double"
-        | "text.digits"
-        | "text.number" => (1, 1),
-        "format.percent" | "format.languageName" | "format.regionName" | "format.scriptName" => {
-            (1, 2)
-        }
-        "format.currency" => (2, 3),
-        "text.find" => (2, 2),
-        "text.measure" | "text.size" => (1, 4),
-        "text.drawingSize" => (1, 2),
-        "text.replacing" | "time.dayStart" => (3, 3),
-        "time.dateParts" => (1, 2),
-        "time.tzOffset" => (0, 1),
-        _ => return None,
-    };
+fn standard(name: &str) -> Option<Resolved<'static>> {
+    const SIGNATURES: &[(&str, Kind, u8, u8)] = &[
+        ("scroll.to", Kind::Action, 1, 4),
+        ("scroll.by", Kind::Action, 2, 3),
+        ("scroll.toOffset", Kind::Action, 2, 3),
+        ("scroll.reveal", Kind::Action, 1, 3),
+        ("format.bytes", Kind::Pure, 1, 1),
+        ("format.duration", Kind::Pure, 1, 1),
+        ("format.number", Kind::Pure, 1, 1),
+        ("format.dateTime", Kind::Pure, 1, 1),
+        ("format.time", Kind::Pure, 1, 1),
+        ("format.double", Kind::Pure, 1, 1),
+        ("text.withoutEmoji", Kind::Pure, 1, 1),
+        ("text.trimCharacters", Kind::Pure, 1, 1),
+        ("text.double", Kind::Pure, 1, 1),
+        ("text.digits", Kind::Pure, 1, 1),
+        ("text.number", Kind::Pure, 1, 1),
+        ("format.percent", Kind::Pure, 1, 2),
+        ("format.languageName", Kind::Pure, 1, 2),
+        ("format.regionName", Kind::Pure, 1, 2),
+        ("format.scriptName", Kind::Pure, 1, 2),
+        ("time.dateParts", Kind::Pure, 1, 2),
+        ("text.drawingSize", Kind::Pure, 1, 2),
+        ("format.currency", Kind::Pure, 2, 3),
+        ("text.find", Kind::Pure, 2, 2),
+        ("text.measure", Kind::Pure, 1, 4),
+        ("text.size", Kind::Pure, 1, 4),
+        ("text.replacing", Kind::Pure, 3, 3),
+        ("time.dayStart", Kind::Pure, 3, 3),
+        ("time.tzOffset", Kind::Pure, 0, 1),
+    ];
+    let &(name, kind, min_arguments, max_arguments) =
+        SIGNATURES.iter().find(|entry| entry.0 == name)?;
     Some(Resolved {
         binding: Binding {
             name,
-            kind: Kind::Pure,
+            kind,
             access: Trust::Untrusted,
             min_arguments,
             max_arguments,
@@ -95,6 +81,11 @@ fn standard(name: &str) -> Option<Resolved<'_>> {
         },
         standard: true,
     })
+}
+
+pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
+    let binding = standard(name)?.binding;
+    (binding.kind == Kind::Action).then_some((binding.min_arguments, binding.max_arguments))
 }
 
 pub(crate) struct Hosts<'a> {

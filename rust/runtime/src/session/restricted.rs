@@ -75,6 +75,16 @@ impl<'a> Session<'a> {
         let doc =
             decode_with_vector_limits(bytes, DecodeProfile::Standard, VectorLimits::UNTRUSTED)
                 .map_err(OpenError::Decode)?;
+        Self::start_restricted(doc, trust, initial, bindings, environment)
+    }
+
+    pub(crate) fn start_restricted(
+        doc: Document<'a>,
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[Binding<'a>],
+        environment: Environment<'a>,
+    ) -> std::result::Result<Self, OpenError> {
         if doc.sources.len() > 32 {
             return Err(OpenError::Runtime(Error::Limit("source subscriptions")));
         }

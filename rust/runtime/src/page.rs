@@ -118,6 +118,40 @@ impl<'doc> Page<'doc> {
         .unwrap_or(Err(OpenError::Runtime(Error::PageFault)))
     }
 
+    pub fn open_owned(
+        bytes: &[u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[Binding<'doc>],
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> std::result::Result<Self, OpenError> {
+        use crate::document::{VectorLimits, decode_with_vector_limits};
+        catch_unwind(AssertUnwindSafe(|| {
+            let session = if trust == Trust::App {
+                let document = decode(bytes, DecodeProfile::Bundled).map_err(OpenError::Decode)?;
+                Session::open_with_host(document.into_owned(), trust, initial, bindings)
+                    .map_err(OpenError::Runtime)?
+            } else {
+                let document = decode_with_vector_limits(
+                    bytes,
+                    DecodeProfile::Standard,
+                    VectorLimits::UNTRUSTED,
+                )
+                .map_err(OpenError::Decode)?;
+                Session::start_restricted(
+                    document.into_owned(),
+                    trust,
+                    initial,
+                    bindings,
+                    Default::default(),
+                )?
+            };
+            Self::open(session, surface, host).map_err(OpenError::Runtime)
+        }))
+        .unwrap_or(Err(OpenError::Runtime(Error::PageFault)))
+    }
+
     pub fn open(
         session: Session<'doc>,
         surface: Surface,
