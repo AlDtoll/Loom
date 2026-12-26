@@ -348,3 +348,185 @@ impl ColorPicker {
         self.part = None;
     }
 }
+
+use super::characters::{Characters, Clusters};
+use super::field::FieldError;
+use crate::{
+    model::Value,
+    session::Input,
+    values::{Result as ValueResult, Values},
+};
+
+impl TimeValue {
+    pub fn read(values: Values<'_>, value: Value) -> ValueResult<Self> {
+        let mut time = Self::default();
+        if let Value::Record(record) = value {
+            let (keys, items) = values.record(record)?;
+            for (&k, &v) in keys.iter().zip(items) {
+                match values.string(k)? {
+                    "hours" => time.hours = values.integer(v).unwrap_or(0),
+                    "minutes" => time.minutes = values.integer(v).unwrap_or(0),
+                    "seconds" => time.seconds = values.integer(v),
+                    _ => (),
+                }
+            }
+        }
+        Ok(time)
+    }
+    pub fn with_record<T>(self, send: impl FnOnce(Input<'_>) -> T) -> T {
+        send(Input::Record(&[
+            ("hours", Input::Int(self.hours)),
+            ("minutes", Input::Int(self.minutes)),
+            ("seconds", self.seconds.map_or(Input::Null, Input::Int)),
+        ]))
+    }
+    pub fn fields(self) -> impl ExactSizeIterator<Item = i64> {
+        (0..self.last() + 1).map(move |i| self.field(i).unwrap())
+    }
+    pub fn digits(self) -> impl Iterator<Item = String> {
+        self.fields().map(|n| {
+            if n < 10 {
+                format!("0{n}")
+            } else {
+                n.to_string()
+            }
+        })
+    }
+}
+
+pub fn time_key_name(name: &str, shift: bool, busy: bool, enabled: bool) -> TimeKey {
+    let code = match name {
+        "left" => 123,
+        "right" => 124,
+        "tab" => 48,
+        "escape" => 53,
+        _ => return TimeKey::Ignore,
+    };
+    time_key(code, shift, busy, enabled)
+}
+
+impl TimePicker {
+    pub fn begin_focus(&mut self, enabled: bool) -> bool {
+        if enabled {
+            self.begin(None)
+        }
+        enabled
+    }
+    pub fn type_text(
+        &mut self,
+        text: &str,
+        busy: bool,
+        enabled: bool,
+        rules: &impl Characters,
+    ) -> Result<Option<TimeValue>, FieldError> {
+        if busy || !enabled {
+            return Ok(None);
+        }
+        let mut it = Clusters::new(rules, text)?;
+        let Some((_, g)) = it.next() else {
+            return Ok(None);
+        };
+        if it.next().is_some() {
+            return Ok(None);
+        }
+        Ok(g.decimal
+            .and_then(|digit| self.type_digit(digit, false, true)))
+    }
+    pub fn step(&mut self, i: usize, up: bool, busy: bool, enabled: bool) -> Option<TimeValue> {
+        let next = self.adjust(i, up, busy, enabled)?;
+        self.apply(next);
+        Some(next)
+    }
+    pub fn set_field(
+        &mut self,
+        i: usize,
+        value: f64,
+        busy: bool,
+        enabled: bool,
+    ) -> Option<TimeValue> {
+        let next = self.enter(i, value, busy, enabled)?;
+        self.apply(next);
+        Some(next)
+    }
+}
+
+#[derive(Default)]
+pub struct TimeLayout {
+    pub fields: Vec<Frame>,
+    pub separators: [Frame; 2],
+}
+impl TimeLayout {
+    pub fn update(&mut self, size: Point, fields: &[Point], separator: Point) -> bool {
+        self.fields.clear();
+        let [hours, minutes, seconds @ ..] = fields else {
+            self.separators = [Frame::default(); 2];
+            return false;
+        };
+        let frame = |s: Point, x: f64| Frame {
+            x,
+            y: ((size.y - s.y) / 2.).round(),
+            width: s.x,
+            height: s.y,
+        };
+        let x = if seconds.is_empty() {
+            size.x - minutes.x - 30.
+        } else {
+            ((size.x - minutes.x) / 2.).round()
+        };
+        self.fields
+            .push(frame(*hours, x - hours.x - separator.x - 5.));
+        self.fields.push(frame(*minutes, x));
+        self.fields.extend(
+            seconds
+                .iter()
+                .map(|&s| frame(s, x + minutes.x + separator.x + 5.)),
+        );
+        self.separators = [
+            frame(separator, x - separator.x - 2.),
+            frame(separator, x + minutes.x + 3.),
+        ];
+        true
+    }
+    pub fn field(&self, p: Point) -> Option<usize> {
+        self.fields
+            .iter()
+            .position(|f| p.x >= f.x && p.x < f.x + f.width && p.y >= f.y && p.y < f.y + f.height)
+    }
+}
+impl ColorGeometry {
+    pub fn knob(&self, hsv: Hsv) -> Frame {
+        let side = 45.;
+        let x = self.plane.width * hsv.hue - side / 2.;
+        let y = self.plane.height * (1. - hsv.saturation) - side / 2.;
+        Frame {
+            x: swift_max(0., swift_min(x, self.plane.width - side)),
+            y: swift_max(0., swift_min(y, self.plane.height - side)),
+            width: side,
+            height: side,
+        }
+    }
+    pub fn triangles(f: Frame) -> [[Point; 3]; 2] {
+        let left = f.x + 0.5;
+        let right = f.x + f.width - 0.5;
+        let x = (left + right) / 2.;
+        [(f.y + 0.5, 6.), (f.y + f.height - 0.5, -6.)].map(|(y, d)| {
+            [
+                Point { x: left, y },
+                Point { x: right, y },
+                Point { x, y: y + d },
+            ]
+        })
+    }
+}
+
+pub fn hex(packed: u32) -> [u8; 7] {
+    let mut out = [b'#'; 7];
+    for (i, digit) in out[1..].iter_mut().enumerate() {
+        *digit = b"0123456789abcdef"[((packed >> (20 - i * 4)) & 15) as usize]
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "picker_tests.rs"]
+mod tests;

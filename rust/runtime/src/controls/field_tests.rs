@@ -54,6 +54,7 @@ impl Characters for FixtureCharacters {
                 "𝟚",
                 "۳",
                 "４",
+                "１",
                 "中",
                 "你",
                 "好",
