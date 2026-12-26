@@ -13,6 +13,10 @@ pub trait Bindings {
         None
     }
 
+    fn border(&self, _layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
+        Ok(None)
+    }
+
     fn corners(&self, _layer: &DisplayLayer) -> Result<([f32; 4], bool), Error> {
         Err(Error::Resource)
     }

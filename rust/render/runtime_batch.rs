@@ -63,6 +63,8 @@ pub(super) fn layers(
                     if parent.is_some()
                         || pose(layer) != Pose::default()
                         || (ops.len() > 1 && alpha < 1.)
+                        || ops.iter().any(|op| matches!(op, Op::Stroke { .. }))
+                            && frame.resources.border(layer)?.is_some()
                         || !ops
                             .iter()
                             .all(|op| matches!(op, Op::Fill { .. } | Op::Stroke { .. }))
@@ -152,6 +154,12 @@ fn draw(
         }
     };
     for &op in ops {
+        if matches!(op, Op::Stroke { .. })
+            && let Some(list) = resources.border(layer)?
+        {
+            drawing(batch, list, opacity, exact)?;
+            continue;
+        }
         if let Some(q) = rectangle(op, opacity) {
             quad(batch, q)?;
             continue;
@@ -228,23 +236,33 @@ fn draw(
                 tint,
             } => {
                 let list = resources.vector(layer, frame, picture, color, tint)?;
-                if list.commands.len() > batch.remaining.min(MAX_COMMANDS) {
-                    return Err(Error::Limit);
-                }
-                list.validate()?;
-                let mut nested = Batch::new(list, batch.effects);
-                nested.remaining = batch.remaining;
-                nested.depth = batch.depth;
-                nested.clips = batch.clips;
-                if let Some(t) = exact {
-                    nested.exact(t, list.commands, opacity)?;
-                } else {
-                    nested.draw(list.commands, opacity)?;
-                }
-                batch.remaining = nested.remaining;
+                drawing(batch, list, opacity, exact)?;
             }
             Op::Fill { .. } | Op::Stroke { .. } => unreachable!(),
         }
     }
+    Ok(())
+}
+
+fn drawing(
+    batch: &mut Batch<'_>,
+    list: DisplayList<'_>,
+    opacity: f64,
+    exact: Option<Affine>,
+) -> Result<(), Error> {
+    if list.commands.len() > batch.remaining.min(MAX_COMMANDS) {
+        return Err(Error::Limit);
+    }
+    list.validate()?;
+    let mut nested = Batch::new(list, batch.effects);
+    nested.remaining = batch.remaining;
+    nested.depth = batch.depth;
+    nested.clips = batch.clips;
+    if let Some(t) = exact {
+        nested.exact(t, list.commands, opacity)?;
+    } else {
+        nested.draw(list.commands, opacity)?;
+    }
+    batch.remaining = nested.remaining;
     Ok(())
 }

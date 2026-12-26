@@ -19,6 +19,7 @@ pub enum Content {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Instance {
     pub corners: Option<u32>,
+    pub border: Option<u32>,
     pub content: Content,
     pub attachments: TableRange,
 }
@@ -45,6 +46,21 @@ impl Prepared<'_> {
 impl Bindings for Prepared<'_> {
     fn layout(&self) -> Option<&PageLayout> {
         self.layout
+    }
+
+    fn border(&self, layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
+        let Some(index) = self
+            .instances
+            .get(layer.instance as usize)
+            .and_then(|i| i.border)
+        else {
+            return Ok(None);
+        };
+        self.drawings
+            .get(index as usize)
+            .copied()
+            .map(Some)
+            .ok_or(Error::Index)
     }
 
     fn corners(&self, layer: &DisplayLayer) -> Result<([f32; 4], bool), Error> {
