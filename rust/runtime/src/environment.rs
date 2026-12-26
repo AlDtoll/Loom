@@ -39,6 +39,7 @@ pub struct Query<'a> {
 }
 
 pub use crate::builtins::format_batch::FormatBatch;
+pub use crate::builtins::locale_integer::LocaleInteger;
 
 pub trait FactHost: Sync {
     fn formats(&self, _: Values<'_>, _: &[Query<'_>]) -> Result<Option<FormatBatch>> {
@@ -50,6 +51,7 @@ pub trait FactHost: Sync {
 
 #[derive(Default)]
 pub struct Environment<'a> {
+    integers: Option<&'a LocaleInteger>,
     pub(crate) synchronous_sources: bool,
     pub(crate) library_host: Option<std::sync::Arc<dyn crate::host::LibraryHost>>,
     pub(crate) forms: Option<std::sync::Arc<Forms>>,
@@ -106,6 +108,11 @@ impl<'a> Environment<'a> {
             mask[(op / 64) as usize] |= 1u64 << (op % 64);
         }
         self.provider = Some((host, mask));
+        self
+    }
+
+    pub fn with_integer_format(mut self, format: &'a LocaleInteger) -> Self {
+        self.integers = Some(format);
         self
     }
 
@@ -211,7 +218,8 @@ impl<'a> Environment<'a> {
     }
 
     pub(crate) fn handles(&self, op: u8) -> bool {
-        matches!(op, 13 | 61) && !self.strings.is_empty()
+        op == 55 && self.integers.is_some()
+            || matches!(op, 13 | 61) && !self.strings.is_empty()
             || self.facts.contains_key(&op)
             || self.supplied(op)
     }
@@ -378,6 +386,10 @@ fn checked_answer(
 }
 
 impl Host for &Environment<'_> {
+    fn integer_format(&self) -> Option<&LocaleInteger> {
+        self.integers.filter(|_| !self.facts.contains_key(&55))
+    }
+
     fn provides_localization(&self) -> bool {
         self.handles(13) || self.handles(61)
     }
