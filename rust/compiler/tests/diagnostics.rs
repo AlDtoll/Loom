@@ -610,3 +610,15 @@ fn scene_and_effect_spelling_suggestions_are_strict() {
         assert_eq!((found[0].column, found[0].message.as_str(), found[0].strict), (column, text, true));
     }
 }
+
+#[test]
+fn second_positional_value_warns_at_the_argument() {
+    let warnings = theme_lints(r#"Text("a","b")"#);
+    assert_eq!(warnings.len(), 1);
+    let w = &warnings[0];
+    assert_eq!((w.line, w.column, w.strict), (1, 10, true));
+    assert_eq!(
+        w.message,
+        r#"Text takes one argument without a label, so this one replaces the one before it. Join the parts in one string: Text("\(name): \(value)")"#
+    );
+}

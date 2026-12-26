@@ -73,10 +73,6 @@ fn hex(i: i64) -> String {
     if i < 0 { format!("-{:x}", i.unsigned_abs()) } else { format!("{i:x}") }
 }
 
-fn list_of<'a>(args: &'a [Value], a0: &'a Value) -> Vec<Value> {
-    if args.len() == 1 { a0.as_list().map(<[Value]>::to_vec).unwrap_or_default() } else { args.to_vec() }
-}
-
 pub(crate) fn fill(format: &str, values: &[String]) -> Option<String> {
     if format.len() > STRING_LIMIT {
         return None;
@@ -292,14 +288,18 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
                 string(lower(&t))
             }
         }
-        Min => list_of(args, a0)
-            .into_iter()
-            .reduce(|best, v| if ordered(&v, &best).is_lt() { v } else { best })
-            .unwrap_or_default(),
-        Max => list_of(args, a0)
-            .into_iter()
-            .reduce(|best, v| if ordered(&best, &v).is_lt() { v } else { best })
-            .unwrap_or_default(),
+        Min | Max => {
+            let items = if args.len() == 1 { a0.as_list().unwrap_or_default() } else { args };
+            items
+                .iter()
+                .filter(|v| !v.is_null())
+                .reduce(|best, v| {
+                    let take = if matches!(f, Min) { ordered(v, best).is_lt() } else { ordered(best, v).is_lt() };
+                    if take { v } else { best }
+                })
+                .cloned()
+                .unwrap_or_default()
+        }
         Abs => match a0 {
             Value::Int(i) if *i != i64::MIN => Value::Int(i.abs()),
             _ => a0.as_double().map(|d| Value::Double(d.abs())).unwrap_or_default(),

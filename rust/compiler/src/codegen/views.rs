@@ -846,6 +846,28 @@ impl Codegen<'_> {
             button_exclusive = b;
             plain.remove(idx);
         }
+        if self.lints
+            && plain.len() > 1
+            && !matches!(kind, NodeKind::Button | NodeKind::Toggle)
+            && let Some(extra) = plain
+                .iter()
+                .filter(|arg| {
+                    arg.label.is_none() && matches!(&arg.value,ArgValue::Expr(e) if !matches!(e,Ast::Binding(..)))
+                })
+                .nth(1)
+        {
+            let hint = if kind == NodeKind::Text {
+                r#". Join the parts in one string: Text("\(name): \(value)")"#
+            } else {
+                ""
+            };
+            self.report_input(
+                format!("{name} takes one argument without a label, so this one replaces the one before it{hint}"),
+                extra.loc.unwrap_or(loc),
+                scope,
+                true,
+            );
+        }
         for a in &plain {
             self.positional(kind, a, &mut props, &mut child_indices, scope, a.loc.unwrap_or(loc), button_exclusive)?;
         }
