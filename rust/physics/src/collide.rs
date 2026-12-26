@@ -1274,20 +1274,16 @@ impl Collide {
                     + q.len()
                     + r.len()
                     + geometry.interior_radius());
-        for step in 0..hull.edge_count {
-            let along = hull.edges[step];
+        let hull_edges = &hull.edges[..hull.edge_count];
+        let hull_points = &hull.points[..hull.point_count];
+        let neg_inf = F4::splat(f32::NEG_INFINITY);
+        let rad_v = F4::splat(radius);
+        let eps = F4::splat(1e-9);
+        for &along in hull_edges {
             let across = along.along.cross(triangle.sides);
             let l = across.dot(across).sqrt();
-            let min_len = triangle.lengths * along.slack + F4::splat(1e-9);
-            let mut valid = [false; LANES];
-            let mut divisor = [1.0f32; LANES];
-            for lane in 0..LANES {
-                if l.0[lane] >= min_len.0[lane] {
-                    valid[lane] = true;
-                    divisor[lane] = l.0[lane];
-                }
-            }
-            let div = F4(divisor);
+            let min_len = triangle.lengths * along.slack + eps;
+            let div = F4::select_ge(l, min_len, l, F4::ONE);
             let axis = V3W::new(across.x / div, across.y / div, across.z / div);
             let p0 = axis.dot(triangle.p);
             let p1 = axis.dot(triangle.q);
@@ -1295,7 +1291,7 @@ impl Collide {
             let lo_b = lane_min(p0, lane_min(p1, p2));
             let hi_b = lane_max(p0, lane_max(p1, p2));
             let origin = axis.dot(hull.center);
-            let bound = lane_max(lo_b - origin, origin - hi_b) - F4::splat(radius);
+            let bound = lane_max(lo_b - origin, origin - hi_b) - rad_v;
             let cut = best.max(threshold);
             if !(bound.0[0] > cut
                 || bound.0[1] > cut
@@ -1304,21 +1300,16 @@ impl Collide {
             {
                 continue;
             }
-            let mut lo = axis.dot(hull.points[0]);
+            let mut lo = axis.dot(hull_points[0]);
             let mut hi = lo;
-            for k in 1..hull.point_count {
-                let v = axis.dot(hull.points[k]);
+            for &pt in &hull_points[1..] {
+                let v = axis.dot(pt);
                 lo = lane_min(lo, v);
                 hi = lane_max(hi, v);
             }
             let positive = lo_b - hi;
             let negative = lo - hi_b;
-            let mut separation = lane_max(positive, negative);
-            for lane in 0..LANES {
-                if !valid[lane] {
-                    separation.0[lane] = f32::NEG_INFINITY;
-                }
-            }
+            let separation = F4::select_ge(l, min_len, lane_max(positive, negative), neg_inf);
             if separation.0[0] > best
                 || separation.0[1] > best
                 || separation.0[2] > best

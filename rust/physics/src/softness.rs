@@ -33,7 +33,7 @@ impl ContactSoftness {
         if hertz == 0.0 {
             return Self::RIGID;
         }
-        let omega = 2.0 * core::f32::consts::PI * hertz;
+        let omega = 2.0 * crate::math::SWIFT_FLOAT_PI * hertz;
         let a1 = 2.0 * zeta + h * omega;
         let a2 = h * omega * a1;
         let a3 = 1.0 / (1.0 + a2);

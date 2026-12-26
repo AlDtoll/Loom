@@ -3,7 +3,7 @@ use core::ops::Range;
 use crate::hull_lanes::HullLanes;
 use crate::hull_shell::HullShell;
 use crate::hull_wrap::HullWrap;
-use crate::math::{Aabb, F4, M3, Transform, V3, tangent_basis};
+use crate::math::{Aabb, F4, M3, SWIFT_FLOAT_PI, Transform, V3, tangent_basis};
 
 pub const MAX_POLY_VERTICES: usize = 64;
 pub const MAX_POLY_FACES: usize = 2 * MAX_POLY_VERTICES;
@@ -759,7 +759,7 @@ pub struct Mass;
 
 impl Mass {
     pub fn sphere(r: f32, density: f32) -> MassData {
-        let m = density * 4.0 / 3.0 * core::f32::consts::PI * r * r * r;
+        let m = density * 4.0 / 3.0 * SWIFT_FLOAT_PI * r * r * r;
         MassData {
             mass: m,
             center: V3::ZERO,
@@ -785,8 +785,8 @@ impl Mass {
 
     pub fn capsule(half_height: f32, radius: f32, density: f32) -> MassData {
         let cyl_h = 2.0 * half_height;
-        let mc = density * core::f32::consts::PI * radius * radius * cyl_h;
-        let ms = density * 4.0 / 3.0 * core::f32::consts::PI * radius * radius * radius;
+        let mc = density * SWIFT_FLOAT_PI * radius * radius * cyl_h;
+        let ms = density * 4.0 / 3.0 * SWIFT_FLOAT_PI * radius * radius * radius;
         let iy = mc * radius * radius / 2.0 + ms * 2.0 * radius * radius / 5.0;
         let ixc = mc * (3.0 * radius * radius + cyl_h * cyl_h) / 12.0;
         let ixs = ms

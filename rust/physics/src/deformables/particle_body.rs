@@ -1,10 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::math::{F4, Quat, V3};
+use crate::math::{F4, Quat, SWIFT_FLOAT_PI, V3};
 
 use super::soft_step::SoftStep;
-
-const SWIFT_FLOAT_PI: f32 = f32::from_bits(0x4049_0fda);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ParticleKind {

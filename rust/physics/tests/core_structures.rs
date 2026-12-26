@@ -5,7 +5,7 @@ use loom_physics::contact_ends::ContactEnds;
 use loom_physics::islands::{
     BodyFlags, BodyIslands, CONTACT_TOUCHING, IslandContact, IslandJoint, IslandSim, IslandState,
 };
-use loom_physics::math::{Aabb, V3};
+use loom_physics::math::{Aabb, SWIFT_FLOAT_PI, V3};
 use loom_physics::pair_map::{PairMap, pair_key};
 use loom_physics::softness::ContactSoftness;
 use loom_physics::tree::{BoxTree, TreePath};
@@ -323,7 +323,7 @@ fn softness_values_and_rigid_behavior() {
     let zeta = 10.0f32;
     let h = 1.0f32 / 60.0;
     let s = ContactSoftness::from_frequency(hertz, zeta, h);
-    let omega = 2.0 * core::f32::consts::PI * hertz;
+    let omega = 2.0 * SWIFT_FLOAT_PI * hertz;
     let a1 = 2.0 * zeta + h * omega;
     let a2 = h * omega * a1;
     let a3 = 1.0 / (1.0 + a2);

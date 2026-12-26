@@ -1,5 +1,5 @@
 use core::ops::Range;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use crate::coloring::ContactColoring;
 use crate::islands::BodyFlags;
@@ -8,12 +8,14 @@ use crate::joint_solver::{
     solve_joints_atomic, store_joints, warm_start_joints, warm_start_joints_atomic,
 };
 use crate::math::{
-    F4, M3, Quat, V3, any_perpendicular, fused_mul_add_f4, integrate_quat, transpose4,
-    world_inertia,
+    F4, M3, Quat, SWIFT_FLOAT_PI, V3, any_perpendicular, fused_mul_add_f4, fused_neg_mul_add_f4,
+    integrate_quat, transpose4, world_inertia,
 };
 use crate::shapes::LANES;
 use crate::softness::ContactSoftness;
-use crate::workers::{AtomicBodyState, AtomicF4, StageRunner, StageSync, ThreadPool};
+use crate::workers::{
+    AtomicBodyState, AtomicF4, StageRunner, StageSync, ThreadPool, default_max_workers,
+};
 use crate::world_types::{
     BodySim, BodyState, BodyType, Contact, ContactFlags, Joint, ManifoldPoint, VelocityStep,
     WorldDef,
@@ -204,18 +206,12 @@ pub struct RotW {
 
 #[inline(always)]
 pub fn gather_velocities(st: &[BodyState], i: [i32; 4]) -> VelW {
-    let (vx, vy, vz, flags) = transpose4(
-        st[i[0] as usize].v4,
-        st[i[1] as usize].v4,
-        st[i[2] as usize].v4,
-        st[i[3] as usize].v4,
-    );
-    let (wx, wy, wz, pad) = transpose4(
-        st[i[0] as usize].w4,
-        st[i[1] as usize].w4,
-        st[i[2] as usize].w4,
-        st[i[3] as usize].w4,
-    );
+    let s0 = &st[i[0] as usize];
+    let s1 = &st[i[1] as usize];
+    let s2 = &st[i[2] as usize];
+    let s3 = &st[i[3] as usize];
+    let (vx, vy, vz, flags) = transpose4(s0.v4, s1.v4, s2.v4, s3.v4);
+    let (wx, wy, wz, pad) = transpose4(s0.w4, s1.w4, s2.w4, s3.w4);
     VelW {
         vx,
         vy,
@@ -230,18 +226,12 @@ pub fn gather_velocities(st: &[BodyState], i: [i32; 4]) -> VelW {
 
 #[inline(always)]
 pub fn gather_velocities_atomic(st: &[AtomicBodyState], i: [i32; 4]) -> VelW {
-    let (vx, vy, vz, flags) = transpose4(
-        st[i[0] as usize].v4.load(),
-        st[i[1] as usize].v4.load(),
-        st[i[2] as usize].v4.load(),
-        st[i[3] as usize].v4.load(),
-    );
-    let (wx, wy, wz, pad) = transpose4(
-        st[i[0] as usize].w4.load(),
-        st[i[1] as usize].w4.load(),
-        st[i[2] as usize].w4.load(),
-        st[i[3] as usize].w4.load(),
-    );
+    let s0 = &st[i[0] as usize];
+    let s1 = &st[i[1] as usize];
+    let s2 = &st[i[2] as usize];
+    let s3 = &st[i[3] as usize];
+    let (vx, vy, vz, flags) = transpose4(s0.v4.load(), s1.v4.load(), s2.v4.load(), s3.v4.load());
+    let (wx, wy, wz, pad) = transpose4(s0.w4.load(), s1.w4.load(), s2.w4.load(), s3.w4.load());
     VelW {
         vx,
         vy,
@@ -256,18 +246,12 @@ pub fn gather_velocities_atomic(st: &[AtomicBodyState], i: [i32; 4]) -> VelW {
 
 #[inline(always)]
 pub fn gather_deltas(st: &[BodyState], i: [i32; 4]) -> RotW {
-    let (dpx, dpy, dpz, _) = transpose4(
-        st[i[0] as usize].dp4,
-        st[i[1] as usize].dp4,
-        st[i[2] as usize].dp4,
-        st[i[3] as usize].dp4,
-    );
-    let (qx, qy, qz, _) = transpose4(
-        st[i[0] as usize].dq,
-        st[i[1] as usize].dq,
-        st[i[2] as usize].dq,
-        st[i[3] as usize].dq,
-    );
+    let s0 = &st[i[0] as usize];
+    let s1 = &st[i[1] as usize];
+    let s2 = &st[i[2] as usize];
+    let s3 = &st[i[3] as usize];
+    let (dpx, dpy, dpz, _) = transpose4(s0.dp4, s1.dp4, s2.dp4, s3.dp4);
+    let (qx, qy, qz, _) = transpose4(s0.dq, s1.dq, s2.dq, s3.dq);
     let two = F4::splat(2.0);
     RotW {
         dpx,
@@ -281,18 +265,17 @@ pub fn gather_deltas(st: &[BodyState], i: [i32; 4]) -> RotW {
 
 #[inline(always)]
 pub fn gather_deltas_atomic(st: &[AtomicBodyState], i: [i32; 4]) -> RotW {
+    let s0 = &st[i[0] as usize];
+    let s1 = &st[i[1] as usize];
+    let s2 = &st[i[2] as usize];
+    let s3 = &st[i[3] as usize];
     let (dpx, dpy, dpz, _) = transpose4(
-        st[i[0] as usize].dp4.load(),
-        st[i[1] as usize].dp4.load(),
-        st[i[2] as usize].dp4.load(),
-        st[i[3] as usize].dp4.load(),
+        s0.dp4.load(),
+        s1.dp4.load(),
+        s2.dp4.load(),
+        s3.dp4.load(),
     );
-    let (qx, qy, qz, _) = transpose4(
-        st[i[0] as usize].dq.load(),
-        st[i[1] as usize].dq.load(),
-        st[i[2] as usize].dq.load(),
-        st[i[3] as usize].dq.load(),
-    );
+    let (qx, qy, qz, _) = transpose4(s0.dq.load(), s1.dq.load(), s2.dq.load(), s3.dq.load());
     let two = F4::splat(2.0);
     RotW {
         dpx,
@@ -304,34 +287,61 @@ pub fn gather_deltas_atomic(st: &[AtomicBodyState], i: [i32; 4]) -> RotW {
     }
 }
 
-#[inline(always)]
-pub fn scatter_velocities(st: &mut [BodyState], i: [i32; 4], mask: u32, v: VelW) {
+#[cold]
+#[inline(never)]
+fn scatter_velocities_partial(st: &mut [BodyState], i: [i32; 4], mask: u32, v: &VelW) {
     let (r0, r1, r2, r3) = transpose4(v.vx, v.vy, v.vz, v.flags);
     let (s0, s1, s2, s3) = transpose4(v.wx, v.wy, v.wz, v.pad);
     if (mask & 1) != 0 {
-        let idx = i[0] as usize;
-        st[idx].v4 = r0;
-        st[idx].w4 = s0;
+        let s = &mut st[i[0] as usize];
+        s.v4 = r0;
+        s.w4 = s0;
     }
     if (mask & 2) != 0 {
-        let idx = i[1] as usize;
-        st[idx].v4 = r1;
-        st[idx].w4 = s1;
+        let s = &mut st[i[1] as usize];
+        s.v4 = r1;
+        s.w4 = s1;
     }
     if (mask & 4) != 0 {
-        let idx = i[2] as usize;
-        st[idx].v4 = r2;
-        st[idx].w4 = s2;
+        let s = &mut st[i[2] as usize];
+        s.v4 = r2;
+        s.w4 = s2;
     }
     if (mask & 8) != 0 {
-        let idx = i[3] as usize;
-        st[idx].v4 = r3;
-        st[idx].w4 = s3;
+        let s = &mut st[i[3] as usize];
+        s.v4 = r3;
+        s.w4 = s3;
     }
 }
 
 #[inline(always)]
-pub fn scatter_velocities_atomic(st: &[AtomicBodyState], i: [i32; 4], mask: u32, v: VelW) {
+pub fn scatter_velocities(st: &mut [BodyState], i: [i32; 4], mask: u32, v: VelW) {
+    if mask == 0 {
+        return;
+    }
+    if mask == 15 {
+        let (r0, r1, r2, r3) = transpose4(v.vx, v.vy, v.vz, v.flags);
+        let (s0, s1, s2, s3) = transpose4(v.wx, v.wy, v.wz, v.pad);
+        let s = &mut st[i[0] as usize];
+        s.v4 = r0;
+        s.w4 = s0;
+        let s = &mut st[i[1] as usize];
+        s.v4 = r1;
+        s.w4 = s1;
+        let s = &mut st[i[2] as usize];
+        s.v4 = r2;
+        s.w4 = s2;
+        let s = &mut st[i[3] as usize];
+        s.v4 = r3;
+        s.w4 = s3;
+    } else {
+        scatter_velocities_partial(st, i, mask, &v);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn scatter_velocities_atomic_partial(st: &[AtomicBodyState], i: [i32; 4], mask: u32, v: &VelW) {
     let (r0, r1, r2, r3) = transpose4(v.vx, v.vy, v.vz, v.flags);
     let (s0, s1, s2, s3) = transpose4(v.wx, v.wy, v.wz, v.pad);
     if (mask & 1) != 0 {
@@ -357,6 +367,31 @@ pub fn scatter_velocities_atomic(st: &[AtomicBodyState], i: [i32; 4], mask: u32,
 }
 
 #[inline(always)]
+pub fn scatter_velocities_atomic(st: &[AtomicBodyState], i: [i32; 4], mask: u32, v: VelW) {
+    if mask == 0 {
+        return;
+    }
+    if mask == 15 {
+        let (r0, r1, r2, r3) = transpose4(v.vx, v.vy, v.vz, v.flags);
+        let (s0, s1, s2, s3) = transpose4(v.wx, v.wy, v.wz, v.pad);
+        let s = &st[i[0] as usize];
+        s.v4.store(r0);
+        s.w4.store(s0);
+        let s = &st[i[1] as usize];
+        s.v4.store(r1);
+        s.w4.store(s1);
+        let s = &st[i[2] as usize];
+        s.v4.store(r2);
+        s.w4.store(s2);
+        let s = &st[i[3] as usize];
+        s.v4.store(r3);
+        s.w4.store(s3);
+    } else {
+        scatter_velocities_atomic_partial(st, i, mask, &v);
+    }
+}
+
+#[inline(always)]
 fn vmax(a: F4, b: F4) -> F4 {
     a.max(b)
 }
@@ -378,7 +413,7 @@ fn mad(a: F4, b: F4, c: F4) -> F4 {
 
 #[inline(always)]
 fn nmad(a: F4, b: F4, c: F4) -> F4 {
-    fused_mul_add_f4(-a, b, c)
+    fused_neg_mul_add_f4(a, b, c)
 }
 
 #[inline(always)]
@@ -396,241 +431,243 @@ fn apply_linear(a: &mut VelW, b: &mut VelW, m_a: F4, m_b: F4, px: F4, py: F4, pz
     b.vz = mad(m_b, pz, b.vz);
 }
 
-#[inline(always)]
-fn warm_start_bundle(st: &mut [BodyState], bundles: &[Bundle], points: &[PointW], k: usize) {
-    let c = &bundles[k];
-    let mut a = gather_velocities(st, c.a);
-    let mut b = gather_velocities(st, c.b);
-    let nx = c.nx;
-    let ny = c.ny;
-    let nz = c.nz;
-    let m_a = c.m_a;
-    let m_b = c.m_b;
-    let first = c.point as usize;
-    let mut total = F4::ZERO;
-    for i in 0..(c.point_count as usize) {
-        let p = &points[first + i];
-        let imp = p.n_imp;
-        total += imp;
-        a.wx = nmad(imp, p.icr_ax, a.wx);
-        a.wy = nmad(imp, p.icr_ay, a.wy);
-        a.wz = nmad(imp, p.icr_az, a.wz);
-        b.wx = mad(imp, p.icr_bx, b.wx);
-        b.wy = mad(imp, p.icr_by, b.wy);
-        b.wz = mad(imp, p.icr_bz, b.wz);
+#[inline(never)]
+fn warm_start_bundles(st: &mut [BodyState], bundles: &[Bundle], points: &[PointW], range: Range<usize>) {
+    for c in &bundles[range] {
+        let mut a = gather_velocities(st, c.a);
+        let mut b = gather_velocities(st, c.b);
+        let nx = c.nx;
+        let ny = c.ny;
+        let nz = c.nz;
+        let m_a = c.m_a;
+        let m_b = c.m_b;
+        let first = c.point as usize;
+        let count = c.point_count as usize;
+        let mut total = F4::ZERO;
+        for p in &points[first..first + count] {
+            let imp = p.n_imp;
+            total += imp;
+            a.wx = nmad(imp, p.icr_ax, a.wx);
+            a.wy = nmad(imp, p.icr_ay, a.wy);
+            a.wz = nmad(imp, p.icr_az, a.wz);
+            b.wx = mad(imp, p.icr_bx, b.wx);
+            b.wy = mad(imp, p.icr_by, b.wy);
+            b.wz = mad(imp, p.icr_bz, b.wz);
+        }
+        let i1 = c.t1_imp;
+        let i2 = c.t2_imp;
+        let px = mad(total, nx, mad(i1, c.t1x, i2 * c.t2x));
+        let py = mad(total, ny, mad(i1, c.t1y, i2 * c.t2y));
+        let pz = mad(total, nz, mad(i1, c.t1z, i2 * c.t2z));
+        apply_linear(&mut a, &mut b, m_a, m_b, px, py, pz);
+        let tw = c.twist_imp;
+        a.wx = nmad(i1, c.ic1_ax, nmad(i2, c.ic2_ax, nmad(tw, c.in_ax, a.wx)));
+        a.wy = nmad(i1, c.ic1_ay, nmad(i2, c.ic2_ay, nmad(tw, c.in_ay, a.wy)));
+        a.wz = nmad(i1, c.ic1_az, nmad(i2, c.ic2_az, nmad(tw, c.in_az, a.wz)));
+        b.wx = mad(i1, c.ic1_bx, mad(i2, c.ic2_bx, mad(tw, c.in_bx, b.wx)));
+        b.wy = mad(i1, c.ic1_by, mad(i2, c.ic2_by, mad(tw, c.in_by, b.wy)));
+        b.wz = mad(i1, c.ic1_bz, mad(i2, c.ic2_bz, mad(tw, c.in_bz, b.wz)));
+        scatter_velocities(st, c.a, c.write_a, a);
+        scatter_velocities(st, c.b, c.write_b, b);
     }
-    let i1 = c.t1_imp;
-    let i2 = c.t2_imp;
-    let px = mad(total, nx, mad(i1, c.t1x, i2 * c.t2x));
-    let py = mad(total, ny, mad(i1, c.t1y, i2 * c.t2y));
-    let pz = mad(total, nz, mad(i1, c.t1z, i2 * c.t2z));
-    apply_linear(&mut a, &mut b, m_a, m_b, px, py, pz);
-    let tw = c.twist_imp;
-    a.wx = nmad(i1, c.ic1_ax, nmad(i2, c.ic2_ax, nmad(tw, c.in_ax, a.wx)));
-    a.wy = nmad(i1, c.ic1_ay, nmad(i2, c.ic2_ay, nmad(tw, c.in_ay, a.wy)));
-    a.wz = nmad(i1, c.ic1_az, nmad(i2, c.ic2_az, nmad(tw, c.in_az, a.wz)));
-    b.wx = mad(i1, c.ic1_bx, mad(i2, c.ic2_bx, mad(tw, c.in_bx, b.wx)));
-    b.wy = mad(i1, c.ic1_by, mad(i2, c.ic2_by, mad(tw, c.in_by, b.wy)));
-    b.wz = mad(i1, c.ic1_bz, mad(i2, c.ic2_bz, mad(tw, c.in_bz, b.wz)));
-    scatter_velocities(st, c.a, c.write_a, a);
-    scatter_velocities(st, c.b, c.write_b, b);
 }
 
-#[inline(always)]
-fn solve_bundle(
+#[inline(never)]
+fn solve_bundles<const USE_BIAS: bool>(
     st: &mut [BodyState],
     bundles: &mut [Bundle],
     points: &mut [PointW],
-    k: usize,
+    range: Range<usize>,
     inv_h: f32,
     max_bias: f32,
-    use_bias: bool,
 ) {
-    let c = &mut bundles[k];
-    let mut a = gather_velocities(st, c.a);
-    let mut b = gather_velocities(st, c.b);
-    let nx = c.nx;
-    let ny = c.ny;
-    let nz = c.nz;
-    let m_a = c.m_a;
-    let m_b = c.m_b;
     let zero = F4::ZERO;
     let one = F4::ONE;
-    let mut dpn = zero;
-    let mut d_a = RotW::default();
-    let mut d_b = RotW::default();
-    if use_bias {
-        d_a = gather_deltas(st, c.a);
-        d_b = gather_deltas(st, c.b);
-        dpn = dot3w(
-            d_b.dpx - d_a.dpx,
-            d_b.dpy - d_a.dpy,
-            d_b.dpz - d_a.dpz,
-            nx,
-            ny,
-            nz,
-        );
-    }
-    let bias_rate = c.bias_rate;
-    let mass_scale = c.mass_scale;
-    let impulse_scale = c.impulse_scale;
     let neg_max_bias = F4::splat(-max_bias);
     let inv_h_w = F4::splat(inv_h);
-    let first = c.point as usize;
-    let mut total = zero;
-    for i in 0..(c.point_count as usize) {
-        let p = &mut points[first + i];
-        let mut bias = zero;
-        let mut ms = one;
-        let mut isc = zero;
-        if use_bias {
-            let s = dpn
-                + dot3w(d_b.tx, d_b.ty, d_b.tz, p.cr_bx, p.cr_by, p.cr_bz)
-                - dot3w(d_a.tx, d_a.ty, d_a.tz, p.cr_ax, p.cr_ay, p.cr_az)
-                + p.base;
-            let soft = vstep(s, zero);
-            let hard = one - soft;
-            bias = soft * vmax(bias_rate * s, neg_max_bias) + hard * (s * inv_h_w);
-            ms = mad(soft, mass_scale, hard);
-            isc = soft * impulse_scale;
+    let eps = F4::splat(1e-30);
+    for c in &mut bundles[range] {
+        let mut a = gather_velocities(st, c.a);
+        let mut b = gather_velocities(st, c.b);
+        let nx = c.nx;
+        let ny = c.ny;
+        let nz = c.nz;
+        let m_a = c.m_a;
+        let m_b = c.m_b;
+        let mut dpn = zero;
+        let mut d_a = RotW::default();
+        let mut d_b = RotW::default();
+        if USE_BIAS {
+            d_a = gather_deltas(st, c.a);
+            d_b = gather_deltas(st, c.b);
+            dpn = dot3w(
+                d_b.dpx - d_a.dpx,
+                d_b.dpy - d_a.dpy,
+                d_b.dpz - d_a.dpz,
+                nx,
+                ny,
+                nz,
+            );
         }
-        let vn = dot3w(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
-            + dot3w(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
-            - dot3w(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
-        let old = p.n_imp;
-        let impulse = nmad(p.n_mass * ms, vn + bias, -(isc * old));
-        let new_impulse = vmax(old + impulse, zero);
-        let applied = new_impulse - old;
-        p.n_imp = new_impulse;
-        p.max_n = vmax(p.max_n, applied);
-        total += new_impulse;
+        let bias_rate = c.bias_rate;
+        let mass_scale = c.mass_scale;
+        let impulse_scale = c.impulse_scale;
+        let first = c.point as usize;
+        let count = c.point_count as usize;
+        let mut total = zero;
+        for p in &mut points[first..first + count] {
+            let vn = dot3w(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
+                + dot3w(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
+                - dot3w(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
+            let old = p.n_imp;
+            let impulse = if USE_BIAS {
+                let s = dpn
+                    + dot3w(d_b.tx, d_b.ty, d_b.tz, p.cr_bx, p.cr_by, p.cr_bz)
+                    - dot3w(d_a.tx, d_a.ty, d_a.tz, p.cr_ax, p.cr_ay, p.cr_az)
+                    + p.base;
+                let soft = vstep(s, zero);
+                let hard = one - soft;
+                let bias = soft * vmax(bias_rate * s, neg_max_bias) + hard * (s * inv_h_w);
+                let ms = mad(soft, mass_scale, hard);
+                let isc = soft * impulse_scale;
+                nmad(p.n_mass * ms, vn + bias, -(isc * old))
+            } else {
+                nmad(p.n_mass, vn, zero)
+            };
+            let new_impulse = vmax(old + impulse, zero);
+            let applied = new_impulse - old;
+            p.n_imp = new_impulse;
+            p.max_n = vmax(p.max_n, applied);
+            total += new_impulse;
+            apply_linear(
+                &mut a,
+                &mut b,
+                m_a,
+                m_b,
+                applied * nx,
+                applied * ny,
+                applied * nz,
+            );
+            a.wx = nmad(applied, p.icr_ax, a.wx);
+            a.wy = nmad(applied, p.icr_ay, a.wy);
+            a.wz = nmad(applied, p.icr_az, a.wz);
+            b.wx = mad(applied, p.icr_bx, b.wx);
+            b.wy = mad(applied, p.icr_by, b.wy);
+            b.wz = mad(applied, p.icr_bz, b.wz);
+        }
+        let max_f = c.friction * total;
+        let dvx = b.vx - a.vx;
+        let dvy = b.vy - a.vy;
+        let dvz = b.vz - a.vz;
+        let v1 = dot3w(dvx, dvy, dvz, c.t1x, c.t1y, c.t1z)
+            + dot3w(b.wx, b.wy, b.wz, c.c1_bx, c.c1_by, c.c1_bz)
+            - dot3w(a.wx, a.wy, a.wz, c.c1_ax, c.c1_ay, c.c1_az);
+        let v2 = dot3w(dvx, dvy, dvz, c.t2x, c.t2y, c.t2z)
+            + dot3w(b.wx, b.wy, b.wz, c.c2_bx, c.c2_by, c.c2_bz)
+            - dot3w(a.wx, a.wy, a.wz, c.c2_ax, c.c2_ay, c.c2_az);
+        let o1 = c.t1_imp;
+        let o2 = c.t2_imp;
+        let mut n1 = nmad(c.t1_mass, v1, o1);
+        let mut n2 = nmad(c.t2_mass, v2, o2);
+        let mag2 = mad(n1, n1, n2 * n2);
+        let limit2 = max_f * max_f;
+        let over = vstep(limit2, mag2);
+        let scale = over * (max_f * (one / (mag2 + eps)).sqrt()) + (one - over);
+        n1 *= scale;
+        n2 *= scale;
+        c.t1_imp = n1;
+        c.t2_imp = n2;
+        let a1 = n1 - o1;
+        let a2 = n2 - o2;
         apply_linear(
             &mut a,
             &mut b,
             m_a,
             m_b,
-            applied * nx,
-            applied * ny,
-            applied * nz,
+            mad(a1, c.t1x, a2 * c.t2x),
+            mad(a1, c.t1y, a2 * c.t2y),
+            mad(a1, c.t1z, a2 * c.t2z),
         );
-        a.wx = nmad(applied, p.icr_ax, a.wx);
-        a.wy = nmad(applied, p.icr_ay, a.wy);
-        a.wz = nmad(applied, p.icr_az, a.wz);
-        b.wx = mad(applied, p.icr_bx, b.wx);
-        b.wy = mad(applied, p.icr_by, b.wy);
-        b.wz = mad(applied, p.icr_bz, b.wz);
+        a.wx = nmad(a1, c.ic1_ax, nmad(a2, c.ic2_ax, a.wx));
+        a.wy = nmad(a1, c.ic1_ay, nmad(a2, c.ic2_ay, a.wy));
+        a.wz = nmad(a1, c.ic1_az, nmad(a2, c.ic2_az, a.wz));
+        b.wx = mad(a1, c.ic1_bx, mad(a2, c.ic2_bx, b.wx));
+        b.wy = mad(a1, c.ic1_by, mad(a2, c.ic2_by, b.wy));
+        b.wz = mad(a1, c.ic1_bz, mad(a2, c.ic2_bz, b.wz));
+        let vt = dot3w(b.wx - a.wx, b.wy - a.wy, b.wz - a.wz, nx, ny, nz);
+        let max_t = max_f * c.twist_r;
+        let ot = c.twist_imp;
+        let nt = vmin(vmax(nmad(c.twist_mass, vt, ot), -max_t), max_t);
+        c.twist_imp = nt;
+        let at = nt - ot;
+        a.wx = nmad(at, c.in_ax, a.wx);
+        a.wy = nmad(at, c.in_ay, a.wy);
+        a.wz = nmad(at, c.in_az, a.wz);
+        b.wx = mad(at, c.in_bx, b.wx);
+        b.wy = mad(at, c.in_by, b.wy);
+        b.wz = mad(at, c.in_bz, b.wz);
+        scatter_velocities(st, c.a, c.write_a, a);
+        scatter_velocities(st, c.b, c.write_b, b);
     }
-    let max_f = c.friction * total;
-    let dvx = b.vx - a.vx;
-    let dvy = b.vy - a.vy;
-    let dvz = b.vz - a.vz;
-    let v1 = dot3w(dvx, dvy, dvz, c.t1x, c.t1y, c.t1z)
-        + dot3w(b.wx, b.wy, b.wz, c.c1_bx, c.c1_by, c.c1_bz)
-        - dot3w(a.wx, a.wy, a.wz, c.c1_ax, c.c1_ay, c.c1_az);
-    let v2 = dot3w(dvx, dvy, dvz, c.t2x, c.t2y, c.t2z)
-        + dot3w(b.wx, b.wy, b.wz, c.c2_bx, c.c2_by, c.c2_bz)
-        - dot3w(a.wx, a.wy, a.wz, c.c2_ax, c.c2_ay, c.c2_az);
-    let o1 = c.t1_imp;
-    let o2 = c.t2_imp;
-    let mut n1 = nmad(c.t1_mass, v1, o1);
-    let mut n2 = nmad(c.t2_mass, v2, o2);
-    let mag2 = mad(n1, n1, n2 * n2);
-    let limit2 = max_f * max_f;
-    let over = vstep(limit2, mag2);
-    let scale = over * (max_f * (one / (mag2 + F4::splat(1e-30))).sqrt()) + (one - over);
-    n1 *= scale;
-    n2 *= scale;
-    c.t1_imp = n1;
-    c.t2_imp = n2;
-    let a1 = n1 - o1;
-    let a2 = n2 - o2;
-    apply_linear(
-        &mut a,
-        &mut b,
-        m_a,
-        m_b,
-        mad(a1, c.t1x, a2 * c.t2x),
-        mad(a1, c.t1y, a2 * c.t2y),
-        mad(a1, c.t1z, a2 * c.t2z),
-    );
-    a.wx = nmad(a1, c.ic1_ax, nmad(a2, c.ic2_ax, a.wx));
-    a.wy = nmad(a1, c.ic1_ay, nmad(a2, c.ic2_ay, a.wy));
-    a.wz = nmad(a1, c.ic1_az, nmad(a2, c.ic2_az, a.wz));
-    b.wx = mad(a1, c.ic1_bx, mad(a2, c.ic2_bx, b.wx));
-    b.wy = mad(a1, c.ic1_by, mad(a2, c.ic2_by, b.wy));
-    b.wz = mad(a1, c.ic1_bz, mad(a2, c.ic2_bz, b.wz));
-    let vt = dot3w(b.wx - a.wx, b.wy - a.wy, b.wz - a.wz, nx, ny, nz);
-    let max_t = max_f * c.twist_r;
-    let ot = c.twist_imp;
-    let nt = vmin(vmax(nmad(c.twist_mass, vt, ot), -max_t), max_t);
-    c.twist_imp = nt;
-    let at = nt - ot;
-    a.wx = nmad(at, c.in_ax, a.wx);
-    a.wy = nmad(at, c.in_ay, a.wy);
-    a.wz = nmad(at, c.in_az, a.wz);
-    b.wx = mad(at, c.in_bx, b.wx);
-    b.wy = mad(at, c.in_by, b.wy);
-    b.wz = mad(at, c.in_bz, b.wz);
-    scatter_velocities(st, c.a, c.write_a, a);
-    scatter_velocities(st, c.b, c.write_b, b);
 }
 
-#[inline(always)]
-fn restitution_bundle(
+#[inline(never)]
+fn restitution_bundles(
     st: &mut [BodyState],
     bundles: &[Bundle],
     points: &mut [PointW],
-    k: usize,
+    range: Range<usize>,
     threshold: f32,
 ) {
-    let c = &bundles[k];
-    if (c.flags & BundleFlags::RESTITUTION) == 0 {
-        return;
-    }
-    let mut a = gather_velocities(st, c.a);
-    let mut b = gather_velocities(st, c.b);
-    let nx = c.nx;
-    let ny = c.ny;
-    let nz = c.nz;
-    let m_a = c.m_a;
-    let m_b = c.m_b;
-    let e = c.restitution;
     let zero = F4::ZERO;
     let one = F4::ONE;
-    let has_e = one - vstep(e, zero);
     let neg_threshold = F4::splat(-threshold);
-    let first = c.point as usize;
-    for i in 0..(c.point_count as usize) {
-        let p = &mut points[first + i];
-        let active = has_e * vstep(p.rel_v, neg_threshold) * (one - vstep(p.max_n, zero));
-        let vn = dot3w(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
-            + dot3w(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
-            - dot3w(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
-        let impulse = -p.n_mass * mad(e, p.rel_v, vn);
-        let old = p.n_imp;
-        let candidate = vmax(old + impulse, zero);
-        let new_impulse = active * candidate + (one - active) * old;
-        let applied = new_impulse - old;
-        p.n_imp = new_impulse;
-        p.max_n = vmax(p.max_n, applied);
-        apply_linear(
-            &mut a,
-            &mut b,
-            m_a,
-            m_b,
-            applied * nx,
-            applied * ny,
-            applied * nz,
-        );
-        a.wx = nmad(applied, p.icr_ax, a.wx);
-        a.wy = nmad(applied, p.icr_ay, a.wy);
-        a.wz = nmad(applied, p.icr_az, a.wz);
-        b.wx = mad(applied, p.icr_bx, b.wx);
-        b.wy = mad(applied, p.icr_by, b.wy);
-        b.wz = mad(applied, p.icr_bz, b.wz);
+    for c in &bundles[range] {
+        if (c.flags & BundleFlags::RESTITUTION) == 0 {
+            continue;
+        }
+        let mut a = gather_velocities(st, c.a);
+        let mut b = gather_velocities(st, c.b);
+        let nx = c.nx;
+        let ny = c.ny;
+        let nz = c.nz;
+        let m_a = c.m_a;
+        let m_b = c.m_b;
+        let e = c.restitution;
+        let has_e = one - vstep(e, zero);
+        let first = c.point as usize;
+        let count = c.point_count as usize;
+        for p in &mut points[first..first + count] {
+            let active = has_e * vstep(p.rel_v, neg_threshold) * (one - vstep(p.max_n, zero));
+            let vn = dot3w(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
+                + dot3w(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
+                - dot3w(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
+            let impulse = -p.n_mass * mad(e, p.rel_v, vn);
+            let old = p.n_imp;
+            let candidate = vmax(old + impulse, zero);
+            let new_impulse = active * candidate + (one - active) * old;
+            let applied = new_impulse - old;
+            p.n_imp = new_impulse;
+            p.max_n = vmax(p.max_n, applied);
+            apply_linear(
+                &mut a,
+                &mut b,
+                m_a,
+                m_b,
+                applied * nx,
+                applied * ny,
+                applied * nz,
+            );
+            a.wx = nmad(applied, p.icr_ax, a.wx);
+            a.wy = nmad(applied, p.icr_ay, a.wy);
+            a.wz = nmad(applied, p.icr_az, a.wz);
+            b.wx = mad(applied, p.icr_bx, b.wx);
+            b.wy = mad(applied, p.icr_by, b.wy);
+            b.wz = mad(applied, p.icr_bz, b.wz);
+        }
+        scatter_velocities(st, c.a, c.write_a, a);
+        scatter_velocities(st, c.b, c.write_b, b);
     }
-    scatter_velocities(st, c.a, c.write_a, a);
-    scatter_velocities(st, c.b, c.write_b, b);
 }
 
 #[inline(always)]
@@ -674,8 +711,8 @@ fn warm_start_bundle_atomic(job: &SolveJob, k: usize) {
     scatter_velocities_atomic(st, c.b, c.write_b, b);
 }
 
-#[inline(always)]
-fn solve_bundle_atomic(job: &SolveJob, k: usize, use_bias: bool) {
+#[inline(never)]
+fn solve_bundle_atomic<const USE_BIAS: bool>(job: &SolveJob, k: usize) {
     let st = &job.atomic_states;
     let c = &job.bundles[k];
     let mut a = gather_velocities_atomic(st, c.a);
@@ -690,7 +727,7 @@ fn solve_bundle_atomic(job: &SolveJob, k: usize, use_bias: bool) {
     let mut dpn = zero;
     let mut d_a = RotW::default();
     let mut d_b = RotW::default();
-    if use_bias {
+    if USE_BIAS {
         d_a = gather_deltas_atomic(st, c.a);
         d_b = gather_deltas_atomic(st, c.b);
         dpn = dot3w(
@@ -708,33 +745,35 @@ fn solve_bundle_atomic(job: &SolveJob, k: usize, use_bias: bool) {
     let neg_max_bias = F4::splat(-job.max_bias);
     let inv_h_w = F4::splat(job.inv_h);
     let first = c.point as usize;
+    let count = c.point_count as usize;
     let mut total = zero;
-    for i in 0..(c.point_count as usize) {
-        let p = &job.bundle_points[first + i];
-        let mut bias = zero;
-        let mut ms = one;
-        let mut isc = zero;
-        if use_bias {
+    let pts = &job.bundle_points[first..first + count];
+    let nimps = &job.atomic_point_nimp[first..first + count];
+    let maxns = &job.atomic_point_maxn[first..first + count];
+    for ((p, nimp_slot), maxn_slot) in pts.iter().zip(nimps.iter()).zip(maxns.iter()) {
+        let vn = dot3w(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
+            + dot3w(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
+            - dot3w(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
+        let old = nimp_slot.load();
+        let impulse = if USE_BIAS {
             let s = dpn
                 + dot3w(d_b.tx, d_b.ty, d_b.tz, p.cr_bx, p.cr_by, p.cr_bz)
                 - dot3w(d_a.tx, d_a.ty, d_a.tz, p.cr_ax, p.cr_ay, p.cr_az)
                 + p.base;
             let soft = vstep(s, zero);
             let hard = one - soft;
-            bias = soft * vmax(bias_rate * s, neg_max_bias) + hard * (s * inv_h_w);
-            ms = mad(soft, mass_scale, hard);
-            isc = soft * impulse_scale;
-        }
-        let vn = dot3w(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz, nx, ny, nz)
-            + dot3w(b.wx, b.wy, b.wz, p.cr_bx, p.cr_by, p.cr_bz)
-            - dot3w(a.wx, a.wy, a.wz, p.cr_ax, p.cr_ay, p.cr_az);
-        let old = job.atomic_point_nimp[first + i].load();
-        let impulse = nmad(p.n_mass * ms, vn + bias, -(isc * old));
+            let bias = soft * vmax(bias_rate * s, neg_max_bias) + hard * (s * inv_h_w);
+            let ms = mad(soft, mass_scale, hard);
+            let isc = soft * impulse_scale;
+            nmad(p.n_mass * ms, vn + bias, -(isc * old))
+        } else {
+            nmad(p.n_mass, vn, zero)
+        };
         let new_impulse = vmax(old + impulse, zero);
         let applied = new_impulse - old;
-        job.atomic_point_nimp[first + i].store(new_impulse);
-        let prev_max_n = job.atomic_point_maxn[first + i].load();
-        job.atomic_point_maxn[first + i].store(vmax(prev_max_n, applied));
+        nimp_slot.store(new_impulse);
+        let prev_max_n = maxn_slot.load();
+        maxn_slot.store(vmax(prev_max_n, applied));
         total += new_impulse;
         apply_linear(
             &mut a,
@@ -878,8 +917,8 @@ fn prepare_point(
     let r_b = mp.anchor_b;
     let cr_a = r_a.cross(n);
     let cr_b = r_b.cross(n);
-    let icr_a = i_a * cr_a;
-    let icr_b = i_b * cr_b;
+    let icr_a = if m_a > 0.0 { i_a * cr_a } else { V3::ZERO };
+    let icr_b = if m_b > 0.0 { i_b * cr_b } else { V3::ZERO };
     row.cr_ax.0[j] = cr_a.x;
     row.cr_ay.0[j] = cr_a.y;
     row.cr_az.0[j] = cr_a.z;
@@ -905,16 +944,17 @@ fn prepare_lane(
     bundle: &mut Bundle,
     j: usize,
     c: &Contact,
-    state_a: BodyState,
-    state_b: BodyState,
+    v_a: V3,
+    w_a: V3,
+    v_b: V3,
+    w_b: V3,
     m_a: f32,
     m_b: f32,
     i_a: M3,
     i_b: M3,
     soft: ContactSoftness,
     static_soft: ContactSoftness,
-    point_base: &mut [PointW],
-    point: usize,
+    point_slice: &mut [PointW],
 ) {
     bundle.m_a.0[j] = m_a;
     bundle.m_b.0[j] = m_b;
@@ -936,25 +976,21 @@ fn prepare_lane(
     if e > 0.0 {
         bundle.restitution.0[j] = e;
     }
-    let v_a = state_a.v();
-    let w_a = state_a.w();
-    let v_b = state_b.v();
-    let w_b = state_b.w();
     let mut center_a = V3::ZERO;
     let mut center_b = V3::ZERO;
     let pc = man.count as usize;
-    for i in 0..pc {
-        let mp = man.point(i);
-        center_a += mp.anchor_a;
-        center_b += mp.anchor_b;
+    let mpts = &man.points[..pc];
+    for (mp, row) in mpts.iter().zip(point_slice.iter_mut()) {
         let r_a = mp.anchor_a;
         let r_b = mp.anchor_b;
+        center_a += r_a;
+        center_b += r_b;
         let rel_v = if e > 0.0 {
             n.dot(v_b + w_b.cross(r_b) - v_a - w_a.cross(r_a))
         } else {
             0.0
         };
-        prepare_point(&mut point_base[point + i], j, mp, n, m_a, m_b, i_a, i_b, rel_v);
+        prepare_point(row, j, *mp, n, m_a, m_b, i_a, i_b, rel_v);
     }
     let inv = 1.0 / (pc.max(1) as f32);
     center_a *= inv;
@@ -986,10 +1022,10 @@ fn prepare_lane(
     let c1_b = center_b.cross(t1);
     let c2_a = center_a.cross(t2);
     let c2_b = center_b.cross(t2);
-    let ic1_a = i_a * c1_a;
-    let ic1_b = i_b * c1_b;
-    let ic2_a = i_a * c2_a;
-    let ic2_b = i_b * c2_b;
+    let ic1_a = if m_a > 0.0 { i_a * c1_a } else { V3::ZERO };
+    let ic1_b = if m_b > 0.0 { i_b * c1_b } else { V3::ZERO };
+    let ic2_a = if m_a > 0.0 { i_a * c2_a } else { V3::ZERO };
+    let ic2_b = if m_b > 0.0 { i_b * c2_b } else { V3::ZERO };
     bundle.c1_ax.0[j] = c1_a.x;
     bundle.c1_ay.0[j] = c1_a.y;
     bundle.c1_az.0[j] = c1_a.z;
@@ -1019,8 +1055,8 @@ fn prepare_lane(
     bundle.t1_mass.0[j] = if k1 > 0.0 { 1.0 / k1 } else { 0.0 };
     bundle.t2_mass.0[j] = if k2 > 0.0 { 1.0 / k2 } else { 0.0 };
     bundle.t1_imp.0[j] = i1;
-    let in_a = i_a * n;
-    let in_b = i_b * n;
+    let in_a = if m_a > 0.0 { i_a * n } else { V3::ZERO };
+    let in_b = if m_b > 0.0 { i_b * n } else { V3::ZERO };
     bundle.in_ax.0[j] = in_a.x;
     bundle.in_ay.0[j] = in_a.y;
     bundle.in_az.0[j] = in_a.z;
@@ -1030,11 +1066,15 @@ fn prepare_lane(
     let kt = n.dot(in_a) + n.dot(in_b);
     bundle.twist_mass.0[j] = if kt > 0.0 { 1.0 / kt } else { 0.0 };
     bundle.twist_imp.0[j] = man.twist_impulse;
-    let mut radius: f32 = 0.0;
-    for i in 0..pc {
-        radius += (man.point(i).anchor_a - center_a).len();
-    }
-    bundle.twist_r.0[j] = if pc > 1 { radius * inv } else { 0.0 };
+    bundle.twist_r.0[j] = if pc > 1 {
+        let mut radius: f32 = 0.0;
+        for mp in mpts {
+            radius += (mp.anchor_a - center_a).len();
+        }
+        radius * inv
+    } else {
+        0.0
+    };
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1049,36 +1089,56 @@ pub fn prepare_bundles(
     soft: ContactSoftness,
     static_soft: ContactSoftness,
 ) {
+    let slots = &coloring.slots;
     for k in range {
         let base = k * LANES;
         let (point, count) = coloring.span(k);
-        bundles[k] = Bundle::default();
-        bundles[k].point = point as i32;
-        bundles[k].point_count = count as i32;
-        for i in 0..count {
-            bundle_points[point + i] = PointW::default();
+        let c0 = slots[base];
+        let c1 = slots[base + 1];
+        let c2 = slots[base + 2];
+        let c3 = slots[base + 3];
+        let full = c0 >= 0 && c1 >= 0 && c2 >= 0 && c3 >= 0;
+        let b = &mut bundles[k];
+        let point_slice = &mut bundle_points[point..point + count];
+        if full {
+            b.restitution = F4::ZERO;
+            b.t2_imp = F4::ZERO;
+            b.point = point as i32;
+            b.point_count = count as i32;
+            for p in point_slice.iter_mut() {
+                p.max_n = F4::ZERO;
+            }
+        } else {
+            *b = Bundle::default();
+            b.point = point as i32;
+            b.point_count = count as i32;
+            for p in point_slice.iter_mut() {
+                *p = PointW::default();
+            }
         }
         let mut flags: u32 = 0;
         let mut write_a: u32 = 0;
         let mut write_b: u32 = 0;
-        let first = &contacts[coloring.slots[base] as usize];
-        for j in 0..LANES {
-            let ci = coloring.slots[base + j];
+        let first = &contacts[c0 as usize];
+        let lane_contacts = [c0, c1, c2, c3];
+        for (j, &ci) in lane_contacts.iter().enumerate() {
             if ci < 0 {
-                bundles[k].a[j] = first.body_a;
-                bundles[k].b[j] = first.body_b;
+                b.a[j] = first.body_a;
+                b.b[j] = first.body_b;
                 continue;
             }
             let c = &contacts[ci as usize];
             let ia = c.body_a;
             let ib = c.body_b;
             let a = ia as usize;
-            let b = ib as usize;
-            bundles[k].a[j] = ia;
-            bundles[k].b[j] = ib;
-            bundles[k].contact[j] = ci;
-            let dyn_a = (states[a].flags() & BodyFlags::DYNAMIC) != 0;
-            let dyn_b = (states[b].flags() & BodyFlags::DYNAMIC) != 0;
+            let b_idx = ib as usize;
+            b.a[j] = ia;
+            b.b[j] = ib;
+            b.contact[j] = ci;
+            let st_a = &states[a];
+            let st_b = &states[b_idx];
+            let dyn_a = (st_a.flags() & BodyFlags::DYNAMIC) != 0;
+            let dyn_b = (st_b.flags() & BodyFlags::DYNAMIC) != 0;
             if dyn_a {
                 write_a |= 1u32 << (j as u32);
             }
@@ -1086,35 +1146,36 @@ pub fn prepare_bundles(
                 write_b |= 1u32 << (j as u32);
             }
             prepare_lane(
-                &mut bundles[k],
+                b,
                 j,
                 c,
-                states[a],
-                states[b],
+                st_a.v(),
+                st_a.w(),
+                st_b.v(),
+                st_b.w(),
                 if dyn_a { sims[a].inv_mass } else { 0.0 },
-                if dyn_b { sims[b].inv_mass } else { 0.0 },
+                if dyn_b { sims[b_idx].inv_mass } else { 0.0 },
                 if dyn_a {
                     sims[a].inv_inertia_world
                 } else {
                     M3::ZERO
                 },
                 if dyn_b {
-                    sims[b].inv_inertia_world
+                    sims[b_idx].inv_inertia_world
                 } else {
                     M3::ZERO
                 },
                 soft,
                 static_soft,
-                bundle_points,
-                point,
+                point_slice,
             );
             if c.restitution > 0.0 {
                 flags |= BundleFlags::RESTITUTION;
             }
         }
-        bundles[k].write_a = write_a;
-        bundles[k].write_b = write_b;
-        bundles[k].flags = flags;
+        b.write_a = write_a;
+        b.write_b = write_b;
+        b.flags = flags;
     }
 }
 
@@ -1186,10 +1247,11 @@ fn store_bundles_from_atomic(
     }
 }
 
-struct SolveJob {
+pub(crate) struct SolveJob {
     bundles: Vec<Bundle>,
     bundle_points: Vec<PointW>,
     velocity_steps: Vec<VelocityStep>,
+    states_in: Vec<BodyState>,
     atomic_states: Vec<AtomicBodyState>,
     atomic_point_nimp: Vec<AtomicF4>,
     atomic_point_maxn: Vec<AtomicF4>,
@@ -1199,6 +1261,7 @@ struct SolveJob {
     coloring: ContactColoring,
     awake: Vec<i32>,
     joints: Mutex<JointWorkspace>,
+    has_joints: bool,
     substeps: usize,
     h: f32,
     inv_h: f32,
@@ -1209,8 +1272,62 @@ struct SolveJob {
     joint_soft: ContactSoftness,
 }
 
-fn solve_worker_entry(worker: usize, workers: usize, sync: &StageSync, job: &SolveJob) {
+pub(crate) fn solve_worker_entry(worker: usize, workers: usize, sync: &StageSync, job: &SolveJob) {
     let mut runner = StageRunner::new(sync, worker, workers);
+    let state_count = job.states_in.len();
+    let bundle_count = job.bundles.len();
+    let point_count = job.bundle_points.len();
+    let has_joints = job.has_joints;
+    if workers == 1 {
+        for (dst, &src) in job.atomic_states.iter().zip(&job.states_in) {
+            dst.store_state(src);
+        }
+        for i in 0..point_count {
+            job.atomic_point_nimp[i].store(job.bundle_points[i].n_imp);
+            job.atomic_point_maxn[i].store(job.bundle_points[i].max_n);
+        }
+        for k in 0..bundle_count {
+            job.atomic_bundle_t1imp[k].store(job.bundles[k].t1_imp);
+            job.atomic_bundle_t2imp[k].store(job.bundles[k].t2_imp);
+            job.atomic_bundle_twistimp[k].store(job.bundles[k].twist_imp);
+        }
+    } else {
+        let s_blocks = state_count.div_ceil(256);
+        let mut b = worker;
+        while b < s_blocks {
+            let lo = b * 256;
+            let hi = state_count.min(lo + 256);
+            for (dst, &src) in job.atomic_states[lo..hi].iter().zip(&job.states_in[lo..hi]) {
+                dst.store_state(src);
+            }
+            b += workers;
+        }
+        let p_blocks = point_count.div_ceil(256);
+        let mut b = worker;
+        while b < p_blocks {
+            let lo = b * 256;
+            let hi = point_count.min(lo + 256);
+            for i in lo..hi {
+                job.atomic_point_nimp[i].store(job.bundle_points[i].n_imp);
+                job.atomic_point_maxn[i].store(job.bundle_points[i].max_n);
+            }
+            b += workers;
+        }
+        let k_blocks = bundle_count.div_ceil(64);
+        let mut b = worker;
+        while b < k_blocks {
+            let lo = b * 64;
+            let hi = bundle_count.min(lo + 64);
+            for k in lo..hi {
+                job.atomic_bundle_t1imp[k].store(job.bundles[k].t1_imp);
+                job.atomic_bundle_t2imp[k].store(job.bundles[k].t2_imp);
+                job.atomic_bundle_twistimp[k].store(job.bundles[k].twist_imp);
+            }
+            b += workers;
+        }
+        runner.target += workers as i32;
+        sync.barrier(runner.target);
+    }
     let awake_count = job.awake.len();
     let max_angular = job.max_angular;
     let max_linear = job.max_linear;
@@ -1244,20 +1361,26 @@ fn solve_worker_entry(worker: usize, workers: usize, sync: &StageSync, job: &Sol
         runner.colors(
             &job.coloring,
             4,
+            has_joints,
             || {
-                let mut jws = job.joints.lock().unwrap();
-                warm_start_joints_atomic(&mut jws, &job.atomic_states);
+                if has_joints {
+                    let mut jws = job.joints.lock().unwrap();
+                    warm_start_joints_atomic(&mut jws, &job.atomic_states);
+                }
             },
             |k| warm_start_bundle_atomic(job, k),
         );
         runner.colors(
             &job.coloring,
             4,
+            has_joints,
             || {
-                let mut jws = job.joints.lock().unwrap();
-                solve_joints_atomic(&mut jws, &job.atomic_states, true);
+                if has_joints {
+                    let mut jws = job.joints.lock().unwrap();
+                    solve_joints_atomic(&mut jws, &job.atomic_states, true);
+                }
             },
-            |k| solve_bundle_atomic(job, k, true),
+            |k| solve_bundle_atomic::<true>(job, k),
         );
         runner.parallel(awake_count, 256, |lo, hi| {
             for k in lo..hi {
@@ -1276,20 +1399,26 @@ fn solve_worker_entry(worker: usize, workers: usize, sync: &StageSync, job: &Sol
         runner.colors(
             &job.coloring,
             4,
+            has_joints,
             || {
-                let mut jws = job.joints.lock().unwrap();
-                place_joints_atomic(&mut jws, &job.atomic_states, h, job.joint_soft);
-                solve_joints_atomic(&mut jws, &job.atomic_states, false);
+                if has_joints {
+                    let mut jws = job.joints.lock().unwrap();
+                    place_joints_atomic(&mut jws, &job.atomic_states, h, job.joint_soft);
+                    solve_joints_atomic(&mut jws, &job.atomic_states, false);
+                }
             },
-            |k| solve_bundle_atomic(job, k, false),
+            |k| solve_bundle_atomic::<false>(job, k),
         );
     }
     runner.colors(
         &job.coloring,
         4,
+        has_joints,
         || {
-            let mut jws = job.joints.lock().unwrap();
-            store_joints(&mut jws);
+            if has_joints {
+                let mut jws = job.joints.lock().unwrap();
+                store_joints(&mut jws);
+            }
         },
         |k| restitution_bundle_atomic(job, k),
     );
@@ -1305,7 +1434,8 @@ pub struct SolverWorkspace {
     pub atomic_bundle_t1imp: Vec<AtomicF4>,
     pub atomic_bundle_t2imp: Vec<AtomicF4>,
     pub atomic_bundle_twistimp: Vec<AtomicF4>,
-    pool: ThreadPool<SolveJob>,
+    max_workers: usize,
+    pool: OnceLock<ThreadPool<SolveJob>>,
 }
 
 impl Default for SolverWorkspace {
@@ -1326,13 +1456,14 @@ impl SolverWorkspace {
             atomic_bundle_t1imp: Vec::new(),
             atomic_bundle_t2imp: Vec::new(),
             atomic_bundle_twistimp: Vec::new(),
-            pool: ThreadPool::new(solve_worker_entry),
+            max_workers: default_max_workers(),
+            pool: OnceLock::new(),
         }
     }
 
     #[inline(always)]
     pub fn max_workers(&self) -> usize {
-        self.pool.max_workers()
+        self.max_workers
     }
 
     #[inline(always)]
@@ -1365,6 +1496,137 @@ pub fn solve_step(
     dt: f32,
     substeps: usize,
 ) {
+    let mut owned_states = Vec::new();
+    let max_workers = ws.max_workers;
+    solve_step_core(
+        def,
+        states,
+        &mut owned_states,
+        sims,
+        contacts,
+        joints,
+        awake,
+        solved_contacts,
+        coloring,
+        joint_ws,
+        ws,
+        dt,
+        substeps,
+        max_workers,
+        |workers, job, pool_cell| {
+            let pool = pool_cell.get_or_init(|| ThreadPool::new(solve_worker_entry));
+            pool.run(workers, job)
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_step_with_runner<R>(
+    def: &WorldDef,
+    states: &mut Vec<BodyState>,
+    sims: &mut [BodySim],
+    contacts: &mut [Contact],
+    joints: &[Joint],
+    awake: &mut Vec<i32>,
+    solved_contacts: &mut Vec<i32>,
+    coloring: &mut ContactColoring,
+    joint_ws: &mut JointWorkspace,
+    ws: &mut SolverWorkspace,
+    dt: f32,
+    substeps: usize,
+    max_workers: usize,
+    run_job: R,
+) where
+    R: FnOnce(usize, SolveJob) -> SolveJob,
+{
+    let mut empty = Vec::new();
+    core::mem::swap(&mut empty, states);
+    let mut slice_tmp = Vec::new();
+    core::mem::swap(&mut slice_tmp, &mut empty);
+    let res_states = solve_step_vec(
+        def,
+        slice_tmp,
+        sims,
+        contacts,
+        joints,
+        awake,
+        solved_contacts,
+        coloring,
+        joint_ws,
+        ws,
+        dt,
+        substeps,
+        max_workers,
+        run_job,
+    );
+    *states = res_states;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_step_core<R>(
+    def: &WorldDef,
+    states: &mut [BodyState],
+    scratch_states: &mut Vec<BodyState>,
+    sims: &mut [BodySim],
+    contacts: &mut [Contact],
+    joints: &[Joint],
+    awake: &mut Vec<i32>,
+    solved_contacts: &mut Vec<i32>,
+    coloring: &mut ContactColoring,
+    joint_ws: &mut JointWorkspace,
+    ws: &mut SolverWorkspace,
+    dt: f32,
+    substeps: usize,
+    max_workers: usize,
+    run_job: R,
+) where
+    R: FnOnce(usize, SolveJob, &OnceLock<ThreadPool<SolveJob>>) -> SolveJob,
+{
+    scratch_states.clear();
+    scratch_states.extend_from_slice(states);
+    let moved = core::mem::take(scratch_states);
+    let pool_cell = core::mem::take(&mut ws.pool);
+    let out = solve_step_vec(
+        def,
+        moved,
+        sims,
+        contacts,
+        joints,
+        awake,
+        solved_contacts,
+        coloring,
+        joint_ws,
+        ws,
+        dt,
+        substeps,
+        max_workers,
+        |w, job| run_job(w, job, &pool_cell),
+    );
+    ws.pool = pool_cell;
+    states.copy_from_slice(&out);
+    *scratch_states = out;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_step_vec<R>(
+    def: &WorldDef,
+    mut states: Vec<BodyState>,
+    sims: &mut [BodySim],
+    contacts: &mut [Contact],
+    joints: &[Joint],
+    awake: &mut Vec<i32>,
+    solved_contacts: &mut Vec<i32>,
+    coloring: &mut ContactColoring,
+    joint_ws: &mut JointWorkspace,
+    ws: &mut SolverWorkspace,
+    dt: f32,
+    substeps: usize,
+    max_workers: usize,
+    run_job: R,
+) -> Vec<BodyState>
+where
+    R: FnOnce(usize, SolveJob) -> SolveJob,
+{
     let h = dt / (substeps as f32);
     let inv_h = 1.0 / h;
     let contact_hertz = def
@@ -1397,12 +1659,12 @@ pub fn solve_step(
         });
     }
 
-    prepare_joints(joint_ws, states, sims, joints, h, joint_soft);
+    prepare_joints(joint_ws, &states, sims, joints, h, joint_soft);
 
     let active_mask = ContactFlags::TOUCHING | ContactFlags::SENSOR;
     let (bundle_count, point_count) = coloring.color_contacts(
         contacts,
-        states,
+        &states,
         solved_contacts,
         sims.len(),
         active_mask,
@@ -1413,7 +1675,7 @@ pub fn solve_step(
 
     prepare_bundles(
         0..bundle_count,
-        states,
+        &states,
         sims,
         coloring,
         contacts,
@@ -1423,18 +1685,19 @@ pub fn solve_step(
         static_soft,
     );
 
-    let max_angular = 0.25 * core::f32::consts::PI * inv_h;
+    let max_angular = 0.25 * SWIFT_FLOAT_PI * inv_h;
     let max_linear = def.max_linear_speed;
     let max_bias = def.contact_push_max_velocity;
     let threshold = def.restitution_threshold;
     let workers = if bundle_count >= def.parallel_solve_bundles {
-        def.workers.min(ws.pool.max_workers()).max(1)
+        def.workers.min(max_workers).max(1)
     } else {
         1
     };
 
     if workers == 1 {
         let overflow = coloring.bundles_of(ContactColoring::OVERFLOW);
+        let regular = 0..overflow.start;
         for _ in 0..substeps {
             for (k, &body_id) in awake.iter().enumerate() {
                 let i = body_id as usize;
@@ -1455,97 +1718,99 @@ pub fn solve_step(
                 states[i].set_v(v);
                 states[i].set_w(w);
             }
-            warm_start_joints(joint_ws, states);
-            for k in overflow.clone() {
-                warm_start_bundle(states, &ws.bundles, &ws.bundle_points, k);
+            warm_start_joints(joint_ws, &mut states);
+            if !overflow.is_empty() {
+                warm_start_bundles(&mut states, &ws.bundles, &ws.bundle_points, overflow.clone());
             }
-            for k in 0..overflow.start {
-                warm_start_bundle(states, &ws.bundles, &ws.bundle_points, k);
+            if !regular.is_empty() {
+                warm_start_bundles(&mut states, &ws.bundles, &ws.bundle_points, regular.clone());
             }
-            solve_joints(joint_ws, states, true);
-            for k in overflow.clone() {
-                solve_bundle(
-                    states,
+            solve_joints(joint_ws, &mut states, true);
+            if !overflow.is_empty() {
+                solve_bundles::<true>(
+                    &mut states,
                     &mut ws.bundles,
                     &mut ws.bundle_points,
-                    k,
+                    overflow.clone(),
                     inv_h,
                     max_bias,
-                    true,
                 );
             }
-            for k in 0..overflow.start {
-                solve_bundle(
-                    states,
+            if !regular.is_empty() {
+                solve_bundles::<true>(
+                    &mut states,
                     &mut ws.bundles,
                     &mut ws.bundle_points,
-                    k,
+                    regular.clone(),
                     inv_h,
                     max_bias,
-                    true,
                 );
             }
             for &body_id in awake.iter() {
-                let i = body_id as usize;
-                let w = states[i].w();
+                let st = &mut states[body_id as usize];
+                let w = st.w();
                 if w.len_sq() > 0.0 {
-                    let dq = integrate_quat(states[i].dq_quat(), w, h);
-                    states[i].set_dq_quat(dq);
+                    let dq = integrate_quat(st.dq_quat(), w, h);
+                    st.set_dq_quat(dq);
                 }
-                states[i].dp4 += (h * states[i].v4) * F4::new(1.0, 1.0, 1.0, 0.0);
+                let dv = (h * st.v4) * F4::new(1.0, 1.0, 1.0, 0.0);
+                st.dp4 += dv;
             }
-            place_joints(joint_ws, states, h, joint_soft);
-            solve_joints(joint_ws, states, false);
-            for k in overflow.clone() {
-                solve_bundle(
-                    states,
+            place_joints(joint_ws, &states, h, joint_soft);
+            solve_joints(joint_ws, &mut states, false);
+            if !overflow.is_empty() {
+                solve_bundles::<false>(
+                    &mut states,
                     &mut ws.bundles,
                     &mut ws.bundle_points,
-                    k,
+                    overflow.clone(),
                     inv_h,
                     max_bias,
-                    false,
                 );
             }
-            for k in 0..overflow.start {
-                solve_bundle(
-                    states,
+            if !regular.is_empty() {
+                solve_bundles::<false>(
+                    &mut states,
                     &mut ws.bundles,
                     &mut ws.bundle_points,
-                    k,
+                    regular.clone(),
                     inv_h,
                     max_bias,
-                    false,
                 );
             }
         }
         store_joints(joint_ws);
-        for k in overflow.clone() {
-            restitution_bundle(states, &ws.bundles, &mut ws.bundle_points, k, threshold);
+        if !overflow.is_empty() {
+            restitution_bundles(
+                &mut states,
+                &ws.bundles,
+                &mut ws.bundle_points,
+                overflow.clone(),
+                threshold,
+            );
         }
-        for k in 0..overflow.start {
-            restitution_bundle(states, &ws.bundles, &mut ws.bundle_points, k, threshold);
+        if !regular.is_empty() {
+            restitution_bundles(
+                &mut states,
+                &ws.bundles,
+                &mut ws.bundle_points,
+                regular,
+                threshold,
+            );
         }
         store_bundles(0..bundle_count, contacts, &ws.bundles, &ws.bundle_points);
-        return;
+        return states;
     }
 
     if ws.atomic_states.len() < states.len() {
         ws.atomic_states
             .resize_with(states.len(), AtomicBodyState::default);
     }
-    for (dst, &src) in ws.atomic_states.iter().zip(states.iter()) {
-        dst.store_state(src);
-    }
     if ws.atomic_point_nimp.len() < point_count {
         ws.atomic_point_nimp
             .resize_with(point_count, AtomicF4::default);
         ws.atomic_point_maxn
             .resize_with(point_count, AtomicF4::default);
-    }
-    for i in 0..point_count {
-        ws.atomic_point_nimp[i].store(ws.bundle_points[i].n_imp);
-        ws.atomic_point_maxn[i].store(ws.bundle_points[i].max_n);
     }
     if ws.atomic_bundle_t1imp.len() < bundle_count {
         ws.atomic_bundle_t1imp
@@ -1555,17 +1820,14 @@ pub fn solve_step(
         ws.atomic_bundle_twistimp
             .resize_with(bundle_count, AtomicF4::default);
     }
-    for k in 0..bundle_count {
-        ws.atomic_bundle_t1imp[k].store(ws.bundles[k].t1_imp);
-        ws.atomic_bundle_t2imp[k].store(ws.bundles[k].t2_imp);
-        ws.atomic_bundle_twistimp[k].store(ws.bundles[k].twist_imp);
-    }
 
     let most_points = coloring.most_points();
+    let has_joints = !joint_ws.joint_bundles.is_empty();
     let job = SolveJob {
         bundles: core::mem::take(&mut ws.bundles),
         bundle_points: core::mem::take(&mut ws.bundle_points),
         velocity_steps: core::mem::take(&mut ws.velocity_steps),
+        states_in: states,
         atomic_states: core::mem::take(&mut ws.atomic_states),
         atomic_point_nimp: core::mem::take(&mut ws.atomic_point_nimp),
         atomic_point_maxn: core::mem::take(&mut ws.atomic_point_maxn),
@@ -1575,6 +1837,7 @@ pub fn solve_step(
         coloring: core::mem::replace(coloring, ContactColoring::new(most_points)),
         awake: core::mem::take(awake),
         joints: Mutex::new(core::mem::take(joint_ws)),
+        has_joints,
         substeps,
         h,
         inv_h,
@@ -1585,11 +1848,12 @@ pub fn solve_step(
         joint_soft,
     };
 
-    let done = ws.pool.run(workers, job);
+    let done = run_job(workers, job);
 
     ws.bundles = done.bundles;
     ws.bundle_points = done.bundle_points;
     ws.velocity_steps = done.velocity_steps;
+    let mut states_out = done.states_in;
     ws.atomic_states = done.atomic_states;
     ws.atomic_point_nimp = done.atomic_point_nimp;
     ws.atomic_point_maxn = done.atomic_point_maxn;
@@ -1600,7 +1864,7 @@ pub fn solve_step(
     *awake = done.awake;
     *joint_ws = done.joints.into_inner().unwrap();
 
-    for (dst, src) in states.iter_mut().zip(ws.atomic_states.iter()) {
+    for (dst, src) in states_out.iter_mut().zip(ws.atomic_states.iter()) {
         *dst = src.load_state();
     }
     store_bundles_from_atomic(
@@ -1613,6 +1877,7 @@ pub fn solve_step(
         &ws.atomic_bundle_t2imp,
         &ws.atomic_bundle_twistimp,
     );
+    states_out
 }
 
 #[cfg(test)]

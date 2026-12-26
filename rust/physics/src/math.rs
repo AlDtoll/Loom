@@ -4,6 +4,7 @@ pub const LINEAR_SLOP: f32 = 0.005;
 pub const SPECULATIVE_DISTANCE: f32 = 4.0 * LINEAR_SLOP;
 pub const AABB_MARGIN: f32 = 0.1;
 pub const HUGE: f32 = 1e18;
+pub const SWIFT_FLOAT_PI: f32 = f32::from_bits(0x4049_0fda);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct V3 {
@@ -267,7 +268,7 @@ impl Neg for V3 {
     type Output = Self;
     #[inline(always)]
     fn neg(self) -> Self {
-        Self::new(-self.x, -self.y, -self.z)
+        Self::new(0.0 - self.x, 0.0 - self.y, 0.0 - self.z)
     }
 }
 
@@ -413,12 +414,12 @@ impl Neg for D3 {
     type Output = Self;
     #[inline(always)]
     fn neg(self) -> Self {
-        Self::new(-self.x, -self.y, -self.z)
+        Self::new(0.0 - self.x, 0.0 - self.y, 0.0 - self.z)
     }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[repr(align(16))]
+#[repr(C, align(16))]
 pub struct F4(pub [f32; 4]);
 
 impl F4 {
@@ -526,6 +527,61 @@ impl F4 {
     }
 
     #[inline(always)]
+    pub fn select_ge(a: Self, b: Self, when_ge: Self, when_lt: Self) -> Self {
+        Self([
+            if a.0[0] >= b.0[0] { when_ge.0[0] } else { when_lt.0[0] },
+            if a.0[1] >= b.0[1] { when_ge.0[1] } else { when_lt.0[1] },
+            if a.0[2] >= b.0[2] { when_ge.0[2] } else { when_lt.0[2] },
+            if a.0[3] >= b.0[3] { when_ge.0[3] } else { when_lt.0[3] },
+        ])
+    }
+
+    #[inline(always)]
+    pub fn select_gt_val(a: Self, b: Self, when_gt: Self, when_le: Self) -> Self {
+        Self([
+            if a.0[0] > b.0[0] { when_gt.0[0] } else { when_le.0[0] },
+            if a.0[1] > b.0[1] { when_gt.0[1] } else { when_le.0[1] },
+            if a.0[2] > b.0[2] { when_gt.0[2] } else { when_le.0[2] },
+            if a.0[3] > b.0[3] { when_gt.0[3] } else { when_le.0[3] },
+        ])
+    }
+
+    #[inline(always)]
+    pub fn select_lt_val(a: Self, b: Self, when_lt: Self, when_ge: Self) -> Self {
+        Self([
+            if a.0[0] < b.0[0] { when_lt.0[0] } else { when_ge.0[0] },
+            if a.0[1] < b.0[1] { when_lt.0[1] } else { when_ge.0[1] },
+            if a.0[2] < b.0[2] { when_lt.0[2] } else { when_ge.0[2] },
+            if a.0[3] < b.0[3] { when_lt.0[3] } else { when_ge.0[3] },
+        ])
+    }
+
+    #[inline(always)]
+    pub fn select_le_val(a: Self, b: Self, when_le: Self, when_gt: Self) -> Self {
+        Self([
+            if a.0[0] <= b.0[0] { when_le.0[0] } else { when_gt.0[0] },
+            if a.0[1] <= b.0[1] { when_le.0[1] } else { when_gt.0[1] },
+            if a.0[2] <= b.0[2] { when_le.0[2] } else { when_gt.0[2] },
+            if a.0[3] <= b.0[3] { when_le.0[3] } else { when_gt.0[3] },
+        ])
+    }
+
+    #[inline(always)]
+    pub fn select_eq_val(a: Self, b: Self, when_eq: Self, when_ne: Self) -> Self {
+        Self([
+            if a.0[0] == b.0[0] { when_eq.0[0] } else { when_ne.0[0] },
+            if a.0[1] == b.0[1] { when_eq.0[1] } else { when_ne.0[1] },
+            if a.0[2] == b.0[2] { when_eq.0[2] } else { when_ne.0[2] },
+            if a.0[3] == b.0[3] { when_eq.0[3] } else { when_ne.0[3] },
+        ])
+    }
+
+    #[inline(always)]
+    pub fn neg_mul_add(self, b: Self, c: Self) -> Self {
+        fused_neg_mul_add_f4(self, b, c)
+    }
+
+    #[inline(always)]
     pub fn mul_add(self, b: Self, c: Self) -> Self {
         fused_mul_add_f4(self, b, c)
     }
@@ -598,6 +654,23 @@ fn fused_mul_add_f4_exact(a: F4, b: F4, c: F4) -> F4 {
         a.0[2].mul_add(b.0[2], c.0[2]),
         a.0[3].mul_add(b.0[3], c.0[3]),
     ])
+}
+
+#[inline(always)]
+pub fn fused_neg_mul_add_f4(a: F4, b: F4, c: F4) -> F4 {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+    {
+        fused_mul_add_f4(-a, b, c)
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "fma"))))]
+    {
+        F4([
+            (-a.0[0]).mul_add(b.0[0], c.0[0]),
+            (-a.0[1]).mul_add(b.0[1], c.0[1]),
+            (-a.0[2]).mul_add(b.0[2], c.0[2]),
+            (-a.0[3]).mul_add(b.0[3], c.0[3]),
+        ])
+    }
 }
 
 #[inline(always)]
@@ -1157,9 +1230,12 @@ impl Aabb {
 
     #[inline(always)]
     pub fn overlaps(self, b: Self) -> bool {
-        let a = self.lower.max(b.lower);
-        let c = self.upper.min(b.upper);
-        a.x <= c.x && a.y <= c.y && a.z <= c.z
+        self.lower.x <= b.upper.x
+            && b.lower.x <= self.upper.x
+            && self.lower.y <= b.upper.y
+            && b.lower.y <= self.upper.y
+            && self.lower.z <= b.upper.z
+            && b.lower.z <= self.upper.z
     }
 
     #[inline(always)]

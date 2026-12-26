@@ -440,9 +440,19 @@ impl BoxTree {
     where
         F: FnMut(i32),
     {
+        let nodes = &self.nodes;
         let mut i = self.root;
-        while let Some(item) = self.next(&mut i, |node_bounds| node_bounds.overlaps(bounds)) {
-            body(item);
+        while i != -1 {
+            let node = &nodes[i as usize];
+            if !node.bounds.overlaps(bounds) {
+                i = self.following(i, node.parent);
+            } else if node.is_leaf() {
+                let data = node.data;
+                i = self.following(i, node.parent);
+                body(data);
+            } else {
+                i = node.child2;
+            }
         }
     }
 }

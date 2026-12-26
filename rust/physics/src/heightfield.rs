@@ -295,6 +295,18 @@ impl HeightfieldPatch {
             }
         };
         let z_cells = cells(z0 + dz.min(0.0), z1 + dz.max(0.0), &self.z);
+        let width = self.x.end - self.x.start;
+        let cols = samples.columns;
+        let heights = &samples.heights;
+        let cell_x = self.cell.x;
+        let cell_y = self.cell.y;
+        let cell_z = self.cell.z;
+        let low_y = sweep.lower.y;
+        let high_y = sweep.upper.y;
+        let has_step = samples.step > 0.0;
+        let step = samples.step;
+        let x_start = self.x.start;
+        let z_start = self.z.start;
         for j in z_cells {
             let mut enter: f32 = 0.0;
             let mut exit: f32 = 1.0;
@@ -309,31 +321,45 @@ impl HeightfieldPatch {
                 x1 + (dx * enter).max(dx * exit),
                 &self.x,
             );
-            for i in x_cells {
-                self.visit_cell(samples, i, j, sweep.lower.y, sweep.upper.y, &mut triangle);
+            if x_cells.is_empty() {
+                continue;
             }
-        }
-    }
-
-    fn visit_cell(
-        &self,
-        samples: &HeightSamples,
-        i: usize,
-        j: usize,
-        low_y: f32,
-        high_y: f32,
-        triangle: &mut impl FnMut(V3, V3, V3, u32),
-    ) {
-        let (a, b, c, d) = self.corners(samples, i, j);
-        let width = self.x.end - self.x.start;
-        let key = (((j - self.z.start) * width + i - self.x.start) as u32) * 2;
-        let low = b.y.min(c.y);
-        let high = b.y.max(c.y);
-        if a.y.max(high) >= low_y && a.y.min(low) <= high_y {
-            triangle(a, c, b, key);
-        }
-        if d.y.max(high) >= low_y && d.y.min(low) <= high_y {
-            triangle(b, c, d, key + 1);
+            let row0 = &heights[j * cols..(j + 1) * cols];
+            let row1 = &heights[(j + 1) * cols..(j + 2) * cols];
+            let back = (j as f32) * cell_z;
+            let front = ((j + 1) as f32) * cell_z;
+            let row_key_base = (j - z_start) * width;
+            for i in x_cells {
+                let raw0 = row0[i];
+                let raw1 = row0[i + 1];
+                let raw2 = row1[i];
+                let raw3 = row1[i + 1];
+                let (h0, h1, h2, h3) = if has_step {
+                    (
+                        (raw0 / step).round() * step * cell_y,
+                        (raw1 / step).round() * step * cell_y,
+                        (raw2 / step).round() * step * cell_y,
+                        (raw3 / step).round() * step * cell_y,
+                    )
+                } else {
+                    (raw0 * cell_y, raw1 * cell_y, raw2 * cell_y, raw3 * cell_y)
+                };
+                let left = (i as f32) * cell_x;
+                let right = ((i + 1) as f32) * cell_x;
+                let a = V3::new(left, h0, back);
+                let b = V3::new(right, h1, back);
+                let c = V3::new(left, h2, front);
+                let d = V3::new(right, h3, front);
+                let key = ((row_key_base + i - x_start) as u32) * 2;
+                let low = h1.min(h2);
+                let high = h1.max(h2);
+                if h0.max(high) >= low_y && h0.min(low) <= high_y {
+                    triangle(a, c, b, key);
+                }
+                if h3.max(high) >= low_y && h3.min(low) <= high_y {
+                    triangle(b, c, d, key + 1);
+                }
+            }
         }
     }
 

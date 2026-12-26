@@ -22,7 +22,7 @@ use crate::shapes::{
     Edge, Face, Geometry, GeometryRows, HullBuild, HullBuilder, MAX_POLY_FACES, MAX_POLY_VERTICES,
     Mass, MassData, PolyData, Proxy, ShapeKind,
 };
-use crate::solver::{SolverWorkspace, solve_step};
+use crate::solver::{SolveJob, SolverWorkspace, solve_step_with_runner, solve_worker_entry};
 use crate::tree::BoxTree;
 use crate::workers::{StageRunner, StageSync, ThreadPool};
 use crate::world_types::{
@@ -140,13 +140,19 @@ struct ContinuousJob {
 enum WorldJob {
     Pairs(PairsJob),
     Collide(CollideJob),
+    Solve(SolveJob),
     Finalize(FinalizeJob),
     Continuous(ContinuousJob),
 }
 
 fn world_job_entry(worker: usize, workers: usize, sync: &StageSync, job: &WorldJob) {
+    if let WorldJob::Solve(j) = job {
+        solve_worker_entry(worker, workers, sync, j);
+        return;
+    }
     let runner = StageRunner::new(sync, worker, workers);
     match job {
+        WorldJob::Solve(_) => unreachable!(),
         WorldJob::Pairs(j) => {
             let count = j.moves.len();
             let block_size = j.block_size;
@@ -178,6 +184,11 @@ fn world_job_entry(worker: usize, workers: usize, sync: &StageSync, job: &WorldJ
                 face_verts: &j.poly_face_verts,
                 edges: &j.poly_edges,
             };
+            let locked_hf: Vec<Option<(&HeightfieldPatch, std::sync::RwLockReadGuard<'_, HeightSamples>)>> =
+                j.heightfields
+                    .iter()
+                    .map(|e| e.as_ref().map(|(p, s)| (p, s.read().unwrap())))
+                    .collect();
             let mut guard = j.workers[worker].lock().unwrap();
             let CollideWorkerScratch { scratch, updates } = &mut *guard;
             updates.clear();
@@ -199,7 +210,7 @@ fn world_job_entry(worker: usize, workers: usize, sync: &StageSync, job: &WorldJ
                         &j.sims,
                         &j.polys,
                         rows,
-                        &j.heightfields,
+                        &locked_hf,
                         scratch,
                     );
                     updates.push((i, res, manifold, sat));
@@ -2142,7 +2153,9 @@ impl World {
         self.awake_body_count = self.awake.len();
         if !self.awake.is_empty() {
             let clamped_substeps = substeps.clamp(1, 16);
-            solve_step(
+            let pool = &self.pool;
+            let max_workers = pool.max_workers();
+            solve_step_with_runner(
                 &self.def,
                 &mut self.states,
                 &mut self.sims,
@@ -2155,6 +2168,13 @@ impl World {
                 &mut self.solver_ws,
                 dt,
                 clamped_substeps,
+                max_workers,
+                |workers, job| {
+                    let WorldJob::Solve(done) = pool.run(workers, WorldJob::Solve(job)) else {
+                        unreachable!()
+                    };
+                    done
+                },
             );
             let t3 = if self.profiling {
                 Some(Instant::now())
@@ -2223,7 +2243,7 @@ impl World {
         if count == 0 {
             return;
         }
-        let workers = if count >= 256 {
+        let workers = if count >= 512 {
             self.def.workers.min(self.pool.max_workers()).max(1)
         } else {
             1
@@ -2420,6 +2440,11 @@ impl World {
                 face_verts: &self.poly_face_verts,
                 edges: &self.poly_edges,
             };
+            let locked_hf: Vec<Option<(&HeightfieldPatch, std::sync::RwLockReadGuard<'_, HeightSamples>)>> =
+                self.heightfields
+                    .iter()
+                    .map(|e| e.as_ref().map(|(p, s)| (p, s.read().unwrap())))
+                    .collect();
             let scratch = &mut self.collide_workers[0].get_mut().unwrap().scratch;
             for i in 0..count {
                 let c = &mut self.contacts[i];
@@ -2439,7 +2464,7 @@ impl World {
                     &self.sims,
                     &self.polys,
                     rows,
-                    &self.heightfields,
+                    &locked_hf,
                     scratch,
                 );
                 c.manifold = manifold;
@@ -2742,7 +2767,7 @@ impl World {
         let count = self.fast.len();
         self.sweep_results.clear();
         self.sweep_results.resize(count, 0.0);
-        let workers = if count >= 32 {
+        let workers = if count >= 512 {
             self.def.workers.min(self.pool.max_workers()).max(1)
         } else {
             1
@@ -3042,7 +3067,7 @@ fn update_contact_parts(
     sims: &[BodySim],
     polys: &[PolyData],
     rows: GeometryRows<'_>,
-    heightfields: &[Option<HeightfieldEntry>],
+    heightfields: &[Option<(&HeightfieldPatch, std::sync::RwLockReadGuard<'_, HeightSamples>)>],
     scratch: &mut Scratch,
 ) -> u8 {
     let sa = &shapes[c.shape_a as usize];
@@ -3061,8 +3086,7 @@ fn update_contact_parts(
     let lm = if sb.kind == ShapeKind::Heightfield {
         let idx = sb.poly as usize;
         if idx < heightfields.len() {
-            if let Some((patch, samples_arc)) = &heightfields[idx] {
-                let guard = samples_arc.read().unwrap();
+            if let Some((patch, samples)) = &heightfields[idx] {
                 Collide::local_manifold(
                     sa,
                     xf_a,
@@ -3070,7 +3094,7 @@ fn update_contact_parts(
                     xf_b,
                     polys,
                     rows,
-                    Some((patch, &guard)),
+                    Some((patch, samples)),
                     scratch,
                     sat,
                 )

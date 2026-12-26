@@ -241,6 +241,7 @@ pub struct Profile {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C, align(64))]
 pub struct BodyState {
     pub v4: F4,
     pub w4: F4,

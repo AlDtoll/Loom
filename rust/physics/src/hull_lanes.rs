@@ -5,12 +5,12 @@ use crate::shapes::{GeometryRows, HullBuilder, LANES, MAX_POLY_VERTICES, PolyDat
 
 #[inline(always)]
 pub fn lane_min(a: F4, b: F4) -> F4 {
-    a.select_lt(b)
+    a.min(b)
 }
 
 #[inline(always)]
 pub fn lane_max(a: F4, b: F4) -> F4 {
-    a.select_gt(b)
+    a.max(b)
 }
 
 #[inline(always)]
@@ -515,30 +515,30 @@ impl HullLanes {
         let n = V3W::splat_v3(axis);
         let mut high = F4::splat(f32::NEG_INFINITY);
         let mut low = F4::splat(f32::INFINITY);
-        for k in 0..self.count {
-            high = lane_max(high, n.dot(self.corners[k]));
+        for c in &self.corners[..self.count] {
+            high = lane_max(high, n.dot(*c));
         }
-        for k in 0..other.count {
-            low = lane_min(low, n.dot(other.corners[k]));
+        for c in &other.corners[..other.count] {
+            low = lane_min(low, n.dot(*c));
         }
         lowest_f4(low) - highest_f4(high)
     }
 
-    #[inline(never)]
+    #[inline(always)]
     fn lowest_wide(&self, n: V3W) -> f32 {
         let mut low = F4::splat(f32::INFINITY);
-        for k in 0..self.count {
-            low = lane_min(low, n.dot(self.corners[k]));
+        for c in &self.corners[..self.count] {
+            low = lane_min(low, n.dot(*c));
         }
         lowest_f4(low)
     }
 
-    #[inline(never)]
+    #[inline(always)]
     fn interval_wide(&self, n: V3W) -> (f32, f32) {
         let mut low = F4::splat(f32::INFINITY);
         let mut high = F4::splat(f32::NEG_INFINITY);
-        for k in 0..self.count {
-            let x = n.dot(self.corners[k]);
+        for c in &self.corners[..self.count] {
+            let x = n.dot(*c);
             low = lane_min(low, x);
             high = lane_max(high, x);
         }
