@@ -175,7 +175,7 @@ fn settling(mass: f64, stiffness: f64, damping: f64) -> f64 {
     if decay > 0.0 { min(4.0, max(0.1, 1000_f64.ln() / decay)) } else { 2.0 }
 }
 
-fn spring_remaining(omega: f64, damping: f64, time: f64) -> f64 {
+pub(crate) fn spring_remaining(omega: f64, damping: f64, time: f64) -> f64 {
     if damping.is_nan() || damping >= 1.0 {
         return (-omega * time).exp() * (1.0 + omega * time);
     }

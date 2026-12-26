@@ -51,3 +51,5 @@ pub use swipe::{SwipeButton, SwipeGeometry, SwipeMotion, SwipeParameters, SwipeS
 pub use swipe_layout::{
     ButtonFrame, ButtonLabel, SwipeHeader, SwipeIcon, SwipeLayout, SwipeMetrics, icon_plays, icon_plays_in,
 };
+
+pub mod modal;
