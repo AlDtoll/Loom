@@ -102,7 +102,7 @@ impl Profile {
                 return Ok(module.clone());
             }
             if !(name.starts_with("./") || name.starts_with("../")) {
-                return Err(format!("unknown module {name}"));
+                return Err("expected a relative .loom module path or a built-in loom: module".into());
             }
             let base = importer.and_then(|s| Path::new(s).parent()).unwrap_or(root);
             let file = base.join(name).canonicalize().map_err(|e| e.to_string())?;
