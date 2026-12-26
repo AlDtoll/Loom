@@ -156,6 +156,7 @@ struct FrameState {
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
+    reused: Vec<Range<u32>>,
     lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
     pending: pending::Pending,
@@ -186,6 +187,7 @@ pub struct Session<'a> {
 }
 
 struct Turn<'a, 'd> {
+    reuse: Option<rows::Reuse<'a>>,
     ids: Identities,
     windows: HashMap<InstanceId, rows::Window>,
     animation_ms: u32,
@@ -737,6 +739,7 @@ impl<'a> Session<'a> {
             )?;
         }
         let mut turn = Turn {
+            reuse: None,
             ids: Identities::new(1),
             windows: HashMap::new(),
             animation_ms: 0,
@@ -837,6 +840,10 @@ impl<'a> Session<'a> {
         self.frame.changed.as_deref()
     }
 
+    pub fn reused_instances(&self) -> &[Range<u32>] {
+        &self.frame.reused
+    }
+
     pub fn next_deadline(&self) -> Option<f64> {
         self.frame
             .timers
@@ -864,6 +871,7 @@ impl<'a> Session<'a> {
             }
             self.frame.slots[index] = value;
             let mut turn = Turn {
+                reuse: None,
                 ids: Identities::new(1),
                 windows: HashMap::new(),
                 animation_ms: 0,
@@ -900,6 +908,7 @@ impl<'a> Session<'a> {
         })();
         match result {
             Ok(Some(patches)) => {
+                self.frame.reused.clear();
                 let changed = self.frame.changed.get_or_insert_with(Vec::new);
                 changed.clear();
                 for (id, property, value, reads) in patches {
@@ -1032,6 +1041,7 @@ impl<'a> Session<'a> {
                 .push(self.values().transfer(v, &mut next.arena, 0)?);
         }
         let mut turn = Turn {
+            reuse: None,
             ids: Identities::resume(self.next_identity, self.instances(), self.values())?,
             windows: self
                 .frame

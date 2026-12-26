@@ -938,3 +938,42 @@ fn supplied_unicode_keys_preserve_first_spelling_and_last_value_after_transfer()
     page.refresh_environment(Environment::default()).unwrap();
     assert_eq!(state(&page), "{item: {z: 3, é: 2}}");
 }
+
+#[test]
+fn scrolling_rebases_local_values_and_slot_subscriptions_in_both_directions() {
+    let data = bytes(
+        "4c4f4f4d04000a0006737566666978012108737769746368657209616c7465726e617465013f066f6666736574016101620163000401050203020405050603020002030201010306000702000101080501000706010206000003030001000101001000022700060305070508050928010001000d000001010200000700",
+    );
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Standard).unwrap(), Trust::App).unwrap();
+    let id = page.instances()[1].identity;
+    let labels = |s: &Session<'_>| {
+        s.properties()
+            .iter()
+            .filter(|p| p.key == 0)
+            .map(|p| s.values().text(p.value).unwrap())
+            .collect::<Vec<_>>()
+    };
+    page.step(&[Event::Rows(id, 0..2)]).unwrap();
+    assert_eq!(labels(&page), ["a!", "b!"]);
+    let kept = page.instances()[5].identity;
+    page.step(&[Event::Rows(id, 1..3)]).unwrap();
+    assert_eq!(page.reused_instances(), &[3..4]);
+    assert_eq!(kept, page.instances()[3].identity);
+    page.step(&[Event::Set(SlotId(0), Input::Text("x"))])
+        .unwrap();
+    assert_eq!(page.changed(), Some([3, 5].as_slice()));
+    assert!(page.reused_instances().is_empty());
+    assert_eq!(labels(&page), ["bx", "cx"]);
+    page.step(&[Event::Rows(id, 0..2)]).unwrap();
+    assert_eq!(page.reused_instances(), &[5..6]);
+    assert_eq!(kept, page.instances()[5].identity);
+    page.step(&[Event::Set(SlotId(1), Input::Bool(false))])
+        .unwrap();
+    assert_eq!(labels(&page), ["a?", "b?"]);
+    page.step(&[Event::RowsWith(id, 2..3, &[1])]).unwrap();
+    assert_eq!(page.reused_instances(), &[3..4]);
+    page.step(&[Event::Set(SlotId(2), Input::Text("y"))])
+        .unwrap();
+    assert_eq!(labels(&page), ["by", "cy"]);
+}

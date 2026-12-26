@@ -149,10 +149,20 @@ impl Identities {
     }
 
     pub(crate) fn resume(next: u64, prior: &[Instance], values: Values<'_>) -> Result<Self> {
+        Self::resume_indices(next, prior, values, 0..prior.len())
+    }
+
+    pub(crate) fn resume_indices(
+        next: u64,
+        prior: &[Instance],
+        values: Values<'_>,
+        indices: impl Iterator<Item = usize>,
+    ) -> Result<Self> {
         let mut ids = Self::new(next);
-        ids.old.reserve(prior.len());
+        ids.old.reserve(indices.size_hint().0);
         let mut left = STATE_BYTES;
-        for (index, i) in prior.iter().enumerate() {
+        for index in indices {
+            let i = &prior[index];
             ids.old
                 .entry(address(prior, index, values, &mut left)?)
                 .or_default()

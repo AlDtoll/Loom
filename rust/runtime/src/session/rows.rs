@@ -51,7 +51,98 @@ pub(super) struct List {
     pub(super) items: Value,
 }
 
+pub(super) struct Reuse<'a> {
+    previous: &'a FrameState,
+    children: HashMap<InstanceId, Range<usize>>,
+}
+
+fn reusable_children(frame: &FrameState) -> Option<HashMap<InstanceId, Range<usize>>> {
+    if frame.lists.len() != 1 || !frame.watches.is_empty() {
+        return None;
+    }
+    let list = frame.lists.values().next()?.instance;
+    let mut children = HashMap::new();
+    let mut at = list as usize + 1;
+    while let Some(row) = frame.instances.get(at) {
+        if row.parent != Some(list) {
+            break;
+        }
+        let start = at + 1;
+        at = start;
+        while frame
+            .instances
+            .get(at)
+            .is_some_and(|i| i.parent.is_some_and(|p| p > list))
+        {
+            at += 1;
+        }
+        children.insert(row.identity, start..at);
+    }
+    (!children.is_empty()).then_some(children)
+}
+
 impl Turn<'_, '_> {
+    fn reuse_children(&mut self, row: u32) -> Result<bool> {
+        let Some(cache) = &self.reuse else {
+            return Ok(false);
+        };
+        let instance = &self.state.instances[row as usize];
+        let Some(range) = cache.children.get(&instance.identity).cloned() else {
+            return Ok(false);
+        };
+        let old = cache.previous;
+        let old_root = range.start - 1;
+        if old.instances[old_root].row_index != instance.row_index
+            || old.instances[old_root].locals.slice(&old.locals)
+                != instance.locals.slice(&self.state.locals)
+        {
+            return Err(Error::Unsupported("rebind shifted keys"));
+        }
+        if self.state.instances.len() + range.len() > 100_000 {
+            return Err(Error::Limit("element count"));
+        }
+        let start = self.state.instances.len() as u32;
+        let mut work = range.len();
+        for child in &old.instances[range.clone()] {
+            let locals = child
+                .locals
+                .slice(&old.locals)
+                .ok_or(Error::InvalidReference)?;
+            let props = child
+                .properties
+                .slice(&old.properties)
+                .ok_or(Error::InvalidReference)?;
+            work += locals.len() + props.len();
+            let parent = child
+                .parent
+                .and_then(|p| p.checked_sub(old_root as u32))
+                .ok_or(Error::InvalidReference)?;
+            let mut item = Instance {
+                parent: Some(row + parent),
+                ..*child
+            };
+            item.locals.start = self.state.locals.len() as u32;
+            item.properties.start = self.state.properties.len() as u32;
+            self.state.locals.extend_from_slice(locals);
+            self.state.properties.extend_from_slice(props);
+            self.state.instances.push(item);
+        }
+        self.budget.charge(work)?;
+        if !range.is_empty() {
+            self.state
+                .reused
+                .push(start..self.state.instances.len() as u32);
+        }
+        self.state.dependencies.retain_range(
+            &old.dependencies,
+            range.start as u32..range.end as u32,
+            start,
+            &self.state.instances,
+            &old.instances,
+        );
+        Ok(true)
+    }
+
     fn in_list(&self, id: u32) -> bool {
         let mut parent = self.state.instances[id as usize].parent;
         while let Some(p) = parent {
@@ -148,6 +239,9 @@ impl Turn<'_, '_> {
             let key = self.row(node, items, i, &mut scope)?;
             self.state.dependencies.require_rebuild(&self.state.reads);
             let row = self.add(index, 19, Some(id), &scope, Some((i, key)))?;
+            if self.reuse_children(row)? {
+                continue;
+            }
             for &child in children {
                 self.build(child, Some(row), &scope, depth + 1)?;
             }
@@ -211,6 +305,7 @@ impl Session<'_> {
         work: impl FnOnce(&mut Turn<'_, '_>) -> Result<R>,
     ) -> Result<R> {
         let mut turn = Turn {
+            reuse: None,
             ids: Identities::new(1),
             windows: HashMap::new(),
             animation_ms: 0,
@@ -229,6 +324,22 @@ impl Session<'_> {
 
 impl Session<'_> {
     pub(super) fn update_windows(&mut self, events: &[Event<'_>]) -> Result<()> {
+        let reuse = if self.trust == Trust::App {
+            reusable_children(&self.frame)
+        } else {
+            None
+        };
+        match self.rebuild_windows(events, reuse) {
+            Err(Error::Unsupported("rebind shifted keys")) => self.rebuild_windows(events, None),
+            other => other,
+        }
+    }
+
+    fn rebuild_windows(
+        &mut self,
+        events: &[Event<'_>],
+        reuse: Option<HashMap<InstanceId, Range<usize>>>,
+    ) -> Result<()> {
         let revision = self
             .revision
             .checked_add(1)
@@ -250,7 +361,30 @@ impl Session<'_> {
             let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
             windows.insert(id, Window::checked(list.count, range.clone(), retained)?);
         }
-        let ids = Identities::resume(self.next_identity, self.instances(), self.values())?;
+        let ids = if let Some(ranges) = &reuse {
+            let mut end = 0;
+            let indices = self
+                .instances()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, i)| {
+                    if index < end {
+                        return None;
+                    }
+                    if let Some(children) = ranges.get(&i.identity) {
+                        end = children.end;
+                    }
+                    Some(index)
+                });
+            Identities::resume_indices(
+                self.next_identity,
+                self.instances(),
+                self.values(),
+                indices,
+            )?
+        } else {
+            Identities::resume(self.next_identity, self.instances(), self.values())?
+        };
         let mark = self.frame.arena.mark();
         let mut next = FrameState {
             slots: std::mem::take(&mut self.frame.slots),
@@ -262,7 +396,15 @@ impl Session<'_> {
             locals: Vec::with_capacity(self.frame.locals.len()),
             ..Default::default()
         };
+        if reuse.is_some() {
+            next.dependencies
+                .keep_structural_reads(&self.frame.dependencies);
+        }
         let mut turn = Turn {
+            reuse: reuse.map(|children| Reuse {
+                previous: &self.frame,
+                children,
+            }),
             ids,
             windows,
             budget,
