@@ -2297,13 +2297,16 @@ pub struct LoomTextExtent {
 
 #[ffi_export]
 pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, kern: f32) -> u32 {
+    shape_paragraph(text.to_str(), family.to_str(), size, weight, flags, kern)
+}
+
+fn shape_paragraph(text: &str, family: &str, size: f32, weight: f32, flags: u32, kern: f32) -> u32 {
     let _stage = stages::enter(stages::Stage::Shaping);
     let Some(system) = system() else { return 0 };
-    let text = text.to_str();
     if text.is_empty() || text.len() > MAX_TEXT {
         return 0;
     }
-    let mut style = text_style(family.to_str(), size, weight, flags, 0, 0., kern);
+    let mut style = text_style(family, size, weight, flags, 0, 0., kern);
     add_fallbacks(&mut style.font, text);
     let spans = [Span { range: 0..text.len(), style }];
     let shaper = Shaper { system: &system, text, spans: &spans, order: ReadingOrder::of(text), has_tabs: text.contains('\t') };

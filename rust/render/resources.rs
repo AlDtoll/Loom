@@ -161,3 +161,7 @@ impl Drop for DecodedPicture {
         }
     }
 }
+
+#[path = "paragraphs.rs"]
+mod paragraphs;
+pub use paragraphs::{Cluster, Paragraphs};
