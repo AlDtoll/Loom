@@ -25,3 +25,4 @@ pub mod catalog;
 pub mod mcp;
 pub mod sandbox;
 pub mod skin;
+pub mod runner;

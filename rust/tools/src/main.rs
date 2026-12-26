@@ -11,6 +11,55 @@ use std::{
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, args @ ..] if cmd == "test" => {
+            use loom_tools::{
+                arguments::{Arguments, OPTIONS},
+                docs::quote,
+                runner,
+            };
+            let json = args.iter().any(|s| s == "--json");
+            let result = (|| {
+                let mut options = OPTIONS.to_vec();
+                options.extend(["--filter", "--scenario"]);
+                let parsed = Arguments::parse("test", args, &options, &[])?;
+                parsed.require("test", 1..=1)?;
+                let configured = parsed.environment()?;
+                let path = std::path::Path::new(parsed.words[0])
+                    .canonicalize()
+                    .map_err(|_| format!("screen or path not found: {}", parsed.words[0]))?;
+                runner::run(
+                    &path,
+                    &configured.env,
+                    parsed.values.get("--filter").copied(),
+                    parsed.values.get("--scenario").copied(),
+                )
+            })();
+            match result {
+                Ok(report) => {
+                    println!(
+                        "{}",
+                        if json {
+                            report.json()
+                        } else {
+                            report.summary()
+                        }
+                    );
+                    if report.failed() == 0 {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(error) => {
+                    if json {
+                        println!("{{\"error\":{},\"ok\":false}}", quote(&error))
+                    } else {
+                        eprintln!("{error}")
+                    }
+                    ExitCode::FAILURE
+                }
+            }
+        }
         [cmd, args @ ..] if cmd == "skin-check" => {
             let Some(opts) = loom_tools::skin::Options::parse(args) else {
                 eprintln!("{}", loom_tools::skin::USAGE);

@@ -11,5 +11,4 @@ loom-compiler = { path = "../compiler" }
 loom-wire-bytes = { path = "../wire-bytes" }
 loom-vectors = { path = "../vectors" }
 
-[dev-dependencies]
 loom-runtime = { path = "../runtime" }
