@@ -1,0 +1,107 @@
+#![forbid(unsafe_code)]
+use loom_render::{Frame, list::Error, runtime::*};
+use loom_runtime::{
+    binary::DecodeProfile,
+    document::decode,
+    layout::{
+        box_model::Size,
+        engine::TextAnswer,
+        page::{PageLayout, TextHost, TextItem},
+    },
+    model::Trust,
+    session::Session,
+};
+
+struct Lines;
+impl TextHost for Lines {
+    fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+        TextAnswer {
+            size: Size {
+                width: item.text.encode_utf16().count() as f64 * 8.,
+                height: 16.,
+            },
+            reusable: true,
+        }
+    }
+    fn image(&mut self, _: &str) -> Size {
+        Size {
+            width: 16.,
+            height: 16.,
+        }
+    }
+}
+
+#[test]
+fn layout_display_is_borrowed_with_its_absolute_clips() {
+    let bytes = include_bytes!("../../../Tests/Fixtures/format/format.v9.loomb");
+    let mut session =
+        Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut display = Display::default();
+    let viewport = Size {
+        width: 400.,
+        height: 700.,
+    };
+    page.show(&mut session, &mut Lines, viewport).unwrap();
+    page.display(viewport, Grid::default(), &mut display);
+    let input = Input::from(&display);
+    input.validate().unwrap();
+    let Input::Runtime(frame) = input else {
+        panic!()
+    };
+    assert!(std::ptr::eq(frame.display, &display));
+    assert!(display.ops.iter().any(|op| matches!(op, Op::Text { .. })));
+    let full = display.ops.len();
+    page.display(
+        Size {
+            height: 1.,
+            ..viewport
+        },
+        Grid::default(),
+        &mut display,
+    );
+    Input::from(&display).validate().unwrap();
+    assert!(display.ops.len() < full);
+    assert!(display.layers.iter().all(|l| l.clip.height <= 1.));
+}
+
+#[test]
+fn malformed_runtime_tables_are_refused_before_indexing() {
+    let mut display = Display::default();
+    let frame = Frame {
+        width: 10.,
+        height: 20.,
+        ..Default::default()
+    };
+    let layer = DisplayLayer {
+        element: 1,
+        instance: 2,
+        frame,
+        clip: frame,
+        opacity: 1.,
+        ops: 0,
+    };
+    let op = Op::Fill {
+        frame,
+        color: [1., 0., 0.5, 0.5],
+        radius: 0.,
+        ellipse: true,
+    };
+    display.ops.push(op);
+    assert_eq!(Input::from(&display).validate(), Err(Error::Index));
+    display.layers.push(layer);
+    display.layers.push(DisplayLayer {
+        ops: u32::MAX,
+        ..layer
+    });
+    assert_eq!(Input::from(&display).validate(), Err(Error::Index));
+    display.layers[1].ops = 1;
+    display.layers.push(layer);
+    assert_eq!(Input::from(&display).validate(), Err(Error::Index));
+    display.layers.pop();
+    display.layers[0].opacity = f64::NAN;
+    assert_eq!(Input::from(&display).validate(), Err(Error::Geometry));
+    let rect = rectangle(op, 0.5).unwrap();
+    assert_eq!(rect.shape.radii, [5.; 4]);
+    assert_eq!(rect.color, 0xff008040);
+}

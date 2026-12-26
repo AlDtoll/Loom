@@ -178,7 +178,7 @@ impl Surface {
     }
 }
 
-fn frame_ok(frame: Frame) -> bool {
+pub(crate) fn frame_ok(frame: Frame) -> bool {
     [
         frame.x,
         frame.y,
@@ -276,11 +276,7 @@ impl DisplayList<'_> {
                 }
                 Command::Text(i) => {
                     let t = self.text.get(i as usize).ok_or(Error::Index)?;
-                    t.x.is_finite()
-                        && t.baseline.is_finite()
-                        && t.scale.is_finite()
-                        && t.scale > 0.0
-                        && opacity_ok(t.opacity)
+                    t.valid()
                 }
                 Command::Picture(i) => {
                     let p = self.pictures.get(i as usize).ok_or(Error::Index)?;
@@ -341,5 +337,15 @@ impl DisplayList<'_> {
             }
         }
         Ok(true)
+    }
+}
+
+impl TextLine {
+    pub fn valid(self) -> bool {
+        self.x.is_finite()
+            && self.baseline.is_finite()
+            && self.scale.is_finite()
+            && self.scale > 0.0
+            && opacity_ok(self.opacity)
     }
 }

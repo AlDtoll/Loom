@@ -1,0 +1,182 @@
+use super::*;
+use loom_render::runtime::{Align, Rgba};
+
+impl Bindings for Fixture {
+    fn corners(&self, layer: &DisplayLayer) -> Result<([f32; 4], bool), Error> {
+        let Command::Quad(i) = self.commands[layer.instance as usize] else {
+            return Err(Error::Index);
+        };
+        let shape = self.quads[i as usize].shape;
+        Ok((shape.radii, shape.smooth))
+    }
+    fn text(
+        &self,
+        layer: &DisplayLayer,
+        _: Frame,
+        _: Rgba,
+        _: Align,
+    ) -> Result<&[TextLine], Error> {
+        let Command::Text(i) = self.commands[layer.instance as usize] else {
+            return Err(Error::Index);
+        };
+        Ok(std::slice::from_ref(&self.text[i as usize]))
+    }
+    fn picture(&self, layer: &DisplayLayer, _: Frame) -> Result<Picture, Error> {
+        let Command::Picture(i) = self.commands[layer.instance as usize] else {
+            return Err(Error::Index);
+        };
+        Ok(self.pictures[i as usize])
+    }
+    fn vector(
+        &self,
+        layer: &DisplayLayer,
+        _: Frame,
+        id: u32,
+        _: Rgba,
+        _: Option<Rgba>,
+    ) -> Result<DisplayList<'_>, Error> {
+        let command = &self.commands[layer.instance as usize];
+        assert!(matches!(*command,Command::Path(index) if index==id));
+        Ok(DisplayList {
+            commands: std::slice::from_ref(command),
+            ..self.list()
+        })
+    }
+}
+
+pub(super) fn runtime(fixture: &Fixture) -> Display {
+    let mut display = Display::default();
+    let viewport = Frame {
+        x: 0.,
+        y: 0.,
+        width: 96.,
+        height: 72.,
+    };
+    let rgba = |color: u32| color.to_be_bytes().map(|c| f64::from(c) / 255.);
+    for (index, &cmd) in fixture.commands.iter().enumerate() {
+        let op = match cmd {
+            Command::Quad(i) => {
+                let q = fixture.quads[i as usize];
+                let frame = q.shape.frame;
+                let radius = f64::from(q.shape.radii[0]);
+                if q.border > 0. {
+                    assert_eq!(q.color, 0);
+                    Op::Stroke {
+                        frame,
+                        color: rgba(q.border_color),
+                        width: f64::from(q.border),
+                        radius,
+                    }
+                } else if radius != 0. {
+                    Op::Corners {
+                        frame,
+                        color: rgba(q.color),
+                    }
+                } else {
+                    Op::Fill {
+                        frame,
+                        color: rgba(q.color),
+                        radius,
+                        ellipse: false,
+                    }
+                }
+            }
+            Command::Text(_) => Op::Text {
+                frame: viewport,
+                color: [1.; 4],
+                align: Align::Start,
+            },
+            Command::Picture(i) => {
+                let shape = fixture.pictures[i as usize].shape;
+                Op::Picture {
+                    frame: shape.frame,
+                    radius: f64::from(shape.radii[0]),
+                }
+            }
+            Command::Path(i) => Op::Vector {
+                frame: viewport,
+                picture: i,
+                color: rgba(fixture.paths[i as usize].color),
+                tint: None,
+            },
+            _ => panic!("unbound operation"),
+        };
+        display.layers.push(DisplayLayer {
+            element: index as u32,
+            instance: index as u32,
+            frame: viewport,
+            clip: viewport,
+            opacity: 1.,
+            ops: display.ops.len() as u32,
+        });
+        display.ops.push(op);
+    }
+    display
+}
+
+#[test]
+fn runtime_clips_opacity_and_idle_revisions_match_command_tables() {
+    let mut renderer = Presenter::default();
+    let surface = Surface {
+        width: 96.,
+        height: 72.,
+        scale: 2.,
+        effects: false,
+    };
+    let mut revision = Revision {
+        display: 0,
+        resources: 1,
+        session: 1,
+    };
+    let commands = Fixture::read(
+        "clip 9 4 50 55 3\nopacity 0.625 2\nquad 0 0 50 62 0 ff0000ff 0 00000000\nquad 12 12 50 38 0 0000ffff 0 00000000",
+    );
+    assert_eq!(
+        renderer.update(surface, revision, commands.list()),
+        Ok(Damage::Full)
+    );
+    let mut display = Display::default();
+    let frame = commands.quads[0].shape.frame;
+    display.layers.push(DisplayLayer {
+        element: 0,
+        instance: 0,
+        frame,
+        clip: Frame {
+            x: 9.,
+            y: 4.,
+            width: 50.,
+            height: 55.,
+        },
+        opacity: 0.625,
+        ops: 0,
+    });
+    for quad in &commands.quads {
+        display.ops.push(Op::Fill {
+            frame: quad.shape.frame,
+            color: quad.color.to_be_bytes().map(|c| f64::from(c) / 255.),
+            radius: 0.,
+            ellipse: false,
+        });
+    }
+    revision.display += 1;
+    assert_eq!(
+        renderer.update(surface, revision, &display),
+        Ok(Damage::None)
+    );
+    display.layers[0].ops = 999;
+    assert_eq!(
+        renderer.update(surface, revision, &display),
+        Ok(Damage::None)
+    );
+    revision.display += 1;
+    assert_eq!(
+        renderer.update(surface, revision, &display),
+        Err(Error::Index)
+    );
+    display.layers[0].ops = 0;
+    display.ops.push(Op::Picture { frame, radius: 4. });
+    assert_eq!(
+        renderer.update(surface, revision, &display),
+        Err(Error::Resource)
+    );
+}

@@ -7,6 +7,11 @@ use crate::desktop::{glass, media, text};
 use gpui::{App, CornerCurve, Edges, Window, px, rgba};
 pub use loom_render::{Frame, TableRange, list::*};
 
+pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, RuntimeFrame};
+
+#[path = "runtime_batch.rs"]
+mod runtime_batch;
+
 use loom_render::clip::RoundedRect;
 
 #[path = "cut.rs"]
@@ -34,13 +39,13 @@ pub struct Presenter {
 }
 
 impl Presenter {
-    pub fn present(
+    pub fn present<'a>(
         &mut self,
         window: &mut Window,
         app: &mut App,
         surface: Surface,
         revision: Revision,
-        list: DisplayList<'_>,
+        list: impl Into<Input<'a>>,
     ) -> Result<Damage, Error> {
         if self.last == Some((surface, revision)) {
             return Ok(Damage::None);
@@ -59,22 +64,26 @@ impl Presenter {
         self.last = None;
     }
 
-    pub fn update(
+    pub fn update<'a>(
         &mut self,
         surface: Surface,
         revision: Revision,
-        list: DisplayList<'_>,
+        list: impl Into<Input<'a>>,
     ) -> Result<Damage, Error> {
         if self.last == Some((surface, revision)) {
             return Ok(Damage::None);
         }
         surface.validate()?;
+        let list = list.into();
         list.validate()?;
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(surface.effects);
         super::swap(&mut self.stage);
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
-        let compiled = Batch::new(list, surface.effects).submit();
+        let compiled = match list {
+            Input::Commands(commands) => Batch::new(commands, surface.effects).submit(),
+            Input::Runtime(frame) => runtime_batch::submit(frame, surface.effects),
+        };
         let committed = compiled.map(|()| {
             let next = super::end();
             let same_environment = self.last.is_some_and(|(previous, stamp)| {
@@ -306,19 +315,7 @@ impl<'a> Batch<'a> {
                 }
                 Command::Text(i) => {
                     let t = self.list.text[i as usize];
-                    if !text::batch::has_line(t.block, t.line) {
-                        return Err(Error::Resource);
-                    }
-                    super::loom_text_paint(
-                        t.block,
-                        t.line,
-                        t.x,
-                        t.baseline,
-                        t.scale,
-                        (f64::from(t.opacity) * opacity) as f32,
-                        t.tint.is_some(),
-                        t.tint.unwrap_or(0),
-                    );
+                    self.text(t, opacity)?;
                 }
                 Command::Picture(i) => {
                     self.picture(self.list.pictures[i as usize], opacity)?;
@@ -342,6 +339,23 @@ impl<'a> Batch<'a> {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn text(&self, t: TextLine, opacity: f64) -> Result<(), Error> {
+        if !text::batch::has_line(t.block, t.line) {
+            return Err(Error::Resource);
+        }
+        super::loom_text_paint(
+            t.block,
+            t.line,
+            t.x,
+            t.baseline,
+            t.scale,
+            (f64::from(t.opacity) * opacity) as f32,
+            t.tint.is_some(),
+            t.tint.unwrap_or(0),
+        );
         Ok(())
     }
 

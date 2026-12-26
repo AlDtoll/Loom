@@ -35,8 +35,15 @@ impl Render for ProofWindow {
                     display: 1,
                     resources: 1,
                 };
+                let input = match &fixture.runtime {
+                    Some(display) => Input::Runtime(RuntimeFrame {
+                        display,
+                        resources: fixture,
+                    }),
+                    None => Input::Commands(fixture.list()),
+                };
                 let result = renderer
-                    .present(window, app, surface, revision, fixture.list())
+                    .present(window, app, surface, revision, input)
                     .unwrap();
                 if result == Damage::None {
                     renderer.paint(window, app);

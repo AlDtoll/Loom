@@ -4,11 +4,17 @@ use loom_render::{TableRange, geometry::Affine};
 use safer_ffi::prelude::char_p;
 use std::{cell::RefCell, path::PathBuf};
 
+#[path = "runtime_tests.rs"]
+mod runtime_tests;
+
+const RUNTIME: &str = include_str!("proof/pixels/runtime.tsv");
+
 #[path = "presenter_tests.rs"]
 mod presenter_tests;
 
 #[derive(Default)]
 struct Fixture {
+    runtime: Option<Display>,
     commands: Vec<Command>,
     paths: Vec<Path>,
     verbs: Vec<u8>,
@@ -346,6 +352,9 @@ impl Fixture {
             };
             fixture.commands.push(cmd);
         }
+        if source == RUNTIME {
+            fixture.runtime = Some(runtime_tests::runtime(&fixture));
+        }
         fixture
     }
 }
@@ -412,6 +421,7 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
     let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     std::fs::create_dir_all(&out).unwrap();
     for (name, source) in [
+        ("runtime", RUNTIME),
         ("tiles", include_str!("proof/pixels/tiles.tsv")),
         ("masks", include_str!("proof/pixels/masks.tsv")),
         ("rings", include_str!("proof/pixels/rings.tsv")),
