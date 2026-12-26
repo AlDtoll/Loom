@@ -1,8 +1,10 @@
 mod appearance;
 mod changes;
 mod edits;
+mod list_ops;
 mod locals;
 mod row_edit;
+pub use list_ops::ListOp;
 mod row_facts;
 mod row_inputs;
 pub use row_edit::Edit;
@@ -118,6 +120,12 @@ pub enum Event<'a> {
     Rows(InstanceId, Range<u32>),
     RowsWith(InstanceId, Range<u32>, &'a [u32]),
     Set(SlotId, Input<'a>),
+    ListOps {
+        slot: SlotId,
+        field: Option<&'a str>,
+        generation: Option<u64>,
+        ops: &'a [ListOp<'a>],
+    },
     Source {
         slot: SlotId,
         generation: u64,
@@ -273,6 +281,10 @@ impl Turn<'_, '_> {
         let value = input.value(&self.doc.constants, &mut self.state.arena)?;
         let before = self.state.written.len();
         self.assign(slot, value)?;
+        self.notify_change(slot, before)
+    }
+
+    fn notify_change(&mut self, slot: SlotId, before: usize) -> Result<()> {
         if before != self.state.written.len()
             && let Some(handler) = self
                 .doc
@@ -1096,6 +1108,14 @@ impl<'a> Session<'a> {
         self.dispatch(events, &[])
     }
 
+    fn accepts_source(&self, slot: SlotId, generation: u64) -> bool {
+        self.document
+            .sources
+            .iter()
+            .zip(&self.frame.subscriptions)
+            .any(|(src, s)| src.slot == slot && s.generation == generation)
+    }
+
     fn dispatch(&mut self, events: &[Event<'_>], leaving: &[&appearance::View]) -> Result<()> {
         let idle = match events {
             [] => true,
@@ -1129,12 +1149,14 @@ impl<'a> Session<'a> {
                 Event::Source {
                     slot, generation, ..
                 },
-            ] => !self
-                .document
-                .sources
-                .iter()
-                .zip(&self.frame.subscriptions)
-                .any(|(src, s)| src.slot == *slot && s.generation == *generation),
+            ]
+            | [
+                Event::ListOps {
+                    slot,
+                    generation: Some(generation),
+                    ..
+                },
+            ] => !self.accepts_source(*slot, *generation),
             _ => false,
         };
         if idle {
@@ -1327,14 +1349,23 @@ impl<'a> Session<'a> {
                     generation,
                     value,
                 } => {
-                    let valid = self
-                        .document
-                        .sources
-                        .iter()
-                        .zip(&self.frame.subscriptions)
-                        .any(|(src, s)| src.slot == slot && s.generation == generation);
-                    if valid {
+                    if self.accepts_source(slot, generation) {
                         turn.deliver(slot, value)?;
+                    }
+                }
+                Event::ListOps {
+                    slot,
+                    field,
+                    generation,
+                    ops,
+                } => {
+                    if generation.is_some_and(|generation| !self.accepts_source(slot, generation)) {
+                        continue;
+                    }
+                    let before = turn.state.written.len();
+                    turn.list_ops(slot, field, ops)?;
+                    if generation.is_some() {
+                        turn.notify_change(slot, before)?;
                     }
                 }
                 Event::Set(slot, input) => {

@@ -3,7 +3,7 @@ use crate::document::Instruction;
 use crate::values::COLLECTION_LIMIT;
 
 impl Turn<'_, '_> {
-    fn write_record(&mut self, id: u32, key: StringId, value: Value) -> Result<Value> {
+    pub(super) fn write_record(&mut self, id: u32, key: StringId, value: Value) -> Result<Value> {
         let v = self.values();
         let (keys, items) = v.record(id)?;
         let at = v.field_position(keys, v.string(key)?)?;
