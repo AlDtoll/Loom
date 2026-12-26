@@ -155,11 +155,7 @@ impl Turn<'_, '_> {
             return Err(Error::Limit("timer limit"));
         }
         if let TimerTarget::State(s) = target {
-            *self
-                .state
-                .slots
-                .get_mut(s.0 as usize)
-                .ok_or(Error::InvalidReference)? = handle;
+            self.assign(s, handle)?;
         }
         target_local(target, handle, locals);
         if kind == 3 && handle != Value::Null {

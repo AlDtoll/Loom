@@ -521,3 +521,26 @@ fn tail_calls_have_an_independent_depth_budget_and_overflow_yields_null() {
         assert_eq!(s.values().text(s.properties()[0].value).unwrap(), result);
     }
 }
+
+#[test]
+fn height_dependencies_follow_helper_calls_but_ignore_label_updates() {
+    let data = bytes(
+        "4c4f4f4d0900050004726f7773056578747261046e6f7465016100000301060303020304030602031403050400040101000102000302000101060001010200030300020001030b01020010000327010028010122050201000d00000101020000070000",
+    );
+    let mut p = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let id = p.instances()[1].identity;
+    assert_eq!(p.row_facts_revision(id).unwrap(), 1);
+    assert_eq!(p.row_facts(id).unwrap().heights, [11., 12., 13.]);
+    p.step(&[Event::Rows(id, 1..3)]).unwrap();
+    p.step(&[Event::Set(SlotId(2), Input::Text("new"))])
+        .unwrap();
+    assert_eq!(p.slot_revision(SlotId(2)), Some(p.revision()));
+    assert_eq!(p.row_facts_revision(id).unwrap(), 1);
+    p.step(&[Event::Set(SlotId(1), Input::Int(20))]).unwrap();
+    assert_eq!(p.row_facts_revision(id).unwrap(), p.revision());
+    assert_eq!(p.row_facts(id).unwrap().heights, [21., 22., 23.]);
+    p.step(&[Event::Set(SlotId(0), Input::List(&[Input::Int(9)]))])
+        .unwrap();
+    assert_eq!(p.row_facts_revision(id).unwrap(), p.revision());
+    assert_eq!(p.row_facts(id).unwrap().heights, [29.]);
+}

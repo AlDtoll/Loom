@@ -1,6 +1,7 @@
 mod changes;
 mod edits;
 mod row_facts;
+mod row_inputs;
 pub use row_facts::RowFacts;
 mod rows;
 use crate::identity::{Identities, InstanceId};
@@ -140,6 +141,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
     lists: HashMap<InstanceId, rows::List>,
@@ -160,6 +162,7 @@ struct FrameState {
 }
 
 pub struct Session<'a> {
+    slot_revisions: Vec<u64>,
     document: Document<'a>,
     hosts: Hosts<'a>,
     live_sources: bool,
@@ -654,6 +657,7 @@ impl<'a> Session<'a> {
         turn.build(document.root, None, &[], 0)?;
         let next_identity = turn.ids.next();
         Ok(Self {
+            slot_revisions: vec![1; document.slots.len()],
             hosts,
             live_sources,
             next_identity,
@@ -758,6 +762,7 @@ impl<'a> Session<'a> {
                 }
                 changed.sort_unstable();
                 changed.dedup();
+                self.slot_revisions[index] = revision;
                 self.revision = revision;
                 Ok(())
             }
@@ -893,17 +898,13 @@ impl<'a> Session<'a> {
                         .zip(&self.frame.subscriptions)
                         .any(|(src, s)| src.slot == slot && s.generation == generation);
                     if valid {
-                        turn.state.slots[slot.0 as usize] =
-                            value.value(&self.document.constants, &mut turn.state.arena)?;
+                        let value = value.value(&self.document.constants, &mut turn.state.arena)?;
+                        turn.assign(slot, value)?;
                     }
                 }
                 Event::Set(slot, input) => {
                     let value = input.value(&self.document.constants, &mut turn.state.arena)?;
-                    *turn
-                        .state
-                        .slots
-                        .get_mut(slot.0 as usize)
-                        .ok_or(Error::InvalidReference)? = value;
+                    turn.assign(slot, value)?;
                 }
                 Event::Handler(name, args) => {
                     let Some(h) = self
@@ -978,12 +979,16 @@ impl<'a> Session<'a> {
         if self.live_sources {
             turn.sources(Some((&self.frame.subscriptions, self.values())))?;
         }
-        self.next_identity = turn.ids.next();
-        self.frame = next;
-        self.revision = self
+        let revision = self
             .revision
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
+        self.next_identity = turn.ids.next();
+        for slot in next.written.drain(..) {
+            self.slot_revisions[slot.0 as usize] = revision;
+        }
+        self.frame = next;
+        self.revision = revision;
         Ok(())
     }
 }

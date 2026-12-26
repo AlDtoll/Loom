@@ -141,6 +141,7 @@ impl Turn<'_, '_> {
                 )?;
             }
         }
+        self.state.written.push(slot);
         self.state.slots[slot.0 as usize] = value;
         self.state.animation_ms = self.state.animation_ms.max(self.animation_ms);
         Ok(())
