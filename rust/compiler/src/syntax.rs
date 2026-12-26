@@ -13,11 +13,48 @@ pub struct Location {
 pub const PX_CALL: &str = "#px";
 
 #[derive(Clone, Debug)]
+pub struct CaseName {
+    pub name: String,
+    pub loc: Location,
+}
+
+impl CaseName {
+    pub fn as_str(&self) -> &str {
+        &self.name
+    }
+}
+
+impl std::ops::Deref for CaseName {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.name
+    }
+}
+
+impl PartialEq<str> for CaseName {
+    fn eq(&self, other: &str) -> bool {
+        self.name == other
+    }
+}
+
+impl fmt::Display for CaseName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+impl From<&str> for CaseName {
+    fn from(name: &str) -> Self {
+        Self { name: name.into(), loc: Location::default() }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub enum Expr {
     Literal(Value),
     Ident(String, Location),
     Binding(String, Location),
-    EnumCase(String),
+    EnumCase(CaseName),
     Interpolation(Vec<Expr>),
     List(Vec<Expr>),
     Record(Vec<(String, Expr)>),

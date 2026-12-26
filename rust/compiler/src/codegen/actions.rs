@@ -250,7 +250,15 @@ impl Codegen<'_> {
                     if self.unrolling > 0
                         && let Some(value) = self.constant(c, &scope)?
                     {
-                        ops.extend(self.action_ops(if value.is_truthy() { t } else { o }, &scope)?);
+                        let branch = self.action_ops(if value.is_truthy() { t } else { o }, &scope)?;
+                        if branch.iter().any(|op| {
+                            matches!(op, ActionOp::Bind { .. } | ActionOp::Timer { target: TimerTarget::Bind, .. })
+                        }) {
+                            let cond = self.expr_ref(&Ast::Literal(Value::Bool(true)), &scope)?;
+                            ops.push(ActionOp::IfElse { cond, then: branch, otherwise: Vec::new() });
+                        } else {
+                            ops.extend(branch);
+                        }
                         continue;
                     }
                     let cond = self.expr_ref(c, &scope)?;

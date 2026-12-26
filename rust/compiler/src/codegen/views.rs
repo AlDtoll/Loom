@@ -201,7 +201,7 @@ fn axis_of(
     for a in args.drain(..) {
         let labelled = a.label.as_deref() == Some("axis");
         let axis = match (&a.value, a.label.is_none() || labelled) {
-            (ArgValue::Expr(Ast::EnumCase(v)), true) => v.clone(),
+            (ArgValue::Expr(Ast::EnumCase(v)), true) => v.to_string(),
             (ArgValue::Expr(Ast::Literal(Value::String(v))), true) if labelled => v.to_string(),
             (ArgValue::Expr(_), true) if labelled => {
                 return Err(error(format!("{what} axis must be .horizontal or .vertical"), Some(loc)));

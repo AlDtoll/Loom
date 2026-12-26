@@ -37,7 +37,7 @@ const VERTICAL_PADDING: [&str; 5] = ["top", "bottom", "v", "vertical", "all"];
 
 fn theme_leaves(e: &Ast, out: &mut Vec<String>) {
     match e {
-        Ast::EnumCase(name) => out.push(name.clone()),
+        Ast::EnumCase(name) => out.push(name.to_string()),
         Ast::Literal(Value::String(s)) => out.push(s.to_string()),
         Ast::Ternary(_, a, b) | Ast::Binary(BinaryOp::Coalesce, a, b) => {
             theme_leaves(a, out);
@@ -161,7 +161,7 @@ pub(super) fn edit_distance(a: &str, b: &str) -> usize {
 
 fn literal_color_token(m: &Modifier) -> Option<String> {
     match m.args.first().map(|a| &a.value) {
-        Some(ArgValue::Expr(Ast::EnumCase(s))) => Some(s.clone()),
+        Some(ArgValue::Expr(Ast::EnumCase(s))) => Some(s.to_string()),
         Some(ArgValue::Expr(Ast::Literal(Value::String(s)))) => Some(s.to_string()),
         _ => None,
     }
@@ -280,7 +280,7 @@ impl Codegen<'_> {
             }
             let name = match m.args.first().map(|a| &a.value) {
                 Some(ArgValue::Expr(Ast::Literal(Value::String(s)))) => s.to_string(),
-                Some(ArgValue::Expr(Ast::EnumCase(s))) => s.clone(),
+                Some(ArgValue::Expr(Ast::EnumCase(s))) => s.to_string(),
                 _ => continue,
             };
             if !TEXT_TRANSITIONS.contains(&name.as_str()) {

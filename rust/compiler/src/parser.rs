@@ -1650,10 +1650,11 @@ impl Parser {
 
     #[inline(never)]
     fn enum_case(&mut self) -> Result<Expr> {
+        let loc = self.loc();
         self.next();
         let name = self.ident()?;
         if !self.is_symbol("(") {
-            return Ok(Expr::EnumCase(name));
+            return Ok(Expr::EnumCase(crate::syntax::CaseName { name, loc }));
         }
         self.next();
         let mut fields = vec![("case".to_string(), Expr::Literal(Value::string(&name)))];

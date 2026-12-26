@@ -454,3 +454,24 @@ SVG("icons/logo.svg") }"#;
         assert!(compile(r#"Svg("<svg width='1' height='1'/>")"#, &options).is_ok());
     }
 }
+
+#[test]
+fn document_event_parameter_limits() {
+    for (name, params, count, expected) in [
+        ("liveScroll", "phase, y, id, t", 4, "phase, y, id, t"),
+        ("windowInput", "a, b, c, d, e, f, g", 7, "kind, dx, dy, phase, precise, over, momentum"),
+    ] {
+        assert!(compiled(&format!("on {name}({params}) {{}}\nText(\"x\")")).is_ok());
+        let source = format!("on {name}({params}, extra) {{}}\nText(\"x\")");
+        assert_eq!(
+            compiled(&source).err().unwrap().to_string(),
+            format!("1:4: on {name} receives at most {count} arguments: {expected}")
+        );
+    }
+}
+
+#[test]
+fn declared_enum_case_checked_inside_higher_order_function() {
+    let source = "enum Tab { all, unread }\nfunc badge(tab: Tab, format: fn) = format(tab == .missing)\nText(badge(.all, x => str(x)))";
+    assert_eq!(compiled(source).err().unwrap().to_string(), "2:50: unknown case missing on Tab");
+}

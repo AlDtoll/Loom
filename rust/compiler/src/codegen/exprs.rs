@@ -198,11 +198,15 @@ impl Codegen<'_> {
     fn check_enum_comparison(&self, a: &Ast, b: &Ast, scope: &Scope) -> Result<()> {
         let left = self.type_of(a, scope, 0).unwrapped().clone();
         let right = self.type_of(b, scope, 0).unwrapped().clone();
-        if matches!(self.declaration(&left), Some(TypeShape::Enumeration(_))) && matches!(b, Ast::EnumCase(_)) {
-            self.require_type(b, &left, scope, None, 0)?;
+        if matches!(self.declaration(&left), Some(TypeShape::Enumeration(_)))
+            && let Ast::EnumCase(case) = b
+        {
+            self.require_type(b, &left, scope, Some(case.loc), 0)?;
         }
-        if matches!(self.declaration(&right), Some(TypeShape::Enumeration(_))) && matches!(a, Ast::EnumCase(_)) {
-            self.require_type(a, &right, scope, None, 0)?;
+        if matches!(self.declaration(&right), Some(TypeShape::Enumeration(_)))
+            && let Ast::EnumCase(case) = a
+        {
+            self.require_type(a, &right, scope, Some(case.loc), 0)?;
         }
         Ok(())
     }
@@ -495,7 +499,18 @@ impl Codegen<'_> {
             if parameters.len() != args.len() {
                 return Err(error(format!("wrong number of closure arguments for {name}"), Some(l)));
             }
-            return self.emit_scoped_call(args, parameters, body, scope, &closure_scope, HashMap::new(), code, l);
+            return self.emit_scoped_call(
+                args,
+                parameters,
+                body,
+                scope,
+                &closure_scope,
+                HashMap::new(),
+                &HashMap::new(),
+                &[],
+                code,
+                l,
+            );
         }
         let resolved = self.symbol(name, scope.module());
         if self.file.function_types.get(&resolved).is_some_and(|t| t.is_higher_order()) {
@@ -900,11 +915,15 @@ impl Codegen<'_> {
         if matches!(e, Ast::Lambda(..)) {
             return Some((e.clone(), scope.clone()));
         }
-        if let Ast::Ident(name, _) = e
-            && let Some((body, caller)) = scope.lookup_param(name)
-            && matches!(body, Ast::Lambda(..))
-        {
-            return Some((body, caller));
+        if let Ast::Ident(name, _) = e {
+            let mut current = scope.lookup_param(name)?;
+            loop {
+                match &current.0 {
+                    Ast::Lambda(..) => return Some(current),
+                    Ast::Ident(next, _) => current = current.1.lookup_param(next)?,
+                    _ => return None,
+                }
+            }
         }
         None
     }
@@ -928,6 +947,7 @@ impl Codegen<'_> {
         }
         let generics = self.generic_bindings(&types, &function.params, args, scope, Some(loc), 0)?;
         let mut bound: HashMap<String, (Ast, Scope)> = HashMap::new();
+        let mut declared_types = HashMap::new();
         let mut values = Vec::new();
         let mut names = Vec::new();
         for (parameter, argument) in function.params.iter().zip(args) {
@@ -941,12 +961,33 @@ impl Codegen<'_> {
                 }
                 let expected = substitute(annotation, &types.generics, &generics);
                 self.require_type(argument, &expected, scope, Some(loc), 0)?;
+                declared_types.insert(parameter.clone(), expected);
             }
             values.push(argument.clone());
             names.push(parameter.clone());
         }
         let declaration = Scope::root(self.origin(&symbol));
-        self.emit_scoped_call(&values, &names, &function.body, scope, &declaration, bound, code, loc)
+        let unbound = types.generics.iter().filter(|k| !generics.contains_key(*k)).cloned().collect();
+        let mut lets = self.file.func_bindings.get(&symbol).cloned().unwrap_or_default();
+        for binding in &mut lets {
+            binding.declared = binding
+                .declared
+                .as_ref()
+                .filter(|ty| substitute(ty, &unbound, &HashMap::new()) == **ty)
+                .map(|ty| substitute(ty, &types.generics, &generics));
+        }
+        self.emit_scoped_call(
+            &values,
+            &names,
+            &function.body,
+            scope,
+            &declaration,
+            bound,
+            &declared_types,
+            &lets,
+            code,
+            loc,
+        )
     }
 
     fn emit_scoped_call(
@@ -957,6 +998,8 @@ impl Codegen<'_> {
         caller: &Scope,
         closure_scope: &Scope,
         bindings: HashMap<String, (Ast, Scope)>,
+        declared_types: &HashMap<String, LoomType>,
+        lets: &[crate::syntax::PureBinding],
         code: &mut Vec<Instr>,
         loc: Location,
     ) -> Result<()> {
@@ -977,14 +1020,30 @@ impl Codegen<'_> {
                     Box::new(Ast::Literal(Value::Int(index as i64))),
                 );
                 body_scope.set_param(name, argument, frame.clone());
-                body_scope.set_type(name, Some(self.type_of(&args[index], caller, 0)));
+                let inferred = self.type_of(&args[index], caller, 0);
+                let ty = declared_types
+                    .get(name)
+                    .filter(|t| !self.compatible(&inferred, t.unwrapped()))
+                    .cloned()
+                    .unwrap_or(inferred);
+                body_scope.set_type(name, Some(ty));
             }
             for arg in args {
                 self.emit(arg, caller, code)?;
             }
             code.push(Instr::MakeList(args.len() as u16));
             code.push(Instr::MakeList(1));
-            let reference = self.expr_ref(body, &body_scope)?;
+            let reference = if lets.is_empty() {
+                self.expr_ref(body, &body_scope)?
+            } else {
+                let size = body_scope.local_count() as usize + lets.len();
+                if size > 64 {
+                    return Err(error("closure expands too deeply", Some(loc)));
+                }
+                let mut frame = vec![Instr::Frame(size as u8)];
+                self.emit_pure_bindings(lets, body, None, &BTreeSet::new(), &body_scope, loc, &mut frame)?;
+                self.intern(frame)
+            };
             code.push(Instr::Each(EachOp::Map, reference, caller.local_count() as u8));
             code.push(Instr::Push(Value::Int(0)));
             code.push(Instr::Index);

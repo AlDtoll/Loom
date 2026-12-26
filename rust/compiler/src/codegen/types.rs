@@ -274,7 +274,8 @@ impl Codegen<'_> {
                     }
                     return Ok(());
                 }
-                (TypeShape::Enumeration(cases), Ast::EnumCase(name)) => {
+                (TypeShape::Enumeration(cases), Ast::EnumCase(case)) => {
+                    let name = &case.name;
                     if !cases.contains(name) {
                         return Err(error(format!("unknown case {name} on {expected}"), loc));
                     }
@@ -308,7 +309,7 @@ impl Codegen<'_> {
         }
     }
 
-    fn compatible(&self, actual: &LoomType, expected: &LoomType) -> bool {
+    pub(super) fn compatible(&self, actual: &LoomType, expected: &LoomType) -> bool {
         if actual == expected
             || self.canonical(actual) == self.canonical(expected)
             || *actual == LoomType::Unknown

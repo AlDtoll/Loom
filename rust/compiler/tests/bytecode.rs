@@ -476,6 +476,14 @@ fn swift_wire_format() {
             "VStack { Svg(\"<svg viewBox='0 0 2 2'><rect width='2' height='2'/></svg>\")\nSvg(\"<svg viewBox='0 0 2 2'><rect width='2' height='2'/></svg>\") }\n",
             "4c4f4f4d050001000000000000031d000170000300001d0001700003000000000002000102000007000100000000400000004000000000000000000000004000000040050005000101010408000000000000000000000040000000000000004000000040000000000000004000000000000100000000803f0000050001000000ff0000803f00",
         ),
+        (
+            "state total = 0\nVStack {\n    inline for item in [[\"big\": true]] {\n        Button(\"Go\") {\n            if item.big {\n                let step = 10\n                total += step\n            }\n            let extra = 1\n            total += extra\n        }.id(\"go\")\n    }\n}\n",
+            "4c4f4f4d0400080005746f74616c02476f066d656469756d0a616363656e745465787406616363656e740c706f696e74696e6748616e6402676f000101030000040100031403010002000600010002010003020103070202090000000100090300000103030002000005021b0003020007000b2303001900031a1a00050312000504040003180500030c11000505130003105100040ad7a3703d0aef3fb500050630000507010000000001010200000700",
+        ),
+        (
+            "state total = 2\ncomponent Tag(value, caption) { Text(caption(value)) }\nVStack {\n    let label = n => \"#\" + str(n)\n    Tag(value: total, caption: label)\n}\n",
+            "4c4f4f4d0400030005746f74616c0123000101030400020600050202000003000409010106000601000b010b010f0000000003000400020300010001010000000001000100000700",
+        ),
     ];
     for (source, expected) in cases {
         let result = compile(source, &options).unwrap();

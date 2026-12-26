@@ -1019,6 +1019,17 @@ impl<'a> Codegen<'a> {
             if h.params.len() > 16 {
                 return Err(error(format!("handler {} takes at most 16 parameters", h.name), Some(h.loc)));
             }
+            let names: &[&str] = match h.name.as_str() {
+                "liveScroll" => &["phase", "y", "id", "t"],
+                "windowInput" => &["kind", "dx", "dy", "phase", "precise", "over", "momentum"],
+                _ => &[],
+            };
+            if !names.is_empty() && h.params.len() > names.len() {
+                return Err(error(
+                    format!("on {} receives at most {} arguments: {}", h.name, names.len(), names.join(", ")),
+                    Some(h.loc),
+                ));
+            }
             let scope = Scope::root(0);
             for (i, p) in h.params.iter().enumerate() {
                 scope.set_local(p, i as i32);

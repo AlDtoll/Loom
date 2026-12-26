@@ -111,7 +111,7 @@ fn case_of(fields: &[(String, Ast)]) -> Option<&str> {
 
 fn validated_enum_case(e: &Ast, allowed: &[&str], subject: &str, loc: Location) -> Result<String> {
     match e {
-        Ast::EnumCase(choice) if allowed.contains(&choice.as_str()) => Ok(choice.clone()),
+        Ast::EnumCase(choice) if allowed.contains(&choice.as_str()) => Ok(choice.to_string()),
         _ => {
             let options = sorted(allowed).iter().map(|c| format!(".{c}")).collect::<Vec<_>>().join(", ");
             Err(error(format!("{subject} is one of {options}"), Some(loc)))
