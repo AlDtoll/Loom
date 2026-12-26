@@ -1,3 +1,5 @@
+pub mod survey;
+mod variants;
 use super::report::{Control, controls, difference, json, list_string, quote, resolve};
 use super::{Fields, Record, Row, Screen, Value, dispatch, missing, open, rows, state};
 use crate::{
@@ -12,10 +14,21 @@ struct Trace<'s, 'a> {
     controls: Vec<Control>,
     frames: bool,
     effects: Vec<String>,
+    record_effects: bool,
 }
 
 impl Trace<'_, '_> {
     fn exchange(&mut self, command: Value) -> Result<(), String> {
+        if self.record_effects {
+            self.record(command)?;
+        } else {
+            dispatch(self.screen, &self.rows, &command)?;
+        }
+        self.rows = rows(self.screen);
+        self.controls = controls(&self.rows, self.frames);
+        Ok(())
+    }
+    fn record(&mut self, command: Value) -> Result<(), String> {
         let before = state(self.screen)?;
         let calls = self.screen.calls.len();
         let events = self.screen.events.len();
@@ -57,8 +70,6 @@ impl Trace<'_, '_> {
             "calls",
             self.screen.calls[calls..].iter().map(|(k, _)| k),
         );
-        self.rows = rows(self.screen);
-        self.controls = controls(&self.rows, self.frames);
         Ok(())
     }
     fn act(&mut self, step: &Value) -> Result<String, String> {
@@ -202,6 +213,7 @@ pub fn run(
                 rows,
                 frames,
                 effects: vec![],
+                record_effects: true,
             };
             if let Some(focus) = request.focus {
                 session.act(&object([("focus", Value::string(focus))]))?;
@@ -298,6 +310,14 @@ pub fn run(
 }
 
 pub fn command(args: &[String]) -> Result<String, String> {
+    if args.iter().any(|arg| {
+        matches!(
+            arg.split('=').next(),
+            Some("--all" | "--list" | "--changed")
+        )
+    }) {
+        return survey::command(args);
+    }
     let mut options = OPTIONS.to_vec();
     options.extend([
         "--case",

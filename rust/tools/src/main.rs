@@ -45,7 +45,11 @@ fn main() -> ExitCode {
         };
     }
     match args.as_slice() {
-        [cmd, args @ ..] if cmd == "drive" => match loom_tools::runner::drive::command(args) {
+        [cmd, args @ ..] if cmd == "drive" || cmd == "survey" => match if cmd == "drive" {
+            loom_tools::runner::drive::command(args)
+        } else {
+            loom_tools::runner::drive::survey(args)
+        } {
             Ok(report) => {
                 println!("{report}");
                 ExitCode::SUCCESS

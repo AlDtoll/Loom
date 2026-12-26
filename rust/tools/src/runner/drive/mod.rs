@@ -6,6 +6,7 @@ use crate::{
     protocol::{Fields, encode, object},
     scenario::{Scenario, Scenarios},
 };
+pub use command::survey::command as survey;
 pub use command::{Request, command, run};
 use loom_compiler::{NodeKind, Options, PropKey};
 use std::{
