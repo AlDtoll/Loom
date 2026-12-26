@@ -228,3 +228,64 @@ fn new_environment_and_direction_invalidate_measurement_and_keep_the_session() {
         Err(Error::InvalidReference)
     ));
 }
+
+#[test]
+fn a_disappearing_view_runs_before_the_replacement_and_idle_never_repeats_either() {
+    use loom_runtime::{model::SlotId, session::Input};
+    let hex = "4c4f4f4d090009000473686f77036c6f670141014201430144024f6e034f6666000002010202050000050301010005030600030101000504060003010100050506000301010005060600010100040100010001000101010001020100010306030003000005070b07000c0701001300000100030003000005080b07020c07030013000001020f00012601040201030000000104050000070000";
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let log = |p: &Page<'_>| {
+        let s = p.snapshot().unwrap().session;
+        s.values().text(s.state()[1]).unwrap()
+    };
+    assert_eq!(log(&page), "A");
+    page.step(
+        &[Event::Set(SlotId(0), Input::Bool(false))],
+        &[],
+        surface(),
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(log(&page), "ABC");
+    page.step(&[], &[], surface(), &mut host).unwrap();
+    page.step(&[Event::Refresh], &[], surface(), &mut host)
+        .unwrap();
+    assert_eq!(log(&page), "ABC");
+    page.step(
+        &[Event::Set(SlotId(0), Input::Bool(true))],
+        &[],
+        surface(),
+        &mut host,
+    )
+    .unwrap();
+    assert_eq!(log(&page), "ABCDA");
+}
+
+#[test]
+fn ticks_fixed_starts_its_interval_on_appearance_and_keeps_it_through_idle() {
+    let hex = "4c4f4f4d09000400077365636f6e6473084d6573736167657306616363656e740000010103000003040003f00101000908010600010004fca9f1d24d62903f0301000004fca9f1d24d62903f060001010c0101000001000002030300010000050200110003110005030a01000b00030800000002010003100b0700020001020000070000";
+    let data: Vec<_> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    assert_eq!(
+        page.snapshot().unwrap().session.next_deadline(),
+        Some(0.016)
+    );
+    for tick in [1, 2, 3] {
+        let now = 0.016 * tick as f64;
+        page.step(&[Event::Clock(now - 0.001)], &[], surface(), &mut host)
+            .unwrap();
+        let view = page
+            .step(&[Event::Clock(now)], &[], surface(), &mut host)
+            .unwrap();
+        assert_eq!(view.session.state()[0], Value::Double(now));
+    }
+}

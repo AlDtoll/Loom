@@ -1,3 +1,4 @@
+mod appearance;
 mod changes;
 mod edits;
 mod locals;
@@ -153,6 +154,7 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    views: Vec<appearance::View>,
     local_plan: Option<locals::Plan>,
     usage: restricted::StateUsage,
     written: Vec<SlotId>,
@@ -176,6 +178,7 @@ struct FrameState {
 }
 
 pub struct Session<'a> {
+    has_appearance: bool,
     compact_at: usize,
     projecting: bool,
     environment_revision: u64,
@@ -770,6 +773,11 @@ impl<'a> Session<'a> {
         turn.budget.check_time()?;
         let next_identity = turn.ids.next();
         Ok(Self {
+            has_appearance: document
+                .tree
+                .properties
+                .iter()
+                .any(|p| matches!(p.key, 267 | 268)),
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
             environment_revision: 1,
@@ -991,6 +999,10 @@ impl<'a> Session<'a> {
         &self.frame.effects
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
+        self.dispatch(events, &[])
+    }
+
+    fn dispatch(&mut self, events: &[Event<'_>], leaving: &[&appearance::View]) -> Result<()> {
         let idle = match events {
             [] => true,
             [Event::Clock(time)] => {
@@ -1078,6 +1090,10 @@ impl<'a> Session<'a> {
                     .push(effect.transfer(self.values(), &mut next.arena)?);
             }
         }
+        for view in &self.frame.views {
+            next.views
+                .push(view.transfer(self.values(), &mut next.arena)?);
+        }
         next.usage = self.frame.usage.clone();
         next.timers = self.frame.timers.transfer(self.values(), &mut next.arena)?;
         next.pending = self
@@ -1110,6 +1126,12 @@ impl<'a> Session<'a> {
             state: &mut next,
             budget: Budget::frame(),
         };
+        for view in leaving {
+            let action = view.leave.ok_or(Error::InvalidReference)?;
+            let mut removed = view.transfer(self.values(), &mut turn.state.arena)?;
+            turn.target = Some(removed.id);
+            turn.action(action, &mut removed.locals, 0)?;
+        }
         for event in events {
             turn.budget.charge(1)?;
             turn.target = None;

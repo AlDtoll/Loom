@@ -435,6 +435,7 @@ impl Session<'_> {
             next.animation_ms = self.frame.animation_ms;
             next.effects = std::mem::take(&mut self.frame.effects);
         }
+        next.views = std::mem::take(&mut self.frame.views);
         next.usage = std::mem::take(&mut self.frame.usage);
         next.pending = std::mem::take(&mut self.frame.pending);
         next.timers = std::mem::take(&mut self.frame.timers);

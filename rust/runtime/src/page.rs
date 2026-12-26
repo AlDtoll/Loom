@@ -345,7 +345,7 @@ impl<'doc> Page<'doc> {
             }
         }
         self.session
-            .project(|s| self.layout.show(s, host, surface.viewport))?;
+            .show(&mut self.layout, host, surface.viewport)?;
         self.layout
             .display(surface.viewport, surface.grid, &mut self.display);
         if !self.display.is_complete() {
