@@ -1,6 +1,7 @@
 #![deny(unsafe_code)]
 
 mod border;
+mod page;
 mod spelling;
 
 use std::{
