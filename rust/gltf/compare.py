@@ -13,7 +13,7 @@ parser.add_argument("--seed", type=int, default=403)
 parser.add_argument("--iterations",type=int,default=4096)
 parser.add_argument("--seconds",type=int)
 parser.add_argument("--first",type=int,default=0)
-parser.add_argument("--stage",choices=["buffers","scene","static","animated","payload"],default="buffers")
+parser.add_argument("--stage",choices=["buffers","scene","static","animated","textures","payload"],default="buffers")
 args = parser.parse_args()
 out = args.out.resolve()
 pkg = Path(__file__).resolve().parent
@@ -58,8 +58,42 @@ def compare(rows):
 
 def fixtures():
     seeds=subprocess.check_output([swift,"seeds"]).splitlines()
+    if args.stage=="textures":
+        import random
+        rng=random.Random(390)
+        case=json.loads(base64.b64decode(seeds[2]))
+        case["textures"]=[dict(source=0)]
+        case["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]=dict(index=0)
+        def textured(data):
+            case["images"]=[dict(uri="data:application/octet-stream;base64,"+base64.b64encode(data).decode())]
+            for mode in ("BLEND","OPAQUE"):
+                case["materials"][0]["alphaMode"]=mode
+                yield base64.b64encode(json.dumps(case).encode())
+        import re
+        sample=(pkg.parents[1]/"Tests/LoomGLTFTests/GLTFKTX2Tests.swift").read_text()
+        for value in re.findall(r'ktx: "([^"]+)"',sample):
+            image=base64.b64decode(value)
+            yield from textured(image)
+        for codec in (71,74,77,80,83,98):
+            for size in (1,4,11,48):
+                header=bytearray(148)
+                for pos,value in [(4,124),(12,size),(16,size),(76,32),(80,4),(128,codec),(132,3),(140,1)]:
+                    struct.pack_into("<I",header,pos,value)
+                header[:4]=b"DDS "
+                header[84:88]=b"DX10"
+                count=((size+3)//4)**2
+                data=bytearray(rng.randbytes(count*(8 if codec in (71,80) else 16)))
+                if codec==98:
+                    for j in range(count):
+                        data[j*16]=(data[j*16] | 1) << (j%8) & 255
+                yield from textured(header+data)
+                yield from textured(header+data[:-1])
+        return
     if args.stage=="animated":
         yield seeds[0]
+        draco=base64.b64decode(seeds[4])
+        assert b'"NORMAL":2,"POSITION":0' in draco
+        yield base64.b64encode(draco.replace(b'"NORMAL":2,"POSITION":0',b'"NORMAL":2,"POSITION":2'))
         for mode in ("STEP","LINEAR","CUBICSPLINE"):
             for count in (1,2,4,6):
                 for normals in (False,True):
@@ -159,7 +193,7 @@ if batch:
     compare(batch)
 start = last = time.monotonic()
 index = args.first
-while args.stage not in ("static","animated"):
+while args.stage not in ("static","animated","textures"):
     count = 32
     if args.seconds is None:
         count = min(count,args.first+args.iterations-index)

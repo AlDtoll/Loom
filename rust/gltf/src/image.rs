@@ -25,7 +25,7 @@ fn shares(source: usize, target: usize) -> (Vec<usize>, Vec<(usize, f32)>) {
     (offsets, weights)
 }
 impl Image {
-    fn render(w: usize, h: usize, max: usize, draw: impl Fn(usize, &mut [u8])) -> Self {
+    fn render(w: usize, h: usize, max: usize, mut draw: impl FnMut(usize, &mut [u8])) -> Self {
         if w.max(h) <= max {
             let mut pixels = vec![0; w * h * 4];
             for (y, row) in pixels.chunks_exact_mut(w * 4).enumerate() {
@@ -79,6 +79,12 @@ impl Image {
 pub(super) fn decode(data: &[u8], options: Options, alpha: bool) -> Option<Image> {
     if options.limits.texture_dimension == 0 {
         return None;
+    }
+    if data.starts_with(ktx::MAGIC) {
+        return ktx::decode(data, options, alpha);
+    }
+    if data.starts_with(b"DDS ") {
+        return dds::decode(data, options, alpha);
     }
     png(data, options, alpha)
 }
@@ -297,4 +303,53 @@ fn png(data: &[u8], options: Options, alpha: bool) -> Option<Image> {
             }
         },
     ))
+}
+
+mod dds;
+mod etc;
+mod huffman;
+mod ktx;
+type Block = [[u8; 4]; 16];
+fn word(src: &[u8], i: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(*src.get(i..)?.first_chunk()?) as usize)
+}
+fn blocks(
+    w: usize,
+    h: usize,
+    max: usize,
+    alpha: bool,
+    swap: bool,
+    mut next: impl FnMut() -> Option<Block>,
+) -> Option<Image> {
+    let mut strip = vec![[[0; 4]; 16]; w.div_ceil(4)];
+    let mut drawn = None;
+    let mut intact = true;
+    let image = Image::render(w, h, max, |y, row| {
+        if !intact {
+            return;
+        }
+        if drawn != Some(y / 4) {
+            for block in &mut strip {
+                let Some(b) = next() else {
+                    intact = false;
+                    return;
+                };
+                *block = b;
+            }
+            drawn = Some(y / 4);
+        }
+        for (block, pixels) in strip.iter().zip(row.as_chunks_mut::<4>().0.chunks_mut(4)) {
+            for (dst, &[r, g, b, a]) in pixels.iter_mut().zip(&block[(y % 4) * 4..]) {
+                *dst = if swap {
+                    [r, a, 0, 255]
+                } else if alpha {
+                    let mix = |n: u8| ((u16::from(n) * u16::from(a) + 127) / 255) as u8;
+                    [mix(r), mix(g), mix(b), a]
+                } else {
+                    [r, g, b, 255]
+                }
+            }
+        }
+    });
+    intact.then_some(image)
 }
