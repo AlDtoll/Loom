@@ -1,4 +1,5 @@
 import argparse
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -15,6 +16,11 @@ def compare(swift, rust):
     cases = [fade, fade.replace("\n", "\r\n"), "\ufeff" + fade, fade + 'Text(missing)\n',
              fade.replace(".keyframes", ".opacity(0.5).keyframes"),
              fade.replace("opacity: [1, 0]", "opacity: [1, 0], scale: [1, 0.5]")]
+    clock = 'import time\n// 🍋\nstate ticks = 0 from time.tick(1000)\r\nText("a")'
+    cases.extend([clock, clock.replace("1000", "1000 /* keep */"), clock.replace("🍋","ticks"), clock.replace(")\r",") // note\r")])
+    fixtures = Path(__file__).resolve().parents[2] / "compiler/tests/fixtures/scans.jsonl"
+    prefix = "state items = []\nstate others = []\nstate me = 1\nstate open = false\n"
+    cases.extend(prefix + json.loads(line)[0] for line in fixtures.read_text().splitlines())
     total = equal = 0
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp).resolve() / "screen.loom"

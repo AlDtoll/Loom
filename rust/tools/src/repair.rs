@@ -1,14 +1,6 @@
 use std::{borrow::Cow, ops::Range};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Edit {
-    pub offset: usize,
-    pub old: String,
-    pub new: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fix(pub Vec<Edit>);
+pub use loom_compiler::{Edit, Fix};
 
 pub fn apply<'a>(source: &'a str, fixes: &[&Fix]) -> (Cow<'a, str>, Vec<usize>) {
     let mut applied: Vec<usize> = Vec::new();

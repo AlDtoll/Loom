@@ -41,7 +41,7 @@ impl Issue {
             message: error.message,
             line: Some(error.line),
             column: Some(error.column),
-            fix: None,
+            fix: error.fix.map(|f| *f),
         }
     }
 
