@@ -94,3 +94,10 @@ fn broken_frame_periods_become_a_sixtieth() {
     assert_eq!(GlideFrames::new(3.0, 0.5).frame(4.0), 5.0);
     assert_eq!(GlideFrames::new(3.0, 0.5).nearest_index(5.2), 4.0);
 }
+
+#[test]
+fn a_glide_without_a_known_finish_still_ends() {
+    let mut samples = GlideSamples::default();
+    plan(f64::NAN, 500.0, false).samples(10.0, None, &mut samples);
+    assert!(samples.times.len() < 10);
+}

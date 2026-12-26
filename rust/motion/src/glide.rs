@@ -205,7 +205,7 @@ impl GlidePlan {
             index += 1.0;
             let frame = self.frames.frame(index);
             let key = frame - half;
-            if key.is_nan() || key >= done {
+            if key.is_nan() || done.is_nan() || key >= done {
                 break;
             }
             let next = self.offset(frame);
