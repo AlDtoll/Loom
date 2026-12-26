@@ -351,13 +351,13 @@ fn flat_instance_tables_match_all_six_operations() {
     for p in [61., 9., 92., 12., 80., 52.] {
         source.points.push(p);
     }
-    let Op::Vector {
-        frame, color, tint, ..
-    } = fixture.runtime.as_ref().unwrap().ops[6]
-    else {
-        panic!()
-    };
-    let drawing = VectorDrawing::new(&source, frame, color, tint, Trust::Untrusted).unwrap();
+    let pictures = [source];
+    let drawing = VectorDrawing::from_op(
+        &pictures,
+        fixture.runtime.as_ref().unwrap().ops[6],
+        Trust::Untrusted,
+    )
+    .unwrap();
     let drawings = [drawing.list()];
     let prepared = Prepared {
         instances: &instances,

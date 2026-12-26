@@ -63,6 +63,29 @@ mod brush;
 mod overlap;
 
 impl<'a> VectorDrawing<'a> {
+    pub fn from_op(
+        pictures: &'a [VectorPicture<'_>],
+        op: crate::runtime::Op,
+        trust: Trust,
+    ) -> Result<Self, Error> {
+        let crate::runtime::Op::Vector {
+            frame,
+            picture,
+            color,
+            tint,
+        } = op
+        else {
+            return Err(Error::Resource);
+        };
+        Self::new(
+            pictures.get(picture as usize).ok_or(Error::Index)?,
+            frame,
+            color,
+            tint,
+            trust,
+        )
+    }
+
     pub fn new(
         source: &'a VectorPicture<'_>,
         frame: Frame,

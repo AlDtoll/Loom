@@ -180,3 +180,72 @@ fn nonoverlapping_faded_grid_is_direct_until_a_transformed_overlap() {
             .is_empty()
     );
 }
+
+#[test]
+fn object_and_user_space_gradients_resolve_from_document_operands() {
+    use loom_runtime::document::VectorGradient;
+    let mut source = source();
+    source.nodes.to_mut()[1].fill = VectorPaint::Gradient(0);
+    source.gradients.to_mut().push(VectorGradient {
+        is_radial: false,
+        is_user_space: false,
+        spread: 0,
+        transform: -1,
+        coordinates: [0.25, 0., 0.75, 0., 0., 0.],
+        stops: vec![(0., 0xffcc88ff), (1., 0x227733ff)],
+    });
+    for user in [false, true] {
+        source.gradients.to_mut()[0].is_user_space = user;
+        let result = VectorDrawing::new(&source, FRAME, [1.; 4], None, Trust::App).unwrap();
+        let list = result.list();
+        let g = list.paths[0].gradient.unwrap();
+        assert_eq!(g.angle, 90.);
+        let stops = g.stops.slice(list.stops).unwrap();
+        assert_eq!(stops[0].at, if user { 0.0625 } else { 0.25 });
+        assert_eq!(stops[1].at, if user { 0.1875 } else { 0.75 });
+        assert_eq!(stops[0].color, 0xffcc8820);
+        assert_eq!(stops[1].color, 0x22773320);
+    }
+    let tint = Some([1., 0., 0., 1.]);
+    let result = VectorDrawing::new(&source, FRAME, [1.; 4], tint, Trust::App).unwrap();
+    assert_eq!(result.list().paths[0].color, 0xff000020);
+    assert!(result.list().stops.is_empty());
+    source.gradients.to_mut()[0].coordinates[2] = 0.25;
+    let result = VectorDrawing::new(&source, FRAME, [1.; 4], None, Trust::App).unwrap();
+    assert_eq!(result.list().paths[0].color, 0x22773320);
+    assert!(result.list().paths[0].gradient.is_none());
+    source.gradients.to_mut()[0].stops[0].1 = 0xffcc8880;
+    assert!(matches!(
+        VectorDrawing::new(&source, FRAME, [1.; 4], tint, Trust::App),
+        Err(Error::Effect)
+    ));
+}
+
+#[test]
+fn vector_coordinates_follow_the_runtime_operation() {
+    use loom_render::runtime::Op;
+    let op = Op::Vector {
+        frame: FRAME,
+        picture: 0,
+        color: [0., 1., 0., 1.],
+        tint: None,
+    };
+    let pictures = [source()];
+    let result = VectorDrawing::from_op(&pictures, op, Trust::Untrusted).unwrap();
+    assert_eq!(result.list().paths[1].color, 0x00ff00ff);
+    assert!(matches!(
+        VectorDrawing::from_op(&[], op, Trust::App),
+        Err(Error::Index)
+    ));
+    assert!(matches!(
+        VectorDrawing::from_op(
+            &pictures,
+            Op::Picture {
+                frame: FRAME,
+                radius: 0.
+            },
+            Trust::App
+        ),
+        Err(Error::Resource)
+    ));
+}

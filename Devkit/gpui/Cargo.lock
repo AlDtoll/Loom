@@ -3313,10 +3313,15 @@ version = "0.1.0"
 dependencies = [
  "loom-motion",
  "loom-regex",
+ "loom-strings",
  "loom-text-tools",
  "loom-vectors",
  "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-strings"
+version = "0.1.0"
 
 [[package]]
 name = "loom-text-tools"
