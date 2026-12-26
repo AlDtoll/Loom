@@ -1,4 +1,4 @@
-use crate::number::least;
+use crate::number::{least, most};
 
 pub type Point = [f64; 2];
 
@@ -17,6 +17,39 @@ impl Rect {
 
     pub fn min_y(&self) -> f64 {
         self.y + below_zero(self.height)
+    }
+
+    pub fn max_x(&self) -> f64 {
+        end(self.x, self.width)
+    }
+
+    pub fn max_y(&self) -> f64 {
+        end(self.y, self.height)
+    }
+
+    pub(crate) fn inset(&self, by: f64) -> Self {
+        if self.x == f64::INFINITY || self.y == f64::INFINITY {
+            return *self;
+        }
+        let (x, y) = (self.min_x() + by, self.min_y() + by);
+        let (width, height) = (self.width.abs() - 2.0 * by, self.height.abs() - 2.0 * by);
+        Self { x, y, width, height }
+    }
+
+    pub fn middle(&self) -> Point {
+        if cfg!(target_vendor = "apple") {
+            [self.min_x() + self.width.abs() * 0.5, self.min_y() + self.height.abs() * 0.5]
+        } else {
+            [(self.min_x() + self.max_x()) * 0.5, (self.min_y() + self.max_y()) * 0.5]
+        }
+    }
+}
+
+fn end(start: f64, size: f64) -> f64 {
+    if cfg!(target_vendor = "apple") {
+        if size < 0.0 { start + size - size } else { start + size }
+    } else {
+        start + most(size, 0.0)
     }
 }
 
