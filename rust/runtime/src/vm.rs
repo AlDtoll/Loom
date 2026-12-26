@@ -197,6 +197,17 @@ impl Machine<'_, '_> {
             )?;
             return out.pop().ok_or(Error::InvalidReference);
         }
+        if let [Value::String(id)] = arguments {
+            if let Some((input, op, result)) = self.arena.string_field
+                && input == *id
+                && op == opcode
+            {
+                return Ok(result);
+            }
+            let result = crate::builtin_table::call(constants, self.arena, opcode, arguments)?;
+            self.arena.string_field = Some((*id, opcode, result));
+            return Ok(result);
+        }
         crate::builtin_table::call(constants, self.arena, opcode, arguments)
     }
 

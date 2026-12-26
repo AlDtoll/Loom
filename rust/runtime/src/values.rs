@@ -28,6 +28,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Default)]
 pub(crate) struct Arena {
     pub(crate) app: bool,
+    pub(crate) string_field: Option<(StringId, u8, Value)>,
     pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
     pub(crate) spans: crate::span_storage::SpanStorage,
     text: String,
@@ -557,6 +558,7 @@ impl Arena {
         }
     }
     pub(crate) fn rewind(&mut self, m: ArenaMark) {
+        self.string_field = None;
         self.ends.truncate(m.ends);
         self.text
             .truncate(self.ends.last().copied().unwrap_or(0) as usize);
