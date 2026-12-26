@@ -367,7 +367,7 @@ extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {
         let list = fixture.list();
         if let Err(e) = list
             .validate()
-            .and_then(|()| Batch::new(list, false).draw(list.commands, 1.))
+            .and_then(|()| Batch::new(list, false).submit())
         {
             ERROR.replace(Some(e));
         }
@@ -412,6 +412,7 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
     let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
     std::fs::create_dir_all(&out).unwrap();
     for (name, source) in [
+        ("tiles", include_str!("proof/pixels/tiles.tsv")),
         ("masks", include_str!("proof/pixels/masks.tsv")),
         ("rings", include_str!("proof/pixels/rings.tsv")),
         ("clips", include_str!("proof/pixels/clips.tsv")),
@@ -556,7 +557,7 @@ extern "C" fn bench_frame(_: f32, _: f32, _: f32, _: f64) {
         let list = fixture.list();
         let result = list
             .validate()
-            .and_then(|()| Batch::new(list, false).draw(list.commands, 1.));
+            .and_then(|()| Batch::new(list, false).submit());
         TIMES.with_borrow_mut(|times| times.push(started.elapsed().as_nanos()));
         if let Err(e) = result {
             ERROR.replace(Some(e));

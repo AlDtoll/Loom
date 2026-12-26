@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use super::{Fill, Item, Scene, Shape, Stage, corners, finite, layer, rect, soft, stage};
+use super::{
+    Fill, Item, LoomSpeck, Scene, Shape, Stage, corners, finite, layer, rect, soft, stage,
+};
 use crate::desktop::{glass, media, text};
 use gpui::{App, CornerCurve, Edges, Window, px, rgba};
 pub use loom_render::{Frame, TableRange, list::*};
@@ -72,7 +74,7 @@ impl Presenter {
         glass::set_window_effects(surface.effects);
         super::swap(&mut self.stage);
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
-        let compiled = Batch::new(list, surface.effects).draw(list.commands, 1.);
+        let compiled = Batch::new(list, surface.effects).submit();
         let committed = compiled.map(|()| {
             let next = super::end();
             let same_environment = self.last.is_some_and(|(previous, stamp)| {
@@ -151,6 +153,55 @@ impl<'a> Batch<'a> {
             clips: [RoundedRect::default(); MAX_GROUP_DEPTH],
             depth: 0,
         }
+    }
+
+    fn submit(mut self) -> Result<(), Error> {
+        let commands = self.list.commands;
+        if commands.len() >= 32
+            && commands.iter().all(|cmd| {
+                let Command::Quad(i) = *cmd else {
+                    return false;
+                };
+                let q = &self.list.quads[i as usize];
+                q.border == 0.
+                    && q.gradient.is_none()
+                    && q.shape.radii == [0.; 4]
+                    && q.color & 255 == 255
+            })
+        {
+            return stage(|s| {
+                let Some(clip) = s.visible_clip(None) else {
+                    return Ok(());
+                };
+                let mut batch = Vec::with_capacity(commands.len());
+                for cmd in commands {
+                    let Command::Quad(i) = *cmd else {
+                        unreachable!()
+                    };
+                    let q = &self.list.quads[i as usize];
+                    let [x, y, w, h] = placement(q.shape.frame);
+                    if rect(x, y, w, h).intersects(&clip) {
+                        batch.push(LoomSpeck {
+                            x,
+                            y,
+                            w,
+                            h,
+                            color: q.color,
+                        });
+                    }
+                }
+                if !batch.is_empty() {
+                    s.frame.specks += batch.len();
+                    s.frame.items.push(Item {
+                        clip,
+                        curve: CornerCurve::Circular,
+                        shape: Shape::Specks(batch.into_boxed_slice()),
+                    });
+                }
+                Ok(())
+            });
+        }
+        self.draw(commands, 1.)
     }
 
     fn emit(&self, stage: &mut Stage, q: Quad, opacity: f64, shift: [f64; 2]) {
