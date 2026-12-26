@@ -44,6 +44,7 @@ pub trait FactHost: Sync {
 
 #[derive(Default)]
 pub struct Environment<'a> {
+    pub(crate) synchronous_sources: bool,
     pub(crate) forms: Option<std::sync::Arc<Forms>>,
     pub(crate) pure: Option<&'a dyn crate::host::PureHost>,
     provider: Option<(&'a dyn FactHost, [u64; 4])>,
@@ -107,6 +108,11 @@ impl<'a> Environment<'a> {
             .is_some_and(|(_, mask)| mask[(op / 64) as usize] & (1u64 << (op % 64)) != 0)
     }
 
+    pub fn with_synchronous_sources(mut self) -> Self {
+        self.synchronous_sources = true;
+        self
+    }
+
     pub fn with_pure_host(mut self, host: &'a dyn crate::host::PureHost) -> Self {
         self.pure = Some(host);
         self
@@ -128,7 +134,8 @@ impl<'a> Environment<'a> {
         if values.string(name)?.is_empty() {
             return Ok(Value::Null);
         }
-        let Some(Input::List(&[width, height])) = host.reply("image.size", values, &args[..1])? else {
+        let Some(Input::List(&[width, height])) = host.reply("image.size", values, &args[..1])?
+        else {
             return Ok(Value::Null);
         };
         let side = |input| match input {

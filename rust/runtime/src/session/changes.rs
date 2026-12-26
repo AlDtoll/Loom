@@ -73,6 +73,10 @@ impl Turn<'_, '_> {
                 self.action(action, &mut locals, 0)?;
             }
             self.target = None;
+            if !self.state.subscriptions.is_empty() {
+                let subscriptions = std::mem::take(&mut self.state.subscriptions);
+                self.sources(Some((&subscriptions, None)))?;
+            }
             prior = self.state.observed();
             self.ids = Identities::resume(self.ids.next(), &self.state.instances, self.values())?;
             self.windows = self

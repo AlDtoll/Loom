@@ -225,8 +225,9 @@ pub enum Effect {
     },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Subscription {
+    pub reads: Vec<SlotId>,
     pub args: Vec<Value>,
     pub generation: u64,
 }

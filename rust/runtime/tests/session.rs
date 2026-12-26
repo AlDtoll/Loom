@@ -1352,3 +1352,77 @@ fn changed_source_deliveries_name_the_slot_once_and_ignore_stale_generations() {
         .unwrap();
     assert!(session.effects().is_empty());
 }
+
+#[test]
+fn immediate_source_answers_feed_later_subscriptions_and_restart_earlier_ones() {
+    use loom_runtime::{
+        document::{HostCall, Source},
+        host::{Binding, Effect, Kind, Reply},
+        model::{ExprId, TableRange},
+    };
+    let data = bytes(
+        "4c4f4f4d0400030001730c746578742e6d65617375726500010105000102010301000d00010901010001030001000100000000000700",
+    );
+    for forward in [true, false] {
+        let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+        doc.program.instructions.truncate(1);
+        doc.program.expressions[0].count = 1;
+        doc.program.arguments.push(ExprId(0));
+        doc.slots.push(doc.slots[0]);
+        doc.sources = vec![
+            Source {
+                slot: SlotId(0),
+                call: HostCall {
+                    function: 0,
+                    arguments: TableRange::default(),
+                },
+            },
+            Source {
+                slot: SlotId(1),
+                call: HostCall {
+                    function: 0,
+                    arguments: TableRange { start: 0, count: 1 },
+                },
+            },
+        ];
+        if !forward {
+            doc.sources.reverse();
+        }
+        let mut page = Session::open_with_environment(
+            doc,
+            Trust::App,
+            &[],
+            &[Binding {
+                name: "text.measure",
+                kind: Kind::Source,
+                access: Trust::App,
+                min_arguments: 0,
+                max_arguments: 1,
+                replies: &[
+                    Reply {
+                        arguments: &[],
+                        value: Input::Text("active"),
+                    },
+                    Reply {
+                        arguments: &[Input::Text("active")],
+                        value: Input::Int(8),
+                    },
+                    Reply {
+                        arguments: &[Input::Text("idle")],
+                        value: Input::Int(9),
+                    },
+                ],
+            }],
+            loom_runtime::environment::Environment::default().with_synchronous_sources(),
+        )
+        .unwrap();
+        assert_eq!(page.state()[1], Value::Int(8));
+        assert_eq!(page.effects().len(), if forward { 2 } else { 3 });
+        page.step(&[Event::Set(SlotId(0), Input::Text("idle"))])
+            .unwrap();
+        assert_eq!(page.state()[1], Value::Int(9));
+        assert!(
+            matches!(page.effects(), [Effect::Subscribe { slot: SlotId(1), generation, .. }] if *generation == if forward {2} else {3})
+        );
+    }
+}

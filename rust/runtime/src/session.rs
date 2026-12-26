@@ -293,16 +293,47 @@ impl Turn<'_, '_> {
     }
 
     fn sources(&mut self, previous: Option<(&[Subscription], Option<Values<'_>>)>) -> Result<()> {
+        let mut delivered = self.subscribe(previous)?;
+        for _ in 0..if previous.is_some() { 7 } else { 8 } {
+            if !delivered {
+                break;
+            }
+            let prior = std::mem::take(&mut self.state.subscriptions);
+            delivered = self.subscribe(Some((&prior, None)))?;
+        }
+        Ok(())
+    }
+
+    fn subscribe(
+        &mut self,
+        previous: Option<(&[Subscription], Option<Values<'_>>)>,
+    ) -> Result<bool> {
+        let mut delivered = false;
+        self.target = None;
         for (index, source) in self.doc.sources.iter().enumerate() {
+            self.budget.charge(1)?;
+            let prior = previous.and_then(|(s, v)| s.get(index).map(|s| (s, v)));
+            if let Some((old, None)) = prior
+                && !old
+                    .reads
+                    .iter()
+                    .any(|slot| self.state.written.contains(slot))
+            {
+                self.state.subscriptions.push(old.clone());
+                continue;
+            }
             let call = &source.call;
-            self.hosts.get(
+            let binding = self.hosts.get(
                 call.function,
                 Kind::Source,
                 call.arguments.count as usize,
                 self.trust,
             )?;
+            self.state.reads.clear();
             let args = self.arguments(call.arguments, &[])?;
-            let prior = previous.and_then(|(s, v)| s.get(index).map(|s| (s, v)));
+            let mut reads = self.state.reads.clone();
+            reads.sort_unstable_by_key(|s| s.0);
+            reads.dedup();
             let mut generation = 1;
             let mut changed = true;
             if let Some((s, v)) = prior {
@@ -333,12 +364,38 @@ impl Turn<'_, '_> {
                     args: args.clone(),
                     generation,
                 });
+                let replies = if self
+                    .hosts
+                    .environment
+                    .as_deref()
+                    .is_some_and(|e| e.synchronous_sources)
+                {
+                    binding.replies
+                } else {
+                    &[]
+                };
+                for reply in replies {
+                    self.budget.charge(1 + reply.arguments.len())?;
+                    if crate::host::arguments_match(
+                        &self.doc.constants,
+                        &mut self.state.arena,
+                        reply.arguments,
+                        &args,
+                    )? {
+                        let before = self.state.written.len();
+                        self.deliver(source.slot, reply.value)?;
+                        delivered |= self.state.written.len() != before;
+                        break;
+                    }
+                }
             }
-            self.state
-                .subscriptions
-                .push(Subscription { args, generation });
+            self.state.subscriptions.push(Subscription {
+                reads,
+                args,
+                generation,
+            });
         }
-        Ok(())
+        Ok(delivered)
     }
 
     fn add(
@@ -803,6 +860,7 @@ impl<'a> Session<'a> {
         turn.build(document.root, None, &[], 0)?;
         turn.budget.check_time()?;
         let next_identity = turn.ids.next();
+        frame.written.clear();
         Ok(Self {
             has_appearance: document
                 .tree
@@ -1347,12 +1405,12 @@ impl<'a> Session<'a> {
                 }
             }
         }
-        turn.state.reads.clear();
-        turn.build(self.document.root, None, &[], 0)?;
-        turn.changes(&self.frame, prior)?;
         if self.live_sources {
             turn.sources(Some((&self.frame.subscriptions, prior)))?;
         }
+        turn.state.reads.clear();
+        turn.build(self.document.root, None, &[], 0)?;
+        turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
         Ok(turn.ids.next())
     }
