@@ -74,9 +74,9 @@ fn declarations(doc: &Open, prelude: bool) -> Vec<Value> {
         }
         let (kind, category, summary) = match d.kind {
             Kind::Component if prelude => ("component", "Prelude", "Loom prelude component."),
-            Kind::Component => ("component", "Document", "Document component."),
-            Kind::Function => ("function", "Document", "Document function."),
-            Kind::State | Kind::Constant => ("state", "Document", "Document state slot."),
+            Kind::Component => ("component", "This Document", "Document component."),
+            Kind::Function => ("function", "This Document", "Document helper function."),
+            Kind::State | Kind::Constant => ("state", "This Document", "Document state slot."),
             _ => continue,
         };
         let name = &d.name;
@@ -144,17 +144,85 @@ fn declarations(doc: &Open, prelude: bool) -> Vec<Value> {
         } else {
             name.clone()
         };
+        let mut signature = match d.kind {
+            Kind::State => format!("state {name}"),
+            Kind::Constant => format!("let {name}"),
+            Kind::Function => format!("func {name}{labels}"),
+            _ => format!("{name}{labels}"),
+        };
+        let is_async = d.kind == Kind::Function
+            && doc.text.as_str()[..start]
+                .lines()
+                .next_back()
+                .is_some_and(|line| line.trim_start().starts_with("async func "));
+        if is_async {
+            signature.insert_str(0, "async ")
+        }
+        let mut summary = summary.to_string();
+        let ty = match d.kind {
+            Kind::State | Kind::Constant => tail
+                .strip_prefix(':')
+                .and_then(|s| s.split(['=', '\n']).next())
+                .map(str::trim),
+            Kind::Function => tail
+                .split_once("->")
+                .map(|(_, s)| s.split(['=', '{', '\n']).next().unwrap_or_default().trim()),
+            _ => None,
+        }
+        .filter(|s| !s.is_empty());
+        if let Some(ty) = ty {
+            if d.kind == Kind::Function {
+                signature.push_str(&format!(" -> {ty}"))
+            } else {
+                signature.push_str(&format!(": {ty}"));
+                summary = format!("State slot of type {ty}.");
+            }
+        }
+        if d.kind == Kind::State && tail.contains("from") {
+            let tokens = Lexer::new(tail, 0, 1).tokens_and_errors().0;
+            if let Some(offset) = tokens
+                .iter()
+                .position(|t| matches!(&t.kind,TokenKind::Ident(s) if s=="from"))
+            {
+                let mut call = String::new();
+                for token in &tokens[offset + 1..] {
+                    match &token.kind {
+                        TokenKind::Ident(s) => call.push_str(s),
+                        TokenKind::Symbol(".") => call.push('.'),
+                        _ => break,
+                    }
+                }
+                if !call.is_empty() {
+                    signature.push_str(&format!(" from {call}(...)"));
+                    summary = format!("State slot fed by {call}.");
+                }
+            }
+        }
         let mut entry = object([
             ("name", Value::string(name)),
             ("kind", Value::string(kind)),
-            ("signature", Value::string(&format!("{name}{labels}"))),
-            ("summary", Value::string(summary)),
-            ("detail", Value::string(summary)),
+            ("signature", Value::string(&signature)),
+            ("summary", Value::string(&summary)),
+            ("detail", Value::string(&summary)),
             ("category", Value::string(category)),
             ("insert", Value::string(&insert)),
             ("parameters", Value::list(params)),
         ]);
-        if kind == "component"
+        if d.kind == Kind::Function
+            && let Value::Record(r) = &mut entry
+        {
+            r.set(
+                "badge",
+                Value::string(if is_async { "async" } else { "pure" }),
+            )
+        }
+        if let Some(ty) = ty
+            && let Value::Record(r) = &mut entry
+        {
+            r.set("returnType", Value::string(ty))
+        }
+        if prelude
+            && kind == "component"
             && let Value::Record(r) = &mut entry
         {
             let example = r

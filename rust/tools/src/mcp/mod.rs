@@ -275,7 +275,9 @@ impl<F: FnMut(&str, &str, &Parameters) -> Result<Value, String>> Server<F> {
 
     pub fn serve(&mut self, input: impl BufRead, output: impl Write) -> io::Result<()> {
         frames(input, output, FRAME_LIMIT, false, |line| {
-            self.respond(line).as_ref().map(encode)
+            self.respond(line)
+                .as_ref()
+                .map(|reply| crate::protocol::rpc(reply, WIRE_FIELDS))
         })
     }
 }
@@ -320,3 +322,16 @@ fn frames(
 }
 pub mod client;
 pub mod project;
+
+const WIRE_FIELDS: &[&[&str]] = &[
+    &["result", "id", "jsonrpc"],
+    &[
+        "instructions",
+        "protocolVersion",
+        "serverInfo",
+        "capabilities",
+    ],
+    &["version", "name"],
+    &["inputSchema", "name", "description"],
+    &["isError", "content"],
+];

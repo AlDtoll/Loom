@@ -136,7 +136,10 @@ pub fn serve(
                 None => server.work(),
             };
             if let Some(reply) = reply {
-                frames::write(&mut output, encode(&reply).as_bytes())?;
+                frames::write(
+                    &mut output,
+                    crate::protocol::rpc(&reply, WIRE_FIELDS).as_bytes(),
+                )?;
                 output.flush()?
             }
             if let Some(code) = server.exit {
@@ -148,3 +151,39 @@ pub fn serve(
     queue.close();
     result
 }
+
+const WIRE_FIELDS: &[&[&str]] = &[
+    &["result", "id", "jsonrpc"],
+    &["serverInfo", "capabilities"],
+    &[
+        "positionEncoding",
+        "documentSymbolProvider",
+        "textDocumentSync",
+        "definitionProvider",
+        "documentFormattingProvider",
+        "hoverProvider",
+        "completionProvider",
+        "signatureHelpProvider",
+        "referencesProvider",
+    ],
+    &["openClose", "change", "save"],
+    &["triggerCharacters", "resolveProvider"],
+    &["triggerCharacters", "retriggerCharacters"],
+    &["start", "end"],
+    &["uri", "range"],
+    &["method", "params", "jsonrpc"],
+    &["uri", "diagnostics"],
+    &["version", "uri", "diagnostics"],
+    &["range", "source", "severity", "message"],
+    &["kind", "range", "selectionRange", "name"],
+    &[
+        "sortText",
+        "textEdit",
+        "detail",
+        "label",
+        "kind",
+        "filterText",
+        "data",
+    ],
+    &["signatures", "activeSignature", "activeParameter"],
+];

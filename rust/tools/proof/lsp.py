@@ -42,6 +42,24 @@ def compare(swift, rust, folder):
     prelude.write_text('component PanelRow(title, value = "") { Text(title) }')
     first_query = len(streams)
     queries = [('completion','state count = 1\n/* 🙂 */ PanelR‸\nText("a")'),('hover','Text("a").pa‸dding(8)'),('signatureHelp','Text("a").padding(8)\nPanelRow(title: "a", ‸)'),('completion','Text("a").padd‸'),('completion','VSta‸'),('hover','Pan‸elRow(title: "a")'),('signatureHelp','Text("a").padding(‸)'),('completion','state total = 1\nText(tota‸)')]
+    queries.extend([
+        ("definition", 'state title = "hi"\nText(tit‸le)'),
+        ("references", 'state title = "hi"\nText(tit‸le)'),
+        ("definition", 'component Thing(value) { Text(value) }\nThi‸ng(value: "hi")'),
+        ("references", 'component Thing(value) { Text(value) }\nThi‸ng(value: "hi")'),
+        ("documentSymbol", 'state count = 1\nfunc twice(n) = n * 2\ncomponent Row() { Text("hi") }\nRow()‸'),
+        ("documentSymbol", 'state value = 0\nText(str(value))‸'),
+        ("hover", 'state label = "📝"\nText(lab‸el)'),
+        ("completion", 'state visible = false\nText("x").opacity(vis‸)'),
+        ("completion", 'Text("🙂").onTa‸'),
+        ("signatureHelp", 'Text(str(max(1, ‸)))'),
+        ("hover", 'state age: Int = 3\nText(str(ag‸e))'),
+        ("hover", 'state count = 0 from time.tick(100)\nText(str(co‸unt))'),
+        ("hover", 'func twice(n) = n * 2\nText(str(twi‸ce(5)))'),
+        ("hover", 'component Thing(value) { Text(value) }\nThi‸ng(value: "hi")'),
+        ("completion", 'func twice(n) = n * 2\nText(str(twi‸))'),
+        ("signatureHelp", 'func twice(n) = n * 2\nText(str(twice(‸)))'),
+    ])
     for method, source in queries:
         lines = source.split("‸")[0].split("\n")
         position = {"line": len(lines)-1, "character": len(lines[-1].encode("utf-16-le"))//2}

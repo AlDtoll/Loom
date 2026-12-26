@@ -42,7 +42,13 @@ impl Fields for Value {
 }
 
 pub fn encode(value: &Value) -> String {
-    fn write(v: &Value, out: &mut String) {
+    serialize(value, &[])
+}
+pub(crate) fn rpc(value: &Value, orders: &[&[&str]]) -> String {
+    serialize(value, orders)
+}
+fn serialize(value: &Value, orders: &[&[&str]]) -> String {
+    fn write(v: &Value, out: &mut String, orders: &[&[&str]]) {
         match v {
             Value::Null => out.push_str("null"),
             Value::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
@@ -55,19 +61,31 @@ pub fn encode(value: &Value) -> String {
                     if i > 0 {
                         out.push(',')
                     }
-                    write(v, out)
+                    write(v, out, orders)
                 }
                 out.push(']')
             }
             Value::Record(fields) => {
                 out.push('{');
-                for (i, (k, v)) in fields.iter().enumerate() {
+                let ordered = orders.iter().find(|keys| {
+                    keys.len() == fields.len() && keys.iter().all(|k| fields.get(k).is_some())
+                });
+                let mut pair = |i: usize, k: &str, v: &Value| {
                     if i > 0 {
                         out.push(',')
                     }
                     out.push_str(&quote(k));
                     out.push(':');
-                    write(v, out)
+                    write(v, out, orders)
+                };
+                if let Some(keys) = ordered {
+                    for (i, key) in keys.iter().enumerate() {
+                        pair(i, key, fields.get(key).unwrap())
+                    }
+                } else {
+                    for (i, (k, v)) in fields.iter().enumerate() {
+                        pair(i, k, v)
+                    }
                 }
                 out.push('}')
             }
@@ -75,6 +93,6 @@ pub fn encode(value: &Value) -> String {
         }
     }
     let mut out = String::new();
-    write(value, &mut out);
+    write(value, &mut out, orders);
     out
 }
