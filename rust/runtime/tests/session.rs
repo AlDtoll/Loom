@@ -1181,3 +1181,59 @@ fn updated_local_reaches_row_expressions_and_taps_and_rebuilds_at_branch_flip() 
     assert!(page.changed().is_none());
     assert_eq!(labels(&page), ["12", "12", "13", "More"]);
 }
+
+#[test]
+fn host_receives_only_unanswered_reads_in_expression_order() {
+    use loom_runtime::{
+        environment::{Answer, Environment, Fact, FactHost, Query},
+        values::{Result, Values},
+    };
+    struct Host(&'static [&'static str], &'static [&'static str]);
+    impl FactHost for Host {
+        fn resolve(&self, values: Values<'_>, queries: &[Query<'_>]) -> Result<Vec<Answer<'_>>> {
+            assert_eq!(queries.len(), self.0.len());
+            for (query, &key) in queries.iter().zip(self.0) {
+                assert_eq!(query.opcode, 13);
+                assert_eq!(values.text(query.arguments[0])?, key);
+            }
+            Ok(self
+                .1
+                .iter()
+                .map(|s| Answer::Value(Input::Text(s)))
+                .collect())
+        }
+    }
+    let data = bytes(
+        "4c4f4f4d04000400036b65790141054c6162656c0001010502000105000503090d010100090d0106000001030001000100000000000700",
+    );
+    let host = Host(&["Label", "A"], &["Name ", "Ada"]);
+    let partial = Host(&["Label"], &["User "]);
+    let broken = Host(&["Label", "A"], &["Name "]);
+    let mut s = Session::open_with_environment(
+        decode(&data, DecodeProfile::Standard).unwrap(),
+        Trust::App,
+        &[],
+        &[],
+        Environment::default().with_fact_host(&[13], &host),
+    )
+    .unwrap();
+    let text = |s: &Session<'_>| s.values().text(s.properties()[0].value).unwrap();
+    assert_eq!(text(&s), "Name Ada");
+    let fact = Fact {
+        opcode: 13,
+        arguments: &[Input::Text("A")],
+        answer: Answer::Value(Input::Text("Alice")),
+    };
+    s.refresh_environment(
+        Environment::new(&[], &[fact])
+            .unwrap()
+            .with_fact_host(&[13], &partial),
+    )
+    .unwrap();
+    assert_eq!(text(&s), "User Alice");
+    assert_eq!(
+        s.refresh_environment(Environment::default().with_fact_host(&[13], &broken)),
+        Err(Error::InvalidReference)
+    );
+    assert_eq!(text(&s), "User Alice");
+}

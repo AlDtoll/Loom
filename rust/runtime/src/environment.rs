@@ -32,10 +32,21 @@ pub struct LibraryFact<'a> {
     pub facts: &'a [Input<'a>],
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Query<'a> {
+    pub opcode: u8,
+    pub arguments: &'a [Value],
+}
+
+pub trait FactHost: Sync {
+    fn resolve(&self, values: Values<'_>, queries: &[Query<'_>]) -> Result<Vec<Answer<'_>>>;
+}
+
 #[derive(Default)]
 pub struct Environment<'a> {
     pub(crate) forms: Option<std::sync::Arc<Forms>>,
     pub(crate) pure: Option<&'a dyn crate::host::PureHost>,
+    provider: Option<(&'a dyn FactHost, [u64; 4])>,
     libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
     strings: HashMap<&'a str, &'a str>,
     facts: HashMap<u8, Vec<Fact<'a>>>,
@@ -79,6 +90,21 @@ impl<'a> Environment<'a> {
         let forms = Forms::new(pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())))?;
         self.forms = Some(std::sync::Arc::new(forms));
         Ok(self)
+    }
+
+    pub fn with_fact_host(mut self, opcodes: &[u8], host: &'a dyn FactHost) -> Self {
+        let mut mask = [0; 4];
+        for &op in opcodes {
+            mask[(op / 64) as usize] |= 1u64 << (op % 64);
+        }
+        self.provider = Some((host, mask));
+        self
+    }
+
+    fn supplied(&self, op: u8) -> bool {
+        self.provider
+            .as_ref()
+            .is_some_and(|(_, mask)| mask[(op / 64) as usize] & (1u64 << (op % 64)) != 0)
     }
 
     pub fn with_pure_host(mut self, host: &'a dyn crate::host::PureHost) -> Self {
@@ -136,7 +162,9 @@ impl<'a> Environment<'a> {
     }
 
     pub(crate) fn handles(&self, op: u8) -> bool {
-        matches!(op, 13 | 61) && !self.strings.is_empty() || self.facts.contains_key(&op)
+        matches!(op, 13 | 61) && !self.strings.is_empty()
+            || self.facts.contains_key(&op)
+            || self.supplied(op)
     }
 
     fn localize(&self, c: &Constants<'_>, a: &mut Arena, req: Request<'_>) -> Result<Value> {
@@ -279,6 +307,19 @@ fn answer(
     })
 }
 
+fn checked_answer(
+    c: &Constants<'_>,
+    a: &mut Arena,
+    op: u8,
+    facts: Answer<'_>,
+    remaining: &mut usize,
+) -> Result<Reply> {
+    if matches!(op, 13 | 61) && !matches!(facts, Answer::Value(Input::Text(_) | Input::Null)) {
+        return Err(Error::InvalidReference);
+    }
+    answer(c, a, facts, remaining)
+}
+
 impl Host for &Environment<'_> {
     fn provides_localization(&self) -> bool {
         self.handles(13) || self.handles(61)
@@ -295,6 +336,8 @@ impl Host for &Environment<'_> {
         out: &mut Vec<Reply>,
     ) -> Result<()> {
         let mut remaining = STATE_BYTES;
+        let mut missing = Vec::new();
+        let mut positions = Vec::new();
         for &req in requests {
             let mut matched = None;
             if let Some(entries) = self.facts.get(&req.opcode) {
@@ -306,16 +349,34 @@ impl Host for &Environment<'_> {
                 }
             }
             out.push(match matched {
-                Some(Answer::Value(input))
-                    if matches!(req.opcode, 13 | 61)
-                        && !matches!(input, Input::Text(_) | Input::Null) =>
-                {
-                    return Err(Error::InvalidReference);
+                Some(facts) => checked_answer(c, a, req.opcode, facts, &mut remaining)?,
+                None if self.supplied(req.opcode) => {
+                    missing.push(Query {
+                        opcode: req.opcode,
+                        arguments: req.arguments,
+                    });
+                    positions.push(out.len());
+                    Reply::Value(Value::Null)
                 }
-                Some(facts) => answer(c, a, facts, &mut remaining)?,
                 None if matches!(req.opcode, 13 | 61) => Reply::Value(self.localize(c, a, req)?),
                 None => return Err(Error::Unsupported("missing environment answer")),
             });
+        }
+        if !missing.is_empty() {
+            let (provider, _) = self.provider.as_ref().ok_or(Error::InvalidReference)?;
+            let answers = provider.resolve(
+                Values {
+                    constants: c,
+                    arena: a,
+                },
+                &missing,
+            )?;
+            if answers.len() != missing.len() {
+                return Err(Error::InvalidReference);
+            }
+            for ((req, index), reply) in missing.into_iter().zip(positions).zip(answers) {
+                out[index] = checked_answer(c, a, req.opcode, reply, &mut remaining)?;
+            }
         }
         Ok(())
     }
