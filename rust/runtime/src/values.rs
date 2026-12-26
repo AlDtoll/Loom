@@ -63,6 +63,17 @@ impl Arena {
             return Ok(Value::Null);
         }
         self.charge(text.len() + size_of::<u32>())?;
+        if text.len() >= size_of::<Value>() && !self.ends.is_empty() {
+            let last = self.ends.len() - 1;
+            let start = if last == 0 {
+                0
+            } else {
+                self.ends[last - 1] as usize
+            };
+            if self.text.len() - start == text.len() && &self.text[start..] == text {
+                return Ok(Value::String(StringId(DYNAMIC | last as u32)));
+            }
+        }
         let id = StringId(DYNAMIC | self.ends.len() as u32);
         self.text.push_str(text);
         self.ends.push(self.text.len() as u32);
@@ -514,6 +525,25 @@ impl Arena {
 mod tests {
     use super::*;
     use crate::session::Input;
+
+    #[test]
+    fn repeated_large_strings_share_storage_but_pay_for_each_result() {
+        let mut arena = Arena::default();
+        let text = "é".repeat(2560);
+        let first = arena.push_text(&text).unwrap();
+        let before = arena.mark();
+        for _ in 1..1000 {
+            assert_eq!(arena.push_text(&text).unwrap(), first);
+        }
+        assert_eq!(arena.text.len(), text.len());
+        assert_eq!(arena.ends.len(), 1);
+        assert_eq!(arena.used_bytes(), 1000 * (text.len() + size_of::<u32>()));
+        let different = "è".repeat(2560);
+        assert_ne!(arena.push_text(&different).unwrap(), first);
+        arena.rewind(before);
+        assert_eq!(arena.push_text(&text).unwrap(), first);
+        assert_eq!(arena.used_bytes(), 2 * (text.len() + size_of::<u32>()));
+    }
 
     #[test]
     fn adjacent_host_records_share_keys_and_keep_duplicate_resolution() {
