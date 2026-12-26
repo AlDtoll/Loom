@@ -116,6 +116,28 @@ test "transparent" { tap("gone") }
     yield [main]
     for name in ("tap point", "center", "disabled control", "plain text", "transparent"):
         yield [main, "--filter", name]
+    main.write_text('''state hit = ""
+VStack {
+    Text("zero").frame(width: 0, height: 0).id("both")
+    Text("sized").id("both")
+    ViewThatFits {
+        Group {
+            Button("wide") { hit = "wide" }.frame(minWidth: 480).id("wide")
+            Button("narrow") { hit = "narrow" }.id("narrow")
+        }
+    }
+    Text("forty two").id(42)
+}
+''')
+    tests.write_text('''test "first sized" { expect(element("both").text == "sized") }
+test "duplicate diagnosis" { tap("both") }
+test "inactive alternative" { expect(!element("wide").exists) tap("narrow") expect(hit == "narrow") }
+test "nameless root" { expect(element("").exists) }
+test "numeric id" { expect(element("42").text == "forty two") }
+''')
+    yield [main]
+    for name in ("first sized", "duplicate diagnosis", "inactive alternative", "nameless root", "numeric id"):
+        yield [main, "--filter", name]
     tests.write_text('test "compile" { expect(true) }')
     main.write_text('Text(unknown)\n')
     yield [main]

@@ -269,8 +269,13 @@ impl Screen<'_> {
                                 .unwrap_or_else(|| "a view".into())
                         )
                     };
+                    let duplicates = if menu {
+                        String::new()
+                    } else {
+                        self.duplicates(id)
+                    };
                     return Err(format!(
-                        "cannot {verb} #{id}: {who} is hidden or fully transparent"
+                        "cannot {verb} #{id}: {who} is hidden or fully transparent{duplicates}"
                     ));
                 }
                 let local = if args.named.is_empty() {

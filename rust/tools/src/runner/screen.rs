@@ -619,7 +619,8 @@ impl Screen<'_> {
                 Ok(())
             } else {
                 Err(format!(
-                    "cannot tap #{id}: it does not respond to taps; give it .onTap {{ … }}, or tap the Button, Toggle or other control itself"
+                    "cannot tap #{id}: it does not respond to taps; give it .onTap {{ … }}, or tap the Button, Toggle or other control itself{}",
+                    self.duplicates(id)
                 ))
             };
         }
@@ -725,7 +726,12 @@ impl Screen<'_> {
     pub fn index(&self, id: &str) -> Option<usize> {
         let mut lookup = self.lookup.borrow_mut();
         lookup.update(self);
-        lookup.named(id)
+        lookup.named(self, id)
+    }
+    pub(super) fn duplicates(&self, id: &str) -> String {
+        let mut lookup = self.lookup.borrow_mut();
+        lookup.update(self);
+        lookup.duplicates(self, id)
     }
     pub fn text(&self, index: usize) -> String {
         self.viewport
