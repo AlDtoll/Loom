@@ -126,6 +126,9 @@ impl<'a> Environment<'a> {
                     .iter()
                     .map(|v| v.value(c, a))
                     .collect::<Result<Vec<_>>>()?;
+                if matches!(name, "text.measure" | "text.size" | "text.drawingSize") {
+                    return measurement(c, a, name, &facts).map(Some);
+                }
                 return crate::builtins::standard::resolve(c, a, name, args, &facts).map(Some);
             }
         }
@@ -179,6 +182,36 @@ impl<'a> Environment<'a> {
         args.insert(0, format);
         args.extend(req.arguments.iter().skip(skip).copied());
         crate::builtin_table::call(c, a, 48, &args)
+    }
+}
+
+fn measurement(c: &Constants<'_>, a: &mut Arena, name: &str, facts: &[Value]) -> Result<Value> {
+    let [width, height, rest @ ..] = facts else {
+        return Err(Error::InvalidReference);
+    };
+    let values = Values {
+        constants: c,
+        arena: a,
+    };
+    let dimension = |value| {
+        values
+            .double(value)
+            .filter(|v| v.is_finite() && *v >= 0.)
+            .ok_or(Error::InvalidReference)
+    };
+    let width = dimension(*width)?;
+    let height = Value::Double(dimension(*height)?);
+    match (name, rest) {
+        ("text.drawingSize", []) => a.list(&[Value::Double(width), height]),
+        ("text.size" | "text.measure", [Value::Int(lines)]) if *lines >= 0 => {
+            let width = if name == "text.measure" {
+                width.ceil()
+            } else {
+                width
+            };
+            a.list(&[Value::Double(width), height, Value::Int(*lines)])
+        }
+        _ => Err(Error::InvalidReference),
     }
 }
 

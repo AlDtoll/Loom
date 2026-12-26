@@ -55,6 +55,8 @@ fn standard(name: &str) -> Option<Resolved<'_>> {
         }
         "format.currency" => (2, 3),
         "text.find" => (2, 2),
+        "text.measure" | "text.size" => (1, 4),
+        "text.drawingSize" => (1, 2),
         "text.replacing" | "time.dayStart" => (3, 3),
         "time.dateParts" => (1, 2),
         "time.tzOffset" => (0, 1),

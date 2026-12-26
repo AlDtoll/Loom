@@ -977,3 +977,89 @@ fn scrolling_rebases_local_values_and_slot_subscriptions_in_both_directions() {
         .unwrap();
     assert_eq!(labels(&page), ["by", "cy"]);
 }
+
+#[test]
+fn sort_and_group_use_the_same_canonical_batch_but_keep_source_spelling() {
+    use loom_runtime::environment::Environment;
+    let data = bytes(
+        "4c4f4f4d07000300056974656d730161000001010601050200030102000201000f0c00000201000f03000000030300010001010003000100010200000000020001020000070000",
+    );
+    let items = [Input::Text("e\u{301}"), Input::Text("z"), Input::Text("é")];
+    let env = Environment::default()
+        .with_canonical_forms(&[("é", "é"), ("e\u{301}", "é")])
+        .unwrap();
+    let page = Session::open_with_environment(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[(SlotId(0), Input::List(&items))],
+        &[],
+        env,
+    )
+    .unwrap();
+    let props: Vec<_> = page
+        .properties()
+        .iter()
+        .map(|p| page.values().text(p.value).unwrap())
+        .collect();
+    assert_eq!(
+        props,
+        ["{z: [z], e\u{301}: [e\u{301}, é]}", "[z, e\u{301}, é]"]
+    );
+}
+
+#[test]
+fn library_measurement_batch_rounds_only_measure_width_and_rejects_bad_facts() {
+    use loom_runtime::environment::{Environment, LibraryFact};
+    let data = bytes(
+        "4c4f4f4d04000600056c6162656c036162630c746578742e6d65617375726509746578742e73697a6510746578742e64726177696e6753697a650001010502030304050305010000031a0003c8010003040d00040201000d01010201000d02010004030001000100000300010001010003000100010200000000030001020300000700",
+    );
+    let fact = LibraryFact {
+        name: "text.measure",
+        arguments: &[
+            Input::Text("abc"),
+            Input::Int(13),
+            Input::Int(100),
+            Input::Int(2),
+        ],
+        facts: &[Input::Double(12.25), Input::Double(14.5), Input::Int(1)],
+    };
+    let size = LibraryFact {
+        name: "text.size",
+        arguments: &[Input::Text("abc")],
+        ..fact
+    };
+    let draw = LibraryFact {
+        name: "text.drawingSize",
+        facts: &[Input::Double(11.5), Input::Int(13)],
+        ..size
+    };
+    let env = Environment::default()
+        .with_library_facts(&[fact, size, draw])
+        .unwrap();
+    let mut page = Session::open_with_environment(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[],
+        &[],
+        env,
+    )
+    .unwrap();
+    let props: Vec<_> = page
+        .properties()
+        .iter()
+        .map(|p| page.values().text(p.value).unwrap())
+        .collect();
+    assert_eq!(props, ["[13, 14.5, 1]", "[12.25, 14.5, 1]", "[11.5, 13]"]);
+    let invalid = LibraryFact {
+        facts: &[Input::Double(f64::NAN), Input::Double(14.5), Input::Int(1)],
+        ..fact
+    };
+    assert_eq!(
+        page.refresh_environment(
+            Environment::default()
+                .with_library_facts(&[invalid, size, draw])
+                .unwrap()
+        ),
+        Err(Error::InvalidReference)
+    );
+}

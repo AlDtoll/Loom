@@ -581,14 +581,26 @@ impl Machine<'_, '_> {
         Ok(match op {
             0 | 1 => self.arena.list(&out)?,
             2 | 9..=11 => acc,
-            3 | 12 => builtins::collection::finish_each(
-                &self.document.constants,
-                self.arena,
-                op,
-                source,
-                &out,
-            )?,
-
+            3 | 12 => {
+                if let Some(forms) = self.arena.forms.clone() {
+                    builtins::collection::finish_each_with_forms(
+                        &self.document.constants,
+                        self.arena,
+                        op,
+                        source,
+                        &out,
+                        &forms,
+                    )?
+                } else {
+                    builtins::collection::finish_each(
+                        &self.document.constants,
+                        self.arena,
+                        op,
+                        source,
+                        &out,
+                    )?
+                }
+            }
             4 => Bool(false),
             5 => Bool(true),
             6 => Int(hits),
