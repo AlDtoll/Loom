@@ -22,6 +22,8 @@ use loom_runtime::{
 use std::{collections::HashMap, sync::Mutex};
 
 struct LivePage {
+    metrics: Measurements,
+    library: std::sync::Arc<library::Library>,
     page: Page<'static>,
     surface: Surface,
 }
@@ -78,15 +80,16 @@ fn surface(value: Input<'_>) -> Option<Surface> {
 }
 
 #[derive(Default)]
-struct Measurements<'a> {
-    texts: HashMap<(u32, &'a str, i64, u64), TextAnswer>,
-    images: HashMap<&'a str, Size>,
+struct Measurements {
+    texts: HashMap<String, HashMap<(u32, i64, u64), TextAnswer>>,
+    images: HashMap<String, Size>,
+    bytes: usize,
     missing: bool,
     requests: Option<measurements::Requests>,
 }
 
-impl<'a> Measurements<'a> {
-    fn new(value: Input<'a>) -> Option<Self> {
+impl Measurements {
+    fn new(value: Input<'_>) -> Option<Self> {
         let mut host = Self::default();
         for &entry in list(value)? {
             let size = |w, h| {
@@ -109,9 +112,12 @@ impl<'a> Measurements<'a> {
                     if !(width >= 0.) {
                         return None;
                     }
-                    let key = (integer(instance)?, s, integer(lines)?, width.to_bits());
+                    let key = (integer(instance)?, integer(lines)?, width.to_bits());
+                    host.bytes += 96 + s.len();
                     if host
                         .texts
+                        .entry(s.to_owned())
+                        .or_default()
                         .insert(
                             key,
                             TextAnswer {
@@ -125,22 +131,64 @@ impl<'a> Measurements<'a> {
                     }
                 }
                 &[Input::Int(1), Input::Text(name), w, h] => {
-                    if host.images.insert(name, size(w, h)?).is_some() {
+                    host.bytes += 64 + name.len();
+                    if host.images.insert(name.to_owned(), size(w, h)?).is_some() {
                         return None;
                     }
                 }
                 _ => return None,
             }
         }
-        Some(host)
+        (host.bytes <= 16 << 20).then_some(host)
+    }
+
+    fn size_with(&self, updates: &Self, reset: bool) -> Option<usize> {
+        if reset {
+            return Some(updates.bytes);
+        }
+        if updates.bytes == 0 {
+            return Some(self.bytes);
+        }
+        let mut added = 0;
+        for (text, values) in &updates.texts {
+            let prior = self.texts.get(text);
+            for key in values.keys() {
+                if prior.is_none_or(|p| !p.contains_key(key)) {
+                    added += 96 + text.len();
+                }
+            }
+        }
+        for key in updates.images.keys() {
+            if !self.images.contains_key(key) {
+                added += 64 + key.len();
+            }
+        }
+        let total = self.bytes.checked_add(added)?;
+        if total > 16 << 20 {
+            return None;
+        }
+        Some(total)
+    }
+
+    fn install(&mut self, updates: Self, reset: bool, total: usize) {
+        if reset {
+            *self = updates;
+            return;
+        }
+        for (text, values) in updates.texts {
+            self.texts.entry(text).or_default().extend(values);
+        }
+        self.images.extend(updates.images);
+        self.bytes = total;
     }
 }
 
-impl AccessHost for Measurements<'_> {}
-impl TextHost for Measurements<'_> {
+impl AccessHost for Measurements {}
+impl TextHost for Measurements {
     fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
         self.texts
-            .get(&(item.instance, item.text, item.line_limit, width.to_bits()))
+            .get(item.text)
+            .and_then(|sizes| sizes.get(&(item.instance, item.line_limit, width.to_bits())))
             .copied()
             .unwrap_or_else(|| {
                 self.missing = true;
@@ -229,7 +277,20 @@ fn configured(
             document, access, &initial, &bindings, env, surface, &mut host,
         );
         Some((
-            page.map(|page| (LivePage { page, surface }, host.missing, host.requests)),
+            page.map(|page| {
+                let requests = host.requests.take();
+                let missing = host.missing;
+                (
+                    LivePage {
+                        page,
+                        surface,
+                        metrics: host,
+                        library: library.clone(),
+                    },
+                    missing,
+                    requests,
+                )
+            }),
             library,
         ))
     })
@@ -372,22 +433,26 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> Loom
                 surface,
                 if needs_clock { &clock } else { &[] },
                 &[],
-                &mut Measurements::default(),
                 encode_frame,
             )
         } else {
             let result = packet(data, |root| {
-                let &[settings, metrics, events, scrolls] = list(root)? else {
+                let [settings, metrics, events, scrolls, extra @ ..] = list(root)? else {
                     return None;
                 };
-                let surface = surface(settings)?;
-                let mut host = Measurements::new(metrics)?;
-                let events = list(events)?
+                let replies = match extra {
+                    [] => &[][..],
+                    [v] => list(*v)?,
+                    _ => return None,
+                };
+                let surface = surface(*settings)?;
+                let metrics = Measurements::new(*metrics)?;
+                let events = list(*events)?
                     .iter()
                     .copied()
                     .map(event)
                     .collect::<Option<Vec<_>>>()?;
-                let scrolls = list(scrolls)?
+                let scrolls = list(*scrolls)?
                     .iter()
                     .map(|&entry| {
                         let &[instance, distance] = list(entry)? else {
@@ -399,14 +464,11 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> Loom
                         })
                     })
                     .collect::<Option<Vec<_>>>()?;
-                Some(perform(
-                    live,
-                    surface,
-                    &events,
-                    &scrolls,
-                    &mut host,
-                    encode_frame,
-                ))
+                let reset = surface.resources != live.surface.resources;
+                let total = live.metrics.size_with(&metrics, reset)?;
+                live.library.replace(replies)?;
+                live.metrics.install(metrics, reset, total);
+                Some(perform(live, surface, &events, &scrolls, encode_frame))
             })?;
             result
         };
@@ -430,12 +492,14 @@ fn perform(
     surface: Surface,
     events: &[Event<'_>],
     scrolls: &[Scroll],
-    host: &mut Measurements<'_>,
     encode_frame: bool,
 ) -> Option<Option<Vec<u8>>> {
     let before = live.page.snapshot().ok()?.revision;
-    let snap = live.page.step(events, scrolls, surface, host).ok()?;
-    if host.missing {
+    let snap = live
+        .page
+        .step(events, scrolls, surface, &mut live.metrics)
+        .ok()?;
+    if live.metrics.missing {
         return None;
     }
     live.surface = surface;
@@ -443,4 +507,47 @@ fn perform(
         return Some(None);
     }
     frame::encode(snap).map(Some)
+}
+
+#[cfg(test)]
+mod measurement_tests {
+    use super::*;
+
+    fn ask(metrics: &mut Measurements) -> TextAnswer {
+        metrics.text(
+            TextItem {
+                instance: 0,
+                text: "abc",
+                line_limit: 1,
+            },
+            120.,
+        )
+    }
+
+    #[test]
+    fn retained_measurements_survive_empty_batches_until_resources_change() {
+        let entry = [
+            Input::Int(0),
+            Input::Int(0),
+            Input::Text("abc"),
+            Input::Int(1),
+            Input::Int(120),
+            Input::Int(7),
+            Input::Int(12),
+            Input::Bool(true),
+        ];
+        let values = [Input::List(&entry)];
+        let mut metrics = Measurements::new(Input::List(&values)).unwrap();
+        let empty = Measurements::default();
+        let size = metrics.size_with(&empty, false).unwrap();
+        metrics.install(empty, false, size);
+        assert_eq!(ask(&mut metrics).size.width, 7.);
+        let refreshed = Measurements::new(Input::List(&values)).unwrap();
+        let duplicate = metrics.size_with(&refreshed, false).unwrap();
+        assert_eq!(size, duplicate);
+        metrics.install(refreshed, false, duplicate);
+        metrics.install(Measurements::default(), true, 0);
+        assert!(!ask(&mut metrics).reusable);
+        assert!(metrics.missing);
+    }
 }

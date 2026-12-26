@@ -27,3 +27,5 @@ LPQ1 contains a counted array of missing pure library calls. A call consists of 
 Rust renderers linked into the same bridge can borrow a live Snapshot using loom_bridge::with_page_snapshot(id, |snapshot| ...). It returns None for an unknown, released, failed or busy page. The closure completes before releasing the page lock. It may borrow a different child handle while drawing a hosted pane. Keep both endpoints in the same linked instance of the bridge.
 
 For an in-process consumer, loom_page_advance accepts the same batch as loom_page_step. On success it returns DONE with zero id and length. Read the revision, display, accessibility and effects in with_page_snapshot. This path skips encoding a frame packet on changed turns. Concurrent or reentrant operations on a busy page return REFUSED.
+
+A step may include a fifth field with additional or updated pure library replies. The page retains supplied measurements across turns. A new surface resource revision replaces measured text and image sizes. Send the new measurements with that turn. The total retained measurement and pure-answer tables are each bounded to 16 MiB.

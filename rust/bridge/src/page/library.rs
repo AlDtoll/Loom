@@ -21,7 +21,7 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct Library {
-    answers: HashMap<Vec<u8>, Vec<u8>>,
+    answers: std::sync::RwLock<HashMap<Vec<u8>, Vec<u8>>>,
     pending: Option<Mutex<Pending>>,
 }
 
@@ -67,6 +67,7 @@ impl Library {
             pending: discover.then(Default::default),
             ..Default::default()
         };
+        let mut budget: usize = 16 << 20;
         for &row in rows {
             let &[name, args, answer] = list(row)? else {
                 return None;
@@ -80,11 +81,38 @@ impl Library {
             }
             let mut value = Writer(b"LPI1".to_vec());
             input(&mut value, answer)?;
-            if host.answers.insert(key.0, value.0).is_some() {
+            budget = budget.checked_sub(key.0.len() + value.0.len() + 64)?;
+            if host
+                .answers
+                .get_mut()
+                .ok()?
+                .insert(key.0, value.0)
+                .is_some()
+            {
                 return None;
             }
         }
         Some(host)
+    }
+
+    pub(super) fn replace(&self, rows: &[Input<'_>]) -> Option<()> {
+        if rows.is_empty() {
+            return Some(());
+        }
+        let updates = Self::new(rows, false)?.answers.into_inner().ok()?;
+        let mut answers = self.answers.write().ok()?;
+        let bytes = answers
+            .iter()
+            .filter(|(k, _)| !updates.contains_key(*k))
+            .chain(updates.iter())
+            .try_fold(0usize, |used, (k, v)| {
+                used.checked_add(k.len() + v.len() + 64)
+            })?;
+        if bytes > 16 << 20 {
+            return None;
+        }
+        answers.extend(updates);
+        Some(())
     }
 
     pub(super) fn requests(&self) -> Option<Option<Vec<u8>>> {
@@ -113,7 +141,12 @@ impl LibraryHost for Library {
         for &arg in args {
             key.value(call.values(), arg, 0).ok_or_else(limit)?;
         }
-        if let Some(answer) = self.answers.get(&key.0) {
+        if let Some(answer) = self
+            .answers
+            .read()
+            .map_err(|_| Error::PageFault)?
+            .get(&key.0)
+        {
             return packet(answer, |input| Some(call.answer(input)))
                 .ok_or(Error::InvalidReference)?;
         }
