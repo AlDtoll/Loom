@@ -15,3 +15,13 @@ A step packet is [surface, measurements, events, scrolls]. Each scroll is [insta
 ## Output
 
 LPF1 precedes u64 session, revision and resource numbers, a byte for ongoing motion, and an optional binary64 next deadline (presence byte first). Then follow the ordered layer array, emitted host effects and accessibility nodes. Arrays start with a u32 count. Each layer carries the instance, persistent identity, kind, frame, clip, opacity, pose, evaluated properties and drawing operations. Rectangles use four binary64 numbers (x, y, width, height). Colors are binary64 RGBA. Vectors refer to the compiled document's picture table. Typed values in properties and host arguments use the input encoding. Output tag 8 contains the span text, a plain-text flag, and runs of UTF-16 location, length and attribute value. The exact field order for the six operations, effects and accessibility entries is in src/page/frame.rs. A frame may be read again. Deliver its effects once for its producing event batch.
+
+## Preparing a page
+
+loom_page_schema validates a document at the chosen trust level and returns LPS1, a counted array of slot names and a counted array of library function names. Array positions are the compiled indices. The app's trusted manifest supplies binding kinds, access and arities.
+
+loom_page_requirements takes the opening arguments and returns a buffer. LPM1 contains a u32 count of missing measurements. A text row contains byte 0, u32 instance, string, i64 line limit, binary64 offered width and a counted array of (u16 key, typed value) font and span properties. An image row contains byte 1 and its name. Supply the measurements in the opening packet and repeat until the count is zero. The preparation runs on a temporary page and emits no effects to the application.
+
+LPQ1 contains a counted array of missing pure library calls. A call consists of its length-prefixed name, u32 arity and typed arguments. Supply the answers in an optional fifth field of the opening packet, a list of [name, arguments, answer] entries. Echo the argument types and field order. The page owns the answers and reuses them on later turns. LPE1 followed by a UTF-8 diagnostic reports a refused document or runtime operation. Resource-dependent branches can require further batches.
+
+Rust renderers linked into the same bridge can borrow a live Snapshot using loom_bridge::with_page_snapshot(id, |snapshot| ...). It returns None for an unknown, released, failed or busy page. The closure completes before releasing the page lock. It may borrow a different child handle while drawing a hosted pane. Keep both endpoints in the same linked instance of the bridge.

@@ -2,6 +2,7 @@
 
 mod border;
 mod page;
+pub use page::with_page_snapshot;
 mod spelling;
 
 use std::{

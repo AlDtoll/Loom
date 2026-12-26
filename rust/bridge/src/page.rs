@@ -2,6 +2,8 @@
 
 mod frame;
 mod input;
+mod library;
+mod measurements;
 use super::{LoomBridgeAnswer, bytes, find, keep};
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
@@ -80,6 +82,7 @@ struct Measurements<'a> {
     texts: HashMap<(u32, &'a str, i64, u64), TextAnswer>,
     images: HashMap<&'a str, Size>,
     missing: bool,
+    requests: Option<measurements::Requests>,
 }
 
 impl<'a> Measurements<'a> {
@@ -141,6 +144,9 @@ impl TextHost for Measurements<'_> {
             .copied()
             .unwrap_or_else(|| {
                 self.missing = true;
+                if let Some(requests) = &mut self.requests {
+                    requests.text(item, width);
+                }
                 TextAnswer {
                     size: Size::default(),
                     reusable: false,
@@ -151,6 +157,9 @@ impl TextHost for Measurements<'_> {
     fn image(&mut self, name: &str) -> Size {
         self.images.get(name).copied().unwrap_or_else(|| {
             self.missing = true;
+            if let Some(requests) = &mut self.requests {
+                requests.image(name);
+            }
             Size::default()
         })
     }
@@ -180,21 +189,34 @@ fn configured(
     document: Option<&[u8]>,
     access: u32,
     config: Option<&[u8]>,
-) -> Option<(LivePage, bool)> {
+    discover: bool,
+) -> Option<(
+    Result<(LivePage, bool, Option<measurements::Requests>), loom_runtime::session::OpenError>,
+    std::sync::Arc<library::Library>,
+)> {
     let document = document?;
     let access = trust(access)?;
     packet(config?, |root| {
-        let &[settings, metrics, bindings, slots] = list(root)? else {
+        let [settings, metrics, bindings, slots, rest @ ..] = list(root)? else {
             return None;
         };
-        let surface = surface(settings)?;
-        let mut host = Measurements::new(metrics)?;
-        let bindings = list(bindings)?
+        let rows = match rest {
+            [] => &[][..],
+            [v] => list(*v)?,
+            _ => return None,
+        };
+        let library = std::sync::Arc::new(library::Library::new(rows, discover)?);
+        let env =
+            loom_runtime::environment::Environment::default().with_library_host(library.clone());
+        let surface = surface(*settings)?;
+        let mut host = Measurements::new(*metrics)?;
+        host.requests = discover.then(Default::default);
+        let bindings = list(*bindings)?
             .iter()
             .copied()
             .map(binding)
             .collect::<Option<Vec<_>>>()?;
-        let initial = list(slots)?
+        let initial = list(*slots)?
             .iter()
             .map(|&slot| {
                 let &[id, value] = list(slot)? else {
@@ -203,9 +225,43 @@ fn configured(
                 Some((SlotId(integer(id)?), value))
             })
             .collect::<Option<Vec<_>>>()?;
-        let page =
-            Page::open_owned(document, access, &initial, &bindings, surface, &mut host).ok()?;
-        Some((LivePage { page, surface }, host.missing))
+        let page = Page::open_owned_with_environment(
+            document, access, &initial, &bindings, env, surface, &mut host,
+        );
+        Some((
+            page.map(|page| (LivePage { page, surface }, host.missing, host.requests)),
+            library,
+        ))
+    })
+}
+
+pub(crate) fn schema(document: Option<&[u8]>, access: u32) -> LoomBridgeAnswer {
+    use loom_runtime::{
+        binary::DecodeProfile,
+        document::{VectorLimits, decode, decode_with_vector_limits},
+    };
+    bytes(|| {
+        let document = document?;
+        let doc = match trust(access)? {
+            Trust::App => decode(document, DecodeProfile::Bundled),
+            _ => decode_with_vector_limits(
+                document,
+                DecodeProfile::Standard,
+                VectorLimits::UNTRUSTED,
+            ),
+        }
+        .ok()?;
+        let mut w = frame::Writer(Vec::new());
+        w.put(b"LPS1")?;
+        w.count(doc.slots.len())?;
+        for slot in &doc.slots {
+            w.string(doc.constants.string(slot.name)?)?;
+        }
+        w.count(doc.functions.len())?;
+        for &id in &doc.functions {
+            w.string(doc.constants.string(id)?)?;
+        }
+        Some(w.0)
     })
 }
 
@@ -217,10 +273,31 @@ pub(crate) fn open(
     keep(
         |_| 0,
         || {
-            let (live, missing) = configured(document, access, config)?;
+            let (live, missing, _) = configured(document, access, config, false)?.0.ok()?;
             (!missing).then(|| Mutex::new(Some(live)))
         },
     )
+}
+
+pub(crate) fn requirements(
+    document: Option<&[u8]>,
+    access: u32,
+    config: Option<&[u8]>,
+) -> LoomBridgeAnswer {
+    bytes(|| {
+        let (result, library) = configured(document, access, config, true)?;
+        if let Some(requests) = library.requests()? {
+            return Some(requests);
+        }
+        match result {
+            Ok((live, _, requests)) => requests?.encode(live.page.snapshot().ok()?),
+            Err(error) => {
+                let mut message = b"LPE1".to_vec();
+                message.extend_from_slice(format!("{error:?}").as_bytes());
+                Some(message)
+            }
+        }
+    })
 }
 
 fn event<'a>(value: Input<'a>) -> Option<Event<'a>> {
@@ -250,6 +327,16 @@ fn event<'a>(value: Input<'a>) -> Option<Event<'a>> {
         },
         _ => return None,
     })
+}
+
+pub fn with_page_snapshot<T>(
+    id: u64,
+    work: impl FnOnce(loom_runtime::page::Snapshot<'_, 'static>) -> T,
+) -> Option<T> {
+    let handle = find::<PageHandle>(id)?;
+    let guard = handle.try_lock().ok()?;
+    let snapshot = guard.as_ref()?.page.snapshot().ok()?;
+    Some(work(snapshot))
 }
 
 pub(crate) fn frame(id: u64) -> LoomBridgeAnswer {
