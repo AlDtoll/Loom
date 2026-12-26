@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 
+const LONGEST_NUMBER: usize = 16_384;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Number {
     Int(i64),
@@ -235,6 +237,11 @@ impl<'a> Scanner<'a> {
         {
             return Some(Number::Int(integer));
         }
+        if self.cursor - start > LONGEST_NUMBER
+            && !is_short(whole, fraction, exponent - fraction.len() as i64)
+        {
+            return None;
+        }
         let token = std::str::from_utf8(&self.bytes[start..self.cursor]).ok()?;
         let scalar = token
             .parse::<f64>()
@@ -255,6 +262,16 @@ impl<'a> Scanner<'a> {
         };
         Some(integer.map_or(Number::Double(scalar), Number::Int))
     }
+}
+
+fn is_short(whole: &[u8], fraction: &[u8], exponent: i64) -> bool {
+    whole.len() + fraction.len() <= 19
+        && (-22..=22).contains(&exponent)
+        && whole
+            .iter()
+            .chain(fraction)
+            .fold(0u64, |sum, digit| sum * 10 + u64::from(digit - b'0'))
+            <= 1 << 53
 }
 
 fn exact_integer(is_negative: bool, whole: &[u8], fraction: &[u8], shift: i64) -> Option<i64> {

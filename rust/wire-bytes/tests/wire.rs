@@ -120,4 +120,14 @@ fn json_refuses_broken_text_and_numbers() {
         read("1e16", NumberMode::SafeIntegers),
         Some(Number::Double(1e16))
     );
+    let zeros = |count| "0".repeat(count);
+    for (text, expected) in [
+        (format!("1.{}", zeros(16_382)), Some(1.0)),
+        (format!("1.{}", zeros(16_383)), None),
+        (format!("1.5e{}1", zeros(20_000)), Some(15.0)),
+        (format!("9007199254740993e{}1", zeros(20_000)), None),
+        (format!("1e{}23", zeros(20_000)), None),
+    ] {
+        assert_eq!(read(&text, NumberMode::Exact), expected.map(Number::Double));
+    }
 }
