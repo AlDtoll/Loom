@@ -116,7 +116,7 @@ fn clusters(s: &str) -> Vec<super::graphemes::Cluster> {
 struct Replay(Option<batch::Reply>);
 impl batch::Host for Replay {
     fn provides_localization(&self) -> bool {
-        false
+        true
     }
     fn observes_seeds(&self) -> bool {
         false
@@ -431,6 +431,7 @@ fn swift_reference() {
     };
     compare(include_str!("reference.tsv"), native);
     compare(include_str!("sorting.tsv"), "");
+    compare(include_str!("formatting.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }
@@ -697,4 +698,23 @@ fn regex_charges_expansion_before_evaluation() {
             Ok(Null)
         );
     }
+}
+
+#[test]
+fn string_limit_applies_after_transforming_the_input() {
+    let mut arena = Arena::default();
+    let letters = "a".repeat(STRING_BYTES + 1);
+    for op in [2, 3, 24] {
+        assert_eq!(
+            arena.string(text::transform(op, &letters).unwrap().into_owned()),
+            Ok(Null)
+        );
+    }
+    let trim = format!(" {} ", &letters[..STRING_BYTES]);
+    assert_eq!(text::transform(24, &trim).unwrap().len(), STRING_BYTES);
+    let kelvin = "K".repeat(STRING_BYTES / 3 + 1);
+    assert_eq!(
+        text::transform(3, &kelvin).unwrap(),
+        "k".repeat(STRING_BYTES / 3 + 1)
+    );
 }

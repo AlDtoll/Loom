@@ -45,6 +45,21 @@ pub(crate) fn finish(
         _ => Err(Error::InvalidReference),
     };
     match (op, facts) {
+        (13 | 61, _) => localized(c, arena, op, args, facts),
+        (106, [value @ Bool(_)]) => Ok(*value),
+        (107, [Double(w), Double(h)]) => {
+            if ![w, h].iter().all(|n| n.is_finite() && **n >= 0.0) {
+                return Ok(Null);
+            }
+            let dimension = |n: f64| {
+                if n.fract() == 0.0 && n < 1e9 {
+                    Int(n as i64)
+                } else {
+                    Double(n)
+                }
+            };
+            arena.list(&[dimension(*w), dimension(*h)])
+        }
         (
             75,
             [
@@ -229,5 +244,93 @@ pub(crate) fn finish(
         }
         (_, [Null]) => Ok(Null),
         _ => Err(Error::InvalidReference),
+    }
+}
+
+fn localized(
+    c: &Constants<'_>,
+    arena: &mut Arena,
+    op: u8,
+    args: &[Value],
+    facts: &[Value],
+) -> Result<Value> {
+    let v = Values {
+        constants: c,
+        arena,
+    };
+    let first = args.first().copied().unwrap_or(Null);
+    let count = if op == 61 {
+        let (String(_), Some(n)) = (first, args.get(1).and_then(|&a| v.integer(a))) else {
+            return Ok(Null);
+        };
+        Some(n)
+    } else {
+        None
+    };
+    let mut key = v.text(first)?;
+    if count.is_some() && !key.ends_with("_other") {
+        key.push_str("_other");
+    }
+    let mut reads = facts.chunks_exact(2);
+    if !reads.remainder().is_empty() {
+        return Err(Error::InvalidReference);
+    }
+    let mut read = |name: &str| -> Result<Value> {
+        let Some([String(id), value]) = reads.next() else {
+            return Err(Error::InvalidReference);
+        };
+        if v.string(*id)? != name || !matches!(value, String(_) | Null) {
+            return Err(Error::InvalidReference);
+        }
+        Ok(*value)
+    };
+    if args.len() > 1 {
+        let result = read(&key)?;
+        if result != Null {
+            if reads.len() != 0 {
+                return Err(Error::InvalidReference);
+            }
+            return Ok(result);
+        }
+    }
+    let pattern = if count.is_some_and(|n| n.unsigned_abs() == 1) {
+        let one = key
+            .strip_suffix("_other")
+            .ok_or(Error::InvalidReference)?
+            .to_owned()
+            + "_one";
+        let singular = read(&one)?;
+        if v.text(singular)? == one {
+            read(&key)?
+        } else {
+            singular
+        }
+    } else {
+        read(&key)?
+    };
+    if !matches!(pattern, String(_)) || reads.len() != 0 {
+        return Err(Error::InvalidReference);
+    }
+    if op == 13 && args.len() == 1 {
+        return Ok(pattern);
+    }
+    let mut values = Vec::with_capacity(args.len());
+    let mut remaining = crate::values::STATE_BYTES;
+    for (i, &item) in args.iter().enumerate().skip(1) {
+        let text = if i == 1
+            && let Some(n) = count
+        {
+            n.to_string()
+        } else {
+            v.text(item)?
+        };
+        remaining = remaining
+            .checked_sub(text.len())
+            .ok_or(Error::Limit("format arguments"))?;
+        values.push(text);
+    }
+    match crate::format::fill(&v.text(pattern)?, &values) {
+        Some(result) => arena.string(result),
+        None => Ok(Null),
     }
 }

@@ -3,6 +3,60 @@ use crate::model::Value::{self, *};
 use crate::values::{Arena, Error, Result, Values};
 use std::string::String as Text;
 
+fn currency(amount: i64, name: &str, trim: bool) -> Text {
+    let mut code = [0u8; 3];
+    if name.len() == 3 && name.is_ascii() {
+        code.copy_from_slice(name.as_bytes());
+        code.make_ascii_uppercase();
+    } else if name.len() <= 12
+        && name.bytes().any(|b| b.is_ascii_lowercase())
+        && let Ok(bytes) = name.to_uppercase().as_bytes().try_into()
+    {
+        code = bytes;
+    }
+    let code = &code;
+    let (prefix, suffix, group, decimal, places) = include!("currency_data.rs");
+    let unit = 10u64.pow(places);
+    let magnitude = amount.unsigned_abs();
+    let mut digits = [b'0'; 20];
+    let mut start = digits.len();
+    let mut n = magnitude;
+    loop {
+        start -= 1;
+        digits[start] += (n % 10) as u8;
+        n /= 10;
+        if n == 0 && start < digits.len() - places as usize {
+            break;
+        }
+    }
+    let end = digits.len() - places as usize;
+    let mut result = Text::with_capacity(40);
+    if amount < 0 {
+        result.push('-');
+    }
+    result.push_str(prefix);
+    for (i, &digit) in digits.iter().enumerate().take(end).skip(start) {
+        if i > start && (end - i).is_multiple_of(3) {
+            result.push_str(group);
+        }
+        result.push(char::from(digit));
+    }
+    if places > 0 && (!trim || magnitude % unit != 0) {
+        result.push_str(decimal);
+        let mut last = digits.len();
+        if trim {
+            while last > end && digits[last - 1] == b'0' {
+                last -= 1;
+            }
+        }
+        for &digit in &digits[end..last] {
+            result.push(char::from(digit));
+        }
+    }
+    result.push_str(suffix);
+    result
+}
+
 fn bytes(n: f64) -> Text {
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut value = n.max(0.0);
@@ -129,10 +183,14 @@ pub(crate) fn call(c: &Constants<'_>, a: &mut Arena, name: &str, args: &[Value])
             }
         }
         "format.currency" => {
-            if !(2..=3).contains(&args.len()) || v.integer(first).is_none() {
+            let Some(amount) = v.integer(first).filter(|_| (2..=3).contains(&args.len())) else {
                 return Ok(Null);
-            }
-            return Err(Error::Unsupported("currency metadata"));
+            };
+            currency(
+                amount,
+                &super::text::text(v, second)?,
+                args.len() == 3 && v.truth(args[2])?,
+            )
         }
         "format.bytes" | "format.duration" | "format.double" | "format.number"
         | "format.percent" | "format.time" | "format.dateTime" => {
