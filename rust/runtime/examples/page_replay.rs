@@ -148,7 +148,7 @@ fn difference(want: &Rows, got: &Rows) -> Option<String> {
     let mut paths: Vec<&String> = want.keys().chain(got.keys()).collect();
     paths.sort();
     paths.dedup();
-    for path in paths {
+    let mut found = paths.into_iter().filter_map(|path| {
         let (Some(w), Some(g)) = (want.get(path), got.get(path)) else {
             let side = if want.contains_key(path) { "swift" } else { "rust" };
             return Some(format!("{path} only in {side}"));
@@ -157,30 +157,52 @@ fn difference(want: &Rows, got: &Rows) -> Option<String> {
         if kind != g.kind || w.node != g.node {
             return Some(format!("{path} {kind} {} against {} {}", w.node, g.kind, g.node));
         }
-        for (what, w, g) in [("frame", &w.frame, &g.frame), ("scroll", &w.scroll, &g.scroll)] {
-            if w != g {
-                return Some(format!("{path} {kind} {what} {} against {}", shown(w), shown(g)));
-            }
-        }
+        let sides = [("frame", &w.frame, &g.frame), ("scroll", &w.scroll, &g.scroll)];
+        sides.into_iter().find(|(_, w, g)| w != g).map(|(what, w, g)| {
+            format!("{path} {kind} {what} {} against {}", shown(w), shown(g))
+        })
+    });
+    let first = found.next();
+    if first.is_some() && std::env::var_os("EVERY").is_some() {
+        found.for_each(|text| eprintln!("{text}"));
+        eprintln!("--");
     }
-    None
+    first
+}
+
+fn fresh(mirrored: bool) -> PageLayout {
+    let mut page = PageLayout::default();
+    page.layout.scale = 2.0;
+    page.row_keep = Some(4.0);
+    page.layout.right_to_left = mirrored;
+    page
 }
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [bundle, record] = &arguments[..] else {
-        eprintln!("page_replay BUNDLE TRANSCRIPT < CORE");
-        std::process::exit(2);
+    let (bundle, record, words) = match &arguments[..] {
+        [bundle, record] => (bundle, record, String::new()),
+        [bundle, record, strings] => (bundle, record, std::fs::read_to_string(strings).unwrap()),
+        _ => {
+            eprintln!("page_replay BUNDLE TRANSCRIPT [STRINGS] < CORE");
+            std::process::exit(2);
+        }
     };
+    let words: Vec<&str> = words.split_terminator('\0').collect();
+    let strings: Vec<_> = words.as_chunks::<2>().0.iter().map(|&[key, text]| (key, text)).collect();
     let bytes = std::fs::read(format!("{bundle}/page.loomb")).unwrap();
     let steps = transcript(&String::from_utf8(std::fs::read(record).unwrap()).unwrap());
     let mut input = Vec::new();
     std::io::stdin().lock().read_to_end(&mut input).unwrap();
     let mut rest = &input[..];
+    let mirrored = std::fs::read_to_string(format!("{bundle}/directions")).unwrap_or_default();
+    let mut mirrored = mirrored.lines().map(|line| line == "rtl");
     let mut session = None;
+    let mut mirror = false;
     let mut page = PageLayout::default();
     let (mut same, mut elements, mut index) = (0, 0, 0);
-    let mut blocked = 0;
+    let (mut blocked, mut given) = (0, 0);
+    let mut refused: Option<String> = None;
     let mut stopped: Option<String> = None;
     let mut first: Option<String> = None;
     let (mut drawn, mut undrawn) = (0, None);
@@ -191,15 +213,14 @@ fn main() {
         rest = tail;
         let opens = frame.get(5..9) == Some(b"open");
         if opens {
-            page = PageLayout::default();
-            page.layout.scale = 1.0;
-            page.row_keep = Some(4.0);
+            mirror = mirrored.next().unwrap_or(false);
+            page = fresh(mirror);
         }
         let (want, want_shown, want_spoken) = &steps[index];
         let sides: Vec<f64> = want.get("@0").map_or(vec![0.0; 4], |root| {
             root.frame.trim_matches(['[', ']']).split(',').map(number).collect()
         });
-        let viewport = Size { width: sides[2], height: sides[3] };
+        let viewport = Size { width: sides[2] + 2.0 * sides[0], height: sides[3] + 2.0 * sides[1] };
         let scrolls = frame.get(5..).is_some_and(|f| f.starts_with(b"scrollIfPresent"));
         if scrolls && session.is_some() {
             let target = first_scrollable(&page, page.root(), 0.0, 0.0, viewport);
@@ -208,7 +229,7 @@ fn main() {
             }
         }
         let mut laid = Ok(());
-        let step = proof::step_with(&mut session, &bytes, frame, scrolls, |session| {
+        let step = proof::step_with(&mut session, &bytes, frame, &strings, scrolls, |session| {
             for _ in 0..1 + opens as usize {
                 if laid.is_ok() {
                     laid = page
@@ -218,22 +239,32 @@ fn main() {
             }
             Ok(())
         });
-        match step {
-            Ok(true) => {}
-            Ok(false) => {
-                blocked += 1;
-                index += 1;
-                continue;
-            }
-            Err(error) => {
-                blocked += 1;
-                stopped.get_or_insert(match laid {
+        let handed = step != Ok(true);
+        if handed {
+            if let Err(error) = step {
+                stopped.get_or_insert(match &laid {
                     Ok(()) => error,
                     Err(cause) => format!("layout: {cause}"),
                 });
-                session = None;
+            }
+            laid = Ok(());
+            if opens || session.is_none() {
+                page = fresh(mirror);
+            }
+            if let Err(error) = proof::give(&mut session, &bytes, frame, &strings) {
+                refused.get_or_insert(error);
+                blocked += 1;
                 index += 1;
+                session = None;
                 continue;
+            }
+            given += 1;
+            for _ in 0..1 + opens as usize {
+                if laid.is_ok() {
+                    laid = page
+                        .show(session.as_mut().unwrap(), &mut page_layout::Cells, viewport)
+                        .map_err(|e| format!("{e:?}"));
+                }
             }
         }
         let open = session.as_ref().unwrap();
@@ -277,14 +308,15 @@ fn main() {
                 }
             }
             Err(error) => {
-                first.get_or_insert_with(|| format!("step {index}: {error}"));
+                let how = if handed { " given" } else { "" };
+                first.get_or_insert_with(|| format!("step {index}{how}: {error}"));
             }
         }
         index += 1;
     }
     let all = index > 0 && same == index && index == steps.len();
     println!(
-        "{}\t{same}/{}\t{blocked}\t{elements}\t{}\t{}\t{drawn}\t{}\t{spoken}\t{}",
+        "{}\t{same}/{}\t{blocked}\t{elements}\t{}\t{}\t{drawn}\t{}\t{spoken}\t{}\t{given}\t{}",
         if all {
             "same"
         } else if first.is_none() {
@@ -296,7 +328,8 @@ fn main() {
         first.unwrap_or_default(),
         stopped.unwrap_or_default(),
         undrawn.unwrap_or_default(),
-        unspoken.unwrap_or_default()
+        unspoken.unwrap_or_default(),
+        refused.unwrap_or_default()
     );
     std::process::exit(!all as i32);
 }

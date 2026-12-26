@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use loom_runtime::{
+    environment::Environment,
     binary::DecodeProfile,
     document::{Document, decode},
     model::{SlotId, Trust, Value},
@@ -221,7 +222,60 @@ fn slots<'a>(
 }
 
 fn step<'a>(session: &mut Option<Session<'a>>, bytes: &'a [u8], frame: &[u8]) -> Result<bool> {
-    step_with(session, bytes, frame, false, |_| Ok(()))
+    step_with(session, bytes, frame, &[], false, |_| Ok(()))
+}
+
+pub type Strings<'a> = &'a [(&'a str, &'a str)];
+
+fn open<'a>(
+    doc: Document<'a>,
+    initial: &[(SlotId, Input<'_>)],
+    strings: Strings<'a>,
+) -> loom_runtime::values::Result<Session<'a>> {
+    let mut session = Session::open_with_state(doc, Trust::App, initial)?;
+    if !strings.is_empty() {
+        session.refresh_environment(Environment::new(strings, &[])?)?;
+    }
+    Ok(session)
+}
+
+pub fn give<'a>(
+    session: &mut Option<Session<'a>>,
+    bytes: &'a [u8],
+    frame: &[u8],
+    strings: Strings<'a>,
+) -> Result<()> {
+    let mut r = Reader {
+        bytes: frame,
+        nodes: Vec::new(),
+    };
+    let op = r.parse(0)?;
+    let opens = r.text(op)? == "open";
+    r.parse(0)?;
+    let state = r.parse(0)?;
+    let blank = vec![Input::Null; r.nodes.len()];
+    let err = |e| format!("{e:?}");
+    inputs(&r.nodes, 0, &blank, &mut |items| {
+        let fields = r.record(state)?;
+        if opens || session.is_none() {
+            let doc = decode(bytes, DecodeProfile::Bundled).map_err(|e| e.to_string())?;
+            let all = slots(&doc, fields, items)?;
+            *session = Some(open(doc, &all, strings).map_err(err)?);
+            return Ok(());
+        }
+        let s = session.as_mut().ok_or("missing session")?;
+        let mut events = Vec::new();
+        for (at, (slot, actual)) in s.document().slots.iter().zip(s.state()).enumerate() {
+            let name = s.values().string(slot.name).map_err(err)?;
+            let i = fields
+                .binary_search_by_key(&name, |(key, _)| *key)
+                .map_err(|_| format!("missing state.{name}"))?;
+            if !matches(&r, fields[i].1, s.values(), *actual).unwrap_or(false) {
+                events.push(Event::Set(SlotId(at as u32), items[fields[i].1]));
+            }
+        }
+        s.step(&events).map_err(err)
+    })
 }
 
 pub fn with_state(
@@ -246,6 +300,7 @@ pub fn step_with<'a>(
     session: &mut Option<Session<'a>>,
     bytes: &'a [u8],
     frame: &[u8],
+    strings: Strings<'a>,
     scrolls: bool,
     settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
 ) -> Result<bool> {
@@ -273,7 +328,7 @@ pub fn step_with<'a>(
             if op == "open" {
                 let doc = decode(bytes, DecodeProfile::Bundled).map_err(|e| e.to_string())?;
                 let initial = slots(&doc, r.record(arg)?, items)?;
-                *session = Some(Session::open_with_state(doc, Trust::App, &initial).map_err(err)?);
+                *session = Some(open(doc, &initial, strings).map_err(err)?);
             } else {
                 let s = session.as_mut().ok_or("missing session")?;
                 match op {

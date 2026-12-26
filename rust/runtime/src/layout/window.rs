@@ -20,6 +20,7 @@ const PUBLISHING_ROUNDS: usize = 4;
 pub(super) struct Margins {
     list: Option<f64>,
     grid: Option<f64>,
+    pub fractional: bool,
 }
 
 impl Margins {
@@ -35,6 +36,7 @@ impl Margins {
             match values.string(key)? {
                 "lazyMargin" => margins.list = margin,
                 "lazyGridMargin" => margins.grid = margin,
+                "pixelSnap" => margins.fractional = true,
                 _ => {}
             }
         }

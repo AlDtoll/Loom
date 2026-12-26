@@ -4,7 +4,7 @@ use super::geometry::Target;
 use super::legend::Legend;
 use super::shapes;
 use super::style::{Input, LayoutStyle, flag};
-use super::tree::{Kind, NIL, ParentChange, Tree};
+use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree};
 use super::window::{Margins, Pin};
 use crate::display::{Paint, Pose, Theme};
 use crate::identity::InstanceId;
@@ -16,6 +16,7 @@ use std::hash::{Hash, Hasher};
 
 const TEXT: u16 = 0;
 const VALUE: u16 = 30;
+const ID: u16 = 48;
 const LINE_LIMIT: u16 = 27;
 const IMAGE: u16 = 29;
 const ELASTIC: u16 = 225;
@@ -156,6 +157,8 @@ struct Described {
     paint: Paint,
     pose: Pose,
     legend: Option<Legend>,
+    name: u32,
+    target: u32,
 }
 
 fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
@@ -190,6 +193,7 @@ fn describe(
     let mut elastic = false;
     let mut edges = [0.0; 2];
     let mut legend = None;
+    let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
@@ -214,6 +218,11 @@ fn describe(
             CHART_OPTIONS if kind == Kind::Chart => {
                 hash_value(values, prop.value, &mut hasher, 0)?;
                 legend = shapes::placeholder(values, prop.value)?;
+            }
+            ID => name = label(&values.text(prop.value)?).unwrap_or(NIL),
+            TEXT if kind == Kind::HScroll => {
+                target = label(&values.text(prop.value)?).unwrap_or(EMPTY_REVEAL);
+                target.hash(&mut hasher);
             }
             GLASS_WAVE => wave = prop.value,
             CONTENT_INSETS => edges = insets(values, prop.value)?,
@@ -254,7 +263,18 @@ fn describe(
         paint,
         pose,
         legend,
+        name,
+        target,
     })
+}
+
+fn label(text: &str) -> Option<u32> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    Some((hasher.finish() % EMPTY_REVEAL as u64) as u32)
 }
 
 fn steps(values: Values<'_>, value: Value) -> Result<(usize, bool)> {
@@ -514,6 +534,7 @@ impl PageLayout {
         }
         if self.revision == 0 {
             self.margins = Margins::read(session)?;
+            self.layout.fractional_frames = self.margins.fractional;
             self.pictures = session.document().vectors().len();
         }
         let instances = session.instances();
@@ -609,6 +630,7 @@ impl PageLayout {
             self.layout.legends.remove(&e);
         }
         let tree = &mut self.layout.tree;
+        tree.m(e).name = next.name;
         let old = tree.style(e);
         let restyled = *old != next.style;
         let rewritten = self.bound[e as usize].content != next.content;
@@ -625,6 +647,7 @@ impl PageLayout {
             layout |= pager && scroll.value != next.value;
             scroll.value = next.value;
             scroll.elastic = next.elastic;
+            scroll.target = next.target;
             layout |= [scroll.inset_top, scroll.inset_bottom] != next.insets;
             [scroll.inset_top, scroll.inset_bottom] = next.insets;
         }

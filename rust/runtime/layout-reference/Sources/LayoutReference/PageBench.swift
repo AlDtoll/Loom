@@ -35,7 +35,7 @@ private struct CoreReader {
             }
             return .record(LoomRecord(fields))
         case 8:
-            return .spans(LoomSpans.parse(value()))
+            return .spans(LoomParsedSpans(LoomSpans.parse(value())))
         default: return .null
         }
     }
