@@ -670,3 +670,154 @@ fn a_retained_window_repaints_the_same_command_pixels_on_exposure() {
     assert_eq!(image.get_pixel(4, 4).0, [34, 85, 136, 255]);
     assert_eq!(image.get_pixel(18, 17).0, [221, 85, 51, 255]);
 }
+
+#[test]
+fn glass_programs_and_software_fallbacks_follow_the_surface() {
+    macro_rules! programs {
+        ($look:literal) => {
+            [
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/src/glass/fixtures/regular-pill-",
+                    $look,
+                    "-0.bin"
+                ))
+                .as_slice(),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/src/glass/fixtures/regular-pill-",
+                    $look,
+                    "-1.bin"
+                ))
+                .as_slice(),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/src/glass/fixtures/regular-pill-",
+                    $look,
+                    "-2.bin"
+                ))
+                .as_slice(),
+                include_bytes!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/src/glass/fixtures/regular-pill-",
+                    $look,
+                    "-3.bin"
+                ))
+                .as_slice(),
+            ]
+        };
+    }
+    let surface = Surface {
+        width: 800.,
+        height: 300.,
+        scale: 1.,
+        effects: true,
+    };
+    let mut presenter = Presenter::default();
+    let mut requested = Revision {
+        session: 1,
+        display: 0,
+        resources: 0,
+    };
+    let mut fixture = Fixture::read("glass 20 20 100 30 15 335577ff 1 88ccddff");
+    for bytes in [programs!("day"), programs!("night"), programs!("tint")]
+        .into_iter()
+        .flatten()
+    {
+        requested.display += 1;
+        fixture.glass[0].program.count = bytes.len() as u32;
+        let list = DisplayList {
+            programs: bytes,
+            ..fixture.list()
+        };
+        assert_eq!(presenter.update(surface, requested, list), Ok(Damage::Full));
+        assert!(matches!(
+            presenter.scene.as_ref().unwrap().items()[0].shape,
+            Shape::Glass(_)
+        ));
+        assert_eq!(
+            presenter.update(
+                Surface {
+                    effects: false,
+                    ..surface
+                },
+                requested,
+                list
+            ),
+            Ok(Damage::Full)
+        );
+        assert!(matches!(
+            presenter.scene.as_ref().unwrap().items()[0].shape,
+            Shape::Quad(..)
+        ));
+        let faded = DisplayList {
+            commands: &[
+                Command::Group {
+                    layer: 0,
+                    children: 1,
+                },
+                Command::Glass(0),
+            ],
+            layers: &[Layer::Opacity(0.5)],
+            ..list
+        };
+        assert_eq!(
+            presenter.update(surface, requested, faded),
+            Err(Error::Effect)
+        );
+        assert!(matches!(
+            presenter.scene.as_ref().unwrap().items()[0].shape,
+            Shape::Quad(..)
+        ));
+    }
+}
+
+#[test]
+fn unchanged_revisions_preserve_the_same_frame_and_buffers() {
+    let mut p = Presenter::default();
+    let fixture = Fixture::read(PAINT);
+    let surface = Surface {
+        width: 96.,
+        height: 72.,
+        scale: 1.,
+        effects: false,
+    };
+    let rev = Revision {
+        session: 1,
+        display: 1,
+        resources: 1,
+    };
+    assert_eq!(p.update(surface, rev, fixture.list()), Ok(Damage::Full));
+    let scene = p.scene.as_ref().unwrap().clone();
+    let retained = scene.frame.as_ref().unwrap();
+    for _ in 0..10_000 {
+        assert_eq!(p.update(surface, rev, fixture.list()), Ok(Damage::None));
+    }
+    assert!(std::rc::Rc::ptr_eq(
+        retained,
+        p.scene.as_ref().unwrap().frame.as_ref().unwrap()
+    ));
+    assert_eq!(
+        p.update(
+            Surface {
+                scale: 1.5,
+                ..surface
+            },
+            rev,
+            fixture.list()
+        ),
+        Ok(Damage::Full)
+    );
+    assert_eq!(p.update(surface, rev, fixture.list()), Ok(Damage::Full));
+    assert_eq!(
+        p.update(
+            surface,
+            Revision {
+                resources: 2,
+                ..rev
+            },
+            fixture.list()
+        ),
+        Ok(Damage::Full)
+    );
+}
