@@ -384,9 +384,9 @@ impl Parser {
             self.next();
             let l = self.loc();
             let name = self.ident()?;
-            let args = self.labelled_args()?;
+            let args = self.arg_list()?;
             if f.voxels.iter().any(|v| v.name == name) {
-                return Err(self.error(format!("voxels {name} is declared twice")));
+                return Err(Self::error_at(format!("voxels {name} is declared twice"), l));
             }
             f.voxels.push(Asset { keyword: "voxels".into(), name, args, loc: l });
         } else if let Some(keyword) = self.current_ident().filter(|k| GAME_ASSETS.contains(k)).map(str::to_owned)
@@ -396,7 +396,7 @@ impl Parser {
             self.next();
             let l = self.loc();
             let name = self.ident()?;
-            let args = self.labelled_args()?;
+            let args = self.arg_list()?;
             if f.game_assets.iter().any(|a| a.keyword == keyword && a.name == name) {
                 return Err(self.error(format!("{keyword} {name} is declared twice")));
             }
@@ -518,18 +518,6 @@ impl Parser {
             f.roots.push(root);
         }
         Ok(())
-    }
-
-    fn labelled_args(&mut self) -> Result<Vec<(Option<String>, Expr)>> {
-        self.expect("(")?;
-        let mut args = Vec::new();
-        while !self.is_symbol(")") {
-            let label = self.take_label();
-            args.push((label, self.expr()?));
-            self.comma_or(")")?;
-        }
-        self.next();
-        Ok(args)
     }
 
     fn handler(&mut self, f: &mut FileAst, names: &mut BTreeSet<String>, exclusive: bool) -> Result<()> {

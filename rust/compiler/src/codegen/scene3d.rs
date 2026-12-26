@@ -1,6 +1,7 @@
 mod geometry;
 mod materials;
 mod particles;
+mod voxels;
 use crate::{Node, NodeKind, Prop, PropKey, PropValue, Value};
 
 use super::views::dedupe;
@@ -269,6 +270,10 @@ impl Codegen<'_> {
                 if !fields.iter().any(|f| f.0 == "light") {
                     set_field("light", string("directional"), &mut fields);
                 }
+            }
+            "Voxels" => {
+                set_field("kind", string("voxels"), &mut fields);
+                set_field("model", Ast::Literal(self.voxels(args, scope, loc)?), &mut fields);
             }
             "Model" => {
                 set_field("kind", string("model"), &mut fields);

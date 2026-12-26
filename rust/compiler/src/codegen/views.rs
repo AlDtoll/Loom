@@ -899,7 +899,7 @@ impl Codegen<'_> {
                 let needs = |what: &str| error(format!(".{} needs {what}", m.name), Some(m.loc));
                 let mut push = |k: &str, v: Ast| fields.push((k.to_owned(), v));
                 match m.name.as_str() {
-                    "bold" => push("weight", Ast::Literal(Value::string("bold"))),
+                    "bold" => push("weight", super::modifiers::bold_weight(value)),
                     "italic" => push("italic", value.unwrap_or_else(truthy)),
                     "monospaced" | "mono" => push("mono", value.unwrap_or_else(truthy)),
                     "rounded" => push("rounded", value.unwrap_or_else(truthy)),

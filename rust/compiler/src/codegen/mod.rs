@@ -337,6 +337,8 @@ pub(crate) struct Codegen<'a> {
     module_values: HashMap<String, Value>,
     user_functions: HashMap<String, (i32, usize)>,
     inline_bodies: HashMap<String, Rc<InlineBody>>,
+    joint_sources: HashMap<crate::PropValue, Vec<(Ast, Scope)>>,
+    voxel_cache: HashMap<String, Value>,
     inlining: HashSet<String>,
     inline_depth: usize,
     inline_enabled: bool,
@@ -401,6 +403,7 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
                 | "VoiceBlob"
                 | "PieChart"
                 | "Chart"
+                | "Voxels"
                 | "ChartPreview"
                 | "ChartLegend"
         )
@@ -413,6 +416,11 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
             "audio"
                 | "shader"
                 | "snapshotSource"
+                | "fontFeatures"
+                | "caretColor"
+                | "letters"
+                | "body"
+                | "joint"
                 | "layerEffect"
                 | "colorEffect"
                 | "distortionEffect"
@@ -679,6 +687,8 @@ impl<'a> Codegen<'a> {
             module_values: HashMap::new(),
             user_functions: HashMap::new(),
             inline_bodies: HashMap::new(),
+            joint_sources: HashMap::new(),
+            voxel_cache: HashMap::new(),
             inlining: HashSet::new(),
             inline_depth: 0,
             inline_enabled: true,
@@ -807,7 +817,7 @@ impl<'a> Codegen<'a> {
 
     fn refuse_file_features(&self) -> Result<()> {
         let file = &self.file;
-        for asset in file.voxels.iter().chain(&file.game_assets) {
+        for asset in &file.game_assets {
             refuse(Kind::Language, &asset.keyword, Some(asset.loc))?;
         }
         Ok(())

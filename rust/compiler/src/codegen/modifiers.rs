@@ -1,3 +1,4 @@
+mod physics;
 use crate::{Prop, PropKey, PropValue, Value};
 
 use super::lint::edit_distance;
@@ -12,7 +13,8 @@ const SWIPE_DRAG_FIELDS: [&str; 4] = ["phase", "progress", "velocity", "translat
 const LOAD_MORE_LABELS: [&str; 6] = ["id", "threshold", "hasMore", "loading", "token", "enabled"];
 const CORNER_LABELS: [&str; 7] =
     ["topLeading", "topTrailing", "bottomLeading", "bottomTrailing", "all", "curve", "clamp"];
-const COLOR_MODIFIERS: [&str; 13] = [
+const COLOR_MODIFIERS: [&str; 14] = [
+    "caretColor",
     "color",
     "foreground",
     "background",
@@ -217,6 +219,15 @@ fn unknown_action_modifier(name: &str) -> String {
     unknown_action(&format!("action modifier .{name}"), name)
 }
 
+pub(super) fn bold_weight(condition: Option<Ast>) -> Ast {
+    let bold = Ast::Literal(Value::string("bold"));
+    if let Some(test) = condition {
+        Ast::Ternary(Box::new(test), Box::new(bold), Box::new(Ast::Literal(Value::Null)))
+    } else {
+        bold
+    }
+}
+
 pub(super) fn color_modifier(m: &Modifier) -> Result<Option<Modifier>> {
     if !COLOR_MODIFIERS.contains(&m.name.as_str())
         || !m.args.iter().any(|a| COLOR_LABELS.contains(&a.label.as_deref().unwrap_or("")))
@@ -331,6 +342,9 @@ impl Codegen<'_> {
         }
         refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         match m.name.as_str() {
+            "body" | "joint" | "letters" => {
+                return self.physics_modifier(m, props, scope);
+            }
             "snapshotSource" => {
                 props.push(self.snapshot_source(&m.args, scope, m.loc)?);
                 return Ok(());
@@ -598,7 +612,12 @@ impl Codegen<'_> {
         let m = rewritten.as_ref().unwrap_or(m);
         match m.name.as_str() {
             "bold" => {
-                props.push(Prop::new(PropKey::FontWeight, PropValue::Constant(Value::string("bold"))));
+                let value = if let Some(ArgValue::Expr(test)) = m.args.first().map(|arg| &arg.value) {
+                    self.prop_value(&bold_weight(Some(test.clone())), scope)?
+                } else {
+                    PropValue::Constant(Value::string("bold"))
+                };
+                props.push(Prop::new(PropKey::FontWeight, value));
                 return Ok(());
             }
             "onSwipeDrag" => {

@@ -176,7 +176,7 @@ pub struct Shader {
 pub struct Asset {
     pub keyword: String,
     pub name: String,
-    pub args: Vec<(Option<String>, Expr)>,
+    pub args: Vec<Arg>,
     pub loc: Location,
 }
 
