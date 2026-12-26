@@ -8,14 +8,9 @@ let androidSettings: [SwiftSetting] = demoOnAndroid ? [.define("LOOM_ANDROID_DEM
 let onAndroid = ProcessInfo.processInfo.environment["LOOM_ANDROID_HOST"] != nil
 let demoOnAndroid = ProcessInfo.processInfo.environment["LOOM_ANDROID"] != nil
 let hosts: TargetDependencyCondition? = .when(platforms: demoOnAndroid ? [.macOS, .linux, .windows] : [.macOS, .linux, .windows, .android])
-let physicsLibrary = Context.environment["LOOM_PHYSICS_LIBRARY"] ?? Context.packageDirectory + "/rust/target/release"
-#if os(Linux)
-let physicsLinkerSettings: [LinkerSetting] = [.unsafeFlags(["-L", physicsLibrary]), .linkedLibrary("loom_physics_ffi"), .linkedLibrary("pthread"), .linkedLibrary("dl"), .linkedLibrary("m")]
-#elseif os(Windows)
-let physicsLinkerSettings: [LinkerSetting] = [.unsafeFlags(["-L", physicsLibrary]), .linkedLibrary("loom_physics_ffi"), .linkedLibrary("ws2_32"), .linkedLibrary("userenv"), .linkedLibrary("ntdll"), .linkedLibrary("bcrypt")]
-#else
-let physicsLinkerSettings: [LinkerSetting] = [.unsafeFlags(["-L", physicsLibrary]), .linkedLibrary("loom_physics_ffi")]
-#endif
+let programRust = Context.packageDirectory + "/../../rust/app"
+let rustLibrary = Context.environment["LOOM_RUST_LIBRARY"] ?? (FileManager.default.fileExists(atPath: programRust + "/Cargo.toml") ? programRust + "/build" : Context.packageDirectory + "/rust/target/release")
+let rustLink: [LinkerSetting] = [.unsafeFlags(["-L", rustLibrary]), .linkedLibrary("loom_bridge")] + ["ntdll", "userenv", "ws2_32", "dbghelp"].map { .linkedLibrary($0, .when(platforms: [.windows])) }
 let rendererDependencies: [Target.Dependency] = ["CLoomHost", "LoomCore", "LoomCompiler", "LoomGeometry", .target(name: "LoomCoreAnimation", condition: hosts), .target(name: "LoomNavigation", condition: hosts), .target(name: "LoomUI", condition: hosts), .target(name: "Loom2D", condition: hosts), .target(name: "Loom3D", condition: hosts)]
 
 let package = Package(
@@ -82,8 +77,7 @@ let package = Package(
         .target(name: "LoomNavigation", dependencies: ["LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomGeometry", "LoomLayoutPlans"]),
         .target(name: "Loom2DAtomics"),
         .target(name: "LoomWorkers", dependencies: ["Loom2DAtomics"]),
-        .target(name: "CLoomPhysics", path: "rust/physics-ffi/c", linkerSettings: physicsLinkerSettings),
-        .target(name: "LoomDeformables", dependencies: ["CLoomPhysics", "LoomSIMD"]),
+        .target(name: "LoomDeformables", dependencies: ["CLoomBridge", "LoomBridge", "LoomSIMD"]),
         .target(name: "Loom2D", dependencies: ["LoomSIMD", "LoomCore", "LoomUI", "LoomWorkers", "LoomDeformables", "LoomGame"]),
         .target(name: "LoomWireBytes"),
         .target(name: "LoomSpelling"),
@@ -100,7 +94,7 @@ let package = Package(
         .target(name: "LoomGLTF", dependencies: ["LoomSIMD", "LoomModelPayload", "LoomWireBytes"]),
         .target(name: "LoomAudioPayload", dependencies: ["LoomWireBytes"]),
         .target(name: "LoomAudio", dependencies: ["LoomSIMD", "LoomCore", "LoomUI", "LoomAudioPayload"], linkerSettings: [.linkedFramework("AVFoundation")]),
-        .target(name: "Loom3DPhysics", dependencies: ["CLoomPhysics", "LoomSIMD"]),
+        .target(name: "Loom3DPhysics", dependencies: ["CLoomBridge", "LoomBridge", "LoomSIMD"]),
         .target(name: "LoomTools", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomBenchSupport", "LoomAssetClient", "LoomAssetWire"], swiftSettings: benchSettings),
         .target(name: "LoomGalleryDemos", dependencies: ["LoomCore", "LoomCompiler", "LoomUI", "LoomTools"],
                 resources: [.copy("Resources/message-finder.loom"), .copy("Resources/message-finder-mask.png")]),
@@ -119,6 +113,7 @@ let package = Package(
         .testTarget(name: "Loom2DTests", dependencies: ["LoomDeformables", "LoomGame", "Loom2D", "LoomCore", "LoomCompiler", "LoomUI", "LoomTools", "LoomGalleryDemos"]),
         .testTarget(name: "Loom3DTests", dependencies: ["LoomTools", "LoomGalleryDemos", "LoomGLTF", "LoomGame", "LoomDeformables", "Loom3D", "Loom3DPhysics", "Loom2D", "LoomCore", "LoomCompiler", "LoomUI", "LoomModelPayload"]),
         .testTarget(name: "Loom3DPortableTests", dependencies: ["Loom3D", "Loom3DPhysics", "LoomGame", "LoomSIMD", "LoomCore", "LoomUI", "LoomCompiler", "LoomModelPayload"]),
+        .testTarget(name: "LoomBridgeTests", dependencies: ["CLoomBridge", "LoomBridge", "LoomSpelling"]),
         .testTarget(name: "LoomSpellingTests", dependencies: ["LoomSpelling"]),
         .testTarget(name: "LoomGLTFTests", dependencies: ["LoomGLTF", "LoomModelPayload", "Loom3D", "LoomSIMD", "LoomUI", "LoomWireBytes"]),
         .executableTarget(name: "loomaudiobench", dependencies: ["LoomAudio", "LoomAudioPayload", "LoomUI"]),
@@ -151,7 +146,7 @@ if portableOnly {
     let platformTargets = Set(["LoomAssetWire", "LoomAssetCore", "LoomAssetClient", "Loom2DAtomics", "LoomWorkers", "Loom3DPhysics"]).union(onAndroid ? [] : ["LoomBenchSupport"])
     #endif
     let toolCounters: [Target.Dependency] = platformTargets.contains("LoomBenchSupport") ? ["LoomBenchSupport"] : []
-    let portableTargets = platformTargets.union(["CLoomPhysics", "LoomDeformables", "LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomGameTests", "LoomWireBytes", "LoomSpelling", "LoomSpellingTests", "CLoomBridge", "LoomBridge", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomGLTFTests", "LoomTiledImport", "LoomAsepriteImport", "LoomAsepriteImportTests", "LoomCore", "LoomCompiler", "LoomBenchScenes", "loom-plans", "LoomPlans", "LoomLayoutPlans"])
+    let portableTargets = platformTargets.union(["LoomDeformables", "LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGame", "LoomGameTests", "LoomWireBytes", "LoomSpelling", "LoomSpellingTests", "CLoomBridge", "LoomBridge", "LoomBridgeTests", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomGLTFTests", "LoomTiledImport", "LoomAsepriteImport", "LoomAsepriteImportTests", "LoomCore", "LoomCompiler", "LoomBenchScenes", "loom-plans", "LoomPlans", "LoomLayoutPlans"])
 package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" || $0.name == "LoomLanguageServer" || $0.name == "LoomLanguageServerTests" || $0.name == "LoomNavigationTests" || $0.name == "Loom3DPortableTests" }
     package.targets.first { $0.name == "LoomNavigationTests" }?.swiftSettings = [.define("LOOM_PORTABLE")]
     package.targets.first { $0.name == "LoomUIPortableTests" }?.swiftSettings = [.define("LOOM_PORTABLE")]
@@ -186,13 +181,8 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
                                        exclude: ["AssetServiceTests.swift", "CMSSignerRecordTests.swift", "CMSDecoderComparisonTests.swift"]))
     #endif
 }
-if Context.environment["LOOM_RUST"] == "1" {
-    let system = ["ntdll", "userenv", "ws2_32", "dbghelp"].map { LinkerSetting.linkedLibrary($0, .when(platforms: [.windows])) }
-    package.targets.append(.testTarget(name: "LoomBridgeTests", dependencies: ["CLoomBridge", "LoomBridge", "LoomSpelling"],
-                                       linkerSettings: [.unsafeFlags(["-L", Context.packageDirectory + "/rust/target/release"]), .linkedLibrary("loom_bridge")] + system))
-}
 if Context.environment["LOOM_OPTIMIZED_DEBUG"] == "1" {
-    for target in package.targets where target.type == .regular && target.name != "CLoomHost" && target.name != "CLoomPhysics" {
+    for target in package.targets where target.type == .regular && target.name != "CLoomHost" {
         target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-O", "-whole-module-optimization", "-num-threads", "8"], .when(configuration: .debug))]
     }
 }
@@ -200,4 +190,11 @@ if portableOnly && Context.environment["LOOM_RUNTIME_PROOF"] == "1" {
     package.targets.append(.target(name: "LoomGalleryDemos", dependencies: ["LoomCore", "LoomTools", "LoomUI"], resources: [.copy("Resources/message-finder.loom"), .copy("Resources/message-finder-mask.png")]))
     package.targets.append(.executableTarget(name: "loom-runtime-record", dependencies: ["LoomTools", "LoomUI", "LoomCore", "LoomNavigation", "LoomCompiler", "LoomGeometry", "Loom3D", "LoomBenchScenes", "LoomFuzz", "LoomGalleryDemos"], path: "rust/runtime-proof/swift"))
     package.products.append(.executable(name: "loom-runtime-record", targets: ["loom-runtime-record"]))
+}
+if portableOnly {
+    for target in package.targets where target.type == .test || target.type == .executable {
+        target.linkerSettings = (target.linkerSettings ?? []) + rustLink
+    }
+} else {
+    package.targets.first { $0.name == "LoomBridge" }?.linkerSettings = rustLink
 }
