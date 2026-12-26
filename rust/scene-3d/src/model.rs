@@ -131,10 +131,15 @@ impl Submesh<'_> {
         if n > limits.vertices || indices.len() > limits.triangles * 3 {
             return Err(Error::LimitExceeded);
         }
-        if indices.len() % 3 != 0
-            || indices.iter().any(|i| *i as usize >= n)
-            || positions.iter().flatten().any(|x| !x.is_finite())
-        {
+        let sequential = indices.len() == n
+            && indices
+                .iter()
+                .enumerate()
+                .fold(0u32, |difference, (i, &index)| {
+                    difference | (index ^ i as u32)
+                })
+                == 0;
+        if indices.len() % 3 != 0 || (!sequential && indices.iter().any(|i| *i as usize >= n)) {
             return Err(Error::Malformed);
         }
         let mut bounds = Bounds {
@@ -142,6 +147,9 @@ impl Submesh<'_> {
             hi: [-f32::MAX; 3],
         };
         for &p in &positions {
+            if !p.into_iter().all(f32::is_finite) {
+                return Err(Error::Malformed);
+            }
             bounds = bounds.union(Bounds { lo: p, hi: p })
         }
         if n == 0 {
@@ -160,7 +168,8 @@ impl Submesh<'_> {
                 }
             }
         } else {
-            normals = smooth(&positions, &indices).unwrap_or_else(|| precise(&positions, &indices))
+            normals = smooth(&positions, &indices, sequential)
+                .unwrap_or_else(|| precise(&positions, &indices))
         }
         Ok(Self {
             parts: vec![],
@@ -179,18 +188,25 @@ impl Submesh<'_> {
         })
     }
 }
-fn smooth(p: &[V], indices: &[u32]) -> Option<Vec<V>> {
+fn smooth(p: &[V], indices: &[u32], sequential: bool) -> Option<Vec<V>> {
+    if sequential {
+        let mut normals = Vec::with_capacity(p.len());
+        for &[a, b, c] in p.as_chunks::<3>().0 {
+            let (n, m) = area_normal(a, b, c)?;
+            let normal = if m > 0. {
+                n.map(|v| (0. + v) / m)
+            } else {
+                [0., 1., 0.]
+            };
+            normals.extend([normal; 3]);
+        }
+        return Some(normals);
+    }
     let mut sums = vec![[0.; 3]; p.len()];
     let mut area = vec![0.; p.len()];
     for face in indices.chunks_exact(3) {
         let [a, b, c] = [face[0], face[1], face[2]].map(|i| p[i as usize]);
-        let n = cross(sub(b, a), sub(c, a));
-        let m = length(n);
-        if !m.is_finite()
-            || m == 0. && (n != [0.; 3] || a != b && a != c && b != c && wide(a, b, c) != [0.; 3])
-        {
-            return None;
-        }
+        let (n, m) = area_normal(a, b, c)?;
         for &i in face {
             let i = i as usize;
             sums[i] = add(sums[i], n);
@@ -209,6 +225,16 @@ fn smooth(p: &[V], indices: &[u32]) -> Option<Vec<V>> {
         }
     }
     Some(sums)
+}
+fn area_normal(a: V, b: V, c: V) -> Option<(V, f32)> {
+    let n = cross(sub(b, a), sub(c, a));
+    let m = length(n);
+    if !m.is_finite()
+        || m == 0. && (n != [0.; 3] || a != b && a != c && b != c && wide(a, b, c) != [0.; 3])
+    {
+        return None;
+    }
+    Some((n, m))
 }
 fn wide(a: V, b: V, c: V) -> [f64; 3] {
     let delta = |v: V| std::array::from_fn(|i| v[i] as f64 - a[i] as f64);
