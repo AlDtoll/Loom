@@ -1,4 +1,5 @@
 use crate::document::{ActionOp, Document};
+use crate::host::{Binding, Effect, Hosts, Kind, Subscription};
 use crate::model::*;
 use crate::values::{Arena, Error, Result, Values};
 use crate::vm::{Budget, Machine};
@@ -15,7 +16,11 @@ pub enum Input<'a> {
 }
 
 impl Input<'_> {
-    fn value(self, constants: &crate::binary::Constants<'_>, arena: &mut Arena) -> Result<Value> {
+    pub(crate) fn value(
+        self,
+        constants: &crate::binary::Constants<'_>,
+        arena: &mut Arena,
+    ) -> Result<Value> {
         self.import(constants, arena, &mut crate::values::STATE_BYTES.clone(), 0)
     }
 
@@ -78,8 +83,16 @@ impl Input<'_> {
 
 pub enum Event<'a> {
     Set(SlotId, Input<'a>),
+    Source {
+        slot: SlotId,
+        generation: u64,
+        value: Input<'a>,
+    },
     Handler(&'a str, &'a [Input<'a>]),
-    Activate { instance: u32, property: u16 },
+    Activate {
+        instance: u32,
+        property: u16,
+    },
 }
 
 #[derive(Debug)]
@@ -103,6 +116,8 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    effects: Vec<Effect>,
+    subscriptions: Vec<Subscription>,
     dependencies: crate::dependencies::Dependencies,
     structural: bool,
     arena: Arena,
@@ -116,6 +131,8 @@ struct FrameState {
 
 pub struct Session<'a> {
     document: Document<'a>,
+    hosts: Hosts<'a>,
+    live_sources: bool,
     trust: Trust,
     frame: FrameState,
     revision: u64,
@@ -124,6 +141,7 @@ pub struct Session<'a> {
 
 struct Turn<'a, 'd> {
     doc: &'a Document<'d>,
+    hosts: &'a Hosts<'d>,
     trust: Trust,
     state: &'a mut FrameState,
     budget: Budget,
@@ -139,6 +157,7 @@ impl Turn<'_, '_> {
 
     fn eval(&mut self, expr: ExprId, locals: &[Value]) -> Result<Value> {
         Machine {
+            hosts: self.hosts,
             document: self.doc,
             arena: &mut self.state.arena,
             trust: self.trust,
@@ -148,6 +167,59 @@ impl Turn<'_, '_> {
             stack: &mut self.state.stack,
         }
         .eval(expr, locals)
+    }
+
+    fn arguments(&mut self, range: TableRange, locals: &[Value]) -> Result<Vec<Value>> {
+        let args = range
+            .slice(&self.doc.program.arguments)
+            .ok_or(Error::InvalidReference)?;
+        args.iter().map(|&e| self.eval(e, locals)).collect()
+    }
+
+    fn sources(&mut self, previous: Option<(&[Subscription], Values<'_>)>) -> Result<()> {
+        for (index, source) in self.doc.sources.iter().enumerate() {
+            let call = &source.call;
+            self.hosts.get(
+                call.function,
+                Kind::Source,
+                call.arguments.count as usize,
+                self.trust,
+            )?;
+            let args = self.arguments(call.arguments, &[])?;
+            let prior = previous.and_then(|(s, v)| s.get(index).map(|s| (s, v)));
+            let mut generation = 1;
+            let mut changed = true;
+            if let Some((s, v)) = prior {
+                changed = s.args.len() != args.len();
+                if !changed {
+                    let mark = self.state.arena.mark();
+                    for (&old, &new) in s.args.iter().zip(&args) {
+                        let old = v.transfer(old, &mut self.state.arena, 0)?;
+                        if !self.values().equal(old, new)? {
+                            changed = true;
+                            break;
+                        }
+                    }
+                    self.state.arena.rewind(mark);
+                }
+                generation = s
+                    .generation
+                    .checked_add(u64::from(changed))
+                    .ok_or(Error::Limit("subscription generation"))?;
+            }
+            if changed {
+                self.state.effects.push(Effect::Subscribe {
+                    slot: source.slot,
+                    function: call.function,
+                    args: args.clone(),
+                    generation,
+                });
+            }
+            self.state
+                .subscriptions
+                .push(Subscription { args, generation });
+        }
+        Ok(())
     }
 
     fn add(
@@ -344,6 +416,33 @@ impl Turn<'_, '_> {
                         .get_mut(id.0 as usize)
                         .ok_or(Error::InvalidReference)? = value;
                 }
+                ActionOp::Host(ref call) => {
+                    self.hosts.get(
+                        call.function,
+                        Kind::Action,
+                        call.arguments.count as usize,
+                        self.trust,
+                    )?;
+                    let args = self.arguments(call.arguments, locals)?;
+                    self.state.effects.push(Effect::Action {
+                        function: call.function,
+                        args,
+                    });
+                }
+                ActionOp::Emit(name, args) => {
+                    let mut args = self.arguments(args, locals)?;
+                    if let Some(h) = self.doc.handlers.iter().find(|h| {
+                        self.doc.constants.string(h.name) == self.doc.constants.string(name)
+                    }) {
+                        if depth >= 8 {
+                            return Err(Error::Limit("event recursion"));
+                        }
+                        args.resize(h.parameters as usize, Value::Null);
+                        self.action(h.action, &mut args, depth + 1)?;
+                    } else {
+                        self.state.effects.push(Effect::Emit { name, args });
+                    }
+                }
                 ActionOp::Toggle(id) => {
                     let value = *self
                         .state
@@ -392,13 +491,34 @@ impl<'a> Session<'a> {
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
     ) -> Result<Self> {
+        Self::create(document, trust, initial, &[], false)
+    }
+
+    pub fn open_with_host(
+        document: Document<'a>,
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[Binding<'a>],
+    ) -> Result<Self> {
+        Self::create(document, trust, initial, bindings, true)
+    }
+
+    fn create(
+        document: Document<'a>,
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[Binding<'a>],
+        live_sources: bool,
+    ) -> Result<Self> {
+        let hosts = Hosts::resolve(&document, bindings)?;
         if trust != Trust::App {
             return Err(Error::AccessDenied);
         }
-        if document
-            .sources
-            .iter()
-            .any(|s| !initial.iter().any(|(id, _)| *id == s.slot))
+        if !live_sources
+            && document
+                .sources
+                .iter()
+                .any(|s| !initial.iter().any(|(id, _)| *id == s.slot))
         {
             return Err(Error::Unsupported("source bindings"));
         }
@@ -415,10 +535,14 @@ impl<'a> Session<'a> {
         }
         let mut turn = Turn {
             doc: &document,
+            hosts: &hosts,
             trust,
             state: &mut frame,
             budget: Budget::frame(),
         };
+        if live_sources {
+            turn.sources(None)?;
+        }
         turn.build(document.root, None, &[], 0)?;
         let next_identity = crate::identity::assign(
             None,
@@ -430,6 +554,8 @@ impl<'a> Session<'a> {
             1,
         )?;
         Ok(Self {
+            hosts,
+            live_sources,
             next_identity,
             document,
             trust,
@@ -478,6 +604,7 @@ impl<'a> Session<'a> {
             self.frame.slots[index] = value;
             let mut turn = Turn {
                 doc: &self.document,
+                hosts: &self.hosts,
                 trust: self.trust,
                 state: &mut self.frame,
                 budget: Budget::frame(),
@@ -517,11 +644,17 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub fn effects(&self) -> &[Effect] {
+        &self.frame.effects
+    }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
         if events.is_empty() {
+            self.frame.effects.clear();
             return Ok(());
         }
         if let [Event::Set(slot, input)] = events
+            && !self.live_sources
+            && self.frame.effects.is_empty()
             && !self.frame.structural
             && self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 4
         {
@@ -536,6 +669,7 @@ impl<'a> Session<'a> {
         }
         let mut turn = Turn {
             doc: &self.document,
+            hosts: &self.hosts,
             trust: self.trust,
             state: &mut next,
             budget: Budget::frame(),
@@ -543,6 +677,22 @@ impl<'a> Session<'a> {
         for event in events {
             turn.budget.charge(1)?;
             match *event {
+                Event::Source {
+                    slot,
+                    generation,
+                    value,
+                } => {
+                    let valid = self
+                        .document
+                        .sources
+                        .iter()
+                        .zip(&self.frame.subscriptions)
+                        .any(|(src, s)| src.slot == slot && s.generation == generation);
+                    if valid {
+                        turn.state.slots[slot.0 as usize] =
+                            value.value(&self.document.constants, &mut turn.state.arena)?;
+                    }
+                }
                 Event::Set(slot, input) => {
                     let value = input.value(&self.document.constants, &mut turn.state.arena)?;
                     *turn
@@ -595,6 +745,9 @@ impl<'a> Session<'a> {
             }
         }
         turn.state.reads.clear();
+        if self.live_sources {
+            turn.sources(Some((&self.frame.subscriptions, self.values())))?;
+        }
         turn.build(self.document.root, None, &[], 0)?;
         self.next_identity = crate::identity::assign(
             Some((self.instances(), self.values())),

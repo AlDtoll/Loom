@@ -42,6 +42,7 @@ pub(crate) struct Machine<'a, 'input> {
     pub document: &'a Document<'input>,
     pub arena: &'a mut Arena,
     pub trust: Trust,
+    pub hosts: &'a crate::host::Hosts<'input>,
     pub slots: &'a [Value],
     pub budget: &'a mut Budget,
     pub reads: &'a mut Vec<SlotId>,
@@ -209,7 +210,14 @@ impl Machine<'_, '_> {
                     self.stack.truncate(start);
                     value
                 }
-                Host(f, _) => return Err(Error::UnboundFunction(f)),
+                Host(f, n) => {
+                    let start = base.max(self.stack.len().saturating_sub(n as usize));
+                    let reply =
+                        self.hosts
+                            .pure(doc, self.arena, f, &self.stack[start..], self.trust)?;
+                    self.stack.truncate(start);
+                    reply
+                }
                 Apply(f, n) => {
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let args = self.stack[start..].to_vec();

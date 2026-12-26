@@ -14,6 +14,7 @@ pub enum Error {
     Unsupported(&'static str),
     Builtin(u8),
     UnboundFunction(u32),
+    MissingReply(u32),
     AccessDenied,
 }
 
