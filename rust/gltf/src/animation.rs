@@ -4,6 +4,23 @@ use std::{
     sync::Arc,
 };
 
+pub(super) fn check_duration(index: usize, duration: f32, limit: f32) -> Result<()> {
+    if duration <= limit {
+        return Ok(());
+    }
+    let mut text = format!("{limit:?}");
+    if let Some((mantissa, exponent)) = text.split_once('e')
+        && let Ok(power) = exponent.parse::<i32>()
+    {
+        text = format!("{mantissa}e{power:+03}");
+    } else if limit.is_nan() {
+        text = "nan".into();
+    }
+    Err(LimitExceeded(format!(
+        "animation {index} is longer than {text} s"
+    )))
+}
+
 #[derive(Copy, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Mode {
     Linear,
@@ -203,12 +220,7 @@ impl Animations {
             if tracks.is_empty() {
                 continue;
             }
-            if duration > limits.duration {
-                return Err(LimitExceeded(format!(
-                    "animation {ai} is longer than {:.1} s",
-                    limits.duration
-                )));
-            }
+            check_duration(ai, duration, limits.duration)?;
             let name = unique(&a.name, ai, &mut names, limits);
             tracks.sort_unstable_by_key(|t| t.0);
             clips.push(Clip {

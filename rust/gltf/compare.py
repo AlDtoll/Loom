@@ -14,7 +14,7 @@ parser.add_argument("--seed", type=int, default=403)
 parser.add_argument("--iterations",type=int,default=4096)
 parser.add_argument("--seconds",type=int)
 parser.add_argument("--first",type=int,default=0)
-parser.add_argument("--stage",choices=["buffers","scene","static","animated","textures","payload"],default="buffers")
+parser.add_argument("--stage",choices=["limits","buffers","scene","static","animated","textures","payload"],default="buffers")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--record",type=Path)
 mode.add_argument("--replay",type=Path)
@@ -42,7 +42,8 @@ def compare(rows):
     except subprocess.CalledProcessError:
         (out/"failed-batch.txt").write_bytes(data)
         raise
-    if len(reference)!=len(rows)*3:
+    policies=32 if args.stage=="limits" else 3
+    if len(reference)!=len(rows)*policies:
         raise RuntimeError("incomplete Swift batch")
     offset = 0
     for i,expected in enumerate(reference):
@@ -55,7 +56,7 @@ def compare(rows):
             tag = [b"",b"!notGLTF",b"!malformed",b"!limitExceeded",b"!unsupported"].index(error)
         expected = base64.b64decode(expected,validate=True)
         if actual!=expected or len(actual)!=size or kind!=tag:
-            (out/"difference.glb").write_bytes(base64.b64decode(rows[i//3]))
+            (out/"difference.glb").write_bytes(base64.b64decode(rows[i//policies]))
             (out/"swift.bytes").write_bytes(expected)
             (out/"rust.bytes").write_bytes(actual)
             pos = next((k for k,(x,y) in enumerate(zip(actual,expected)) if x!=y),min(len(actual),len(expected)))
@@ -177,7 +178,7 @@ def fixtures():
                     yield base64.b64encode(json.dumps(case).encode())
         return
     yield from seeds
-    if args.stage=="payload":
+    if args.stage in ("limits","payload"):
         return
     if args.stage=="scene":
         def encoded(**fields):
@@ -214,14 +215,14 @@ def run():
     batch = []
     for row in fixtures():
         batch.append(row)
-        if len(batch)==64:
+        if len(batch)==(1 if args.stage=="limits" else 64):
             compare(batch)
             batch = []
     if batch:
         compare(batch)
     start = last = time.monotonic()
     index = args.first
-    while args.stage not in ("static","animated","textures"):
+    while args.stage not in ("limits","static","animated","textures"):
         count = 32
         if args.seconds is None:
             count = min(count,args.first+args.iterations-index)
@@ -252,7 +253,7 @@ if args.replay:
         raise RuntimeError("empty replay")
 elif record:
     with record:
-        for args.stage in ("textures","animated","static","payload"):
+        for args.stage in ("limits","textures","animated","static","payload"):
             run()
 else:
     run()

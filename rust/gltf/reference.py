@@ -30,9 +30,45 @@ if args.count == 4 {
 } else if args.count == 2 && args[1] == "seeds" {
     for data in LoomFuzz.gltfCorpus { print(data.base64EncodedString()) }
 } else {
+    var policies = [GLTFImportOptions.untrusted,.plugin,.standard]
+    if args.count == 2 && args[1] == "limits" {
+        policies = Array(repeating: GLTFImportOptions.plugin, count: 32)
+        policies[0].maxJSONBytes = 16
+        policies[1].maxJSONDepth = 1
+        policies[2].maxNodes = 0
+        policies[3].maxAccessors = 0
+        policies[4].maxBufferViews = 0
+        policies[5].maxBuffers = 0
+        policies[6].maxImages = 0
+        policies[7].maxAnimations = 0
+        policies[8].maxChannels = 1
+        policies[9].maxNodeDepth = 0
+        policies[10].maxMorphTargets = 0
+        policies[11].maxMorphBytes = 1
+        policies[12].maxBufferBytes = 1
+        policies[13].maxImageBytes = 1
+        policies[14].maxSourceImagePixels = 1
+        policies[15].maxReadComponents = 8
+        policies[16].limits.maxFileSize = 128
+        policies[17].limits.maxMeshes = 0
+        policies[18].limits.maxMaterials = 0
+        policies[19].limits.maxTextures = 0
+        policies[20].limits.maxVertices = 2
+        policies[21].limits.maxTriangles = 0
+        policies[22].limits.maxTextureDimension = 1
+        policies[23].limits.maxTextureBytes = 1
+        policies[24].limits.maxPayloadBytes = 16
+        policies[25].limits.maxJoints = 8
+        policies[26].limits.maxAnimationClips = 0
+        policies[27].limits.maxKeyframesPerTrack = 1
+        policies[28].limits.maxTotalKeyframes = 1
+        policies[29].limits.maxEventsPerClip = 0
+        policies[30].limits.maxNameBytes = 1
+        policies[31].limits.maxAnimationDuration = 0.125
+    }
     while let line = readLine() {
         let data = Data(base64Encoded:line)!
-        for options in [GLTFImportOptions.untrusted,.plugin,.standard] {
+        for options in policies {
             do {
                 if args.count == 2 && args[1] == "scene" {
                     guard data.count <= options.limits.maxFileSize else {

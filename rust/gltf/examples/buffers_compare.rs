@@ -73,9 +73,50 @@ fn scene(data: &[u8], options: Options) -> Result<Vec<u8>> {
     Ok(out)
 }
 fn main() -> io::Result<()> {
-    let evaluate: fn(&[u8], Options) -> Result<Vec<u8>> = match std::env::args().nth(1).as_deref() {
+    let stage = std::env::args().nth(1);
+    let policies = if stage.as_deref() == Some("limits") {
+        let mut p = vec![Options::from(Limits::PLUGIN); 32];
+        p[0].json_bytes = 16;
+        p[1].depth = 1;
+        p[2].nodes = 0;
+        p[3].accessors = 0;
+        p[4].views = 0;
+        p[5].buffers = 0;
+        p[6].images = 0;
+        p[7].animations = 0;
+        p[8].channels = 1;
+        p[9].node_depth = 0;
+        p[10].morph_targets = 0;
+        p[11].morph_bytes = 1;
+        p[12].buffer_bytes = 1;
+        p[13].image_bytes = 1;
+        p[14].source_pixels = 1;
+        p[15].components = 8;
+        p[16].limits.file_bytes = 128;
+        p[17].limits.meshes = 0;
+        p[18].limits.materials = 0;
+        p[19].limits.textures = 0;
+        p[20].limits.vertices = 2;
+        p[21].limits.triangles = 0;
+        p[22].limits.texture_dimension = 1;
+        p[23].limits.texture_bytes = 1;
+        p[24].limits.payload_bytes = 16;
+        p[25].limits.joints = 8;
+        p[26].limits.clips = 0;
+        p[27].limits.keys_per_track = 1;
+        p[28].limits.total_keys = 1;
+        p[29].limits.events = 0;
+        p[30].limits.name_bytes = 1;
+        p[31].limits.duration = 0.125;
+        p
+    } else {
+        [Limits::UNTRUSTED, Limits::PLUGIN, Limits::STANDARD]
+            .map(Options::from)
+            .to_vec()
+    };
+    let evaluate: fn(&[u8], Options) -> Result<Vec<u8>> = match stage.as_deref() {
         Some("scene") => scene,
-        Some("textures") | Some("animated") | Some("static") | Some("payload") => {
+        Some("limits") | Some("textures") | Some("animated") | Some("static") | Some("payload") => {
             |data, options| loom_gltf::encoded_payload(data, options, None)
         }
         _ => evaluate,
@@ -84,8 +125,8 @@ fn main() -> io::Result<()> {
     for line in io::stdin().lock().lines() {
         let data =
             loom_wire_bytes::decode_base64(line?.as_bytes()).ok_or(io::ErrorKind::InvalidData)?;
-        for limits in [Limits::UNTRUSTED, Limits::PLUGIN, Limits::STANDARD] {
-            let (tag, body) = match evaluate(&data, limits.into()) {
+        for &options in &policies {
+            let (tag, body) = match evaluate(&data, options) {
                 Ok(v) => (0u8, v),
                 Err(Error::NotGltf) => (1, Vec::new()),
                 Err(Error::Malformed(s)) => (2, s.into_bytes()),

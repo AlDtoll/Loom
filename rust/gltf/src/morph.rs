@@ -188,12 +188,7 @@ impl Bindings {
             if tracks.is_empty() {
                 continue;
             }
-            if duration > limits.duration {
-                return Err(LimitExceeded(format!(
-                    "animation {ai} is longer than {:.1} s",
-                    limits.duration
-                )));
-            }
+            check_duration(ai, duration, limits.duration)?;
             if clips.len() >= limits.clips {
                 return Err(LimitExceeded(format!(
                     "more than {} animations",

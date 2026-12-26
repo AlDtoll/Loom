@@ -929,11 +929,27 @@ pub fn encoded_payload(
             pack(&materials, &meshes, &textures.decoded)?
         }
     };
+    let invalid = || Malformed("model does not form a valid payload".into());
+    if materials.len() > limits.materials
+        || textures.decoded.len() > limits.textures
+        || meshes.len() > limits.meshes
+    {
+        return Err(size_error());
+    }
+    if skeleton
+        .joints
+        .iter()
+        .any(|j| j.name.len() > limits.name_bytes)
+        || clips.iter().any(|c| c.name.len() > limits.name_bytes)
+        || morphs.iter().any(|c| c.name.len() > limits.name_bytes)
+    {
+        return Err(invalid());
+    }
     use loom_model_payload::Error as ModelError;
     loom_model_payload::decode(&out, limits).map_err(|e| match e {
         ModelError::LimitExceeded => size_error(),
         ModelError::Empty => Malformed("model has no triangle meshes".into()),
-        ModelError::Malformed => Malformed("model does not form a valid payload".into()),
+        ModelError::Malformed => invalid(),
     })?;
     Ok(out)
 }
