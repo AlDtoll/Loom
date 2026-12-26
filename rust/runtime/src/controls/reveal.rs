@@ -139,6 +139,21 @@ impl Offer {
         })
     }
 
+    pub(crate) fn option_sides(self, values: Values<'_>) -> Result<u8> {
+        let mut mask = 0;
+        for (side, bit) in [(self.leading, 1), (self.trailing, 2)] {
+            if let Some(r) = side.entries
+                && values
+                    .list(r)?
+                    .iter()
+                    .any(|v| matches!(v, Value::Record(_)))
+            {
+                mask |= bit;
+            }
+        }
+        Ok(mask)
+    }
+
     pub fn side(self, direction: f64, rtl: bool) -> Side {
         if (direction > 0.) != rtl {
             self.leading
@@ -213,6 +228,37 @@ impl<'a> Snapshot<'a> {
 
     pub fn options(&self, direction: f64, out: &mut Vec<Item>) -> Result<()> {
         self.offer.options(self.values, direction, self.rtl, out)
+    }
+
+    pub fn row(
+        &self,
+        gesture: Gesture,
+        measure: impl FnOnce(&[Item], bool) -> loom_motion::SwipeParameters,
+    ) -> Result<Option<Row<loom_motion::SwipeMotion>>> {
+        if gesture.identity != self.identity
+            || gesture.phase != super::wheel::Phase::Began
+            || self.offer.drag
+        {
+            return Ok(None);
+        }
+        let mut options = Vec::new();
+        self.options(gesture.direction, &mut options)?;
+        if options.is_empty() {
+            return Ok(None);
+        }
+        let run = Run::new(
+            gesture.direction,
+            gesture.time,
+            loom_motion::SwipeMotion::default(),
+        );
+        let mut row = Row::new(self.instance, options, run);
+        row.identity = Some(self.identity);
+        let parameters = measure(
+            &row.options,
+            row.primary().is_some_and(|item| item.destructive),
+        );
+        row.run.configure(parameters, false);
+        Ok(Some(row))
     }
 
     pub fn choose(&self, direction: f64, index: usize) -> Result<Option<Choice>> {
@@ -316,7 +362,43 @@ pub enum Update {
     Replace { close: bool },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gesture {
+    pub instance: u32,
+    pub identity: crate::identity::InstanceId,
+    pub rtl: bool,
+    pub phase: super::wheel::Phase,
+    pub direction: f64,
+    pub translation: f64,
+    pub time: f64,
+}
+
+impl Gesture {
+    pub fn options<'s>(
+        self,
+        session: &'s crate::session::Session<'_>,
+    ) -> Result<Option<Snapshot<'s>>> {
+        let id = if session
+            .instances()
+            .get(self.instance as usize)
+            .is_some_and(|i| i.identity == self.identity)
+        {
+            self.instance
+        } else if let Some(index) = session
+            .instances()
+            .iter()
+            .position(|i| i.identity == self.identity)
+        {
+            index as u32
+        } else {
+            return Ok(None);
+        };
+        Snapshot::at(session, id, self.rtl)
+    }
+}
+
 pub struct Row<M> {
+    identity: Option<crate::identity::InstanceId>,
     pub instance: Option<u32>,
     pub buttons: Buttons,
     pub options: Vec<Item>,
@@ -331,6 +413,7 @@ impl<M: Motion> Row<M> {
     pub fn new(instance: u32, options: Vec<Item>, run: Run<M>) -> Self {
         let count = options.len();
         Self {
+            identity: None,
             instance: Some(instance),
             buttons: Buttons {
                 active: true,
@@ -365,6 +448,46 @@ impl<M: Motion> Row<M> {
         self.buttons.pressed = None;
         self.delivered = false;
         self.buttons.tracking = true;
+    }
+
+    pub fn track(&mut self, gesture: Gesture, reduce_motion: bool) -> bool {
+        use super::wheel::Phase;
+        if let Some(identity) = self.identity {
+            if identity != gesture.identity || self.instance.is_none() {
+                return false;
+            }
+            self.instance = Some(gesture.instance);
+        } else if self.instance != Some(gesture.instance) {
+            return false;
+        }
+        match gesture.phase {
+            Phase::Began => {
+                self.begin();
+                self.run.samples.add(0., gesture.time);
+            }
+            Phase::Changed if self.buttons.tracking => {
+                self.run.drag(
+                    gesture.translation,
+                    None,
+                    gesture.time,
+                    gesture.time,
+                    reduce_motion,
+                );
+            }
+            Phase::Ended | Phase::Cancelled if self.buttons.tracking => {
+                self.buttons.tracking = false;
+                return self.run.lift(
+                    gesture.translation,
+                    None,
+                    gesture.time,
+                    gesture.time,
+                    gesture.phase == Phase::Cancelled,
+                    !reduce_motion,
+                );
+            }
+            _ => (),
+        }
+        false
     }
 
     pub fn resume(&mut self, direction: f64, now: f64) -> Resume {

@@ -34,6 +34,8 @@ pub struct Target {
     pub on_swipe: Option<ActionId>,
     pub reveal_edge: Option<f64>,
     pub reveal_drag: bool,
+    pub reveal_sides: u8,
+    pub has_reveal_rows: bool,
     pub has_swipe_handlers: Option<bool>,
     pub on_drag: Option<ActionId>,
     pub on_press: Option<ActionId>,
@@ -193,6 +195,7 @@ pub struct TimedInput<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    RowSwipe(super::reveal::Gesture),
     RevealOption(super::reveal::Choice),
     Swipe {
         instance: u32,
@@ -329,6 +332,7 @@ pub struct Controls {
     wheel_chain: Vec<super::chain::Target>,
     wheel_owner: Option<u32>,
     view_swipe: Option<(u32, f64)>,
+    row_swipe: Option<super::reveal::Gesture>,
     scroll_point: Point,
     pinch_point: Point,
     pinches: [PinchTarget; 2],
@@ -771,6 +775,7 @@ impl Controls {
                     self.pinch(scene, Pinch::Rotate, self.pinch_point, Phase::Cancelled, 0.);
                 }
                 Input::CancelScroll => {
+                    self.continue_row_swipe(0., true, Phase::Cancelled, input.time);
                     self.view_swipe = None;
                     self.wheel_router.reset();
                     self.wheel_owner = None;
@@ -876,7 +881,8 @@ impl Controls {
                     self.scroll_point = point;
                     if precise
                         && momentum == Phase::None
-                        && self.continue_view_swipe(scene, dx, phase, input.time)
+                        && (self.continue_row_swipe(dx, inverted, phase, input.time)
+                            || self.continue_view_swipe(scene, dx, phase, input.time))
                     {
                         continue;
                     }
@@ -911,7 +917,8 @@ impl Controls {
                                     && momentum == Phase::None
                                     && !matches!(phase, Phase::Ended | Phase::MayBegin)
                                     && dx.abs() > dy.abs()
-                                    && self.begin_view_swipe(scene, point, dx, input.time)
+                                    && self
+                                        .begin_wheel_swipe(scene, point, dx, inverted, input.time)
                                 {
                                     continue;
                                 }
@@ -997,6 +1004,9 @@ impl Controls {
                     }
                 }
                 Input::Detached(id) => {
+                    if self.row_swipe.is_some_and(|g| g.instance == id) {
+                        self.continue_row_swipe(0., true, Phase::Cancelled, input.time);
+                    }
                     self.scroll.forget(id);
                     if self.view_swipe.is_some_and(|(i, _)| i == id) {
                         self.view_swipe = None;
@@ -1234,7 +1244,14 @@ impl Controls {
         false
     }
 
-    fn begin_view_swipe(&mut self, scene: &Scene<'_>, point: Point, dx: f64, time: f64) -> bool {
+    fn begin_wheel_swipe(
+        &mut self,
+        scene: &Scene<'_>,
+        point: Point,
+        dx: f64,
+        inverted: bool,
+        time: f64,
+    ) -> bool {
         if self.wheel_router.locked(time)
             || scene
                 .targets
@@ -1242,6 +1259,28 @@ impl Controls {
                 .is_none_or(|t| t.has_swipe_handlers == Some(false))
         {
             return false;
+        }
+        if scene.targets[scene.root as usize].has_reveal_rows
+            && let Some(hit) = scene.reveal_hit(&mut self.walk, point, false)
+        {
+            let t = &scene.targets[hit.instance as usize];
+            let turned = if inverted { dx } else { -dx };
+            let leading = (turned > 0.) != t.rtl;
+            if t.reveal_sides & (if leading { 1 } else { 2 }) != 0 {
+                let start = super::reveal::Gesture {
+                    instance: hit.instance,
+                    identity: t.identity,
+                    rtl: t.rtl,
+                    phase: Phase::Began,
+                    time,
+                    direction: if turned > 0. { 1. } else { -1. },
+                    translation: 0.,
+                };
+                self.changes.push(Change::RowSwipe(start));
+                self.row_swipe = Some(start);
+                self.wheel_owner = None;
+                return self.continue_row_swipe(dx, inverted, Phase::Changed, time);
+            }
         }
         let Some(hit) = self.hit(scene, point, |_, t| {
             t.on_swipe.is_some() && !t.control.disabled
@@ -1252,6 +1291,26 @@ impl Controls {
         self.wheel_owner = None;
         self.wheel_router.claim(time);
         self.changes.push(Change::Consumed);
+        true
+    }
+
+    fn continue_row_swipe(&mut self, dx: f64, inverted: bool, phase: Phase, time: f64) -> bool {
+        let Some(mut g) = self.row_swipe else {
+            return false;
+        };
+        g.time = time;
+        if matches!(phase, Phase::Ended | Phase::Cancelled) {
+            g.phase = phase;
+            self.row_swipe = None;
+            self.wheel_router.reset();
+            self.scroll.cancel();
+        } else {
+            g.translation += if inverted { dx } else { -dx };
+            g.phase = Phase::Changed;
+            self.row_swipe = Some(g);
+            self.wheel_router.claim(time);
+        }
+        self.changes.push(Change::RowSwipe(g));
         true
     }
 
@@ -1523,7 +1582,7 @@ impl Controls {
 
 #[derive(Default)]
 pub struct CapturedInstances {
-    ids: [Option<crate::identity::InstanceId>; 14],
+    ids: [Option<crate::identity::InstanceId>; 15],
 }
 
 impl Controls {
@@ -1544,6 +1603,7 @@ impl Controls {
             self.hover_content,
             self.press_look,
             self.view_swipe.map(|v| v.0),
+            self.row_swipe.map(|v| v.instance),
         ];
         CapturedInstances {
             ids: active.map(|id| {
@@ -1558,7 +1618,7 @@ impl Controls {
         captured: CapturedInstances,
         instances: &[crate::session::Instance],
     ) {
-        let mut indices = [None; 14];
+        let mut indices = [None; 15];
         let mut unresolved = captured.ids.iter().filter(|i| i.is_some()).count();
         if unresolved != 0 {
             for (index, instance) in instances.iter().enumerate() {
@@ -1588,7 +1648,15 @@ impl Controls {
             hover_content,
             press_look,
             view_swipe,
+            row_swipe,
         ] = indices;
+        if self.row_swipe.is_some() && row_swipe.is_none() {
+            self.wheel_router.reset();
+        }
+        self.row_swipe = self.row_swipe.zip(row_swipe).map(|(mut g, id)| {
+            g.instance = id;
+            g
+        });
         if self.view_swipe.is_some() && view_swipe.is_none() {
             self.wheel_router.reset();
         }

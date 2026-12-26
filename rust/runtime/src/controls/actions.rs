@@ -521,7 +521,8 @@ impl Actions {
                         self.calls.push(Call::Focus(slot, value.into()));
                     }
                 }
-                Change::Finger(_)
+                Change::RowSwipe(_)
+                | Change::Finger(_)
                 | Change::Scroll { .. }
                 | Change::PressLook(_)
                 | Change::HoverContent(_)

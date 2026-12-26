@@ -105,6 +105,9 @@ fn read_properties(
                 {
                     target.reveal_edge = Some(offer.edge.unwrap_or_default());
                     target.reveal_drag = offer.drag;
+                    if !offer.drag {
+                        target.reveal_sides = offer.option_sides(values)?;
+                    }
                 }
             }
             157 => target.on_swipe = p.action,
@@ -196,6 +199,7 @@ impl ControlPage {
         }
         let mut swallows = false;
         let mut swipes = false;
+        let mut reveal_rows = false;
         let mut hover_questions = 0u8;
         for (index, item) in instances.iter().enumerate() {
             let e = page
@@ -310,6 +314,7 @@ impl ControlPage {
             self.focus.push(focus);
             swallows |= target.swallows_scroll;
             swipes |= target.on_swipe.is_some();
+            reveal_rows |= target.reveal_sides != 0;
             hover_questions |= target.hover_mask();
             self.targets.push(target);
             self.rows.push(item.row_index.unwrap_or(n.row));
@@ -388,7 +393,8 @@ impl ControlPage {
         }
         if let Some(root) = self.targets.first_mut() {
             root.swallows_in_tree = swallows;
-            root.has_swipe_handlers = Some(swipes);
+            root.has_swipe_handlers = Some(swipes || reveal_rows);
+            root.has_reveal_rows = reveal_rows;
             root.hover_questions = Some(hover_questions);
         }
         self.ready = true;

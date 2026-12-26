@@ -562,3 +562,69 @@ fn horizontal_wheel_skips_disabled_child_and_keeps_owner_outside_row() {
         assert_eq!(changes, [Change::Consumed, Change::Consumed]);
     }
 }
+
+#[test]
+fn an_offered_row_precedes_the_enclosing_swipe_at_its_edges() {
+    use super::wheel::Phase;
+    let mut fixture = Fixture::default();
+    fixture.targets[0].on_swipe = Some(ActionId(11));
+    fixture.targets[0].has_reveal_rows = true;
+    fixture.targets[1].reveal_edge = Some(6.);
+    fixture.targets[1].reveal_sides = 1;
+    let mut controls = Controls::default();
+    let mut scene = fixture.scene();
+    let wheel = |phase, x, dx, inverted| TimedInput {
+        time: 0.,
+        event: Input::Wheel {
+            point: Point { x, y: 4. },
+            dx,
+            dy: 0.,
+            phase,
+            momentum: Phase::None,
+            modifiers: 0,
+            precise: true,
+            inverted,
+        },
+    };
+    for (x, dx, inverted, claims) in [
+        (31., 60., true, true),
+        (31., -60., false, true),
+        (45., 60., true, false),
+        (31., -60., true, false),
+    ] {
+        let changes = controls.batch(
+            &mut scene,
+            &[
+                wheel(Phase::Began, x, dx, inverted),
+                wheel(Phase::Changed, 119., 2., inverted),
+                wheel(Phase::Ended, 119., 0., inverted),
+            ],
+        );
+        if claims {
+            assert_eq!(changes.len(), 4);
+            let rows = changes
+                .iter()
+                .map(|c| {
+                    let Change::RowSwipe(g) = c else { panic!() };
+                    assert_eq!(g.instance, 1);
+                    (g.phase, g.translation)
+                })
+                .collect::<Vec<_>>();
+            let distance = if inverted { 62. } else { 58. };
+            assert_eq!(
+                rows,
+                [
+                    (Phase::Began, 0.),
+                    (Phase::Changed, 60.),
+                    (Phase::Changed, distance),
+                    (Phase::Ended, distance)
+                ]
+            );
+        } else {
+            assert!(matches!(
+                changes.last(),
+                Some(Change::Swipe { instance: 0, .. })
+            ));
+        }
+    }
+}
