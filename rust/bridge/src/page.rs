@@ -248,14 +248,13 @@ fn configured(
         let [settings, metrics, bindings, slots, rest @ ..] = list(root)? else {
             return None;
         };
-        let rows = match rest {
-            [] => &[][..],
-            [v] => list(*v)?,
-            _ => return None,
-        };
+        let rows = library::Replies::read(rest)?;
         let library = std::sync::Arc::new(library::Library::new(rows, discover)?);
-        let env =
+        let mut env =
             loom_runtime::environment::Environment::default().with_library_host(library.clone());
+        if library.formatter {
+            env = env.with_owned_fact_host(library::FORMAT_OPS, library.clone());
+        }
         let surface = surface(*settings)?;
         let mut host = Measurements::new(*metrics)?;
         host.requests = discover.then(Default::default);
@@ -457,11 +456,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> Loom
                 let [settings, metrics, events, scrolls, extra @ ..] = list(root)? else {
                     return None;
                 };
-                let replies = match extra {
-                    [] => &[][..],
-                    [v] => list(*v)?,
-                    _ => return None,
-                };
+                let replies = library::Replies::read(extra)?;
                 let surface = surface(*settings)?;
                 let metrics = Measurements::new(*metrics)?;
                 let events = list(*events)?

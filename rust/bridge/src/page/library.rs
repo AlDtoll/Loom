@@ -1,17 +1,47 @@
 use super::{
     frame::Writer,
-    input::{list, packet, text},
+    input::{integer, list, packet, text},
 };
 use loom_runtime::{
+    environment::{Answer, FactHost, FormatBatch, Query},
     host::{LibraryCall, LibraryHost},
     model::Value,
     session::Input,
-    values::{Error, Result},
+    values::{Error, Result, Values},
 };
 use std::{
     collections::{BTreeSet, HashMap},
     sync::Mutex,
 };
+
+pub(super) const FORMAT_OPS: &[u8] = &[
+    55, 56, 57, 58, 59, 60, 66, 67, 81, 82, 83, 84, 85, 86, 87, 102, 103, 106,
+];
+
+pub(super) struct Replies<'a> {
+    named: &'a [Input<'a>],
+    formats: Option<&'a [Input<'a>]>,
+}
+
+impl<'a> Replies<'a> {
+    pub(super) fn read(fields: &[Input<'a>]) -> Option<Self> {
+        match fields {
+            [] => Some(Self {
+                named: &[],
+                formats: None,
+            }),
+            &[named] => Some(Self {
+                named: list(named)?,
+                formats: None,
+            }),
+            &[named, formats] => Some(Self {
+                named: list(named)?,
+                formats: Some(list(formats)?),
+            }),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Default)]
 struct Pending {
@@ -21,6 +51,7 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct Library {
+    pub(super) formatter: bool,
     answers: std::sync::RwLock<HashMap<Vec<u8>, Vec<u8>>>,
     pending: Option<Mutex<Pending>>,
 }
@@ -62,18 +93,35 @@ fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
 }
 
 impl Library {
-    pub(super) fn new(rows: &[Input<'_>], discover: bool) -> Option<Self> {
+    pub(super) fn new(rows: Replies<'_>, discover: bool) -> Option<Self> {
         let mut host = Self {
             pending: discover.then(Default::default),
+            formatter: rows.formats.is_some(),
             ..Default::default()
         };
         let mut budget: usize = 16 << 20;
-        for &row in rows {
+        for (is_format, &row) in rows
+            .named
+            .iter()
+            .map(|r| (false, r))
+            .chain(rows.formats.unwrap_or_default().iter().map(|r| (true, r)))
+        {
             let &[name, args, answer] = list(row)? else {
                 return None;
             };
-            let mut key = Writer(Vec::new());
-            key.string(text(name)?)?;
+            let mut key = Writer(vec![u8::from(is_format)]);
+            if is_format {
+                let opcode = integer(name)?;
+                if !FORMAT_OPS.contains(&opcode) {
+                    return None;
+                }
+                let fields = list(answer)?;
+                let mut batch = FormatBatch::default();
+                batch.push(fields).ok()?;
+                key.byte(opcode)?;
+            } else {
+                key.string(text(name)?)?;
+            }
             let args = list(args)?;
             key.count(args.len())?;
             for &arg in args {
@@ -95,8 +143,11 @@ impl Library {
         Some(host)
     }
 
-    pub(super) fn replace(&self, rows: &[Input<'_>]) -> Option<()> {
-        if rows.is_empty() {
+    pub(super) fn replace(&self, rows: Replies<'_>) -> Option<()> {
+        if rows.formats.is_some() && !self.formatter {
+            return None;
+        }
+        if rows.named.is_empty() && rows.formats.unwrap_or_default().is_empty() {
             return Some(());
         }
         let updates = Self::new(rows, false)?.answers.into_inner().ok()?;
@@ -115,6 +166,23 @@ impl Library {
         Some(())
     }
 
+    fn record(pending: &Mutex<Pending>, key: Vec<u8>) -> Result<()> {
+        let limit = || Error::Limit("host library batch");
+        let mut pending = pending.lock().map_err(|_| Error::PageFault)?;
+        if !pending.keys.contains(&key) {
+            let bytes = pending
+                .bytes
+                .checked_add(key.len() + 64)
+                .ok_or_else(limit)?;
+            if bytes > 16 << 20 {
+                return Err(limit());
+            }
+            pending.bytes = bytes;
+            pending.keys.insert(key);
+        }
+        Ok(())
+    }
+
     pub(super) fn requests(&self) -> Option<Option<Vec<u8>>> {
         let Some(pending) = &self.pending else {
             return Some(None);
@@ -123,10 +191,12 @@ impl Library {
         if pending.keys.is_empty() {
             return Some(None);
         }
-        let mut w = Writer(b"LPQ1".to_vec());
-        w.count(pending.keys.len())?;
-        for key in &pending.keys {
-            w.put(key)?;
+        let tag = pending.keys.first()?.first()?;
+        let group = pending.keys.iter().take_while(|k| k.first() == Some(tag));
+        let mut w = Writer(if *tag == 0 { b"LPQ1" } else { b"LPB1" }.to_vec());
+        w.count(group.clone().count())?;
+        for key in group {
+            w.put(&key[1..])?;
         }
         Some(Some(w.0))
     }
@@ -135,7 +205,7 @@ impl Library {
 impl LibraryHost for Library {
     fn resolve(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()> {
         let limit = || Error::Limit("host library batch");
-        let mut key = Writer(Vec::new());
+        let mut key = Writer(vec![0]);
         key.string(name).ok_or_else(limit)?;
         key.count(args.len()).ok_or_else(limit)?;
         for &arg in args {
@@ -151,20 +221,42 @@ impl LibraryHost for Library {
                 .ok_or(Error::InvalidReference)?;
         }
         if let Some(pending) = &self.pending {
-            let mut pending = pending.lock().map_err(|_| Error::PageFault)?;
-            if !pending.keys.contains(&key.0) {
-                let bytes = pending
-                    .bytes
-                    .checked_add(key.0.len() + 64)
-                    .ok_or_else(limit)?;
-                if bytes > 16 << 20 {
-                    return Err(limit());
-                }
-                pending.bytes = bytes;
-                pending.keys.insert(key.0);
-            }
+            Self::record(pending, key.0)?;
             call.answer(Input::Null)?;
         }
         Ok(())
+    }
+}
+
+impl FactHost for Library {
+    fn formats(&self, values: Values<'_>, queries: &[Query<'_>]) -> Result<Option<FormatBatch>> {
+        let answers = self.answers.read().map_err(|_| Error::PageFault)?;
+        let limit = || Error::Limit("formatter query");
+        let mut batch = FormatBatch::default();
+        let mut missing = false;
+        for query in queries {
+            let mut key = Writer(vec![1, query.opcode]);
+            key.count(query.arguments.len()).ok_or_else(limit)?;
+            for &arg in query.arguments {
+                key.value(values, arg, 0).ok_or_else(limit)?;
+            }
+            if let Some(reply) = answers.get(&key.0) {
+                packet(reply, |value| Some(batch.push(list(value)?)))
+                    .ok_or(Error::InvalidReference)??;
+            } else {
+                if let Some(pending) = &self.pending {
+                    Self::record(pending, key.0)?;
+                }
+                missing = true;
+            }
+        }
+        if missing {
+            return Err(Error::Unsupported("missing native formatter"));
+        }
+        Ok(Some(batch))
+    }
+
+    fn resolve(&self, _: Values<'_>, _: &[Query<'_>]) -> Result<Vec<Answer<'_>>> {
+        Err(Error::InvalidReference)
     }
 }

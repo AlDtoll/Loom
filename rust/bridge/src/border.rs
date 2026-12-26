@@ -416,6 +416,52 @@ mod page_tests {
         bytes
     }
     #[test]
+    fn native_number_fields_survive_open_and_can_be_supplied_with_a_state_change() {
+        let doc = [
+            0x4c, 0x4f, 0x4f, 0x4d, 7, 0, 2, 0, 1, 0x6e, 0, 0, 1, 1, 3, 0x8e, 0xda, 0x96, 1, 0, 1,
+            2, 1, 0, 9, 55, 1, 0, 1, 17, 0, 1, 48, 1, 0, 0, 0, 0, 0, 7, 0, 0,
+        ];
+        let format_row = |n, value: &str| {
+            let mut text = vec![5];
+            text.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            text.extend_from_slice(value.as_bytes());
+            list(&[int(55), list(&[int(n)]), list(&[text])])
+        };
+        let extended = |events, formats| {
+            let mut bytes = packet(events, list(&[]));
+            bytes[5..9].copy_from_slice(&6u32.to_le_bytes());
+            bytes.extend(list(&[]));
+            bytes.extend(formats);
+            bytes
+        };
+        let cfg = extended(list(&[]), list(&[]));
+        let req = loom_page_requirements(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        assert_eq!(req.state, DONE);
+        let mut query = vec![0; req.length];
+        assert!(loom_bridge_read(req.id, query.as_mut_ptr(), query.len()));
+        assert!(loom_bridge_free(req.id));
+        let mut expected = b"LPB1\x01\0\0\0\x37\x01\0\0\0".to_vec();
+        expected.extend(int(1234567));
+        assert_eq!(query, expected);
+        let cfg = extended(list(&[]), list(&[format_row(1234567, "1,234,567")]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        assert_eq!(page.state, DONE);
+        drop(cfg);
+        let initial = frame(loom_page_frame(page.id));
+        assert!(initial.windows(9).any(|v| v == b"1,234,567"));
+        let set = list(&[list(&[int(0), int(0), int(7654321)])]);
+        let row = format_row(7654321, "7,654,321");
+        let invalid = extended(set.clone(), list(&[row.clone(), row.clone()]));
+        let rejected = loom_page_step(page.id, invalid.as_ptr(), invalid.len());
+        assert_eq!(rejected.state, REFUSED);
+        assert_eq!(initial, frame(loom_page_frame(page.id)));
+        let update = extended(set, list(&[row]));
+        let changed = frame(loom_page_step(page.id, update.as_ptr(), update.len()));
+        assert!(changed.windows(9).any(|v| v == b"7,654,321"));
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
     fn a_preparation_batch_can_supply_a_native_library_reply() {
         let hex = "4c4f4f4d09000600086d656173757265640c746578742e6d65617375726501330473697a6507236666303030300000010100010202080005030003160c01040d000200030004000302060d040005030003160c01040d00020101000001011100040a01000b000318110005050b070000000000070000";
         let doc: Vec<_> = (0..hex.len())
