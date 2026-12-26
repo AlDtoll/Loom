@@ -2,10 +2,12 @@ mod actions;
 mod branches;
 mod cps;
 mod exprs;
+mod idle;
 mod lint;
 mod modifiers;
 mod modules;
 mod pixels;
+mod repair;
 mod scene3d;
 mod shaders;
 mod types;
@@ -524,7 +526,7 @@ pub(crate) fn compile(source: &str, options: &crate::Options, performance_checks
     let mut codegen = codegen(source, options, options.lints)?;
     let before_codegen = codegen.warnings.len();
     codegen.performance_checks = performance_checks && options.lints;
-    let result = codegen.run();
+    let result = codegen.run(source);
     codegen.spend(0, None)?;
     let document = result.map_err(|mut e| {
         if codegen.source_is_module && e.line == 0 && e.message == "no views" && e.file.is_none() {
@@ -540,7 +542,7 @@ pub(crate) fn contract(source: &str, options: &crate::Options) -> Result<Contrac
     let libraries = options.libraries;
     let mut codegen = codegen(source, options, false)?;
     codegen.notes = Some(Notes::default());
-    let result = codegen.run();
+    let result = codegen.run(source);
     codegen.spend(0, None)?;
     let document = result.map_err(|e| codegen.placed(e))?;
     let mut notes = codegen.notes.take().unwrap_or_default();
@@ -834,7 +836,7 @@ impl<'a> Codegen<'a> {
         Ok(())
     }
 
-    fn run(&mut self) -> Result<Document> {
+    fn run(&mut self, source_text: &str) -> Result<Document> {
         let file = self.file.clone();
         let global = Scope::root(0);
         for (i, s) in file.state.iter().enumerate() {
@@ -1021,6 +1023,9 @@ impl<'a> Codegen<'a> {
         }
         if let Some(loc) = pending_metal {
             return Err(error("portable shader Metal translation isn't supported yet", Some(loc)));
+        }
+        if self.lints && !document.sources.is_empty() {
+            self.lint_idle_clocks(&mut document, source_text);
         }
         document.prune();
         Expr::link(&mut document.exprs);

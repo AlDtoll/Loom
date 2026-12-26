@@ -43,7 +43,7 @@ pub mod syntax;
 mod text;
 
 pub use codegen::{Compiled, ModuleSource, Prelude, Resolver};
-pub use error::{CompileError, excerpt};
+pub use error::{CompileError, Edit, Fix, excerpt};
 pub use lexer::{Lexer, Token, TokenKind};
 pub use parser::{Parser, parse, syntax_errors};
 pub use text::utf16_column;
