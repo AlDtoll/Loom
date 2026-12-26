@@ -243,3 +243,51 @@ fn grid_query_budget_refills_with_time() {
             .is_some()
     );
 }
+#[test]
+fn retained_mesh_draws_and_disappears() {
+    use loom_raster_3d::{Mesh, Renderer, Vertex};
+    let vertices = [[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.]].map(|position| Vertex {
+        position,
+        normal: [0., 0., 1.],
+        color: u32::MAX,
+        uv: [0.; 2],
+    });
+    let mesh = Mesh::new(vertices.to_vec(), vec![0, 1, 2, 2, 1, 0]).unwrap();
+    let mut driver = Driver::new(Trust::Untrusted);
+    driver.camera.camera.position = [0., 0., 5.];
+    driver.shadows = false;
+    let commands = [
+        Command::Add(None, at(0.)),
+        Command::Surface(
+            HERO,
+            Some(Surface {
+                mesh: 3,
+                material: Material::Unlit,
+                shader: None,
+                color: u32::MAX,
+                metalness: 0,
+                roughness: 128,
+            }),
+        ),
+    ];
+    assert!(driver.mesh(3, Some(&mesh)));
+    let frame = driver.frame(0., [48., 48.], &commands, &mut NoPhysics, &mut Rest);
+    let mut renderer = Renderer::default();
+    let image = renderer.draw(frame.picture, 48, 48).unwrap();
+    assert!(image.pixels.chunks_exact(4).any(|p| p[0] > 200));
+    let f = driver.frame(0., [48., 48.], &[], &mut NoPhysics, &mut Rest);
+    assert!(f.snapshot.changed.is_empty());
+    assert_eq!(f.picture.instances.len(), 1);
+    driver.mesh(3, None);
+    let f = driver.frame(0., [48., 48.], &[], &mut NoPhysics, &mut Rest);
+    assert!(f.picture.instances.is_empty());
+    driver.mesh(3, Some(&mesh));
+    let f = driver.frame(
+        0.,
+        [48., 48.],
+        &[Command::Show(HERO, false)],
+        &mut NoPhysics,
+        &mut Rest,
+    );
+    assert!(f.picture.instances.is_empty());
+}

@@ -8,7 +8,7 @@ pub struct Driver {
     pub pointer: Pointer,
     pub navigation: Navigation,
     pub phases: Phases,
-    pub light: Light,
+    picture: crate::raster::Picture,
     pub time: f64,
     pub paused: bool,
     pub ticking: bool,
@@ -21,6 +21,7 @@ pub struct Frame<'a> {
     pub snapshot: Snapshot<'a>,
     pub projection: Projection,
     pub light: &'a Light,
+    pub picture: &'a loom_raster_3d::Scene,
     pub tick: Option<f64>,
     pub lively: bool,
 }
@@ -35,7 +36,7 @@ impl Driver {
             pointer: Pointer::default(),
             navigation: Navigation::default(),
             phases: Phases::default(),
-            light: Light::default(),
+            picture: crate::raster::Picture::new(trust),
             time: 0.,
             paused: false,
             ticking: true,
@@ -44,6 +45,12 @@ impl Driver {
             last_tick: 0.,
             limit: trust.limits().ticks as f64,
         }
+    }
+    pub fn texture(&mut self, name: &str, texture: Option<&loom_raster_3d::Texture>) {
+        self.picture.texture(name, texture)
+    }
+    pub fn mesh(&mut self, id: u32, asset: Option<&loom_raster_3d::Mesh>) -> bool {
+        self.picture.mesh(id, asset)
     }
     pub fn frame(
         &mut self,
@@ -67,12 +74,34 @@ impl Driver {
         let projection = camera.project(size);
         self.phases
             .advance(self.time, self.wind, c.gust, c.atmosphere.velocity);
-        let active = snapshot.lighting(&mut self.light, c.linear);
-        c.atmosphere.configure(&mut self.light, &self.phases);
-        self.light.fog = c.fog;
-        self.light.fog_color = rgb(c.fog_color.unwrap_or(c.background));
-        self.light.projection = (active && self.shadows)
-            .then(|| projection.shadow(self.light.towards_sun.map(|x| -x), c.fog.map(|f| f[1])));
+        self.picture.sync(&snapshot);
+        let picture = &mut self.picture.scene;
+        let view = &mut picture.view;
+        view.eye = camera.position;
+        view.view_proj = projection.matrix;
+        view.right = projection.right;
+        view.up = projection.up;
+        view.background = c.background;
+        view.linear = c.linear;
+        view.ascii = c.ascii;
+        view.vignette = c.vignette;
+        view.clouds_moving = self.phases.moving;
+        picture.detail.time = self.time;
+        picture.detail.phases = loom_raster_3d::Phases {
+            gust: self.phases.gust,
+            wind: self.phases.wind,
+            gust_turns: self.phases.turns,
+            sway: self.phases.sway,
+            direction: self.phases.direction,
+        };
+        picture.detail.frost = c.frost;
+        picture.detail.wetness = c.wetness;
+        let active = snapshot.lighting(&mut view.light, c.linear);
+        c.atmosphere.configure(&mut view.light, &self.phases);
+        view.light.fog = c.fog;
+        view.light.fog_color = rgb(c.fog_color.unwrap_or(c.background));
+        view.light.projection = (active && self.shadows)
+            .then(|| projection.shadow(view.light.towards_sun.map(|x| -x), c.fog.map(|f| f[1])));
         let interval = [self.limit, c.tick_fps]
             .into_iter()
             .filter(|v| *v > 0.)
@@ -91,7 +120,8 @@ impl Driver {
             || snapshot.emitters().any(|(_, e)| e.active());
         Frame {
             snapshot,
-            light: &self.light,
+            light: &picture.view.light,
+            picture,
             projection,
             tick,
             lively,
