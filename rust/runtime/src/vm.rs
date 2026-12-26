@@ -178,6 +178,49 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
+    fn text_builtin(&mut self, opcode: u8, arguments: &[Value]) -> Result<Value> {
+        let constants = &self.document.constants;
+        if let Some(mut env) = self
+            .hosts
+            .environment
+            .as_deref()
+            .filter(|e| e.handles(opcode))
+        {
+            let mut out = Vec::new();
+            builtins::batch::evaluate(
+                constants,
+                self.arena,
+                &[builtins::batch::Request { opcode, arguments }],
+                &mut env,
+                &mut out,
+            )?;
+            return out.pop().ok_or(Error::InvalidReference);
+        }
+        crate::builtin_table::call(constants, self.arena, opcode, arguments)
+    }
+
+    fn text_index(
+        &mut self,
+        source: Value,
+        id: crate::model::StringId,
+        index: Value,
+    ) -> Result<Value> {
+        let bytes = self.values().string(id)?.len();
+        self.budget.instruction(bytes >> 5)?;
+        let Some(i) = self
+            .values()
+            .integer(index)
+            .filter(|&i| i >= 0 && i < bytes as i64)
+        else {
+            return Ok(Value::Null);
+        };
+        let part = self.text_builtin(31, &[source, Value::Int(i), Value::Int(i + 1)])?;
+        Ok(match part {
+            Value::String(k) if !self.values().string(k)?.is_empty() => part,
+            _ => Value::Null,
+        })
+    }
+
     fn value_cost(&self, value: Value, full: bool) -> Result<usize> {
         let n = match value {
             Value::List(items) => items.count as usize,
@@ -235,7 +278,12 @@ impl Machine<'_, '_> {
                         self.budget.instruction(self.value_cost(v, false)?)?;
                     }
                     let field = doc.constants.string(id).ok_or(Error::InvalidReference)?;
-                    self.values().lookup(v, field)?
+                    match (v, field) {
+                        (Value::String(_), "upper") => self.text_builtin(2, &[v])?,
+                        (Value::String(_), "lower") => self.text_builtin(3, &[v])?,
+                        (Value::String(_), "count") => self.text_builtin(0, &[v])?,
+                        _ => self.values().lookup(v, field)?,
+                    }
                 }
                 Index => {
                     let index = self.pop(base);
@@ -251,7 +299,7 @@ impl Machine<'_, '_> {
                                 .unwrap_or(Value::Null)
                         }
                         Value::Record(_) => v.lookup(source, &v.text(index)?)?,
-                        Value::String(_) => return Err(Error::Unsupported("grapheme index")),
+                        Value::String(id) => self.text_index(source, id, index)?,
                         _ => Value::Null,
                     }
                 }

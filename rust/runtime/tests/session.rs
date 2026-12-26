@@ -698,3 +698,51 @@ fn changing_text_inside_rows_keeps_row_scope_and_replaces_dynamic_dependencies()
     assert!(page.changed().is_none());
     assert_eq!(page.instances()[2].identity, prior);
 }
+
+#[test]
+fn string_fields_and_subscripts_use_checked_grapheme_boundaries() {
+    use loom_runtime::environment::{Answer, Environment, Fact};
+    let data = bytes(
+        "4c4f4f4d0400080004776f7264044c6f6f6d0169057570706572056c6f77657205636f756e74012d00020105020303020004020100030402010003050301000306090101050100010104000507060d00050300010001000003000100010100030001000102000300010001030000000004000102030400000700",
+    );
+    let mut p = Session::open(decode(&data, DecodeProfile::Standard).unwrap(), Trust::App).unwrap();
+    let strings = |p: &Session<'_>| {
+        p.properties()
+            .iter()
+            .map(|v| p.values().text(v.value).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(strings(&p), ["LOOM", "loom", "4", "o"]);
+    p.step(&[Event::Set(SlotId(0), Input::Text("a\r\nb"))])
+        .unwrap();
+    assert_eq!(strings(&p), ["A\r\nB", "a\r\nb", "3", "\r\n"]);
+    for i in [-1, 3, i64::MAX] {
+        p.step(&[Event::Set(SlotId(1), Input::Int(i))]).unwrap();
+        assert_eq!(strings(&p)[3], "-");
+    }
+    let word = "xe\u{301}";
+    let facts = Answer::Graphemes(&[(1, 0, false), (4, 1, false)], &[]);
+    let env = Environment::new(
+        &[],
+        &[
+            Fact {
+                opcode: 0,
+                arguments: &[Input::Text("xe\u{301}")],
+                answer: facts,
+            },
+            Fact {
+                opcode: 31,
+                arguments: &[Input::Text("xe\u{301}"), Input::Int(1), Input::Int(2)],
+                answer: facts,
+            },
+        ],
+    )
+    .unwrap();
+    p.refresh_environment(env).unwrap();
+    p.step(&[
+        Event::Set(SlotId(0), Input::Text(word)),
+        Event::Set(SlotId(1), Input::Int(1)),
+    ])
+    .unwrap();
+    assert_eq!(strings(&p), ["XE\u{301}", "xe\u{301}", "2", "e\u{301}"]);
+}
