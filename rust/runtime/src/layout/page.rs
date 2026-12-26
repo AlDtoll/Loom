@@ -2,6 +2,7 @@ use super::box_model::Size;
 use super::engine::{Layout, Measurer, TextAnswer};
 use super::style::{Input, LayoutStyle, flag};
 use super::tree::{Kind, NIL, ParentChange, Tree};
+use super::window::{Margins, Pin};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{EvaluatedProperty, Instance, Session};
@@ -16,6 +17,7 @@ const IMAGE: u16 = 29;
 const ELASTIC: u16 = 225;
 const BINDING: u16 = 37;
 const STEPS: u16 = 65;
+const ROW_HEIGHT: u16 = 290;
 const SPANS: u16 = 125;
 const MAX_SPANS: usize = 512;
 const PAINT_ONLY: [u64; 5] = [
@@ -74,8 +76,10 @@ pub struct PageLayout {
     last_child: Vec<u32>,
     children: Vec<u32>,
     removed: Vec<u32>,
+    pub(super) lists: Vec<u32>,
+    pub(super) margins: Margins,
+    pub(super) held: Vec<Pin>,
     revision: u64,
-    viewport: Size,
 }
 
 impl Default for PageLayout {
@@ -91,8 +95,10 @@ impl Default for PageLayout {
             last_child: Vec::new(),
             children: Vec::new(),
             removed: Vec::new(),
+            lists: Vec::new(),
+            margins: Margins::default(),
+            held: Vec::new(),
             revision: 0,
-            viewport: Size::default(),
         }
     }
 }
@@ -246,6 +252,10 @@ impl PageLayout {
         self.elements.get(instance).copied()
     }
 
+    pub(super) fn identity(&self, element: u32) -> InstanceId {
+        self.bound[element as usize].identity
+    }
+
     pub fn instance(&self, element: u32) -> Option<u32> {
         self.bound.get(element as usize).map(|b| b.instance)
     }
@@ -253,6 +263,9 @@ impl PageLayout {
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
         if self.revision == session.revision() {
             return Ok(());
+        }
+        if self.revision == 0 {
+            self.margins = Margins::read(session)?;
         }
         let instances = session.instances();
         let same = self.elements.len() == instances.len()
@@ -272,7 +285,7 @@ impl PageLayout {
             self.refresh(session, index)?;
         }
         if !same {
-            self.connect(instances);
+            self.connect(session)?;
         }
         self.layout.tree.end_marks();
         self.revision = session.revision();
@@ -355,7 +368,9 @@ impl PageLayout {
         Ok(())
     }
 
-    fn connect(&mut self, instances: &[Instance]) {
+    fn connect(&mut self, session: &Session<'_>) -> Result<()> {
+        let instances = session.instances();
+        self.lists.clear();
         let count = instances.len();
         for list in [
             &mut self.first_child,
@@ -390,11 +405,56 @@ impl PageLayout {
                 self.layout.tree.forget_laid(e);
                 self.layout.tree.mark(e, true, ParentChange::None);
             }
+            if instances[index].kind == Kind::ForEach as u8
+                && let Some((count, _)) = session.lazy_rows(instances[index].identity)
+            {
+                self.fill_rows(session, index, count as usize)?;
+            }
         }
         for e in self.removed.drain(..) {
             self.layout.tree.remove(e);
         }
         self.layout.tree.recycle();
+        Ok(())
+    }
+
+    fn fill_rows(&mut self, session: &Session<'_>, index: usize, count: usize) -> Result<()> {
+        let e = self.elements[index];
+        self.lists.push(e);
+        let tree = &mut self.layout.tree;
+        if !tree.is_lazy(e) {
+            let hint = session.instances()[index]
+                .properties
+                .slice(session.properties())
+                .and_then(|props| last(props, &[ROW_HEIGHT]))
+                .and_then(|v| session.values().double(v))
+                .filter(|h| (0.0..=i32::MAX as f64).contains(h))
+                .map_or(0.0, super::rows::stored);
+            let rows = tree.make_lazy(e);
+            rows.elements = vec![NIL; count];
+            rows.heights = vec![hint; count];
+            tree.mark(e, true, ParentChange::None);
+        }
+        while tree.rows(e).count() < count {
+            let end = tree.rows(e).count();
+            tree.edit_rows(e, end, true);
+        }
+        while tree.rows(e).count() > count {
+            let end = tree.rows(e).count() - 1;
+            tree.edit_rows(e, end, false);
+        }
+        for element in tree.rows_mut(e).elements.iter_mut() {
+            *element = NIL;
+        }
+        let mut child = self.first_child[index];
+        while child != NIL {
+            let row = &session.instances()[child as usize];
+            if let Some(at) = row.row_index {
+                tree.realized(e, at as usize, self.elements[child as usize]);
+            }
+            child = self.next_sibling[child as usize];
+        }
+        Ok(())
     }
 
     pub fn scroll_by(&mut self, e: u32, distance: f64) -> bool {
@@ -439,7 +499,6 @@ impl PageLayout {
             failure: None,
         };
         self.layout.layout(&mut measure, self.root, viewport);
-        self.viewport = viewport;
         match measure.failure {
             Some(error) => Err(error),
             None => Ok(()),

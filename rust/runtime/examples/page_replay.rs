@@ -208,9 +208,9 @@ fn main() {
                 continue;
             }
         }
-        let open = session.as_ref().unwrap();
+        let open = session.as_mut().unwrap();
         let outcome = (|| {
-            page.layout(open, &mut page_layout::Cells, viewport).map_err(|e| format!("{e:?}"))?;
+            page.show(open, &mut page_layout::Cells, viewport).map_err(|e| format!("{e:?}"))?;
             let mut got = Rows::new();
             own(&page, open, page.root(), "@0".to_owned(), &mut got);
             match difference(want, &got) {
