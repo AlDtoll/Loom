@@ -305,6 +305,33 @@ impl Screen<'_> {
         self.layout()
     }
     fn collect(&mut self) -> Result<(), String> {
+        let mut immediate = Vec::new();
+        for _ in 0..10000 {
+            self.collect_effects(&mut immediate)?;
+            if immediate.is_empty() {
+                return Ok(());
+            }
+            let args = immediate
+                .iter()
+                .map(|(_, _, value)| value)
+                .collect::<Vec<_>>();
+            with_inputs(&args, |inputs| {
+                let events = immediate
+                    .iter()
+                    .zip(inputs)
+                    .map(|(&(slot, generation, _), &value)| Event::Source {
+                        slot,
+                        generation,
+                        value,
+                    })
+                    .collect::<Vec<_>>();
+                self.runtime.step(&events).map_err(|e| error(self.doc, e))
+            })?;
+            immediate.clear();
+        }
+        Err("too many mock responses".into())
+    }
+    fn collect_effects(&mut self, immediate: &mut Vec<(SlotId, u64, Value)>) -> Result<(), String> {
         self.mocks.take(&mut self.calls)?;
         let values = self.runtime.values();
         for effect in self.runtime.effects() {
@@ -378,17 +405,12 @@ impl Screen<'_> {
                     self.pending
                         .retain(|p| !matches!(p.target,Target::Source(s,_) if s == slot));
                     if let Some(script) = script {
-                        let target = Target::Source(slot, generation);
                         if script.contains("value")
                             || !["publish", "reply", "replies"]
                                 .iter()
                                 .any(|k| script.contains(k))
                         {
-                            self.pending.push(Pending {
-                                time: self.time,
-                                target,
-                                value: answer(script).clone(),
-                            });
+                            immediate.push((slot, generation, answer(script).clone()));
                         }
                         for publication in records(script.field("publish")) {
                             let delay = delay(publication, name)?;

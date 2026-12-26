@@ -93,6 +93,11 @@ test "absent control" { focus("no") }
     tests.write_text('test "appear" { expect(appeared == 1) handle("hide") expect(departed == 1) }\ntest "move" { handle("move") expect(element("scroll").scrollOffset == 80) }\n')
     yield [main]
     yield [main,"--filter","move"]
+    main.write_text('import theme\nstate colorKey = 0 from theme.key()\nstate updated = 0\nstate observed = -1\non change(slot) {\n    if slot == "colorKey" { updated = colorKey }\n}\nText(observed).onAppear { observed = updated }\n')
+    tests.write_text('test "enter" { expect(observed == 8) expect(updated == 8) }\ntest "delay" { advance(100) expect(updated == 6) }\n')
+    (folder / "counter.mock.json").write_text('{"libraries":{"theme.key":{"value":8,"publish":[{"delayMs":100,"value":6}]}}}\n')
+    yield [main]
+    yield [main,"--filter","enter"]
     tests.write_text('test "compile" { expect(true) }')
     main.write_text('Text(unknown)\n')
     yield [main]
