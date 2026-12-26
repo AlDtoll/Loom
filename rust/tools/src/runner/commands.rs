@@ -255,50 +255,46 @@ impl Screen<'_> {
                         "cannot tap #{id}: it is a Segments control, and a tap does not say which segment; use select(\"{id}\", index)"
                     ));
                 }
-                if self.ancestors(i).any(|j| self.flag(j, PropKey::Hidden)) {
-                    return Err(format!("cannot {verb} #{id}: it is hidden"));
+                if let Some(ancestor) = self.ancestors(i).find(|&j| self.hidden(j)) {
+                    let who = if ancestor == i {
+                        "it".into()
+                    } else {
+                        let name = self
+                            .property(ancestor, PropKey::Id)
+                            .and_then(|v| v.as_str().map(str::to_owned))
+                            .filter(|s| !s.is_empty());
+                        format!(
+                            "{} around it",
+                            name.map(|s| format!("#{s}"))
+                                .unwrap_or_else(|| "a view".into())
+                        )
+                    };
+                    return Err(format!(
+                        "cannot {verb} #{id}: {who} is hidden or fully transparent"
+                    ));
                 }
-                if self.ancestors(i).any(|j| self.flag(j, PropKey::Disabled)) {
-                    return Err(format!("cannot {verb} #{id}: it is disabled"));
-                }
-                if !args.named.is_empty()
-                    && !["x", "y"].iter().all(|k| {
-                        args.named
-                            .get(*k)
-                            .and_then(Value::as_finite_double)
-                            .is_some()
-                    })
-                {
+                let local = if args.named.is_empty() {
+                    None
+                } else if let (Some(x), Some(y)) = (
+                    args.named.get("x").and_then(Value::as_finite_double),
+                    args.named.get("y").and_then(Value::as_finite_double),
+                ) {
+                    Some(loom_runtime::controls::Point { x, y })
+                } else {
                     return Err(format!(
                         "{} takes x and y together, as numbers: {}(\"id\", x: 30, y: 10)",
                         args.name, args.name
                     ));
-                }
-                let key = if menu {
-                    PropKey::OnMenu
-                } else {
-                    PropKey::OnTap
                 };
-                if let Some(target) = self.target(i, key) {
-                    return self.activate(target, key, &[]);
+                if !menu {
+                    return self.tap(i, id, local);
                 }
-                if !menu
-                    && self.runtime.instances()[i].kind == NodeKind::Toggle as u8
-                    && self.enter(
-                        i,
-                        PropKey::Value,
-                        Value::Bool(!self.control_value(i).is_truthy()),
-                    )?
-                {
-                    return Ok(());
+                if let Some(target) = self.target(i, PropKey::OnMenu) {
+                    return self.activate(target, PropKey::OnMenu, &[]);
                 }
-                if menu {
-                    Err(format!(
-                        "cannot open the menu of #{id}: neither it nor a view around it has .onMenu {{ … }}"
-                    ))
-                } else {
-                    Err(format!("cannot tap #{id}"))
-                }
+                Err(format!(
+                    "cannot open the menu of #{id}: neither it nor a view around it has .onMenu {{ … }}"
+                ))
             }
             "type" => {
                 args.validate(2, &[])?;

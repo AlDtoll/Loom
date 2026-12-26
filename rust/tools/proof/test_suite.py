@@ -98,6 +98,24 @@ test "absent control" { focus("no") }
     (folder / "counter.mock.json").write_text('{"libraries":{"theme.key":{"value":8,"publish":[{"delayMs":100,"value":6}]}}}\n')
     yield [main]
     yield [main,"--filter","enter"]
+    main.write_text('''state result = []
+VStack {
+    Rect().frame(width: 100, height: 30).onTap { result = [x, y, rootX - x, rootY - y] }.id("point")
+    Button("Disabled") { result = [1] }.disabled(true).id("disabled")
+    Text("Reason").disabled(true).onTap { result = [2] }.id("reason")
+    Text("Plain").id("plain")
+    Text("Gone").opacity(0).id("gone")
+}
+''')
+    tests.write_text('''test "tap point" { tap("point", x: 8, y: 3) expect(result[0] == 8 && result[1] == 3) }
+test "center" { tap("point") expect(result[0] == 50 && result[1] == 15) }
+test "disabled control" { tap("disabled") expect(count(result) == 0) tap("reason") expect(result == [2]) }
+test "plain text" { tap("plain") }
+test "transparent" { tap("gone") }
+''')
+    yield [main]
+    for name in ("tap point", "center", "disabled control", "plain text", "transparent"):
+        yield [main, "--filter", name]
     tests.write_text('test "compile" { expect(true) }')
     main.write_text('Text(unknown)\n')
     yield [main]
