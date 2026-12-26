@@ -34,6 +34,15 @@ if args.count == 4 {
         let data = Data(base64Encoded:line)!
         for options in [GLTFImportOptions.untrusted,.plugin,.standard] {
             do {
+                if args.count == 2 && args[1] == "scene" {
+                    guard data.count <= options.limits.maxFileSize else {
+                        throw GLTFError.limitExceeded("file is larger than \(options.limits.maxFileSize) bytes")
+                    }
+                    let c = try GLTFContainer(data, options:options)
+                    var d = try GLTFDocument(c,options:options)
+                    print(try d.comparisonScene().base64EncodedString())
+                    continue
+                }
                 if args.count == 2 && args[1] == "buffers" {
                     guard data.count <= options.limits.maxFileSize else {
                         throw GLTFError.limitExceeded("file is larger than \(options.limits.maxFileSize) bytes")
@@ -83,6 +92,54 @@ for module in modules:
     subprocess.run([*swift,"-parse-as-library","-whole-module-optimization","-emit-object","-emit-module","-module-name",module,
                     "-emit-module-path",out/(module+".swiftmodule"),*sorted((src/module).glob("*.swift")),"-o",obj],check=True,cwd=out)
     objects.append(obj)
-subprocess.run([*swift,*sorted((src/"LoomGLTF").glob("*.swift")),out/"main.swift",demo/"GLTFWriter3D.swift",
+probe = out/"GLTFDocument.swift"
+probe.write_text((src/"LoomGLTF"/probe.name).read_text()+r"""
+extension GLTFDocument {
+    mutating func comparisonScene() throws -> Data {
+        try parseNodes()
+        try parseScene()
+        meshesJSON = try J.list(json,"meshes",max:max(1,limits.maxMeshes * 4),what:"meshes")
+        materialsJSON = try J.list(json,"materials",max:limits.maxMaterials,what:"materials")
+        texturesJSON = try J.list(json,"textures",max:options.maxImages,what:"textures")
+        imagesJSON = try J.list(json,"images",max:options.maxImages,what:"images")
+        try parseSkins()
+        var bytes=Data()
+        func word(_ n:Int) {
+            for shift in stride(from:0,to:32,by:8) { bytes.append(UInt8(truncatingIfNeeded:n >> shift)) }
+        }
+        func floats<V:SIMD>(_ values:V) where V.Scalar == Float {
+            for i in 0..<values.scalarCount { word(Int(values[i].bitPattern)) }
+        }
+        word(nodes.count)
+        for i in order {
+            let node=nodes[i]
+            word(i)
+            word(parent[i])
+            word(inScene[i] ? 1 : 0)
+            word(node.isHidden ? 1 : 0)
+            word(node.mesh ?? -1)
+            word(node.skin ?? -1)
+            word(node.instances?.count ?? 0)
+            word(node.name.utf8.count)
+            bytes.append(contentsOf:node.name.utf8)
+            floats(node.t)
+            floats(node.r)
+            floats(node.s)
+            for col in 0..<4 { floats(global[i][col]) }
+        }
+        word(skins.count)
+        for skin in skins {
+            word(skin.joints.count)
+            for (i,m) in zip(skin.joints,skin.inverseBind) {
+                word(i)
+                for col in 0..<4 { floats(m[col]) }
+            }
+        }
+        return bytes
+    }
+}
+""")
+files = sorted(f for f in (src/"LoomGLTF").glob("*.swift") if f.name!=probe.name)
+subprocess.run([*swift,*files,probe,out/"main.swift",demo/"GLTFWriter3D.swift",
                 src/"LoomUI/Portable/PortablePNG.swift",*objects,
                 "-o",out/("swift-reference.exe" if os.name=="nt" else "swift-reference")],check=True,cwd=out)

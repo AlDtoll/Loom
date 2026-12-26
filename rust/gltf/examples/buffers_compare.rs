@@ -28,7 +28,58 @@ fn evaluate(data: &[u8], options: Options) -> Result<Vec<u8>> {
     }
     Ok(out)
 }
+fn scene(data: &[u8], options: Options) -> Result<Vec<u8>> {
+    let scene = loom_gltf::read_scene(data, options, None)?;
+    let mut out = Vec::new();
+    fn word(out: &mut Vec<u8>, n: usize) {
+        out.extend((n as u32).to_le_bytes())
+    }
+    word(&mut out, scene.nodes.len());
+    for i in scene.order {
+        let n = &scene.nodes[i];
+        for value in [
+            i,
+            n.parent.unwrap_or(usize::MAX),
+            n.active as usize,
+            n.hidden as usize,
+            n.mesh.unwrap_or(usize::MAX),
+            n.skin.unwrap_or(usize::MAX),
+            n.instances.as_ref().map_or(0, |m| m.count),
+            n.name.len(),
+        ] {
+            word(&mut out, value);
+        }
+        out.extend(n.name.as_bytes());
+        for value in n
+            .translation
+            .into_iter()
+            .chain(n.rotation)
+            .chain(n.scale)
+            .chain(n.global.into_iter().flatten())
+        {
+            out.extend(value.to_le_bytes())
+        }
+    }
+    word(&mut out, scene.skins.len());
+    for skin in scene.skins {
+        word(&mut out, skin.joints.len());
+        for (i, m) in skin.joints.into_iter().zip(skin.inverse_bind) {
+            word(&mut out, i);
+            for n in m.into_iter().flatten() {
+                out.extend(n.to_le_bytes())
+            }
+        }
+    }
+    Ok(out)
+}
 fn main() -> io::Result<()> {
+    let evaluate: fn(&[u8], Options) -> Result<Vec<u8>> = match std::env::args().nth(1).as_deref() {
+        Some("scene") => scene,
+        Some("static") | Some("payload") => {
+            |data, options| loom_gltf::encoded_payload(data, options, None)
+        }
+        _ => evaluate,
+    };
     let mut stdout = io::BufWriter::new(io::stdout().lock());
     for line in io::stdin().lock().lines() {
         let data =

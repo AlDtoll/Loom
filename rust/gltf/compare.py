@@ -13,6 +13,7 @@ parser.add_argument("--seed", type=int, default=403)
 parser.add_argument("--iterations",type=int,default=4096)
 parser.add_argument("--seconds",type=int)
 parser.add_argument("--first",type=int,default=0)
+parser.add_argument("--stage",choices=["buffers","scene","static","payload"],default="buffers")
 args = parser.parse_args()
 out = args.out.resolve()
 pkg = Path(__file__).resolve().parent
@@ -26,8 +27,8 @@ def compare(rows):
     global compared,accepted
     data = b"\n".join(rows)+b"\n"
     try:
-        reference = subprocess.check_output([swift,"buffers"],input=data).splitlines()
-        candidate = subprocess.check_output([rust],input=data)
+        reference = subprocess.check_output([swift,args.stage],input=data).splitlines()
+        candidate = subprocess.check_output([rust,args.stage],input=data)
     except subprocess.CalledProcessError:
         (out/"failed-batch.txt").write_bytes(data)
         raise
@@ -56,7 +57,45 @@ def compare(rows):
         raise RuntimeError("extra Rust output")
 
 def fixtures():
-    yield from subprocess.check_output([swift,"seeds"]).splitlines()
+    seeds=subprocess.check_output([swift,"seeds"]).splitlines()
+    if args.stage=="static":
+        for seed in (1,2,3,5):
+            yield seeds[seed]
+        case=json.loads(base64.b64decode(seeds[2]))
+        for i in range(100):
+            case["nodes"][0]["rotation"]=[i*0.136,0.1,1.1,-1]
+            case["nodes"][1]["translation"]=[i,-2.1,4]
+            case["nodes"][1]["scale"]=[i/14,-i/19,1]
+            case["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"]=[i/100,0.3,0.8,1]
+            yield base64.b64encode(json.dumps(case).encode())
+        for mode in range(8):
+            for attr in ("POSITION","NORMAL","TEXCOORD_0","_CARD","COLOR_0"):
+                for n in (0,1,2,3):
+                    case=json.loads(base64.b64decode(seeds[2]))
+                    primitive=case["meshes"][0]["primitives"][0]
+                    primitive["mode"]=mode
+                    primitive["attributes"][attr]=n
+                    yield base64.b64encode(json.dumps(case).encode())
+        return
+    yield from seeds
+    if args.stage=="payload":
+        return
+    if args.stage=="scene":
+        def encoded(**fields):
+            return base64.b64encode(json.dumps(dict(asset=dict(version="2.0"),**fields)).encode())
+        for n in (0,1,2,255,256,257,258,1024):
+            nodes = [dict(children=[i+1]) for i in range(n)]+[{}]
+            yield encoded(nodes=nodes)
+            nodes[-1]=dict(children=[0])
+            yield encoded(nodes=nodes)
+        for field in ("translation","scale","rotation","matrix","weights","children","skin","mesh"):
+            for value in (False,None,-1,1,[],[2],[1,2,3],[0,0,0,0],[1e39]*3):
+                yield encoded(nodes=[{field:value}])
+        for i in range(64):
+            node=dict(scale=[0.2,1.2,-3],translation=[1.25,1e-4,0],rotation=[i/84,1/3,-0.257,0.5],name="\x07x/名前")
+            yield encoded(nodes=[dict(children=[1],**node),node])
+            yield encoded(nodes=[dict(matrix=[1,0,0,0,0,0.2,i/84,0,0,-0.3,1,0,4,5,6,1])])
+        return
     for typ in (5120,5121,5122,5123,5124,5125,5126):
         for shape in ("SCALAR","VEC2","VEC3","VEC4","MAT2","MAT3","MAT4"):
             for stride in (0,4,8,12,16,64):
@@ -82,7 +121,7 @@ if batch:
     compare(batch)
 start = last = time.monotonic()
 index = args.first
-while True:
+while args.stage!="static":
     count = 32
     if args.seconds is None:
         count = min(count,args.first+args.iterations-index)

@@ -187,3 +187,16 @@ pub fn read_buffers<'a>(
     let input = container(data, options)?;
     Store::new(&input.root, input.bin, options, resolve)
 }
+mod math;
+mod scene;
+pub use scene::{Instances, Node, Scene, Skin};
+
+pub fn read_scene(data: &[u8], options: Options, resolve: Option<&Resolver<'_>>) -> Result<Scene> {
+    let input = container(data, options)?;
+    let mut store = Store::new(&input.root, input.bin, options, resolve)?;
+    Scene::new(&input.root, &mut store, options)
+}
+mod model;
+pub use model::encoded_payload;
+mod image;
+mod texture;

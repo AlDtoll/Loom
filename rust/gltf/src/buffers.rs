@@ -38,15 +38,24 @@ fn base64(body: &[u8]) -> Option<Vec<u8>> {
     let end = body.iter().rposition(|&b| b != b'=').map_or(0, |i| i + 1);
     let pad = body.len() - end;
     let required = (4 - end % 4) % 4;
-    if required == 3 || required > pad || (!cfg!(target_vendor = "apple") && required != pad) {
+    if required == 3 || required > pad {
         return None;
     }
     if end == 0 {
-        return (pad >= 4 && cfg!(target_vendor = "apple")).then(|| vec![0]);
+        return (pad >= 4).then(|| vec![0]);
     }
     let mut data = body[..end + required].to_vec();
+    let symbols = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if required == 0 && data[end - 2] == b'=' {
+        let final_byte = symbols.iter().position(|&b| b == data[end - 1])? as u8;
+        data[end - 1] = b'=';
+        let i = symbols.iter().position(|&b| b == data[end - 3])?;
+        data[end - 3] = symbols[i & 48];
+        let mut decoded = loom_wire_bytes::decode_base64(&data)?;
+        decoded.push(final_byte);
+        return Some(decoded);
+    }
     if required > 0 {
-        let symbols = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let i = symbols.iter().position(|&b| b == data[end - 1])?;
         data[end - 1] = symbols[i & (!0usize << (required * 2))];
     }
@@ -122,8 +131,8 @@ struct Sparse {
 pub struct Accessor {
     view: Option<usize>,
     offset: usize,
-    component: usize,
-    normalized: bool,
+    pub(super) component: usize,
+    pub(super) normalized: bool,
     count: usize,
     element: &'static str,
     components: usize,

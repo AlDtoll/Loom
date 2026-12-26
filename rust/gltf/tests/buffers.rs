@@ -170,3 +170,21 @@ fn compressed_indices_and_exact_tail() {
         Err(Error::Malformed(_))
     ));
 }
+
+#[test]
+fn foundation_padding_and_ignored_tail_bits() {
+    for (body, expected) in [
+        ("AB==", &[0][..]),
+        ("/w===", &[255]),
+        ("AA=/", &[0, 63]),
+        ("====", &[0]),
+        ("AAZ=", &[0, 6]),
+    ] {
+        let n = expected.len();
+        let text = format!(
+            r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{n},"uri":"data:;base64,{body}"}}],"bufferViews":[{{"buffer":0,"byteLength":{n}}}]}}"#
+        );
+        let store = read_buffers(text.as_bytes(), opts(), None).unwrap();
+        assert_eq!(store.view(0), Some(expected));
+    }
+}
