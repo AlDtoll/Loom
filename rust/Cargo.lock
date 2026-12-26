@@ -131,6 +131,13 @@ name = "loom-runtime-proof"
 version = "0.1.0"
 
 [[package]]
+name = "loom-scene-2d"
+version = "0.1.0"
+dependencies = [
+ "loom-game",
+]
+
+[[package]]
 name = "loom-shader-program"
 version = "0.1.0"
 
