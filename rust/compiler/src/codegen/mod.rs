@@ -17,14 +17,14 @@ use std::rc::Rc;
 
 use crate::{Action, Builtin, Document, EachOp, Expr, Instr, Node, NodeKind, Record, Source, StateSlot, Value};
 
+use crate::CompileError;
 use crate::contract::{Contract, Notes};
 use crate::features::{self, Kind, Status};
 use crate::libraries::{FunctionKind, Libraries};
 use crate::syntax::{ActionFunction, Expr as Ast, FileAst, Location, LoomType, PureBinding, PureFunction, View};
-use crate::{CompileError, Lexer, Parser};
 
-pub(crate) use modules::ModuleGraph;
 pub use modules::ModuleSource;
+pub(crate) use modules::{ModuleGraph, is_module};
 
 pub(crate) type Result<T> = std::result::Result<T, CompileError>;
 
@@ -544,8 +544,7 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
     if trust != crate::Trust::App && source.len() > 1 << 20 {
         return Err(CompileError::new("source is larger than 1 MiB", 1, 1));
     }
-    let tokens = Lexer::new(source, 0, 1).tokens()?;
-    let mut file = Parser::new(tokens, false).file(false)?;
+    let (mut file, warnings) = crate::parser::document(source, lints)?;
     let mut pixel_lets = HashMap::new();
     if pixels {
         let mut names = HashSet::new();
@@ -625,6 +624,7 @@ fn codegen<'a>(source: &str, options: &crate::Options<'a>, lints: bool) -> Resul
         }
     }
     let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
+    codegen.warnings = warnings;
     codegen.prelude_components = prelude_components;
     codegen.prelude_types_only = prelude_types_only;
     codegen.pixels = pixels;

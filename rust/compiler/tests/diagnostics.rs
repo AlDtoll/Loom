@@ -227,3 +227,44 @@ fn shader_calls_match_swift_diagnostics() {
         assert_eq!(compiled(&source).err().unwrap().to_string(), expected);
     }
 }
+
+#[test]
+fn document_errors_identify_the_unclosed_token() {
+    for (source, expected) in [
+        ("VStack {\n    HStack {\n Text(\"x\")\n}", "2:12: expected '}': this { is never closed"),
+        ("VStack {\nstate a = 1\n}", "1:8: expected '}': this { is never closed"),
+        (
+            "VStack {\n    state a = 1\n}",
+            "2:5: state belongs at the top level of the document, outside views, components and actions",
+        ),
+        ("Text(\"a\") }", "1:11: unexpected '}': every { is already closed"),
+        ("VStack { /*", "1:10: unterminated comment"),
+        ("Text(\"a\nText(\"b\")", "1:6: unterminated string"),
+    ] {
+        assert_eq!(compiled(source).err().unwrap().to_string(), expected);
+    }
+}
+
+#[test]
+fn warnings_keep_escape_and_trailing_comment_locations() {
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: true,
+        pixels: false,
+    };
+    let warnings = compile(r#"Text("\(str("x\q"))")"#, &options).unwrap().warnings;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].to_string(),
+        r#"1:15: \q is not a string escape: the backslash is dropped and the text keeps "q". For a regular expression write \\q; for a character by its code use fromCodepoints([113])"#
+    );
+    let warnings = compile("Text(\"a\") /*", &options).unwrap().warnings;
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].strict);
+    assert_eq!(warnings[0].to_string(), "1:11: this /* has no */, so the rest of the document is a comment");
+}
