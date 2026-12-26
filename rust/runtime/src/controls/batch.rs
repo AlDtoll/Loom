@@ -24,6 +24,8 @@ pub struct Target {
     pub on_menu: Option<ActionId>,
     pub on_hover: Option<ActionId>,
     pub hover_point: bool,
+    pub hover_color: bool,
+    pub hover_questions: Option<u8>,
     pub on_scroll: Option<ActionId>,
     pub on_drag: Option<ActionId>,
     pub on_press: Option<ActionId>,
@@ -254,6 +256,7 @@ pub enum Change {
         local: Option<Point>,
     },
     SearchHoverAgain,
+    HoverColor(Option<u32>),
     Finger(FingerStep),
     Scroll {
         instance: u32,
@@ -301,6 +304,7 @@ pub struct Controls {
     press: Option<Press>,
     hover: Option<u32>,
     hover_point: Point,
+    hover_color: Option<u32>,
     scroll: ScrollRoute,
     scroll_point: Point,
     pinch_point: Point,
@@ -310,6 +314,14 @@ pub struct Controls {
     finger: FingerDrag,
     pub focus: Option<u32>,
     changes: Vec<Change>,
+}
+
+impl Target {
+    pub(super) fn hover_mask(self) -> u8 {
+        u8::from(self.on_hover.is_some())
+            | (u8::from(self.hover_color) << 1)
+            | (u8::from(self.scrub_hover) << 3)
+    }
 }
 
 impl Controls {
@@ -905,6 +917,10 @@ impl Controls {
                     {
                         self.press = None;
                     }
+                    if self.hover_color == Some(id) {
+                        self.hover_color = None;
+                        self.changes.push(Change::HoverColor(None));
+                    }
                     if self.hover == Some(id) {
                         self.hover = None;
                     }
@@ -1129,7 +1145,7 @@ impl Controls {
         true
     }
 
-    fn scrub_hover(&mut self, scene: &Scene<'_>, p: Point) {
+    fn scrub_hover(&mut self, scene: &Scene<'_>, hit: Option<Hit>) {
         if scene.sliders.is_empty()
             || self
                 .press
@@ -1138,20 +1154,18 @@ impl Controls {
         {
             return;
         }
-        let next = self
-            .hit(scene, p, |_, t| t.scrub_hover && !t.control.disabled)
-            .and_then(|h| {
-                let index = scene
-                    .sliders
-                    .binary_search_by_key(&h.instance, |s| s.instance)
-                    .ok()?;
-                let slider = scene.sliders[index];
-                let mut local = h.point;
-                if scene.targets[h.instance as usize].control.mirrored {
-                    local.x = scene.tree.nodes[h.instance as usize].frame.width - local.x;
-                }
-                Some((slider.scrubber, slider.hover_value(local)))
-            });
+        let next = hit.and_then(|h| {
+            let index = scene
+                .sliders
+                .binary_search_by_key(&h.instance, |s| s.instance)
+                .ok()?;
+            let slider = scene.sliders[index];
+            let mut local = h.point;
+            if scene.targets[h.instance as usize].control.mirrored {
+                local.x = scene.tree.nodes[h.instance as usize].frame.width - local.x;
+            }
+            Some((slider.scrubber, slider.hover_value(local)))
+        });
         let find = |id| scene.sliders.iter().find(|s| s.scrubber.id == id);
         self.scrub.move_hover(
             next.map(|n| n.0),
@@ -1171,10 +1185,44 @@ impl Controls {
     }
 
     fn hover(&mut self, scene: &Scene<'_>, p: Point, leave: Option<Point>, content: bool) {
-        self.scrub_hover(scene, p);
-        let hit = self
-            .hit(scene, p, |_, t| !t.control.disabled && t.on_hover.is_some())
-            .filter(|h| !scene.targets[h.instance as usize].control.busy);
+        use super::pointer::{HoverCandidate, HoverTargets};
+        let questions = scene
+            .targets
+            .get(scene.root as usize)
+            .and_then(|t| t.hover_questions)
+            .unwrap_or(u8::MAX);
+        let mut targets = HoverTargets::new(questions);
+        if !targets.complete() {
+            self.walk.first(&scene.tree, scene.root, p, |hit| {
+                if let Some(t) = scene.targets.get(hit.instance as usize) {
+                    targets.take(HoverCandidate {
+                        instance: hit.instance,
+                        local: hit.point,
+                        busy: t.control.busy,
+                        disabled: t.control.disabled,
+                        action: t.on_hover.is_some(),
+                        color: t.hover_color,
+                        scrub: t.scrub_hover && t.control.kind == Kind::Slider,
+                        ..Default::default()
+                    });
+                }
+                targets.complete()
+            });
+        }
+        targets.drop_busy();
+        let hit_for = |index: usize| {
+            targets.targets[index].map(|h| Hit {
+                instance: h.instance,
+                point: h.local,
+            })
+        };
+        let color = hit_for(1).map(|h| h.instance);
+        if color != self.hover_color {
+            self.hover_color = color;
+            self.changes.push(Change::HoverColor(color));
+        }
+        self.scrub_hover(scene, hit_for(3));
+        let hit = hit_for(0);
         let next = hit.map(|h| h.instance);
         if self.hover == next {
             if let Some(h) = hit
@@ -1202,7 +1250,7 @@ impl Controls {
 
 #[derive(Default)]
 pub struct CapturedInstances {
-    ids: [Option<crate::identity::InstanceId>; 9],
+    ids: [Option<crate::identity::InstanceId>; 10],
 }
 
 impl Controls {
@@ -1218,6 +1266,7 @@ impl Controls {
             momentum,
             self.pinches[0].instance,
             self.pinches[1].instance,
+            self.hover_color,
         ];
         CapturedInstances {
             ids: active.map(|id| {
@@ -1232,7 +1281,7 @@ impl Controls {
         captured: CapturedInstances,
         instances: &[crate::session::Instance],
     ) {
-        let mut indices = [None; 9];
+        let mut indices = [None; 10];
         let mut unresolved = captured.ids.iter().filter(|i| i.is_some()).count();
         if unresolved != 0 {
             for (index, instance) in instances.iter().enumerate() {
@@ -1257,7 +1306,9 @@ impl Controls {
             momentum,
             magnify,
             rotate,
+            color,
         ] = indices;
+        self.hover_color = color;
         self.pinches[0].instance = magnify;
         self.pinches[1].instance = rotate;
         self.focus = focus;

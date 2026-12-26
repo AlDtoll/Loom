@@ -311,3 +311,62 @@ fn ring_uses_drawn_frames() {
         None
     );
 }
+
+#[test]
+fn hover_color_and_handler_choose_their_own_targets() {
+    let mut fixture = Fixture::default();
+    let mut controls = Controls::default();
+    let mut scene = fixture.scene();
+    scene.targets[0].hover_color = true;
+    let event = TimedInput {
+        time: 1.,
+        event: Input::Hover {
+            point: Point { x: 31., y: 1. },
+            leave_local: None,
+            content_changed: false,
+        },
+    };
+    assert!(
+        controls
+            .batch(&mut scene, &[event])
+            .contains(&Change::HoverColor(Some(0)))
+    );
+    assert_eq!(controls.hovered(), Some(1));
+    assert!(
+        !controls
+            .batch(&mut scene, &[event])
+            .iter()
+            .any(|c| matches!(c, Change::HoverColor(_)))
+    );
+    scene.targets[1].hover_color = true;
+    scene.targets[1].control.busy = true;
+    assert!(
+        controls
+            .batch(&mut scene, &[event])
+            .contains(&Change::HoverColor(None))
+    );
+    scene.targets[1].control.busy = false;
+    scene.targets[1].control.disabled = true;
+    assert!(
+        controls
+            .batch(&mut scene, &[event])
+            .contains(&Change::HoverColor(Some(0)))
+    );
+    scene.targets[1].control.disabled = false;
+    assert!(
+        controls
+            .batch(&mut scene, &[event])
+            .contains(&Change::HoverColor(Some(1)))
+    );
+    assert!(
+        controls
+            .batch(
+                &mut scene,
+                &[TimedInput {
+                    time: 2.,
+                    event: Input::Detached(1)
+                }]
+            )
+            .contains(&Change::HoverColor(None))
+    );
+}

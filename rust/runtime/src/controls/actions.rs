@@ -494,6 +494,7 @@ impl Actions {
                 }
                 Change::Finger(_)
                 | Change::Scroll { .. }
+                | Change::HoverColor(_)
                 | Change::SearchHoverAgain
                 | Change::Consumed => (),
             }

@@ -79,6 +79,9 @@ fn read_properties(
             69 => focus.silent = matches!(v, Value::String(s) if values.string(s)? == "none"),
             74 => target.on_drag = p.action,
             117 => control.long_press = p.action,
+            115 => {
+                target.hover_color = matches!(v,Value::String(id) if crate::builtins::color::Color::parse(values.string(id)?).is_some())
+            }
             160 => target.on_hover = p.action,
             171 => target.scrub_hover = p.action.is_some(),
             174 => {
@@ -164,6 +167,7 @@ impl ControlPage {
         if page.element(instances.len()).is_some() || page.element(0) != Some(page.root()) {
             return Err(Error::InvalidReference);
         }
+        let mut hover_questions = 0u8;
         for (index, item) in instances.iter().enumerate() {
             let e = page
                 .element(index)
@@ -275,6 +279,7 @@ impl ControlPage {
             }
             self.nodes.push(node);
             self.focus.push(focus);
+            hover_questions |= target.hover_mask();
             self.targets.push(target);
             self.rows.push(item.row_index.unwrap_or(n.row));
         }
@@ -345,6 +350,9 @@ impl ControlPage {
             .rebuild(&self.focus, &self.logical, 0, None, false)
             .ok_or(Error::InvalidReference)?;
         self.revision = session.revision();
+        if let Some(root) = self.targets.first_mut() {
+            root.hover_questions = Some(hover_questions);
+        }
         self.ready = true;
         Ok(())
     }
