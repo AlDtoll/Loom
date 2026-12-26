@@ -89,6 +89,7 @@ pub struct RuntimeFrame<'a> {
     pub resources: &'a dyn Bindings,
 }
 
+#[derive(Clone, Copy)]
 pub enum Input<'a> {
     Runtime(RuntimeFrame<'a>),
     Commands(DisplayList<'a>),

@@ -20,7 +20,7 @@ impl Render for Page {
 
 pub struct Capture {
     context: TestAppContext,
-    handle: AnyWindowHandle,
+    handle: Option<AnyWindowHandle>,
     presenter: Rc<RefCell<Presenter>>,
     surface: Surface,
 }
@@ -36,35 +36,57 @@ impl Capture {
         surface.validate()?;
         let fonts = gpui_platform::current_text_system();
         text::install_platform(fonts.clone());
-        let mut context = TestAppContext::builder()
+        let context = TestAppContext::builder()
             .with_text_system(fonts)
             .with_renderer_factory(gpui_platform::current_headless_renderer)
             .build();
         context.update(crate::desktop::window::load_fonts);
-        let presenter = Rc::new(RefCell::new(Presenter::default()));
-        let scene = presenter.clone();
-        let handle = context
-            .open_headless_window(size(px(width), px(height)), move |_, app| {
-                app.new(|_| Page(scene))
-            })
+        text::install(Rc::new(gpui::WindowTextSystem::new(
+            context.text_system().clone(),
+        )));
+        Ok(Self {
+            context,
+            handle: None,
+            presenter: Rc::new(RefCell::new(Presenter::default())),
+            surface,
+        })
+    }
+
+    fn first_draw(
+        &mut self,
+        revision: Revision,
+        input: Input<'_>,
+    ) -> Result<AnyWindowHandle, Error> {
+        let presenter = self.presenter.clone();
+        let surface = self.surface;
+        let mut result = Ok(());
+        let handle = self
+            .context
+            .open_headless_window(
+                size(px(surface.width), px(surface.height)),
+                |window, app| {
+                    text::install(window.text_system().clone());
+                    let initial = Surface {
+                        scale: window.scale_factor(),
+                        ..surface
+                    };
+                    result = presenter
+                        .borrow_mut()
+                        .update(initial, revision, input)
+                        .map(|_| ());
+                    app.new(|_| Page(presenter))
+                },
+            )
             .map_err(|_| Error::Surface)?
             .into();
-        context
+        self.handle = Some(handle);
+        self.context
             .platform()
             .window(handle)
             .ok_or(Error::Surface)?
-            .simulate_scale_factor_change(scale);
-        context
-            .update_window(handle, |_, window, _| {
-                text::install(window.text_system().clone())
-            })
-            .map_err(|_| Error::Surface)?;
-        Ok(Self {
-            context,
-            handle,
-            presenter,
-            surface,
-        })
+            .simulate_scale_factor_change(surface.scale);
+        result?;
+        Ok(handle)
     }
 
     pub fn render<'a>(
@@ -75,9 +97,15 @@ impl Capture {
         if self.presenter.borrow().last == Some((self.surface, revision)) {
             return Ok(None);
         }
+        let input = input.into();
+        let first = self.handle.is_none();
+        let handle = match self.handle {
+            Some(handle) => handle,
+            None => self.first_draw(revision, input)?,
+        };
         let damage = self
             .context
-            .update_window(self.handle, |_, window, app| {
+            .update_window(handle, |_, window, app| {
                 text::install(window.text_system().clone());
                 media::sweep(app, window);
                 let damage = self
@@ -88,7 +116,7 @@ impl Capture {
                 damage
             })
             .map_err(|_| Error::Surface)??;
-        if damage == Damage::None {
+        if !first && damage == Damage::None {
             return Ok(None);
         }
         self.expose().map(Some)
@@ -97,7 +125,7 @@ impl Capture {
     pub fn expose(&mut self) -> Result<image::RgbaImage, Error> {
         let image = self
             .context
-            .update_window(self.handle, |_, window, app| {
+            .update_window(self.handle.ok_or(Error::Surface)?, |_, window, app| {
                 text::install(window.text_system().clone());
                 window.refresh();
                 window.draw(app).clear(app);
