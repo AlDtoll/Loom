@@ -150,7 +150,6 @@ pub(super) struct Screen<'a> {
     cursors: BTreeMap<String, usize>,
     pending: Vec<Pending>,
     keyboard: Option<Box<Keyboard>>,
-    appeared: Option<std::collections::HashSet<loom_runtime::identity::InstanceId>>,
     time: f64,
 }
 
@@ -267,11 +266,6 @@ impl Screen<'_> {
                 cursors: BTreeMap::new(),
                 pending: vec![],
                 keyboard: None,
-                appeared: doc
-                    .nodes
-                    .iter()
-                    .any(|n| n.props.iter().any(|p| p.key == PropKey::OnAppear))
-                    .then(Default::default),
                 time: 0.,
             };
             screen.record()?;
@@ -283,34 +277,23 @@ impl Screen<'_> {
     pub(super) fn layout(&mut self) -> Result<(), String> {
         for _ in 0..32 {
             let revision = self.runtime.revision();
-            self.viewport.show(&mut self.runtime)?;
+            let reduces_motion = self
+                .scenario
+                .libraries
+                .get("motion.reduced")
+                .is_some_and(Value::is_truthy);
+            self.viewport
+                .show(&mut self.runtime, self.time / 1000., reduces_motion)?;
             if revision != self.runtime.revision() {
                 self.collect()?
             }
-            let Some(previous) = self.appeared.as_ref() else {
-                return Ok(());
-            };
-            let mut current = std::collections::HashSet::new();
-            let mut events = Vec::new();
-            for (index, node) in self.runtime.instances().iter().enumerate() {
-                if self
-                    .prop(index, PropKey::OnAppear)
-                    .is_some_and(|p| p.action.is_some())
-                {
-                    current.insert(node.identity);
-                    if !previous.contains(&node.identity) {
-                        events.push(Event::Activate {
-                            instance: index as u32,
-                            property: PropKey::OnAppear as u16,
-                        })
-                    }
-                }
-            }
-            self.appeared = Some(current);
-            if events.is_empty() {
+            if !self
+                .runtime
+                .run_appearance_handlers(&mut self.viewport.page)
+                .map_err(|e| error(self.doc, e))?
+            {
                 return Ok(());
             }
-            self.runtime.step(&events).map_err(|e| error(self.doc, e))?;
             self.collect()?;
         }
         Err("too many appearance updates".into())
@@ -333,7 +316,18 @@ impl Screen<'_> {
                     self.events.push((name.to_owned(), args));
                     continue;
                 }
-                Effect::Action { function, args } => (*function, args, None),
+                Effect::Action { function, args } => {
+                    let name = &self.doc.functions[*function as usize];
+                    if name.starts_with("scroll.")
+                        && !self.scenario.libraries.contains_key(&**name)
+                        && let Some(request) =
+                            loom_runtime::layout::request::ScrollRequest::read(values, name, args)
+                                .map_err(reason)?
+                    {
+                        self.viewport.page.scroll_to(request);
+                    }
+                    (*function, args, None)
+                }
                 Effect::Await {
                     function,
                     branch,
