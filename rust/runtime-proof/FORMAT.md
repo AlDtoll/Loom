@@ -44,6 +44,8 @@ The benchmark uses five fresh processes per page. bench BUNDLE returns four tab-
 
 ## Comparing Rust session state
 
+The advance operation carries the absolute script time in seconds as binary64. This includes frame steps and explicit fixture advances. Rust passes that time to Event::Clock.
+
 `loom-runtime-record core BUNDLE | proof-session BUNDLE` replays resolved fixture inputs in the Rust crate. Swift sends one frame after each script step. Rust decodes the original page.loomb, opens a fresh Session per script and compares every named slot with the expected state. Open uses scenario overrides. Set and handler inputs go through Session::step. Idle and observation steps use an empty event batch. Unsupported events and state differences invalidate that script until its next open. results.jsonl records the first affected step and property or operation. The corpus reports state matches separately from full transcript matches and exits nonzero for gaps in either comparison.
 
 Each frame begins with its little-endian UInt32 payload size, followed by three values in order: operation string, arguments and expected state record. One byte selects the value type: 0 null, 1 false, 2 true, 3 signed Int64, 4 binary64, 5 UTF-8 string, 6 list, 7 record, 8 span run list. Numbers are little-endian. Strings, lists and records carry a UInt32 byte, element or pair count respectively. Records contain alternating string keys and values sorted by UTF-8 key bytes. The argument to open or set is a record. A handler receives a list beginning with its name. The Swift reference supplies only the inputs to Rust operations. Expected state is read for comparison after Rust executes the operation.
