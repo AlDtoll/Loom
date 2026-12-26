@@ -122,3 +122,11 @@ fn hostile_texts_end() {
         assert_eq!(parse(&(text + ")"), false).bold, [], "{part}");
     }
 }
+
+#[test]
+fn a_template_counts_its_marks_in_utf16_units() {
+    let mut template = Template::new("ключ👍");
+    let mark = template.insert("a");
+    assert_eq!(template.substituted(&mark), "a");
+    assert_eq!(template.substituted(&(mark.clone() + "é" + &mark)), "aéa");
+}

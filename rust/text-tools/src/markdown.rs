@@ -513,6 +513,7 @@ impl Template {
         }
         let mut units = length(&text);
         for Value { marker, text: value } in &self.values {
+            let marker_units = length(marker);
             let (mut end, mut search) = (text.len(), text.len());
             while let Some(start) = text[..search].rfind(marker.as_str()) {
                 search = start;
@@ -520,8 +521,8 @@ impl Template {
                 if text[after..end].chars().next().is_some_and(unicode::joins_in_search) {
                     continue;
                 }
-                let value = prefix(value, (limit + marker.len()).saturating_sub(units));
-                units = units - marker.len() + length(&value);
+                let value = prefix(value, (limit + marker_units).saturating_sub(units));
+                units = units - marker_units + length(&value);
                 text.replace_range(start..after, &value);
                 end = start;
             }

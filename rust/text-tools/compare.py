@@ -72,6 +72,9 @@ def units_of(text):
     return [data[i] << 8 | data[i + 1] for i in range(0, len(data), 2)]
 
 
+joined_until_unicode_17 = {"\U00011A3A"}
+
+
 def scalars():
     return [chr(value) for value in range(0x110000) if not 0xD800 <= value < 0xE000]
 
@@ -85,7 +88,7 @@ def unknown(name, lines_for):
     found = {"new": set()} if sys.platform == "darwin" else {"new": set(), "joined": set()}
     characters = differing([character for block in blocks for character in block])
     for character, (_, age, kind) in zip(characters, results([f"kind {ord(character):x}" for character in characters]) if characters else []):
-        kind = age if age in found else kind
+        kind = "new" if character in joined_until_unicode_17 else age if age in found else kind
         if kind not in found:
             raise SystemExit(f"{name} differ for U+{ord(character):04X}, which this Swift knows")
         found[kind].add(character)
