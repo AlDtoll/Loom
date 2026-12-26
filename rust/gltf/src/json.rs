@@ -150,6 +150,37 @@ fn value<'a>(s: &mut Scanner<'a>, depth: usize) -> Option<Value<'a>> {
         },
     )
 }
+fn foundation_string_bytes(data: &[u8]) -> Option<String> {
+    let mut rest = data;
+    let mut bytes = 0usize;
+    while let Err(e) = std::str::from_utf8(rest) {
+        let invalid = e.valid_up_to();
+        if rest[invalid] != 0xa9 {
+            return None;
+        }
+        rest = &rest[invalid + 1..];
+        bytes += 1;
+    }
+    if bytes == 0 {
+        return None;
+    }
+    Some(String::from_utf8_lossy(data).into_owned())
+}
+fn owned(value: Value<'_>) -> Value<'static> {
+    match value {
+        Value::Object(o) => Value::Object(owned_object(o)),
+        Value::Array(a) => Value::Array(a.into_iter().map(owned).collect()),
+        Value::Text(t) => Value::Text(Cow::Owned(t.into_owned())),
+        Value::Bool(n) => Value::Bool(n),
+        Value::Number(n) => Value::Number(n),
+        Value::Null => Value::Null,
+    }
+}
+fn owned_object(o: Object<'_>) -> Object<'static> {
+    o.into_iter()
+        .map(|(k, v)| (Cow::Owned(k.into_owned()), owned(v)))
+        .collect()
+}
 pub fn parse(data: &[u8], depth: usize) -> Result<Object<'_>> {
     let mut scanner = Scanner::new(data, true);
     scanner.skip_whitespace();
@@ -193,6 +224,12 @@ pub fn parse(data: &[u8], depth: usize) -> Result<Object<'_>> {
                 )));
             }
         }
+    }
+    if cfg!(target_vendor = "apple")
+        && data.contains(&0xa9)
+        && let Some(text) = foundation_string_bytes(data)
+    {
+        return parse(text.as_bytes(), depth).map(owned_object);
     }
     Err(Malformed("JSON does not parse".into()))
 }

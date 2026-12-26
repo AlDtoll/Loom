@@ -201,3 +201,16 @@ fn repeated_length_follows_foundation_fallback() {
         )
     }
 }
+
+#[test]
+fn foundation_string_fallback() {
+    let mut input = br#"{"asset":{"version":"2.0"},"x":0}"#.to_vec();
+    let i = input.iter().position(|&b| b == b'x').unwrap();
+    for byte in 128..=255 {
+        input[i] = byte;
+        assert_eq!(
+            read_buffers(&input, opts(), None).is_ok(),
+            cfg!(target_vendor = "apple") && byte == 0xa9
+        );
+    }
+}
