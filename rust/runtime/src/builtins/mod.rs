@@ -13,7 +13,7 @@ mod numeric;
 #[path = "../spans/mod.rs"]
 pub(crate) mod spans;
 pub(crate) mod standard;
-mod text;
+pub(crate) mod text;
 mod wire;
 
 use crate::binary::Constants;

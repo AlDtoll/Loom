@@ -113,6 +113,64 @@ fn clusters(s: &str) -> Vec<super::graphemes::Cluster> {
         })
         .collect()
 }
+fn recorded_runs(c: &Constants<'_>, a: &mut Arena, items: Value) -> Result<Value> {
+    let List(range) = items else {
+        return Err(Error::InvalidReference);
+    };
+    let mut text = Text::new();
+    let mut runs = Vec::new();
+    let mut location = 0;
+    for i in 0..range.count as usize {
+        let v = Values {
+            constants: c,
+            arena: a,
+        };
+        let Record(id) = v.list(range)?[i] else {
+            return Err(Error::InvalidReference);
+        };
+        let (keys, values) = v.record(id)?;
+        let mut names = Vec::new();
+        let mut fields = Vec::new();
+        let mut length = 0;
+        for (&key, &value) in keys.iter().zip(values) {
+            if v.string(key)? == "text" {
+                let String(id) = value else {
+                    return Err(Error::InvalidReference);
+                };
+                let piece = v.string(id)?;
+                text.push_str(piece);
+                length = piece.encode_utf16().count() as u32;
+            } else {
+                names.push(key);
+                fields.push(value);
+            }
+        }
+        let attributes = if fields.is_empty() {
+            Null
+        } else {
+            a.record_ordered(c, &names, &fields)?
+        };
+        let attribute_bytes = spans::rich::attribute_bytes(
+            Values {
+                constants: c,
+                arena: a,
+            },
+            attributes,
+        )?;
+        runs.push(crate::span_storage::SpanRun {
+            location,
+            length,
+            attributes,
+            attribute_bytes,
+        });
+        location += length;
+    }
+    let String(id) = a.string(text)? else {
+        return Err(Error::InvalidReference);
+    };
+    a.store_spans(c, id, &runs, runs.is_empty())
+}
+
 struct Replay(Option<batch::Reply>);
 impl batch::Host for Replay {
     fn provides_localization(&self) -> bool {
@@ -192,6 +250,12 @@ fn compare(corpus: &str, overrides: &str) {
         let expected = facts.next().unwrap();
         let result = if let Some(large) = oversized {
             text::transform(op, &unhex(large)).and_then(|out| arena.string(out.into_owned()))
+        } else if op == 212 {
+            let String(id) = args[0] else { panic!() };
+            match spans::emphasis::parse(&constants, &mut arena, id) {
+                Ok(Spans(id)) => spans::rich::as_list(&constants, &mut arena, id),
+                result => result,
+            }
         } else if op == 210 {
             let v = Values {
                 constants: &constants,
@@ -260,7 +324,7 @@ fn compare(corpus: &str, overrides: &str) {
                         .iter()
                         .map(|&item| {
                             if !matches!(item, Record(_)) {
-                                return spans::rich::parse(c, a, item);
+                                return recorded_runs(c, a, item);
                             }
                             let v = Values {
                                 constants: c,
@@ -319,7 +383,8 @@ fn compare(corpus: &str, overrides: &str) {
             let mode = v.text(args[1]).unwrap();
             let weight = v.text(args[3]).unwrap();
             let ink = color::canonical(&constants, &mut arena, args[2], true).unwrap();
-            match spans::markdown::compose(
+            let mark = arena.mark();
+            let recorded = spans::markdown::compose_with(
                 &constants,
                 &mut arena,
                 args[0],
@@ -327,9 +392,28 @@ fn compare(corpus: &str, overrides: &str) {
                 ink,
                 &weight,
                 &mut provider,
-            ) {
+            );
+            let recorded = match recorded {
                 Ok(Spans(id)) => spans::rich::as_list(&constants, &mut arena, id),
                 answer => answer,
+            };
+            {
+                let v = Values {
+                    constants: &constants,
+                    arena: &arena,
+                };
+                assert_eq!(
+                    encode(recorded.unwrap(), v),
+                    expected,
+                    "Swift marker replay {}",
+                    i + 1
+                );
+                arena.rewind(mark);
+                match spans::markdown::compose(&constants, &mut arena, args[0], &mode, ink, &weight)
+                {
+                    Ok(Spans(id)) => spans::rich::as_list(&constants, &mut arena, id),
+                    answer => answer,
+                }
             }
         } else if facts.clone().next() == Some("F") {
             facts.next();
@@ -569,6 +653,7 @@ fn swift_reference() {
     compare(include_str!("library.tsv"), library);
     compare(include_str!("helpers.tsv"), helpers);
     compare(include_str!("span-tests.tsv"), "");
+    compare(include_str!("rich-tests.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }
@@ -610,6 +695,69 @@ fn expression_benchmark() {
     use crate::model::*;
     use crate::vm::{Budget, Machine};
     let name = std::env::var("LOOM_BUILTIN_BENCH").unwrap();
+    if matches!(name.as_str(), "units" | "marker" | "storage") {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let source = "abc абв ".repeat(512);
+        let String(id) = a.push_text(&source).unwrap() else {
+            panic!()
+        };
+        let mut sum = 0;
+        let start = std::time::Instant::now();
+        let n = 5000;
+        for _ in 0..n {
+            let s = std::hint::black_box(&source);
+            sum += match name.as_str() {
+                "marker" => usize::from(spans::emphasis::has_marker(s)),
+                "units" => super::text::utf16_count(s),
+                _ => {
+                    let mark = a.mark();
+                    std::hint::black_box(a.store_spans(&c, id, &[], true).unwrap());
+                    a.rewind(mark);
+                    1
+                }
+            };
+        }
+        println!("{name} {n} {sum} {}", start.elapsed().as_nanos());
+        return;
+    }
+    if matches!(name.as_str(), "rich" | "richlong" | "plain") {
+        let source = if name == "plain" {
+            "abc абв ".repeat(512)
+        } else {
+            "Hello **world** [link](tg://abc) ~~x~~ ||hide|| `code` 👩‍💻! "
+                .repeat(if name == "rich" { 16 } else { 512 })
+        };
+        let count = if name == "richlong" { 15 } else { 500 };
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let String(id) = a.push_text(&source).unwrap() else {
+            panic!()
+        };
+        let mut checksum = 0usize;
+        let start = std::time::Instant::now();
+        for _ in 0..count {
+            let mark = a.mark();
+            let Spans(p) = spans::emphasis::parse(&c, &mut a, id).unwrap() else {
+                panic!()
+            };
+            let v = Values {
+                constants: &c,
+                arena: &a,
+            };
+            let parsed = v.spans(p).unwrap();
+            let text = v.string(parsed.text).unwrap();
+            checksum += text.len()
+                + if parsed.plain {
+                    1 + super::text::utf16_count(text)
+                } else {
+                    parsed.runs.len() + parsed.runs.last().unwrap().length as usize
+                };
+            a.rewind(mark);
+        }
+        println!("{name} {count} {checksum} {}", start.elapsed().as_nanos());
+        return;
+    }
     let (op, n, count) = match name.as_str() {
         "bits" => (95, 2, 200000),
         "same" => (45, 3, 10000),
@@ -937,4 +1085,21 @@ fn malformed_helper_facts_are_rejected() {
             Err(Error::InvalidReference)
         );
     }
+}
+
+#[test]
+fn utf16_lengths_and_markers_cross_block_edges() {
+    for prefix in 0..130 {
+        for suffix in ["", "a", "¡", "ñ", "日", "🪺", "é", "👩‍💻", "✈️", "🧑🏾‍🚀", "👩🏾‍🦽‍➡️"]
+        {
+            let s = "z".repeat(prefix) + suffix;
+            assert_eq!(text::utf16_count(&s), s.encode_utf16().count());
+            assert!(!spans::emphasis::has_marker(&s));
+            for mark in ["*", "~", "[", "\x60", "\\", "|"] {
+                assert!(spans::emphasis::has_marker(&format!("{s}{mark}{s}")));
+            }
+        }
+    }
+    let s = "𐐀".repeat(400);
+    assert_eq!(text::utf16_count(&s), 800);
 }

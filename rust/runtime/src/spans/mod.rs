@@ -1,3 +1,4 @@
+pub(crate) mod emphasis;
 pub(crate) mod highlight;
 pub(crate) mod markdown;
 pub(crate) mod ranges;

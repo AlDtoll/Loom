@@ -16,7 +16,84 @@ pub(crate) trait Provider {
     ) -> Result<Vec<Value>>;
 }
 
+struct Native;
+
+impl Provider for Native {
+    fn parse(
+        &mut self,
+        c: &Constants<'_>,
+        a: &mut Arena,
+        inputs: &[Value],
+        mode: &str,
+        link_weight: &str,
+    ) -> Result<Vec<Value>> {
+        inputs
+            .iter()
+            .map(|value| {
+                let String(id) = *value else {
+                    return Err(Error::InvalidReference);
+                };
+                if mode == "rich" {
+                    return super::emphasis::parse(c, a, id);
+                }
+                let source = Values {
+                    constants: c,
+                    arena: a,
+                }
+                .string(id)?;
+                let parsed = loom_text_tools::parse(source, mode != "links");
+                if parsed.text == source && parsed.bold.is_empty() && parsed.links.is_empty() {
+                    return a.store_spans(c, id, &[], true);
+                }
+                if parsed.links.len() > COLLECTION_LIMIT || parsed.bold.len() > COLLECTION_LIMIT {
+                    return Err(Error::Limit("markdown marks"));
+                }
+                let links: Vec<_> = parsed
+                    .links
+                    .into_iter()
+                    .map(|link| (link.range, link.target.into_owned()))
+                    .collect();
+                let bold = parsed.bold;
+                let String(text) = a.string(parsed.text.into_owned())? else {
+                    return Err(Error::Limit("markdown text"));
+                };
+                let links = links
+                    .into_iter()
+                    .map(|(range, name)| {
+                        let String(key) = a.string(name)? else {
+                            return Err(Error::InvalidReference);
+                        };
+                        Ok((range, key))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                inline(
+                    c,
+                    a,
+                    Inline {
+                        text,
+                        bold: &bold,
+                        links: &links,
+                    },
+                    mode,
+                    link_weight,
+                )
+            })
+            .collect()
+    }
+}
+
 pub(crate) fn compose(
+    c: &Constants<'_>,
+    a: &mut Arena,
+    input: Value,
+    mode: &str,
+    ink: Value,
+    link_weight: &str,
+) -> Result<Value> {
+    compose_with(c, a, input, mode, ink, link_weight, &mut Native)
+}
+
+pub(crate) fn compose_with(
     c: &Constants<'_>,
     a: &mut Arena,
     input: Value,
@@ -36,10 +113,11 @@ pub(crate) fn compose(
         arena: a,
     };
     let p = v.spans(id)?;
+    let p_text = p.text;
     let source = v.string(p.text)?;
     let marker = |s: &str| match mode {
         "links" => s.contains('['),
-        "rich" => s.bytes().any(|b| b"*~`[\\|".contains(&b)),
+        "rich" => super::emphasis::has_marker(s),
         _ => s.contains('[') || s.contains("**"),
     };
     if !marker(source) {
@@ -48,7 +126,7 @@ pub(crate) fn compose(
     let bases = if p.plain {
         vec![SpanRun {
             location: 0,
-            length: source.encode_utf16().count() as u32,
+            length: crate::builtins::text::utf16_count(source) as u32,
             attributes: Null,
             attribute_bytes: 0,
         }]
@@ -60,7 +138,7 @@ pub(crate) fn compose(
     let mut positions = Vec::new();
     if bases.len() == 1
         && bases[0].location == 0
-        && bases[0].length as usize == source.encode_utf16().count()
+        && bases[0].length as usize == crate::builtins::text::utf16_count(source)
     {
         marked.push(String(p.text));
         positions.push(0);
@@ -85,6 +163,22 @@ pub(crate) fn compose(
         return Ok(Spans(id));
     }
     let decoded = provider.parse(c, a, &marked, mode, link_weight)?;
+    if bases.len() == 1
+        && bases[0].attributes == Null
+        && ink == Null
+        && decoded.len() == 1
+        && let Spans(inner) = decoded[0]
+    {
+        let v = Values {
+            constants: c,
+            arena: a,
+        };
+        let parsed = v.spans(inner)?;
+        if parsed.plain && parsed.text == p_text {
+            return Ok(Spans(id));
+        }
+        return Ok(Spans(inner));
+    }
     if decoded.len() != positions.len() {
         return Err(Error::InvalidReference);
     }
@@ -116,7 +210,7 @@ pub(crate) fn compose(
         if combined.len() + part.len() > STRING_BYTES {
             return Err(Error::Limit("markdown text"));
         }
-        let units = part.encode_utf16().count() as u32;
+        let units = crate::builtins::text::utf16_count(part) as u32;
         if units == 0 {
             continue;
         }

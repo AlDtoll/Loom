@@ -12,6 +12,19 @@ pub(super) fn text(v: Values<'_>, value: Value) -> Result<Cow<'_, str>> {
     }
 }
 
+pub(crate) fn utf16_count(text: &str) -> usize {
+    if text.is_ascii() {
+        return text.len();
+    }
+    let (chunks, tail) = text.as_bytes().as_chunks::<64>();
+    let width = |&byte: &u8| u8::from((byte as i8) >= -64) + u8::from(byte >= 240);
+    chunks
+        .iter()
+        .map(|bytes| usize::from(bytes.iter().map(width).sum::<u8>()))
+        .sum::<usize>()
+        + usize::from(tail.iter().map(width).sum::<u8>())
+}
+
 fn plain(text: &str) -> Result<()> {
     if text.is_ascii() {
         Ok(())

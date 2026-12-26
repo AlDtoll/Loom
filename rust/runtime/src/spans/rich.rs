@@ -91,7 +91,7 @@ fn quote(c: &Constants<'_>, a: &mut Arena, value: Value, ends: Option<&[u32]>) -
             }
             "header" if item != Null => {
                 let text = v.text(item)?;
-                if text.encode_utf16().count() <= 256 {
+                if crate::builtins::text::utf16_count(&text) <= 256 {
                     string_value(c, a, item, STRING_BYTES, true)?
                 } else if text.is_ascii() {
                     let end = (0..text.len())
@@ -202,7 +202,7 @@ fn style(c: &Constants<'_>, a: &mut Arena, item: Value, ends: Option<&[u32]>) ->
         a.record_ordered(c, &keys, &values)
     }
 }
-pub(super) fn attribute_bytes(v: Values<'_>, style: Value) -> Result<u32> {
+pub(crate) fn attribute_bytes(v: Values<'_>, style: Value) -> Result<u32> {
     let mut bytes = 0usize;
     for key in ["link", "emoji", "image", "style", "name", "weight"] {
         if let Value::String(id) = v.lookup(style, key)? {
@@ -302,7 +302,7 @@ pub(crate) fn plain_text(v: Values<'_>, value: Value) -> Result<Cow<'_, str>> {
 pub(crate) fn plain_utf16_count(v: Values<'_>, value: Value) -> Result<usize> {
     let mut count = 0usize;
     visit_text(v, value, |s| {
-        count += s.encode_utf16().count();
+        count += crate::builtins::text::utf16_count(&s);
         Ok(())
     })?;
     Ok(count)
@@ -363,7 +363,7 @@ pub(crate) fn parse_with_headers(
         if combined.len() + text.len() > STRING_BYTES {
             return Err(Error::Limit("combined span text"));
         }
-        let units = text.encode_utf16().count() as u32;
+        let units = crate::builtins::text::utf16_count(&text) as u32;
         if runs.is_empty() {
             single = if let String(id) = content {
                 Some(id)
