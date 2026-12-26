@@ -291,6 +291,13 @@ name = "loom-text-tools"
 version = "0.1.0"
 
 [[package]]
+name = "loom-tiled-import"
+version = "0.1.0"
+dependencies = [
+ "loom-wire-bytes",
+]
+
+[[package]]
 name = "loom-tools"
 version = "0.1.0"
 dependencies = [
