@@ -3,27 +3,6 @@ use FieldInput::*;
 
 struct FixtureCharacters;
 impl Characters for FixtureCharacters {
-    fn admitted<'a>(
-        &self,
-        pattern: &str,
-        text: &'a str,
-    ) -> Result<Option<Cow<'a, str>>, FieldError> {
-        if pattern.is_empty() || text.is_empty() {
-            return Ok(Some(Cow::Borrowed(text)));
-        }
-        assert_eq!(pattern, "[0-9]");
-        let digits: Option<String> = text
-            .chars()
-            .map(|ch| match ch {
-                '𝟚' => Some('2'),
-                '۳' => Some('3'),
-                '４' => Some('4'),
-                c if c.is_ascii_digit() => Some(c),
-                _ => None,
-            })
-            .collect();
-        Ok(digits.map(Cow::Owned))
-    }
     fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {
         let mut result = Vec::new();
         let mut remaining = text;
@@ -78,6 +57,12 @@ impl Characters for FixtureCharacters {
                 bytes: size,
                 letter: ch.is_alphabetic(),
                 number: ch.is_numeric(),
+                decimal: match ch {
+                    '𝟚' => Some(2),
+                    '۳' => Some(3),
+                    '４' => Some(4),
+                    _ => ch.to_digit(10).map(|d| d as u8),
+                },
                 newline: matches!(ch, '\n' | '\r'),
                 whitespace: ch.is_whitespace(),
             });

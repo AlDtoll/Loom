@@ -3,17 +3,6 @@ use std::{borrow::Cow, ops::Range};
 
 pub trait Characters {
     fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>>;
-    fn admitted<'a>(
-        &self,
-        pattern: &str,
-        text: &'a str,
-    ) -> Result<Option<Cow<'a, str>>, FieldError> {
-        if pattern.is_empty() || text.is_empty() {
-            Ok(Some(Cow::Borrowed(text)))
-        } else {
-            Err(FieldError::FilterUnavailable)
-        }
-    }
 }
 
 pub struct AsciiCharacters;
@@ -74,6 +63,7 @@ impl<'a> Iterator for Clusters<'a> {
                 bytes: if self.rest.starts_with("\r\n") { 2 } else { 1 },
                 letter: b.is_ascii_alphabetic(),
                 number: b.is_ascii_digit(),
+                decimal: b.is_ascii_digit().then(|| b - b'0'),
                 newline: matches!(b, b'\r' | b'\n' | 11 | 12),
                 whitespace: matches!(b, 9..=13 | 32),
             }

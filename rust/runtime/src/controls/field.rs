@@ -27,6 +27,7 @@ pub struct Grapheme {
     pub bytes: usize,
     pub letter: bool,
     pub number: bool,
+    pub decimal: Option<u8>,
     pub newline: bool,
     pub whitespace: bool,
 }
@@ -35,7 +36,6 @@ pub struct Grapheme {
 pub enum FieldError {
     CharacterBoundaries,
     InvalidRange,
-    FilterUnavailable,
 }
 
 fn count(chars: &impl Characters, text: &str) -> Result<usize, FieldError> {
@@ -324,7 +324,7 @@ impl TextEdit {
             .map(|r| self.snap_range(r))
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection());
-        let Some(insert) = chars.admitted(&self.allow, &cleaned)? else {
+        let Some(insert) = super::filter::admitted(chars, &self.allow, &cleaned)? else {
             if (range.is_none() || self.marked.as_ref() == Some(&target))
                 && let Some(origin) = self.origin.take()
             {
@@ -458,7 +458,7 @@ impl TextEdit {
         } else {
             ""
         };
-        let Some(admitted) = chars.admitted(pattern, raw)? else {
+        let Some(admitted) = super::filter::admitted(chars, pattern, raw)? else {
             let restored = if composing {
                 self.restored_region(chars, &range, &draft, &origin.text)?
             } else {

@@ -3,7 +3,9 @@
 pub mod batch;
 pub mod characters;
 pub mod clipboard;
+pub mod code_entry;
 pub mod field;
+pub mod filter;
 pub mod gesture;
 pub mod hit;
 pub mod input_keys;
