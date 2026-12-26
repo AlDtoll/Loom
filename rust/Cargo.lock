@@ -243,6 +243,14 @@ name = "loom-game"
 version = "0.1.0"
 
 [[package]]
+name = "loom-gltf"
+version = "0.1.0"
+dependencies = [
+ "loom-model-payload",
+ "loom-wire-bytes",
+]
+
+[[package]]
 name = "loom-model-payload"
 version = "0.1.0"
 
