@@ -19,6 +19,17 @@ use loom_runtime::{
 };
 use std::collections::BTreeMap;
 
+fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
+    use loom_runtime::values::Error;
+    match e {
+        Error::UnboundFunction(i) | Error::MissingReply(i)
+            if (i as usize) < doc.functions.len() =>
+        {
+            format!("{}: {e:?}", doc.functions[i as usize])
+        }
+        _ => reason(e),
+    }
+}
 fn trust(t: Access) -> Trust {
     match t {
         Access::App => Trust::App,
@@ -83,8 +94,14 @@ impl Screen<'_> {
             let Some(f) = p.registry.function(name) else {
                 continue;
             };
+            if f.kind == FunctionKind::Pure
+                && !scenario.libraries.contains_key(&**name)
+                && (name.starts_with("format.") || name.starts_with("text."))
+            {
+                continue;
+            }
             let result = if f.kind == FunctionKind::Pure {
-                scenario.libraries.get(&**name).map(|v| {
+                Some(scenario.libraries.get(&**name).unwrap_or(&Value::Null)).map(|v| {
                     values.push(answer(v));
                     values.len() - 1
                 })
@@ -124,11 +141,17 @@ impl Screen<'_> {
                     replies: r.as_slice(),
                 })
                 .collect::<Vec<_>>();
-            let strings = scenario
+            let mut strings = scenario
                 .strings
                 .iter()
                 .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?)))
                 .collect::<Vec<_>>();
+            strings.extend(
+                p.strings
+                    .iter()
+                    .filter(|(k, _)| !scenario.strings.contains_key(*k))
+                    .copied(),
+            );
             let environment = Environment::new(&strings, &[]).map_err(reason)?;
             let decoded = decode(&p.bytes, DecodeProfile::Bundled).map_err(reason)?;
             let runtime = Session::open_with_environment(
@@ -138,7 +161,7 @@ impl Screen<'_> {
                 &bindings,
                 environment,
             )
-            .map_err(reason)?;
+            .map_err(|e| error(doc, e))?;
             let mut screen = Screen {
                 doc,
                 runtime,
@@ -274,14 +297,14 @@ impl Screen<'_> {
                         value,
                     },
                 };
-                self.runtime.step(&[event]).map_err(reason)
+                self.runtime.step(&[event]).map_err(|e| error(self.doc, e))
             })?;
             self.record()?;
         }
         Err("too many mock responses".into())
     }
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<(), String> {
-        self.runtime.step(events).map_err(reason)?;
+        self.runtime.step(events).map_err(|e| error(self.doc, e))?;
         self.record()?;
         self.advance(0.)
     }

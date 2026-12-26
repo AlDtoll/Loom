@@ -1,6 +1,7 @@
 mod commands;
 pub mod expression;
 mod screen;
+pub mod strings;
 mod values;
 
 use crate::{
@@ -104,6 +105,7 @@ fn test_files(path: &Path) -> Result<Vec<PathBuf>, String> {
 
 struct Prepared<'a> {
     compiled: Document,
+    strings: Vec<(&'a str, &'a str)>,
     bytes: Vec<u8>,
     registry: &'a Libraries,
     trust: loom_compiler::Trust,
@@ -211,8 +213,38 @@ fn run_file(
         }
     };
     let scenarios = Scenarios::load(&screen).map_err(|s| (1, s))?;
+    let bytes = doc.encoded().map_err(|e| (1, e.to_owned()))?;
+    let mut strings = Vec::new();
+    if !env.strings.is_empty() {
+        use loom_runtime::{binary::DecodeProfile, document::decode, model::StringId};
+        if let Ok(decoded) = decode(&bytes, DecodeProfile::Bundled) {
+            let mut seen = std::collections::HashSet::new();
+            for index in 0.. {
+                let Some(key) = decoded.constants.string(StringId(index)) else {
+                    break;
+                };
+                if !key.contains('.') && !env.strings.contains_key(key) {
+                    continue;
+                }
+                let mut add = |key: &str| {
+                    if let Some((name, value)) = env.strings.get_key_value(key)
+                        && seen.insert(name.as_str())
+                    {
+                        strings.push((name.as_str(), value.as_str()))
+                    }
+                };
+                add(key);
+                if !env.strings.contains_key(key) || key.ends_with("_other") {
+                    let base = key.strip_suffix("_other").unwrap_or(key);
+                    add(&format!("{base}_one"));
+                    add(&format!("{base}_other"));
+                }
+            }
+        }
+    }
     let prepared = Prepared {
-        bytes: doc.encoded().map_err(|e| (1, e.to_owned()))?,
+        strings,
+        bytes,
         compiled: doc,
         registry,
         trust: env.trust,

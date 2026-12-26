@@ -350,6 +350,7 @@ pub fn input_files(path: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 pub struct Environment {
+    pub strings: std::collections::HashMap<String, String>,
     pub modules: BTreeMap<String, String>,
     pub libraries: Libraries,
     pub prelude: Option<Prelude>,
@@ -362,6 +363,7 @@ impl Default for Environment {
             libraries: Libraries::standard(),
             prelude: None,
             modules: BTreeMap::new(),
+            strings: Default::default(),
             trust: Trust::App,
         }
     }
