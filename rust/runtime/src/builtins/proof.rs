@@ -703,6 +703,7 @@ fn swift_reference() {
     compare(include_str!("colors.tsv"), "");
     compare(include_str!("numbers.tsv"), "");
     compare(include_str!("work.tsv"), "");
+    compare(include_str!("json-keys.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }

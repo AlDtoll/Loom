@@ -81,6 +81,7 @@ pub(crate) fn finish(
         _ => Err(Error::InvalidReference),
     };
     match (op, facts) {
+        (63, orders) => super::json::with_orders(c, arena, first, orders),
         (13 | 61, _) => localized(c, arena, op, args, facts),
         (106, [value @ Bool(_)]) => Ok(*value),
         (107, [Double(w), Double(h)]) => {
