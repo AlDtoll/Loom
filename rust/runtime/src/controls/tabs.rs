@@ -8,7 +8,7 @@ pub struct TabLayout<'a> {
     pub item_frames: &'a [Frame],
 }
 
-fn center(frame: Frame) -> f64 {
+pub fn center(frame: Frame) -> f64 {
     super::frame_midpoint(frame.x, frame.width)
 }
 
@@ -156,3 +156,349 @@ impl TabGesture {
         }
     }
 }
+
+use crate::{
+    model::Value,
+    values::{Result, Values},
+};
+
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
+pub struct Geometry {
+    pub width: f64,
+    pub height: f64,
+    pub scale: f64,
+    pub rtl: bool,
+    pub overlap: f64,
+}
+#[derive(Default)]
+pub struct Frames {
+    geometry: Geometry,
+    leading: Vec<Frame>,
+    items: Vec<Frame>,
+}
+
+fn pixel_floor(scale: f64, v: f64) -> f64 {
+    (v * scale).floor() / scale
+}
+impl Frames {
+    pub fn update(&mut self, mut geometry: Geometry, count: usize) -> bool {
+        geometry.scale = swift_max(1., geometry.scale);
+        if self.geometry == geometry && self.items.len() == count {
+            return false;
+        }
+        self.geometry = geometry;
+        let Geometry {
+            width,
+            height,
+            scale,
+            rtl,
+            overlap,
+        } = geometry;
+        self.leading.clear();
+        self.items.clear();
+        let inner = swift_max(0., width - 8. - overlap);
+        for i in 0..count {
+            let left = pixel_floor(scale, 4. + inner * i as f64 / count as f64);
+            let right = pixel_floor(scale, 4. + inner * (i + 1) as f64 / count as f64 + overlap);
+            let mut f = Frame {
+                x: left,
+                y: 4.,
+                width: right - left,
+                height: swift_max(0., height - 8.),
+            };
+            self.leading.push(f);
+            if rtl {
+                f.x = width - (f.x + f.width)
+            }
+            self.items.push(f);
+        }
+        true
+    }
+    pub fn layout(&self) -> TabLayout<'_> {
+        TabLayout {
+            width: self.geometry.width,
+            rtl: self.geometry.rtl,
+            leading_frames: &self.leading,
+            item_frames: &self.items,
+        }
+    }
+    pub fn item_center(
+        &self,
+        index: usize,
+        width: f64,
+        gesture: Option<TabGesture>,
+    ) -> Option<f64> {
+        if let Some(position) = gesture.and_then(|g| g.followed_position(index)) {
+            return Some(center(
+                self.layout().selection_frame(position, false, false),
+            ));
+        }
+        let slot = gesture.map_or(index, |g| g.slot(index));
+        Some(
+            pixel_floor(
+                self.geometry.scale,
+                center(*self.items.get(slot)?) - width / 2.,
+            ) + width / 2.,
+        )
+    }
+    pub fn keeps_reorder(&self, p: Point) -> bool {
+        p.x >= -16.
+            && p.x < self.geometry.width + 16.
+            && p.y >= -20.
+            && p.y < self.geometry.height + 20.
+    }
+}
+pub fn lifted(mut frame: Frame, native: bool) -> Frame {
+    let dx = if native { 10. } else { 8. };
+    frame.x -= dx;
+    frame.y -= 8.;
+    frame.width += dx * 2.;
+    frame.height += 16.;
+    frame
+}
+pub fn stretched(mut frame: Frame, scale: Point, translation: Point) -> Frame {
+    frame.x += translation.x / swift_max(0.001, scale.x) / 3.;
+    frame.y += translation.y / swift_max(0.001, scale.y) / 3.;
+    frame
+}
+impl TabLayout<'_> {
+    pub fn index(&self, x: f64) -> Option<usize> {
+        let (first, rest) = self.item_frames.split_first()?;
+        let mut best = (center(*first) - x).abs();
+        let mut at = 0;
+        for (i, &frame) in rest.iter().enumerate() {
+            let d = (center(frame) - x).abs();
+            if d < best {
+                best = d;
+                at = i + 1
+            }
+        }
+        Some(at)
+    }
+    pub fn selection_frame(&self, position: f64, lift: bool, native: bool) -> Frame {
+        let Some(last) = self.item_frames.len().checked_sub(1) else {
+            return Frame::default();
+        };
+        let position = swift_min(last as f64, swift_max(0., position));
+        let lower = position.floor() as usize;
+        let t = position - lower as f64;
+        let first = self.item_frames[lower];
+        let second = self.item_frames[(lower + 1).min(last)];
+        let frame = Frame {
+            x: first.x + (second.x - first.x) * t,
+            width: first.width + (second.width - first.width) * t,
+            ..first
+        };
+        if lift { lifted(frame, native) } else { frame }
+    }
+    pub fn over(&self, item: Frame, index: usize, offset: f64) -> Frame {
+        let width = self.item_frames.get(index).map_or(item.width, |f| f.width);
+        Frame {
+            x: center(item) + offset - width / 2.,
+            width,
+            ..item
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub selected: i64,
+    pub reorder: bool,
+    pub hidden: bool,
+}
+impl Settings {
+    pub fn read(values: Values<'_>, value: Value) -> Result<Self> {
+        let mut out = Self::default();
+        if let Value::Record(r) = value {
+            let (keys, items) = values.record(r)?;
+            for (&k, &v) in keys.iter().zip(items) {
+                match values.string(k)? {
+                    "selected" => out.selected = values.integer(v).unwrap_or(0),
+                    "reorder" => out.reorder = values.truth(v)?,
+                    "hidden" => out.hidden = values.truth(v)?,
+                    _ => (),
+                }
+            }
+        }
+        Ok(out)
+    }
+    fn clamped(self, count: usize) -> usize {
+        (self.selected.max(0) as usize).min(count.saturating_sub(1))
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    pub selects: bool,
+    pub rebuilds: bool,
+    pub cancels: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drag {
+    None,
+    Still,
+    Selects(bool),
+    Reorders(bool),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Selected(usize),
+    Repeated(usize),
+}
+
+#[derive(Default)]
+pub struct State {
+    pub elastic: bool,
+    pub glass: bool,
+    keys: Vec<u64>,
+    ids: Vec<String>,
+    size: Point,
+    selected: usize,
+    reorder: bool,
+    gesture: Option<TabGesture>,
+    preview: Option<usize>,
+}
+
+impl State {
+    pub fn count(&self) -> usize {
+        self.keys.len()
+    }
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+    pub fn allows_reordering(&self) -> bool {
+        self.reorder
+    }
+    pub fn gesture(&self) -> Option<TabGesture> {
+        self.gesture
+    }
+    pub fn preview(&self) -> Option<usize> {
+        self.preview
+    }
+    pub fn stretches(&self) -> bool {
+        self.elastic && (!self.reorder || self.glass && self.reordering().is_none())
+    }
+    pub fn reordering(&self) -> Option<TabGesture> {
+        self.gesture.filter(|g| g.reorders && g.dragging)
+    }
+    pub fn selecting(&self) -> Option<TabGesture> {
+        self.gesture.filter(|g| !g.reorders)
+    }
+    pub fn shown(&self) -> f64 {
+        self.selecting()
+            .map_or(self.selected as f64, |g| g.position)
+    }
+    pub fn change(
+        &self,
+        settings: Settings,
+        size: Point,
+        keys: &[u64],
+        ids: &[&str],
+        group_changed: bool,
+    ) -> Change {
+        let selects = settings.clamped(keys.len()) != self.selected;
+        let reordered = keys != self.keys;
+        let rebuilds = size != self.size
+            || reordered
+                && (keys.iter().any(|k| !self.keys.contains(k))
+                    || self.keys.iter().any(|k| !keys.contains(k)));
+        let interrupts =
+            self.stretches() && !self.reorder && (selects || reordered || ids != self.ids);
+        Change {
+            selects,
+            rebuilds,
+            cancels: settings.hidden
+                || rebuilds
+                || group_changed
+                || interrupts
+                || settings.reorder != self.reorder,
+        }
+    }
+    pub fn apply(&mut self, settings: Settings, size: Point, keys: &[u64], ids: &[&str]) {
+        self.size = size;
+        if self.keys != keys {
+            self.keys.clear();
+            self.keys.extend_from_slice(keys)
+        }
+        if self.ids != ids {
+            self.ids.resize_with(ids.len(), String::new);
+            for (id, &s) in self.ids.iter_mut().zip(ids) {
+                if id != s {
+                    id.clear();
+                    id.push_str(s)
+                }
+            }
+        }
+        self.reorder = settings.reorder;
+        self.selected = settings.clamped(keys.len());
+    }
+    pub fn remove_items(&mut self) {
+        self.keys.clear();
+        self.ids.clear()
+    }
+    pub fn press(
+        &mut self,
+        index: usize,
+        at: Point,
+        center: f64,
+        resting: f64,
+        timestamp: f64,
+        layout: &TabLayout<'_>,
+    ) {
+        let held = (center != resting).then(|| layout.position(center));
+        self.gesture = Some(TabGesture::new(at, center, index, timestamp, held));
+    }
+    pub fn drag(&mut self, p: Point, timestamp: f64, layout: &TabLayout<'_>) -> Drag {
+        let can = self.reorder && self.count() > 1;
+        let Some(g) = &mut self.gesture else {
+            return Drag::None;
+        };
+        let Some((started, changed)) = g.drag(p, timestamp, layout, can) else {
+            return Drag::Still;
+        };
+        if g.reorders {
+            Drag::Reorders(started)
+        } else {
+            Drag::Selects(changed)
+        }
+    }
+    pub fn end(&mut self) -> Option<TabGesture> {
+        self.gesture.take()
+    }
+    pub fn choose(&mut self, g: TabGesture) -> Choice {
+        let next = g.nearest(self.count());
+        if next == self.selected {
+            return Choice::Repeated(next);
+        }
+        self.selected = next;
+        Choice::Selected(next)
+    }
+    pub fn reorder(&mut self, g: TabGesture) {
+        if g.source < self.count() && g.destination < self.count() {
+            self.selected = g.moved_index(self.selected)
+        }
+    }
+    pub fn update_preview(&mut self) -> Option<isize> {
+        let next = self.selecting().map(|g| g.nearest(self.count()));
+        if self.preview == next {
+            return None;
+        }
+        self.preview = next;
+        Some(next.map_or(-1, |i| i as isize))
+    }
+    pub fn item_scale(&self, index: usize, native: bool, reduced: bool) -> f64 {
+        if !native
+            && !reduced
+            && self
+                .selecting()
+                .is_some_and(|g| g.nearest(self.count()) == index)
+        {
+            1.15
+        } else {
+            1.
+        }
+    }
+}
+#[cfg(test)]
+#[path = "tab_tests.rs"]
+mod tests;

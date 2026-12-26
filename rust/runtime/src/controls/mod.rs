@@ -42,6 +42,7 @@ pub mod submenu;
 pub mod swipe;
 pub mod swipe_wheel;
 pub mod text_drop;
+pub mod tab_elements;
 pub mod tabs;
 pub mod tokens;
 pub mod tracking;
