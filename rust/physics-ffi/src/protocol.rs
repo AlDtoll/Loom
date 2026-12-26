@@ -110,6 +110,11 @@ pub const DEFORM_OP_BEGIN_GRAB: u8 = 0x07;
 pub const DEFORM_OP_UPDATE_GRAB: u8 = 0x08;
 pub const DEFORM_OP_RAYCAST: u8 = 0x09;
 pub const DEFORM_OP_GET_SNAPSHOT: u8 = 0x0A;
+pub const DEFORM_OP_CLONE: u8 = 0x0B;
+pub const DEFORM_OP_STEP_BEGIN: u8 = 0x0C;
+pub const DEFORM_OP_STEP_ITER: u8 = 0x0D;
+pub const DEFORM_OP_STEP_FINISH: u8 = 0x0E;
+pub const DEFORM_OP_GET_VELOCITIES: u8 = 0x0F;
 
 pub const STATELESS_OP_COLLIDER_PROJECT: u8 = 0x01;
 pub const STATELESS_OP_OBSTACLES_PROJECT: u8 = 0x02;
@@ -1278,6 +1283,20 @@ pub enum DeformableCommand {
         to: V3,
     },
     GetSnapshot,
+    Clone,
+    StepBegin {
+        gravity: V3,
+        per_particle_accel: Option<Vec<V3>>,
+    },
+    StepIter {
+        iteration: u32,
+        pressure_lambda: f32,
+        apply_projected: Option<Vec<V3>>,
+    },
+    StepFinish {
+        apply_projected: Option<Vec<V3>>,
+    },
+    GetVelocities,
 }
 
 pub fn world_create(input: &[u8]) -> Result<u64, i32> {
@@ -2653,6 +2672,57 @@ pub fn decode_deformable_batch(input: &[u8]) -> Result<Vec<DeformableCommand>, i
                 to: r.v3()?,
             },
             DEFORM_OP_GET_SNAPSHOT => DeformableCommand::GetSnapshot,
+            DEFORM_OP_CLONE => DeformableCommand::Clone,
+            DEFORM_OP_STEP_BEGIN => {
+                let gravity = r.v3()?;
+                let per_particle_accel = if r.bool()? {
+                    let an = r.count(12)?;
+                    let mut acc = Vec::with_capacity(an);
+                    for _ in 0..an {
+                        acc.push(r.v3()?);
+                    }
+                    Some(acc)
+                } else {
+                    None
+                };
+                DeformableCommand::StepBegin {
+                    gravity,
+                    per_particle_accel,
+                }
+            }
+            DEFORM_OP_STEP_ITER => {
+                let iteration = r.u32()?;
+                let pressure_lambda = r.f32()?;
+                let apply_projected = if r.bool()? {
+                    let pn = r.count(12)?;
+                    let mut pts = Vec::with_capacity(pn);
+                    for _ in 0..pn {
+                        pts.push(r.v3()?);
+                    }
+                    Some(pts)
+                } else {
+                    None
+                };
+                DeformableCommand::StepIter {
+                    iteration,
+                    pressure_lambda,
+                    apply_projected,
+                }
+            }
+            DEFORM_OP_STEP_FINISH => {
+                let apply_projected = if r.bool()? {
+                    let pn = r.count(12)?;
+                    let mut pts = Vec::with_capacity(pn);
+                    for _ in 0..pn {
+                        pts.push(r.v3()?);
+                    }
+                    Some(pts)
+                } else {
+                    None
+                };
+                DeformableCommand::StepFinish { apply_projected }
+            }
+            DEFORM_OP_GET_VELOCITIES => DeformableCommand::GetVelocities,
             _ => return Err(LOOM_PHYSICS_ERR_PROTOCOL),
         };
         cmds.push(cmd);
@@ -2896,6 +2966,66 @@ fn execute_deformable_cmd(
             }
         }
         DeformableCommand::GetSnapshot => write_deformable_full_snapshot(body, w),
+        DeformableCommand::Clone => {
+            let cloned = DeformableSession {
+                body: body.clone(),
+                pinned: pinned.to_vec(),
+                tracker: ParticleSensorTracker::new(),
+                sensor_keys: HashMap::new(),
+                last_out: Vec::new(),
+            };
+            let new_handle = deformables()
+                .lock()
+                .map(|mut t| t.insert(cloned))
+                .unwrap_or(0);
+            w.u64(new_handle);
+        }
+        DeformableCommand::StepBegin {
+            gravity,
+            per_particle_accel,
+        } => {
+            let active = body.step_begin(gravity, per_particle_accel.as_deref());
+            w.bool(active);
+            if active {
+                w.u32(body.positions.len() as u32);
+                for &p in &body.positions {
+                    w.v3(p);
+                }
+                w.u32(body.previous.len() as u32);
+                for &p in &body.previous {
+                    w.v3(p);
+                }
+            }
+        }
+        DeformableCommand::StepIter {
+            iteration,
+            mut pressure_lambda,
+            apply_projected,
+        } => {
+            if let Some(pts) = apply_projected {
+                body.apply_projected(&pts);
+            }
+            body.step_constraint_iter(iteration as usize, &mut pressure_lambda);
+            w.f32(pressure_lambda);
+            w.u32(body.positions.len() as u32);
+            for &p in &body.positions {
+                w.v3(p);
+            }
+        }
+        DeformableCommand::StepFinish { apply_projected } => {
+            if let Some(pts) = apply_projected {
+                body.apply_projected(&pts);
+            }
+            body.step_finish();
+            write_deformable_step_snapshot(body, body.torn, &[], w);
+        }
+        DeformableCommand::GetVelocities => {
+            let vels = body.velocities();
+            w.u32(vels.len() as u32);
+            for &v in vels {
+                w.v3(v);
+            }
+        }
     }
 }
 
