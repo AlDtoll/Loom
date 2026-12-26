@@ -509,3 +509,15 @@ fn pinned_and_measured_rows_survive_outside_the_visible_range_in_logical_order()
     assert_eq!(p.instances()[2].identity, header);
     assert_eq!(p.retained_rows(id), Some([].as_slice()));
 }
+
+#[test]
+fn tail_calls_have_an_independent_depth_budget_and_overflow_yields_null() {
+    let data = bytes(
+        "4c4f4f4d04000200016e000101035a00020a02000003000608080600030e070a020000030206010e00010301000e00010901010001030001000101000000000700",
+    );
+    let mut s = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    for (n, result) in [(45, "7"), (96, "7"), (97, ""), (i64::MAX, ""), (1, "7")] {
+        s.step(&[Event::Set(SlotId(0), Input::Int(n))]).unwrap();
+        assert_eq!(s.values().text(s.properties()[0].value).unwrap(), result);
+    }
+}
