@@ -170,6 +170,19 @@ extern "C" fn loom_page_frame(id: u64) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_refresh_environment(
+    id: u64,
+    config: *const u8,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(config, length, |data| {
+            crate::page::refresh_environment(id, data)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_step(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         lend(commands, length, |data| crate::page::step(id, data, true))
@@ -458,6 +471,14 @@ mod page_tests {
         let update = extended(set, list(&[row]));
         let changed = frame(loom_page_step(page.id, update.as_ptr(), update.len()));
         assert!(changed.windows(9).any(|v| v == b"7,654,321"));
+        let refreshed = packet(list(&[]), list(&[format_row(7654321, "7.654.321")]));
+        let refreshed = frame(loom_page_refresh_environment(
+            page.id,
+            refreshed.as_ptr(),
+            refreshed.len(),
+        ));
+        assert!(refreshed.windows(9).any(|v| v == b"7.654.321"));
+        assert!(!refreshed.windows(9).any(|v| v == b"7,654,321"));
         assert!(loom_bridge_free(page.id));
     }
 

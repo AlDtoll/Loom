@@ -250,11 +250,7 @@ fn configured(
         };
         let rows = library::Replies::read(rest)?;
         let library = std::sync::Arc::new(library::Library::new(rows, discover)?);
-        let mut env =
-            loom_runtime::environment::Environment::default().with_library_host(library.clone());
-        if library.formatter {
-            env = env.with_owned_fact_host(library::FORMAT_OPS, library.clone());
-        }
+        let env = library.environment();
         let surface = surface(*settings)?;
         let mut host = Measurements::new(*metrics)?;
         host.requests = discover.then(Default::default);
@@ -421,6 +417,36 @@ pub(crate) fn frame(id: u64) -> LoomBridgeAnswer {
         let page = find::<PageHandle>(id)?;
         let guard = page.try_lock().ok()?;
         frame::encode(guard.as_ref()?.page.snapshot().ok()?)
+    })
+}
+
+pub(crate) fn refresh_environment(id: u64, config: Option<&[u8]>) -> LoomBridgeAnswer {
+    bytes(|| {
+        let (surface, mut metrics, library) = packet(config?, |root| {
+            let [settings, metrics, replies @ ..] = list(root)? else {
+                return None;
+            };
+            let library = library::Library::new(library::Replies::read(replies)?, false)?;
+            Some((
+                surface(*settings)?,
+                Measurements::new(*metrics)?,
+                std::sync::Arc::new(library),
+            ))
+        })?;
+        let handle = find::<PageHandle>(id)?;
+        let mut guard = handle.try_lock().ok()?;
+        let live = guard.as_mut()?;
+        let result = live
+            .page
+            .refresh_environment(library.environment(), surface, &mut metrics);
+        if result.is_err() || metrics.missing {
+            *guard = None;
+            return None;
+        }
+        live.surface = surface;
+        live.metrics = metrics;
+        live.library = library;
+        frame::encode(live.page.snapshot().ok()?)
     })
 }
 

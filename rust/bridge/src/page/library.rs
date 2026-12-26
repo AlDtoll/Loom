@@ -51,7 +51,7 @@ struct Pending {
 
 #[derive(Default)]
 pub(super) struct Library {
-    pub(super) formatter: bool,
+    formatter: bool,
     answers: std::sync::RwLock<HashMap<Vec<u8>, Vec<u8>>>,
     pending: Option<Mutex<Pending>>,
 }
@@ -93,6 +93,18 @@ fn input(w: &mut Writer, v: Input<'_>) -> Option<()> {
 }
 
 impl Library {
+    pub(super) fn environment(
+        self: &std::sync::Arc<Self>,
+    ) -> loom_runtime::environment::Environment<'static> {
+        let environment =
+            loom_runtime::environment::Environment::default().with_library_host(self.clone());
+        if self.formatter {
+            environment.with_owned_fact_host(FORMAT_OPS, self.clone())
+        } else {
+            environment
+        }
+    }
+
     pub(super) fn new(rows: Replies<'_>, discover: bool) -> Option<Self> {
         let mut host = Self {
             pending: discover.then(Default::default),
