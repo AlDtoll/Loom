@@ -189,7 +189,7 @@ impl Turn<'_, '_> {
         false
     }
 
-    pub(super) fn row(
+    pub(super) fn place(
         &mut self,
         node: Node,
         items: Value,
@@ -209,6 +209,17 @@ impl Turn<'_, '_> {
         };
         scope.resize(node.locals as usize, Value::Null);
         scope.extend_from_slice(&[item, ordinal]);
+        Ok(item)
+    }
+
+    pub(super) fn row(
+        &mut self,
+        node: Node,
+        items: Value,
+        index: u32,
+        scope: &mut Vec<Value>,
+    ) -> Result<Value> {
+        let item = self.place(node, items, index, scope)?;
         let props = node
             .properties
             .slice(&self.doc.tree.properties)
@@ -287,14 +298,7 @@ impl Turn<'_, '_> {
         Ok(Window::of(kept))
     }
 
-    pub(super) fn build_rows(
-        &mut self,
-        id: u32,
-        node: Node,
-        mut items: Value,
-        mut scope: Vec<Value>,
-        depth: usize,
-    ) -> Result<()> {
+    pub(super) fn items(&mut self, mut items: Value) -> Result<(Value, u32)> {
         if matches!(items, Value::Record(_)) {
             self.budget
                 .charge(crate::builtins::cost(self.values(), 111, &[items])?)?;
@@ -309,6 +313,18 @@ impl Turn<'_, '_> {
             Value::List(range) => range.count,
             other => self.values().integer(other).unwrap_or(0).clamp(0, 100_000) as u32,
         };
+        Ok((items, count))
+    }
+
+    pub(super) fn build_rows(
+        &mut self,
+        id: u32,
+        node: Node,
+        items: Value,
+        mut scope: Vec<Value>,
+        depth: usize,
+    ) -> Result<()> {
+        let (items, count) = self.items(items)?;
         let instance = &self.state.instances[id as usize];
         let index = instance.node;
         let window = if self.in_list(id) {

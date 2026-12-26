@@ -1,7 +1,7 @@
 use super::box_model::Size;
 use super::page::{PageLayout, TextHost};
 use super::style::flag;
-use super::tree::{Kind, NIL, Tree, bit};
+use super::tree::{EMPTY_REVEAL, Kind, NIL, Tree, bit};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Event, Session};
@@ -72,12 +72,12 @@ pub(super) struct Pin {
     rows: Vec<PinnedRow>,
 }
 
-fn position(tree: &Tree, scroll: u32) -> f64 {
+pub(super) fn position(tree: &Tree, scroll: u32) -> f64 {
     let offset = tree.offset(scroll);
     if tree.n(scroll).kind == Kind::HScroll { offset.x } else { offset.y }
 }
 
-fn furthest(tree: &Tree, scroll: u32) -> f64 {
+pub(super) fn furthest(tree: &Tree, scroll: u32) -> f64 {
     if tree.n(scroll).kind == Kind::HScroll {
         (tree.content(scroll).width - tree.n(scroll).frame.width).max(0.0)
     } else {
@@ -85,7 +85,7 @@ fn furthest(tree: &Tree, scroll: u32) -> f64 {
     }
 }
 
-fn starts_right(tree: &Tree, scroll: u32) -> bool {
+pub(super) fn starts_right(tree: &Tree, scroll: u32) -> bool {
     tree.n(scroll).kind == Kind::HScroll && tree.n(scroll).has(bit::RTL)
 }
 
@@ -96,6 +96,11 @@ pub(super) fn leading_offset(tree: &Tree, scroll: u32) -> f64 {
     } else {
         x
     }
+}
+
+pub(super) fn built_row(tree: &Tree, rows: u32, index: u32) -> Option<u32> {
+    let row = *tree.rows(rows).elements.get(index as usize)?;
+    (row != NIL).then_some(row)
 }
 
 fn list_place(tree: &Tree, rows: u32) -> Option<(u32, f64)> {
@@ -145,7 +150,11 @@ fn holds_scrolled(tree: &Tree, e: u32) -> bool {
         tree.sticks_to_bottom(e)
     } else {
         let offset = tree.offset(e);
-        offset.x == 0.0 && offset.y == 0.0
+        if starts_right(tree, e) {
+            offset.x >= tree.content(e).width - tree.n(e).frame.width
+        } else {
+            offset.x == 0.0 && offset.y == 0.0
+        }
     };
     scrolls && !rests || tree.children(e).iter().any(|&c| holds_scrolled(tree, c))
 }
@@ -165,6 +174,7 @@ fn release(
     seen: &Window,
     built: &mut Vec<u32>,
     header: Option<u32>,
+    kept: &[u32],
     margins: Margins,
     asked: Option<f64>,
 ) {
@@ -196,7 +206,7 @@ fn release(
         let element = elements[row as usize];
         (first..end).contains(&row)
             || Some(row) == header
-            || element != NIL && holds_scrolled(tree, element)
+            || element != NIL && (kept.contains(&element) || holds_scrolled(tree, element))
     });
 }
 
@@ -229,7 +239,7 @@ struct Asked {
     retained: Vec<u32>,
 }
 
-fn split(built: Vec<u32>, wanted: &Range<u32>) -> (Range<u32>, Vec<u32>) {
+pub(super) fn split(built: Vec<u32>, wanted: &Range<u32>) -> (Range<u32>, Vec<u32>) {
     let anchor = if wanted.is_empty() {
         built.len().saturating_sub(1)
     } else {
@@ -353,7 +363,11 @@ impl PageLayout {
     pub(super) fn pins(&self, viewport: Size, limit: usize, except: &[Pin]) -> Vec<Pin> {
         let tree = &self.layout.tree;
         let mut pins: Vec<Pin> = Vec::new();
+        let changed = limit == 1 || self.has_changes();
         for &rows in &self.lists {
+            if !changed && tree.host_kind(rows) == Some(Kind::HList) {
+                continue;
+            }
             let state = tree.rows(rows);
             let count = state.count();
             let placed = count > 0
@@ -387,6 +401,9 @@ impl PageLayout {
                 });
                 pins.len() - 1
             });
+            if limit != 1 && tree.scroll(scroll).is_some_and(|s| s.target != EMPTY_REVEAL) {
+                continue;
+            }
             let pin = &mut pins[at].rows;
             let shown = position(tree, scroll) - seen.moved;
             let first = if starts_right(tree, scroll) { -shown } else { shown } - top;
@@ -499,6 +516,7 @@ impl PageLayout {
     fn ask(&self, session: &Session<'_>, viewport: Size, releases: bool) -> Vec<Asked> {
         let tree = &self.layout.tree;
         let mut asked = Vec::new();
+        let kept = if releases { self.kept_elements() } else { Vec::new() };
         for &rows in &self.lists {
             let id = self.identity(rows);
             let Some((count, now)) = session.lazy_rows(id) else { continue };
@@ -517,7 +535,9 @@ impl PageLayout {
             if let Some(seen) = &seen
                 && releases
             {
-                release(tree, rows, seen, &mut built, header, self.margins, self.row_keep);
+                release(
+                    tree, rows, seen, &mut built, header, &kept, self.margins, self.row_keep,
+                );
             }
             let released = built.len() != before;
             let next = wanted(tree, rows, seen.as_ref(), built.is_empty(), self.margins);
@@ -550,6 +570,7 @@ impl PageLayout {
             return Ok(());
         }
         self.rested = None;
+        self.keep_targets();
         self.show_rows(session, host, viewport)?;
         for _ in 0..PUBLISHING_ROUNDS {
             if self.targets.is_empty() || !self.publish(session)? {
@@ -565,14 +586,18 @@ impl PageLayout {
         Ok(())
     }
 
-    fn show_rows<H: TextHost>(
+    pub(super) fn show_rows<H: TextHost>(
         &mut self,
         session: &mut Session<'_>,
         host: &mut H,
         viewport: Size,
     ) -> Result<()> {
+        self.note(session);
         let mut held = self.pins(viewport, PINNED_ROWS, &[]);
+        self.flights.built = false;
         self.learn(session)?;
+        self.sync(session)?;
+        self.build_revealed(session)?;
         self.layout(session, host, viewport)?;
         held.retain_mut(|pin| self.restore(pin));
         let mut releases = true;
@@ -588,6 +613,7 @@ impl PageLayout {
             }
             self.learn(session)?;
             self.sync(session)?;
+            self.build_revealed(session)?;
             let mut pins = self.pins(viewport, 1, &held);
             self.layout(session, host, viewport)?;
             for pin in held.iter_mut().chain(&mut pins) {

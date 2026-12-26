@@ -1,5 +1,6 @@
 use super::box_model::Size;
 use super::engine::{Layout, Measurer, TextAnswer};
+use super::flights::Flights;
 use super::geometry::Target;
 use super::legend::Legend;
 use super::shapes;
@@ -118,6 +119,7 @@ pub struct PageLayout {
     last_child: Vec<u32>,
     children: Vec<u32>,
     removed: Vec<u32>,
+    pub(super) flights: Flights,
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
     keys: Map<u32, (u64, Vec<u64>)>,
@@ -155,6 +157,7 @@ impl Default for PageLayout {
             last_child: Vec::new(),
             children: Vec::new(),
             removed: Vec::new(),
+            flights: Flights::default(),
             lists: Vec::new(),
             margins: Margins::default(),
             keys: Map::default(),
@@ -535,6 +538,25 @@ impl PageLayout {
         self.bound[element as usize].identity
     }
 
+    pub(super) fn live(&self, id: InstanceId) -> Option<u32> {
+        self.by_identity.get(&id).copied()
+    }
+
+    pub(super) fn is_hidden(&self, mut e: u32) -> bool {
+        let tree = &self.layout.tree;
+        while e != NIL && !tree.style(e).has(flag::HIDDEN) {
+            e = tree.n(e).parent;
+        }
+        e != NIL
+    }
+
+    pub(super) fn lies_in(&self, mut e: u32, ancestor: u32) -> bool {
+        while e != NIL && e != ancestor {
+            e = self.layout.tree.n(e).parent;
+        }
+        e != NIL
+    }
+
     pub fn instance(&self, element: u32) -> Option<u32> {
         self.bound.get(element as usize).map(|b| b.instance)
     }
@@ -549,6 +571,10 @@ impl PageLayout {
             _ => dirty.all = true,
         }
         dirty.revision = revision;
+    }
+
+    pub(super) fn has_changes(&self) -> bool {
+        self.flights.built || self.dirty.revision != self.revision
     }
 
     pub(super) fn learn(&mut self, session: &mut Session<'_>) -> Result<()> {

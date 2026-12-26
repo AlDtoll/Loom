@@ -7,6 +7,7 @@ mod row_edit;
 pub use list_ops::ListOp;
 mod row_facts;
 mod row_inputs;
+mod row_search;
 pub use row_edit::Edit;
 pub use row_facts::RowFacts;
 pub use row_inputs::RowInputs;

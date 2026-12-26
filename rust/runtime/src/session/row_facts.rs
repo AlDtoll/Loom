@@ -79,7 +79,7 @@ fn sticky_nodes(
 }
 
 impl Turn<'_, '_> {
-    fn resolved(&mut self, value: PropertyValue, scope: &[Value]) -> Result<Value> {
+    pub(super) fn resolved(&mut self, value: PropertyValue, scope: &[Value]) -> Result<Value> {
         match value {
             PropertyValue::Constant(value) => Ok(value),
             PropertyValue::Expression(expr) => self.eval(expr, scope),
@@ -111,6 +111,8 @@ impl Turn<'_, '_> {
             .slice(&doc.tree.children)
             .ok_or(Error::InvalidReference)?;
         let base = scope.len();
+        let outer = scope.get(node.locals as usize..).unwrap_or_default();
+        let outer = if node.kind == 28 { outer.to_vec() } else { Vec::new() };
         match node.kind {
             15 => {
                 let condition = property(doc, &node, CONDITION).ok_or(Error::InvalidReference)?;
@@ -150,7 +152,8 @@ impl Turn<'_, '_> {
                 }
             }
         }
-        scope.resize(base, Value::Null);
+        scope.resize(base - outer.len(), Value::Null);
+        scope.extend(outer);
         Ok(())
     }
 
