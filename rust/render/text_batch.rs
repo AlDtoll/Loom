@@ -58,6 +58,61 @@ pub(in crate::desktop) fn has_line(handle: u32, line: u32) -> bool {
     })
 }
 
+#[derive(Default)]
+pub(super) struct Lease {
+    readers: usize,
+    released: bool,
+}
+
 pub(in crate::desktop) fn release(handle: u32) {
-    let _ = super::STATE.try_with(|_| super::loom_text_free(handle));
+    let _ = super::STATE.try_with(|state| {
+        let mut state = state.borrow_mut();
+        if let Some(held) = state.retained.get_mut(&handle) {
+            held.released = true;
+        } else if let Some(removed) = state.blocks.remove(&handle) {
+            super::remove_source(&mut state, handle, &removed);
+        }
+    });
+}
+
+#[derive(Default)]
+pub(in crate::desktop) struct Retained(Vec<u32>);
+
+impl Retained {
+    pub(in crate::desktop) fn replace(&mut self, handles: impl Iterator<Item = u32>) {
+        let _ = super::STATE.try_with(|state| {
+            let mut state = state.borrow_mut();
+            let old = self.0.len();
+            let mut last = None;
+            for handle in handles {
+                if last == Some(handle) {
+                    continue;
+                }
+                last = Some(handle);
+                state.retained.entry(handle).or_default().readers += 1;
+                self.0.push(handle);
+            }
+            for handle in self.0.drain(..old) {
+                let Some(held) = state.retained.get_mut(&handle) else {
+                    continue;
+                };
+                held.readers -= 1;
+                if held.readers == 0 {
+                    let released = held.released;
+                    state.retained.remove(&handle);
+                    if released && let Some(block) = state.blocks.remove(&handle) {
+                        super::remove_source(&mut state, handle, &block);
+                    }
+                }
+            }
+        });
+    }
+}
+
+impl Drop for Retained {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            self.replace(std::iter::empty());
+        }
+    }
 }

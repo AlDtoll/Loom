@@ -833,3 +833,57 @@ fn unchanged_revisions_preserve_the_same_frame_and_buffers() {
         Ok(Damage::Full)
     );
 }
+
+#[test]
+fn blocks_wait_for_the_last_retained_window_to_release_them() {
+    text::tests::install_bundled();
+    let mut fixture =
+        Fixture::read_at("text 1 14 12 .SystemUIFont Élan 88bbffff Rose ffffffff", 1.);
+    fixture.prepare_resources().unwrap();
+    let handle = fixture.text[0].block;
+    let surface = Surface {
+        width: 96.,
+        height: 72.,
+        scale: 1.,
+        effects: false,
+    };
+    let revision = Revision {
+        session: 1,
+        display: 1,
+        resources: 1,
+    };
+    let mut first = Presenter::default();
+    let mut second = Presenter::default();
+    for renderer in [&mut first, &mut second] {
+        assert_eq!(
+            renderer.update(surface, revision, fixture.list()),
+            Ok(Damage::Full)
+        );
+    }
+    fixture.text_blocks.clear();
+    assert!(text::batch::has_line(handle, 0));
+    assert_eq!(
+        first.update(
+            surface,
+            Revision {
+                display: 2,
+                ..revision
+            },
+            fixture.list()
+        ),
+        Ok(Damage::None)
+    );
+    drop(second);
+    assert!(text::batch::has_line(handle, 0));
+    first
+        .update(
+            surface,
+            Revision {
+                display: 3,
+                ..revision
+            },
+            DisplayList::default(),
+        )
+        .unwrap();
+    assert!(!text::batch::has_line(handle, 0));
+}

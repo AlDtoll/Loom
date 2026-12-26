@@ -27,6 +27,7 @@ pub mod resources;
 pub struct Presenter {
     stage: Stage,
     scene: Option<Scene>,
+    blocks: text::batch::Retained,
     last: Option<(Surface, Revision)>,
 }
 
@@ -84,6 +85,11 @@ impl Presenter {
                 .as_ref()
                 .filter(|_| same_environment)
                 .map_or(Damage::Full, |old| damage::changed(old, &next, surface));
+            self.blocks
+                .replace(next.items().iter().filter_map(|item| match item.shape {
+                    Shape::Text(handle, ..) => Some(handle),
+                    _ => None,
+                }));
             self.scene = Some(next);
             self.last = Some((surface, revision));
             changed
