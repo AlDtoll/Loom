@@ -97,6 +97,32 @@ fn may_exit(p: &Prop) -> bool {
 }
 
 impl Codegen<'_> {
+    pub(super) fn lint_pattern(&mut self, name: &str, expr: &Ast, scope: &Scope, loc: Location) {
+        let imported = self.imported_file(scope);
+        if loc.offset >= PRELUDE_BASE && imported.is_none() {
+            return;
+        }
+        let issue = match expr {
+            Ast::Ternary(_, a, b) | Ast::Binary(BinaryOp::Coalesce, a, b) => {
+                self.lint_pattern(name, a, scope, loc);
+                self.lint_pattern(name, b, scope, loc);
+                return;
+            }
+            Ast::Literal(Value::String(s)) => loom_regex::problem(s),
+            Ast::Literal(Value::Int(n)) => loom_regex::problem(&n.to_string()),
+            Ast::EnumCase(s) => loom_regex::problem(s),
+            _ => None,
+        };
+        if let Some(problem) = issue {
+            let message = format!("{name} can't read this pattern and always returns nil: {problem}");
+            if self.linted_input.insert((scope.module(), loc.offset, message.clone())) {
+                let mut warning = error(message, Some(loc));
+                warning.file = imported;
+                self.warnings.push(warning);
+            }
+        }
+    }
+
     pub(super) fn lint_theme(&mut self, key: PropKey, value: &PropValue, e: &Ast, scope: &Scope, loc: Location) {
         if !self.lints || !THEME_COLOR_KEYS.contains(&key) {
             return;

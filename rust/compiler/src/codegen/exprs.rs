@@ -697,6 +697,12 @@ impl Codegen<'_> {
             MoveAt => check(count == 3, "move takes from: and to:")?,
             _ => {}
         }
+        if self.lints
+            && matches!(f, RegexMatches | RegexExtract | RegexFindAll)
+            && let Some(pattern) = args.get(1)
+        {
+            self.lint_pattern(name, pattern, scope, l);
+        }
         for a in args {
             self.emit(a, scope, code)?;
         }
