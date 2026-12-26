@@ -2,7 +2,8 @@ use super::*;
 use loom_compiler::{
     ActionOp, Lexer, NodeKind, Options as CompileOptions, TokenKind, Trust, libraries::Libraries,
 };
-use loom_vectors::{table::is_valid_name, vector::Limits};
+use loom_svg::Limits;
+use loom_vectors::table::is_valid_name;
 
 fn emits(ops: &[ActionOp]) -> bool {
     ops.iter().any(|op| match op {
@@ -215,7 +216,23 @@ fn icons(layer: &Value, user: bool, failures: &mut BTreeMap<String, String>) -> 
         } else if source.len() > Limits::SKIN_ICON.max_source_bytes {
             "Keep each icon under 32 KiB of SVG."
         } else {
-            "SVG compilation is unavailable in the Rust compiler."
+            match loom_svg::compile(source, &Limits::SKIN_ICON) {
+                Ok(icon)
+                    if (1.0..=128.).contains(&icon.vector.width)
+                        && (1.0..=128.).contains(&icon.vector.height) =>
+                {
+                    failures.remove(&format!("icon.{key}"));
+                    continue;
+                }
+                Ok(_) => "Give the icon a width and height of 1 to 128 points.",
+                Err(error) => {
+                    failures.insert(
+                        format!("icon.{key}"),
+                        error.to_string().chars().take(512).collect(),
+                    );
+                    continue;
+                }
+            }
         };
         failures.insert(format!("icon.{key}"), reason.into());
     }

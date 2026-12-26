@@ -54,6 +54,10 @@ def cases(folder):
                   dict(components={"Missing": "bad"}), dict(components={"Button": "bad"}),
                   dict(icons={"bad/name": "svg"}), dict(icons={"a": "\0"}), dict(icons={"b": "a"*32769})]:
         yield write(dict(manifest=base, **patch))
+    for svg in ["", "plain", "<svg/>", "<svg><g></svg>", '<svg width="32" height="32"><rect width="5" height="6"/></svg>',
+                '<svg viewBox="0 0 32 32"><path d="M0 0L32 32Z"/></svg>',
+                '<svg width="129" height="32"><rect width="5" height="6"/></svg>']:
+        yield write(dict(manifest=base,icons={"test":svg}))
     split = folder / "base"
     split.mkdir()
     (split / "manifest.json").write_text(json.dumps(base | dict(id="base", formatVersion=2)))
