@@ -52,6 +52,8 @@ fn read_short(bytes: &[u8], start: usize) -> Option<(f64, usize)> {
     Some((f64::from(significand) / TENS[(count - whole) as usize], start + length as usize))
 }
 
+const LONGEST_NUMBER: usize = 16_384;
+
 #[cold]
 #[inline(never)]
 fn read_long(bytes: &[u8], begin: usize, start: usize, at: &mut usize) -> Option<f64> {
@@ -86,6 +88,9 @@ fn read_long(bytes: &[u8], begin: usize, start: usize, at: &mut usize) -> Option
         }
     }
     *at = end;
+    if end - begin > LONGEST_NUMBER {
+        return None;
+    }
     if end == plain && count <= 19 && significand <= 1 << 53 {
         let value = significand as f64 / TENS[fraction];
         return Some(if bytes[begin] == b'-' { -value } else { value });

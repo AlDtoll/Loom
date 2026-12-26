@@ -39,6 +39,8 @@ fn broken_and_long_data_is_refused() {
     }
     assert!(Path::parse(format!("M0 0{}", "l1 1".repeat(16_383)).as_bytes()).is_some());
     assert!(Path::parse(format!("M0 0{}", " L1 1".repeat(14_000)).as_bytes()).is_none());
+    assert!(Path::parse(format!("M1.{} 1", "0".repeat(16_382)).as_bytes()).is_some());
+    assert!(Path::parse(format!("M1.{} 1", "0".repeat(16_383)).as_bytes()).is_none());
 }
 
 #[test]
