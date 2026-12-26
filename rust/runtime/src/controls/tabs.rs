@@ -360,6 +360,15 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn keys(&self) -> &[u64] {
+        &self.keys
+    }
+    pub(super) fn ids(&self) -> &[String] {
+        &self.ids
+    }
+    pub fn size(&self) -> Point {
+        self.size
+    }
     pub fn count(&self) -> usize {
         self.keys.len()
     }
