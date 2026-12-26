@@ -195,7 +195,7 @@ impl Scenario {
         }
         Ok(())
     }
-    fn apply(&mut self, input: &Record) -> Result<(), String> {
+    pub(crate) fn apply(&mut self, input: &Record) -> Result<(), String> {
         for (k, _) in input.iter() {
             if !matches!(
                 k.as_ref(),

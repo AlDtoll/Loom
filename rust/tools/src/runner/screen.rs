@@ -108,6 +108,7 @@ pub(super) struct Screen<'a> {
     mocks: &'a Mocks<'a>,
     cursors: BTreeMap<String, usize>,
     pending: Vec<Pending>,
+    appeared: Option<std::collections::HashSet<loom_runtime::identity::InstanceId>>,
     time: f64,
 }
 
@@ -211,6 +212,11 @@ impl Screen<'_> {
                 mocks: &mocks,
                 cursors: BTreeMap::new(),
                 pending: vec![],
+                appeared: doc
+                    .nodes
+                    .iter()
+                    .any(|n| n.props.iter().any(|p| p.key == PropKey::OnAppear))
+                    .then(Default::default),
                 time: 0.,
             };
             screen.record()?;
@@ -220,12 +226,39 @@ impl Screen<'_> {
     }
 
     pub(super) fn layout(&mut self) -> Result<(), String> {
-        let revision = self.runtime.revision();
-        self.viewport.show(&mut self.runtime)?;
-        if revision != self.runtime.revision() {
-            self.collect()?
+        for _ in 0..32 {
+            let revision = self.runtime.revision();
+            self.viewport.show(&mut self.runtime)?;
+            if revision != self.runtime.revision() {
+                self.collect()?
+            }
+            let Some(previous) = self.appeared.as_ref() else {
+                return Ok(());
+            };
+            let mut current = std::collections::HashSet::new();
+            let mut events = Vec::new();
+            for (index, node) in self.runtime.instances().iter().enumerate() {
+                if self
+                    .prop(index, PropKey::OnAppear)
+                    .is_some_and(|p| p.action.is_some())
+                {
+                    current.insert(node.identity);
+                    if !previous.contains(&node.identity) {
+                        events.push(Event::Activate {
+                            instance: index as u32,
+                            property: PropKey::OnAppear as u16,
+                        })
+                    }
+                }
+            }
+            self.appeared = Some(current);
+            if events.is_empty() {
+                return Ok(());
+            }
+            self.runtime.step(&events).map_err(|e| error(self.doc, e))?;
+            self.collect()?;
         }
-        Ok(())
+        Err("too many appearance updates".into())
     }
     fn record(&mut self) -> Result<(), String> {
         self.collect()?;
@@ -488,6 +521,21 @@ impl Screen<'_> {
     }
     pub fn parent(&self, index: usize) -> Option<usize> {
         self.runtime.instances()[index].parent.map(|i| i as usize)
+    }
+    pub(super) fn reorder(&self, i: usize) -> Option<(usize, u32)> {
+        let row = self
+            .ancestors(i)
+            .find_map(|n| self.runtime.instances()[n].row_index)?;
+        let owner = self.ancestors(i).find(|&n| {
+            self.prop(n, PropKey::OnMove)
+                .is_some_and(|p| p.action.is_some())
+        })?;
+        Some((owner, row))
+    }
+    pub(super) fn control_value(&self, i: usize) -> Value {
+        self.property(i, PropKey::Binding)
+            .or_else(|| self.property(i, PropKey::Value))
+            .unwrap_or_default()
     }
     pub fn flag(&self, index: usize, key: PropKey) -> bool {
         self.prop(index, key)

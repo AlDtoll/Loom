@@ -10,6 +10,40 @@ use std::{
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.get(1).is_some_and(|s| s == "--drive") {
+        use loom_tools::arguments::{Arguments, OPTIONS};
+        let result = (|| {
+            let mut options = OPTIONS.to_vec();
+            options.extend(["--scale", "--scenario", "--strings", "--theme", "--icons"]);
+            let parsed = Arguments::parse("drive", &args, &options, &["--drive"])?;
+            parsed.require("drive", 1..=1)?;
+            let mut setup = parsed.environment()?;
+            if let Some(file) = parsed.values.get("--strings") {
+                setup.env.strings = loom_tools::runner::strings::load(std::path::Path::new(file))?;
+            }
+            let file = std::path::Path::new(parsed.words[0])
+                .canonicalize()
+                .map_err(|e| e.to_string())?;
+            loom_tools::runner::drive::serve(
+                &file,
+                &setup.env,
+                parsed
+                    .values
+                    .get("--scenario")
+                    .copied()
+                    .unwrap_or("default"),
+                io::stdin().lock(),
+                io::stdout().lock(),
+            )
+        })();
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match args.as_slice() {
         [cmd, args @ ..] if cmd == "test" => {
             use loom_tools::{

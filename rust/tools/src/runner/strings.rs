@@ -3,10 +3,11 @@ use std::{collections::HashMap, path::Path};
 
 pub fn telegram(repo: &Path) -> HashMap<String, String> {
     let path = repo.join("Telegram-Mac/en.lproj/Localizable.strings");
-    files::bytes(&path, 16 << 20, false)
-        .ok()
-        .and_then(|b| decode(&b))
-        .unwrap_or_default()
+    load(&path).unwrap_or_default()
+}
+pub fn load(path: &Path) -> Result<HashMap<String, String>, String> {
+    decode(&files::bytes(path, 16 << 20, false)?)
+        .ok_or_else(|| format!("{}: invalid strings", path.display()))
 }
 
 fn decode(bytes: &[u8]) -> Option<HashMap<String, String>> {

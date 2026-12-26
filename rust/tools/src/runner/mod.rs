@@ -1,4 +1,5 @@
 mod commands;
+pub mod drive;
 pub mod expression;
 mod functions;
 mod mocks;
@@ -169,18 +170,8 @@ fn run_file(
     let text = source.trim_start_matches('\u{feff}');
     let root = files::module_root(&screen);
     let resolve = |name: &str, from: Option<&str>| env.resolve(root, name, from);
-    let manifest = screen.with_extension("libraries.json");
-    let mut local;
-    let registry = if manifest.exists() {
-        let library = crate::profile::library(&manifest).map_err(|s| (1, s))?;
-        local = env.libraries.clone();
-        if !local.has_library(&library.name) {
-            local.declare(library)
-        }
-        &local
-    } else {
-        &env.libraries
-    };
+    let libraries = registry(&screen, env).map_err(|e| (1, e))?;
+    let registry = libraries.as_ref();
     let options = Options {
         libraries: registry,
         trust: env.trust,
@@ -223,43 +214,7 @@ fn run_file(
         }
     };
     let scenarios = Scenarios::load(&screen).map_err(|s| (1, s))?;
-    let bytes = doc.encoded().map_err(|e| (1, e.to_owned()))?;
-    let mut strings = Vec::new();
-    if !env.strings.is_empty() {
-        use loom_runtime::{binary::DecodeProfile, document::decode, model::StringId};
-        if let Ok(decoded) = decode(&bytes, DecodeProfile::Bundled) {
-            let mut seen = std::collections::HashSet::new();
-            for index in 0.. {
-                let Some(key) = decoded.constants.string(StringId(index)) else {
-                    break;
-                };
-                if !key.contains('.') && !env.strings.contains_key(key) {
-                    continue;
-                }
-                let mut add = |key: &str| {
-                    if let Some((name, value)) = env.strings.get_key_value(key)
-                        && seen.insert(name.as_str())
-                    {
-                        strings.push((name.as_str(), value.as_str()))
-                    }
-                };
-                add(key);
-                if !env.strings.contains_key(key) || key.ends_with("_other") {
-                    let base = key.strip_suffix("_other").unwrap_or(key);
-                    add(&format!("{base}_one"));
-                    add(&format!("{base}_other"));
-                }
-            }
-        }
-    }
-    let prepared = Prepared {
-        strings,
-        bytes,
-        compiled: doc,
-        functions,
-        registry,
-        trust: env.trust,
-    };
+    let prepared = prepare(doc, registry, env, functions).map_err(|e| (1, e))?;
     for block in blocks {
         let mut test = Test {
             file: file.to_string_lossy().into_owned(),
@@ -303,4 +258,65 @@ pub fn run(
         ));
     }
     Ok(report)
+}
+
+fn registry<'a>(
+    screen: &Path,
+    env: &'a Environment,
+) -> Result<std::borrow::Cow<'a, Libraries>, String> {
+    use std::borrow::Cow;
+    let manifest = screen.with_extension("libraries.json");
+    if manifest.exists() {
+        let library = crate::profile::library(&manifest)?;
+        if !env.libraries.has_library(&library.name) {
+            let mut local = env.libraries.clone();
+            local.declare(library);
+            return Ok(Cow::Owned(local));
+        }
+    }
+    Ok(Cow::Borrowed(&env.libraries))
+}
+fn prepare<'a>(
+    doc: Document,
+    registry: &'a Libraries,
+    env: &'a Environment,
+    functions: functions::Functions,
+) -> Result<Prepared<'a>, String> {
+    let bytes = doc.encoded().map_err(str::to_string)?;
+    let mut strings = Vec::new();
+    if !env.strings.is_empty() {
+        use loom_runtime::{binary::DecodeProfile, document::decode, model::StringId};
+        if let Ok(decoded) = decode(&bytes, DecodeProfile::Bundled) {
+            let mut seen = std::collections::HashSet::new();
+            for index in 0.. {
+                let Some(key) = decoded.constants.string(StringId(index)) else {
+                    break;
+                };
+                if !key.contains('.') && !env.strings.contains_key(key) {
+                    continue;
+                }
+                let mut add = |key: &str| {
+                    if let Some((name, value)) = env.strings.get_key_value(key)
+                        && seen.insert(name.as_str())
+                    {
+                        strings.push((name.as_str(), value.as_str()))
+                    }
+                };
+                add(key);
+                if !env.strings.contains_key(key) || key.ends_with("_other") {
+                    let base = key.strip_suffix("_other").unwrap_or(key);
+                    add(&format!("{base}_one"));
+                    add(&format!("{base}_other"));
+                }
+            }
+        }
+    }
+    Ok(Prepared {
+        strings,
+        bytes,
+        compiled: doc,
+        functions,
+        registry,
+        trust: env.trust,
+    })
 }

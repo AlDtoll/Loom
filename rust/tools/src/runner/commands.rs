@@ -140,7 +140,10 @@ impl Screen<'_> {
         })
     }
     fn enter(&mut self, i: usize, key: PropKey, value: Value) -> Result<bool, String> {
-        let binding = self.prop(i, key).and_then(|p| p.binding);
+        let binding = self
+            .prop(i, key)
+            .and_then(|p| p.binding)
+            .or_else(|| self.prop(i, PropKey::Binding).and_then(|p| p.binding));
         let change = self.prop(i, PropKey::OnChange).and_then(|p| p.action);
         if binding.is_none() && change.is_none() {
             return Ok(false);
@@ -162,7 +165,20 @@ impl Screen<'_> {
         Ok(true)
     }
 
+    pub(super) fn drive(
+        &mut self,
+        name: &str,
+        target: Option<usize>,
+        values: Vec<Value>,
+    ) -> Result<(), String> {
+        let mut args = Args::new(name);
+        args.pos = values;
+        self.dispatch(args, target)
+    }
     fn execute(&mut self, args: Args<'_>) -> Result<(), String> {
+        self.dispatch(args, None)
+    }
+    fn dispatch(&mut self, args: Args<'_>, target: Option<usize>) -> Result<(), String> {
         match args.name {
             "set" => {
                 args.validate(
@@ -225,7 +241,10 @@ impl Screen<'_> {
                 let id = args.string(0)?;
                 let menu = args.name == "menu";
                 let verb = if menu { "open the menu of" } else { "tap" };
-                let i = self.existing(id, verb)?;
+                let i = match target {
+                    Some(i) => i,
+                    None => self.existing(id, verb)?,
+                };
                 if !menu && self.runtime.instances()[i].kind == NodeKind::Segments as u8 {
                     return Err(format!(
                         "cannot tap #{id}: it is a Segments control, and a tap does not say which segment; use select(\"{id}\", index)"
@@ -263,7 +282,7 @@ impl Screen<'_> {
                     && self.enter(
                         i,
                         PropKey::Value,
-                        Value::Bool(!self.flag(i, PropKey::Value)),
+                        Value::Bool(!self.control_value(i).is_truthy()),
                     )?
                 {
                     return Ok(());
@@ -279,7 +298,10 @@ impl Screen<'_> {
             "type" => {
                 args.validate(2, &[])?;
                 let id = args.string(0)?;
-                let i = self.existing(id, "type into")?;
+                let i = match target {
+                    Some(i) => i,
+                    None => self.existing(id, "type into")?,
+                };
                 if ![NodeKind::TextField as u8, NodeKind::SearchField as u8]
                     .contains(&self.runtime.instances()[i].kind)
                 {
@@ -300,7 +322,10 @@ impl Screen<'_> {
             "select" => {
                 args.validate(2, &[])?;
                 let id = args.string(0)?;
-                let i = self.existing(id, "select in")?;
+                let i = match target {
+                    Some(i) => i,
+                    None => self.existing(id, "select in")?,
+                };
                 if self.runtime.instances()[i].kind != NodeKind::Segments as u8 {
                     return Err(format!(
                         "cannot select in #{id}: it is not a Segments control"
@@ -337,7 +362,10 @@ impl Screen<'_> {
                 args.validate(2, &[])?;
                 let id = args.string(0)?;
                 let option = args.string(1)?;
-                let i = self.existing(id, "swipe")?;
+                let i = match target {
+                    Some(i) => i,
+                    None => self.existing(id, "swipe")?,
+                };
                 let Some(row) = self.target(i, PropKey::OnReveal) else {
                     return Err(format!(
                         "cannot swipe #{id}: neither it nor a view around it has .reveal(…) {{ … }}"
@@ -362,7 +390,10 @@ impl Screen<'_> {
             }
             "focus" => {
                 args.validate(1, &[])?;
-                let i = self.existing(args.string(0)?, "focus")?;
+                let i = match target {
+                    Some(i) => i,
+                    None => self.existing(args.string(0)?, "focus")?,
+                };
                 if self
                     .prop(i, PropKey::OnFocus)
                     .is_some_and(|p| p.action.is_some())
@@ -403,7 +434,35 @@ impl Screen<'_> {
                 }
                 Ok(())
             }
-            "move" => Err(format!("{} requires the layout host", args.name)),
+            "move" => {
+                let index = args
+                    .named
+                    .get("to")
+                    .or_else(|| args.pos.get(1))
+                    .and_then(Value::as_finite_double)
+                    .filter(|v| v.fract() == 0. && v.abs() < 1e9);
+                let Some(index) = index.filter(|_| {
+                    args.pos.len() == if args.named.contains_key("to") { 1 } else { 2 }
+                        && args.named.keys().all(|k| k == "to")
+                }) else {
+                    return Err(
+                        "move takes a row id and its new index: move(\"row-id\", to: 2)".into(),
+                    );
+                };
+                let id = args.string(0)?;
+                let i = match target {
+                    Some(i) => i,
+                    None => self.existing(id, "move")?,
+                };
+                let (owner, from) = self
+                    .reorder(i)
+                    .ok_or_else(|| format!("cannot move #{id}: it is not a reorderable row"))?;
+                self.activate(
+                    owner,
+                    PropKey::OnMove,
+                    &[Value::Int(from as i64), Value::Int(index as i64)],
+                )
+            }
             other => Err(format!(
                 "unknown test command {other}; commands: {}",
                 fixture::COMMANDS.join(", ")
