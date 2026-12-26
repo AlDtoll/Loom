@@ -282,11 +282,21 @@ impl Predictor {
         for i in 1..(count + 1).min(output.len()) {
             output[i] = (residuals[i].wrapping_add(output[i - 1]) << spare) >> spare;
         }
+        match count {
+            4 => self.apply::<4>(residuals, output, spare),
+            6 => self.apply::<6>(residuals, output, spare),
+            8 => self.apply::<8>(residuals, output, spare),
+            _ => self.apply::<0>(residuals, output, spare),
+        }
+    }
+    fn apply<const N: usize>(&mut self, residuals: &[i32], output: &mut [i32], spare: u32) {
+        let count = if N == 0 { self.taps.len() } else { N };
+        let taps = &mut self.taps[..count];
         let half = (1i32 << self.shift) / 2;
         for i in count + 1..output.len() {
             let base = output[i - count - 1];
             let mut sum = half;
-            for (k, tap) in self.taps.iter().enumerate() {
+            for (k, tap) in taps.iter().enumerate() {
                 sum = sum.wrapping_add(tap.wrapping_mul(output[i - 1 - k].wrapping_sub(base)));
             }
             let mut error = residuals[i];
@@ -299,7 +309,7 @@ impl Predictor {
             for k in (0..count).rev() {
                 let delta = base.wrapping_sub(output[i - 1 - k]);
                 let step = delta.signum() * sign;
-                self.taps[k] = i32::from(self.taps[k].wrapping_sub(step) as i16);
+                taps[k] = i32::from(taps[k].wrapping_sub(step) as i16);
                 error = error.wrapping_sub(
                     ((count - k) as i32).wrapping_mul(step.wrapping_mul(delta) >> self.shift),
                 );

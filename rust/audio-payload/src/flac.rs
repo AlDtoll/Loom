@@ -291,6 +291,83 @@ fn restore_fixed(output: &mut [i32], order: usize) {
     }
 }
 
+fn predict(output: &mut [i32], taps: &[i32], shift: u32, narrow: bool) {
+    match taps.len() {
+        1 => predict_block::<1>(output, taps, shift, narrow),
+        2..=4 => predict_block::<4>(output, taps, shift, narrow),
+        5..=8 => predict_eight(output, taps, shift, narrow),
+        9..=12 => predict_block::<12>(output, taps, shift, narrow),
+        13..=16 => predict_block::<16>(output, taps, shift, narrow),
+        _ => predict_block::<32>(output, taps, shift, narrow),
+    }
+}
+
+fn predict_eight(output: &mut [i32], taps: &[i32], shift: u32, narrow: bool) {
+    let mut history = [0i32; 8];
+    let mut weights = [0i32; 8];
+    let (initial, remaining) = output.split_at_mut(taps.len());
+    history[8 - taps.len()..].copy_from_slice(initial);
+    weights[8 - taps.len()..].copy_from_slice(taps);
+    let weights = weights.map(i64::from);
+    let (blocks, tail) = remaining.as_chunks_mut::<8>();
+    for block in blocks {
+        for i in 0..8 {
+            let product = |k: usize| i64::from(history[(i + k) & 7]) * weights[k];
+            let sum = (0..8).map(product).sum::<i64>();
+            let prediction = if narrow {
+                (sum as i32) >> shift
+            } else {
+                (sum >> shift) as i32
+            };
+            history[i] = block[i].wrapping_add(prediction);
+        }
+        *block = history;
+    }
+    for x in tail {
+        let sum = history
+            .iter()
+            .zip(weights)
+            .map(|(&v, w)| i64::from(v) * w)
+            .sum::<i64>();
+        *x = x.wrapping_add(if narrow {
+            (sum as i32) >> shift
+        } else {
+            (sum >> shift) as i32
+        });
+        history.copy_within(1.., 0);
+        history[7] = *x;
+    }
+}
+
+fn predict_block<const N: usize>(output: &mut [i32], taps: &[i32], shift: u32, narrow: bool) {
+    let mut history = [0i32; N];
+    let mut weights = [0i32; N];
+    let (initial, remaining) = output.split_at_mut(taps.len());
+    history[N - taps.len()..].copy_from_slice(initial);
+    weights[N - taps.len()..].copy_from_slice(taps);
+    if narrow {
+        for sample in remaining {
+            let mut sum = 0i32;
+            for i in 0..N {
+                sum = sum.wrapping_add(history[i].wrapping_mul(weights[i]));
+            }
+            *sample = sample.wrapping_add(sum >> shift);
+            history.copy_within(1.., 0);
+            history[N - 1] = *sample;
+        }
+    } else {
+        for sample in remaining {
+            let mut sum = 0i64;
+            for i in 0..N {
+                sum = sum.wrapping_add(i64::from(history[i]) * i64::from(weights[i]));
+            }
+            *sample = sample.wrapping_add((sum >> shift) as i32);
+            history.copy_within(1.., 0);
+            history[N - 1] = *sample;
+        }
+    }
+}
+
 fn channel(bits: &mut Bits<'_>, output: &mut [i32], full_depth: u32) -> Result<(), Error> {
     if bits.read(1) != 0 {
         return Err(Error::BadFormat);
@@ -362,18 +439,7 @@ fn channel(bits: &mut Bits<'_>, output: &mut [i32], full_depth: u32) -> Result<(
                 let narrow = depth + precision + order.ilog2() <= 32;
                 let shift = shift as u32;
                 residuals(bits, output, order)?;
-                for index in order..output.len() {
-                    let window = &output[index - order..index];
-                    let sum = window.iter().zip(&taps[..order]).fold(0i64, |a, (&x, &w)| {
-                        a.wrapping_add(i64::from(x) * i64::from(w))
-                    });
-                    let predicted = if narrow {
-                        (sum as i32) >> shift
-                    } else {
-                        (sum >> shift) as i32
-                    };
-                    output[index] = output[index].wrapping_add(predicted);
-                }
+                predict(output, &taps[..order], shift, narrow);
             }
         }
         _ => return Err(Error::BadFormat),
@@ -520,6 +586,53 @@ pub fn decode_flac(input: &[u8], limits: Limits) -> Result<Payload, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padded_prediction_preserves_every_order_and_accumulator_width() {
+        for order in 1..=32 {
+            let taps = (0..order)
+                .map(|k| {
+                    if k % 2 == 0 {
+                        8191 - k as i32
+                    } else {
+                        -16384 + k as i32
+                    }
+                })
+                .collect::<Vec<_>>();
+            for narrow in [false, true] {
+                for shift in [0, 1, 9, 15] {
+                    for count in [
+                        order,
+                        order + 1,
+                        order + 7,
+                        order + 8,
+                        order + 15,
+                        order + 257,
+                    ] {
+                        let mut expected = (0..count)
+                            .map(|k| (k as i32).wrapping_mul(-180077523).wrapping_add(i32::MAX))
+                            .collect::<Vec<_>>();
+                        let mut actual = expected.clone();
+                        for i in order..count {
+                            let sum = expected[i - order..i]
+                                .iter()
+                                .zip(&taps)
+                                .map(|(&x, &w)| i64::from(x) * i64::from(w))
+                                .sum::<i64>();
+                            let prediction = if narrow {
+                                (sum as i32) >> shift
+                            } else {
+                                (sum >> shift) as i32
+                            };
+                            expected[i] = expected[i].wrapping_add(prediction);
+                        }
+                        predict(&mut actual, &taps, shift, narrow);
+                        assert_eq!(actual, expected);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn rice_partitions_cross_word_boundaries() {
