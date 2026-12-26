@@ -21,10 +21,34 @@ pub struct Target {
     pub on_scroll: Option<ActionId>,
     pub on_drag: Option<ActionId>,
     pub on_press: Option<ActionId>,
+    pub on_double_tap: Option<ActionId>,
+    pub on_magnify: Option<ActionId>,
+    pub on_rotate: Option<ActionId>,
     pub drag_threshold: Option<f64>,
     pub yields_to_controls: bool,
     pub is_scroll_control: bool,
     pub scroll: Option<ScrollPosition>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pinch {
+    Magnify,
+    Rotate,
+}
+
+impl Pinch {
+    fn action(self, t: Target) -> Option<ActionId> {
+        match self {
+            Self::Magnify => t.on_magnify,
+            Self::Rotate => t.on_rotate,
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct PinchTarget {
+    resolved: bool,
+    instance: Option<u32>,
 }
 
 pub struct Scene<'a> {
@@ -75,6 +99,17 @@ pub enum Input<'a> {
         point: Option<Point>,
     },
     CancelScroll,
+    DoubleTap {
+        point: Point,
+        clicks: u32,
+    },
+    Pinch {
+        kind: Pinch,
+        point: Point,
+        phase: Phase,
+        amount: f64,
+    },
+    CancelPinches,
 
     Hover {
         point: Point,
@@ -117,6 +152,20 @@ pub struct TimedInput<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     Focus(Option<u32>),
+    DoubleTap {
+        instance: u32,
+        action: ActionId,
+        local: Point,
+    },
+    Pinch {
+        kind: Pinch,
+        instance: u32,
+        action: ActionId,
+        amount: f64,
+        local: Point,
+        ended: bool,
+        cancelled: bool,
+    },
     Activate {
         instance: u32,
         local: Option<Point>,
@@ -182,6 +231,8 @@ pub struct Controls {
     hover_point: Point,
     scroll: ScrollRoute,
     scroll_point: Point,
+    pinch_point: Point,
+    pinches: [PinchTarget; 2],
     drag: Option<DragGesture>,
     press_handler: Option<(u32, Point)>,
     finger: FingerDrag,
@@ -253,6 +304,27 @@ impl Controls {
                             && let Some(t) = scene.targets.get(press.instance as usize)
                             && let Some(action) = press.state.hold(t.control, shown)
                         {
+                            if t.control.delay.is_some()
+                                && let Some(drag) = self.drag.as_mut()
+                            {
+                                let mut id = press.instance;
+                                loop {
+                                    if id == drag.instance {
+                                        drag.active = true;
+                                        break;
+                                    }
+                                    let Some(parent) = scene
+                                        .tree
+                                        .nodes
+                                        .get(id as usize)
+                                        .and_then(|n| n.parent)
+                                        .filter(|p| *p < id)
+                                    else {
+                                        break;
+                                    };
+                                    id = parent;
+                                }
+                            }
                             self.changes.push(Change::Hold {
                                 instance: press.instance,
                                 action,
@@ -382,6 +454,36 @@ impl Controls {
                     }
                 }
                 Input::PressHandlerEnd { point } => self.end_press_handler(scene, point),
+                Input::DoubleTap { point, clicks } => {
+                    if clicks == 2
+                        && let Some(hit) = self.hit(scene, point, |_, t| {
+                            t.on_double_tap.is_some() && !t.control.disabled
+                        })
+                        && let Some(action) = scene.targets[hit.instance as usize].on_double_tap
+                    {
+                        self.changes.push(Change::DoubleTap {
+                            instance: hit.instance,
+                            action,
+                            local: hit.point,
+                        });
+                    }
+                }
+                Input::Pinch {
+                    kind,
+                    point,
+                    phase,
+                    amount,
+                } => self.pinch(scene, kind, point, phase, amount),
+                Input::CancelPinches => {
+                    self.pinch(
+                        scene,
+                        Pinch::Magnify,
+                        self.pinch_point,
+                        Phase::Cancelled,
+                        0.,
+                    );
+                    self.pinch(scene, Pinch::Rotate, self.pinch_point, Phase::Cancelled, 0.);
+                }
                 Input::CancelScroll => {
                     if let Some(instance) = self.scroll.cancel()
                         && let Some(t) = scene.targets.get(instance as usize)
@@ -532,6 +634,11 @@ impl Controls {
                 }
                 Input::Detached(id) => {
                     self.scroll.forget(id);
+                    for pinch in &mut self.pinches {
+                        if pinch.instance == Some(id) {
+                            pinch.instance = None;
+                        }
+                    }
                     if self.drag.as_ref().is_some_and(|d| d.instance == id) {
                         self.drag = None;
                     }
@@ -558,6 +665,77 @@ impl Controls {
             }
         }
         &self.changes
+    }
+
+    fn active_pointer(&self, scene: &Scene<'_>, handles: impl Fn(Target) -> bool) -> Option<u32> {
+        [
+            self.drag.as_ref().map(|d| d.instance),
+            self.press_handler.map(|p| p.0),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|&id| {
+            scene
+                .targets
+                .get(id as usize)
+                .is_some_and(|t| !t.control.disabled && !t.control.busy && handles(*t))
+        })
+    }
+
+    pub fn monitors_pinches(&self, scene: &Scene<'_>, in_window: bool) -> bool {
+        in_window
+            && (self.pinches.iter().any(|p| p.instance.is_some())
+                || self
+                    .active_pointer(scene, |t| t.on_magnify.is_some() || t.on_rotate.is_some())
+                    .is_some())
+    }
+
+    fn pinch(&mut self, scene: &Scene<'_>, kind: Pinch, point: Point, phase: Phase, amount: f64) {
+        if !self.pinches.iter().any(|p| p.resolved)
+            && !scene
+                .targets
+                .iter()
+                .any(|t| t.on_magnify.is_some() || t.on_rotate.is_some())
+        {
+            return;
+        }
+        self.pinch_point = point;
+        let index = kind as usize;
+        let ended = matches!(phase, Phase::Ended | Phase::Cancelled);
+        if phase == Phase::Began || phase == Phase::None && !self.pinches[index].resolved {
+            let instance = self
+                .active_pointer(scene, |t| kind.action(t).is_some())
+                .or_else(|| {
+                    self.hit(scene, point, |_, t| {
+                        kind.action(t).is_some() && !t.control.disabled
+                    })
+                    .filter(|h| !self.yields(scene, h.instance, point, false))
+                    .map(|h| h.instance)
+                });
+            self.pinches[index] = PinchTarget {
+                resolved: true,
+                instance,
+            };
+        }
+        let target = self.pinches[index];
+        if ended {
+            self.pinches[index] = PinchTarget::default();
+        }
+        if let Some(instance) = target.instance
+            && let Some(&t) = scene.targets.get(instance as usize)
+            && let Some(action) = kind.action(t)
+            && let Some(local) = self.logical_local(scene, instance, point)
+        {
+            self.changes.push(Change::Pinch {
+                kind,
+                instance,
+                action,
+                amount,
+                local,
+                ended,
+                cancelled: phase == Phase::Cancelled,
+            });
+        }
     }
 
     fn end_press_handler(&mut self, scene: &Scene<'_>, point: Option<Point>) {
@@ -693,7 +871,7 @@ impl Controls {
 
 #[derive(Default)]
 pub struct CapturedInstances {
-    ids: [Option<crate::identity::InstanceId>; 7],
+    ids: [Option<crate::identity::InstanceId>; 9],
 }
 
 impl Controls {
@@ -707,6 +885,8 @@ impl Controls {
             self.press_handler.map(|p| p.0),
             scroll,
             momentum,
+            self.pinches[0].instance,
+            self.pinches[1].instance,
         ];
         CapturedInstances {
             ids: active.map(|id| {
@@ -721,7 +901,7 @@ impl Controls {
         captured: CapturedInstances,
         instances: &[crate::session::Instance],
     ) {
-        let mut indices = [None; 7];
+        let mut indices = [None; 9];
         let mut unresolved = captured.ids.iter().filter(|i| i.is_some()).count();
         if unresolved != 0 {
             for (index, instance) in instances.iter().enumerate() {
@@ -736,7 +916,19 @@ impl Controls {
                 }
             }
         }
-        let [focus, hover, press, drag, handler, scroll, momentum] = indices;
+        let [
+            focus,
+            hover,
+            press,
+            drag,
+            handler,
+            scroll,
+            momentum,
+            magnify,
+            rotate,
+        ] = indices;
+        self.pinches[0].instance = magnify;
+        self.pinches[1].instance = rotate;
         self.focus = focus;
         self.hover = hover;
         if let Some((p, id)) = self.press.as_mut().zip(press) {
@@ -756,3 +948,7 @@ impl Controls {
         self.scroll.rebind(scroll, momentum);
     }
 }
+
+#[cfg(test)]
+#[path = "pinch_tests.rs"]
+mod pinch_tests;

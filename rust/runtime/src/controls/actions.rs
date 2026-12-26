@@ -1,6 +1,6 @@
 use super::{
     Point,
-    batch::{Change, Target},
+    batch::{Change, Pinch, Target},
     keyboard::{COMMAND, CONTROL, OPTION, SHIFT},
     step_slider::StepSlider,
     wheel::Phase,
@@ -256,6 +256,41 @@ impl Actions {
         };
         for &change in changes {
             match change {
+                Change::Pinch {
+                    kind,
+                    instance,
+                    action,
+                    amount,
+                    local,
+                    ended,
+                    cancelled,
+                } => self.send(
+                    s,
+                    instance,
+                    match kind {
+                        Pinch::Magnify => 232,
+                        Pinch::Rotate => 233,
+                    },
+                    action,
+                    &[
+                        Double(amount),
+                        Bool(ended),
+                        Double(local.x),
+                        Double(local.y),
+                        Bool(cancelled),
+                    ],
+                )?,
+                Change::DoubleTap {
+                    instance,
+                    action,
+                    local,
+                } => self.send(
+                    s,
+                    instance,
+                    200,
+                    action,
+                    &[Double(local.x), Double(local.y)],
+                )?,
                 Change::Activate { instance, local } => {
                     self.activate(s, instance, target(instance)?, local, &mut tap)?
                 }

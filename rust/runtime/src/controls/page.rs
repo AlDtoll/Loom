@@ -84,6 +84,9 @@ fn read_properties(
                 )
             }
             188 => control.vertical = values.truth(v)?,
+            200 => target.on_double_tap = p.action,
+            232 => target.on_magnify = p.action,
+            233 => target.on_rotate = p.action,
             234 => target.on_press = p.action,
             235 => target.on_scroll = p.action,
             238 => target.yields_to_controls = values.truth(v)?,
