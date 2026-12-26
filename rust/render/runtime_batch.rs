@@ -187,6 +187,10 @@ fn draw(
                 quad(batch, q)?;
             }
             Op::Picture { frame, radius } => {
+                if let Some(list) = resources.placed_picture(layer)? {
+                    drawing(batch, list, opacity, exact)?;
+                    continue;
+                }
                 let mut image = resources.picture(layer, frame)?;
                 image.shape.frame = frame;
                 image.shape.radii = [radius.max(0.) as f32; 4];

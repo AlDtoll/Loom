@@ -42,6 +42,9 @@ pub trait Bindings {
     fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
         Ok(&[])
     }
+    fn placed_picture(&self, _layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
+        Ok(None)
+    }
     fn picture(&self, _layer: &DisplayLayer, _frame: Frame) -> Result<Picture, Error> {
         Err(Error::Resource)
     }

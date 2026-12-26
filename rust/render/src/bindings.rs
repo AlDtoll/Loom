@@ -10,6 +10,7 @@ pub enum Content {
     Empty,
     Text(TableRange),
     Picture(u32),
+    PlacedPicture(u32),
     Vector {
         picture: u32,
         drawing: u32,
@@ -26,6 +27,7 @@ pub struct Instance {
 
 #[derive(Default)]
 pub struct Prepared<'a> {
+    pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
     pub layout: Option<&'a PageLayout>,
     pub page: Option<crate::page_paint::PagePaint<'a>>,
@@ -91,6 +93,12 @@ impl Bindings for Prepared<'_> {
         _: Rgba,
         _: Align,
     ) -> Result<&[TextLine], Error> {
+        if let Some((rows, expected)) = self.text_rows {
+            if rows.revision() != Some(expected) {
+                return Err(Error::Resource);
+            }
+            return rows.lines(layer);
+        }
         let Content::Text(range) = self.instance(layer)?.content else {
             return Err(Error::Resource);
         };
@@ -98,9 +106,26 @@ impl Bindings for Prepared<'_> {
     }
 
     fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
+        if let Some((rows, expected)) = self.text_rows {
+            if rows.revision() != Some(expected) {
+                return Err(Error::Resource);
+            }
+            return rows.attachments(layer);
+        }
         self.instance(layer)?
             .attachments
             .slice(self.pictures)
+            .ok_or(Error::Index)
+    }
+
+    fn placed_picture(&self, layer: &DisplayLayer) -> Result<Option<DisplayList<'_>>, Error> {
+        let Content::PlacedPicture(index) = self.instance(layer)?.content else {
+            return Ok(None);
+        };
+        self.drawings
+            .get(index as usize)
+            .copied()
+            .map(Some)
             .ok_or(Error::Index)
     }
 
@@ -146,15 +171,14 @@ impl<'a> PageScene<'a> {
         snapshot: &loom_runtime::page::Snapshot<'a, '_>,
         mut bindings: Prepared<'a>,
     ) -> Self {
+        if let Some((_, expected)) = &mut bindings.text_rows {
+            *expected = snapshot.into();
+        }
         bindings.layout = Some(snapshot.layout);
         bindings.page = Some(crate::page_paint::PagePaint::new(snapshot.session));
         Self {
             display: snapshot.display,
-            revision: crate::list::Revision {
-                session: snapshot.session_id,
-                display: snapshot.revision,
-                resources: snapshot.resources,
-            },
+            revision: snapshot.into(),
             bindings,
         }
     }
@@ -166,5 +190,15 @@ impl<'a> PageScene<'a> {
     }
     pub fn revision(&self) -> crate::list::Revision {
         self.revision
+    }
+}
+
+impl From<&loom_runtime::page::Snapshot<'_, '_>> for crate::list::Revision {
+    fn from(s: &loom_runtime::page::Snapshot<'_, '_>) -> Self {
+        Self {
+            session: s.session_id,
+            display: s.revision,
+            resources: s.resources,
+        }
     }
 }
