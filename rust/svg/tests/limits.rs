@@ -139,6 +139,69 @@ fn clips() {
     );
 }
 
+fn chain(count: usize, on_shape: bool) -> String {
+    let clip = |i: usize| {
+        let next = if i + 1 < count {
+            format!(r##"clip-path="url(#c{})""##, i + 1)
+        } else {
+            String::new()
+        };
+        let (outer, inner) = if on_shape { ("", &*next) } else { (&*next, "") };
+        format!(r#"<clipPath id="c{i}" {outer}><rect width="9" height="9" {inner}/></clipPath>"#)
+    };
+    let clips: String = (0..count).map(clip).collect();
+    format!(
+        r##"<svg viewBox="0 0 9 9">{clips}<rect width="9" height="9" clip-path="url(#c0)"/></svg>"##
+    )
+}
+
+#[test]
+fn chains_of_clips() {
+    for (limits, most) in [
+        (Limits::APP, 8),
+        (Limits::UNTRUSTED, 4),
+        (Limits::SKIN_ICON, 2),
+    ] {
+        for on_shape in [false, true] {
+            assert!(compile(&chain(most, on_shape), &limits).is_ok());
+            assert_eq!(
+                compile(&chain(most + 1, on_shape), &limits)
+                    .err()
+                    .unwrap()
+                    .message,
+                format!("clip paths nested deeper than {most}")
+            );
+        }
+    }
+    assert!(compile(&chain(50_000, false), &Limits::APP).is_err());
+}
+
+#[test]
+fn clips_that_double_at_each_level() {
+    for (limits, levels) in [
+        (Limits::APP, 24),
+        (Limits::UNTRUSTED, 12),
+        (Limits::SKIN_ICON, 8),
+    ] {
+        let clip = |i: usize| {
+            let next = if i == 0 {
+                String::new()
+            } else {
+                format!(r##"clip-path="url(#c{})""##, i - 1)
+            };
+            format!(
+                r##"<clipPath id="c{i}" {next}><rect width="9" height="9" {next}/></clipPath><rect width="9" height="9" clip-path="url(#c{i})"/>"##
+            )
+        };
+        let body: String = (0..levels).map(clip).collect();
+        let source = format!(r#"<svg viewBox="0 0 9 9">{body}</svg>"#);
+        assert_eq!(
+            compile(&source, &limits).err().unwrap().message,
+            format!("more than {} clip paths", limits.max_clips)
+        );
+    }
+}
+
 #[test]
 fn dashes() {
     let line = r#"<path d="M0 0H9" stroke="red" stroke-dasharray="1 2 3"/>"#;

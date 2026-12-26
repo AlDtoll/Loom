@@ -486,6 +486,13 @@ def limits_cases(rng):
     rules = "".join(f"g g g g g rect.k{i} {{ fill: red }} " for i in range(2000))
     out.append(f'<svg viewBox="0 0 9 9"><style>{rules}</style>' + "<g>" * 9 + '<rect class="k1" width="1" height="1"/>' * 200 + "</g>" * 9 + "</svg>")
     out.append('<svg viewBox="0 0 9 9"><style>rect { fill: red !important; stroke: ' + "u" * 4000 + " }</style>" + '<rect width="1" height="1"/>' * 3000 + "</svg>")
+    for n in (1, 2, 3, 4, 5, 7, 8, 9, 13, 400):
+        for place in (0, 1):
+            link = [f'clip-path="url(#n{i + 1})"' if i + 1 < n else "" for i in range(n)]
+            chain = "".join(f'<clipPath id="n{i}" {(k, "")[place]}><rect width="9" height="9" transform="scale(.{i % 9 + 1})" {("", k)[place]}/></clipPath>' for i, k in enumerate(link))
+            out.append(f'<svg viewBox="0 0 9 9">{chain}<rect width="1" height="1" clip-path="url(#n0)"/></svg>')
+        twice = "".join('<clipPath id="t%d" %s><rect width="9" height="9" %s/></clipPath><g clip-path="url(#t%d)"><rect width="1" height="1"/></g>' % (i, k, k, i) for i in range(n) for k in [f'clip-path="url(#t{i - 1})"' if i else ""])
+        out.append(f'<svg viewBox="0 0 9 9">{twice}</svg>')
     for text in list(out):
         out.append(text.replace('<svg viewBox="0 0 9 9">', '<svg viewBox="0 0 9 9"><pattern id="p" width="1" height="1" patternUnits="userSpaceOnUse"><rect width="1" height="1"/></pattern><rect width="8" height="8" fill="url(#p)"/>'))
     return out

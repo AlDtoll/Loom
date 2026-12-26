@@ -59,9 +59,17 @@ impl<'a> Builder<'a> {
             self.warn("a clip-path cycle is ignored");
             return Ok(-1);
         }
+        if self.clip_depth >= self.limits.max_use_depth {
+            return error(format!(
+                "clip paths nested deeper than {}",
+                self.limits.max_use_depth
+            ));
+        }
         self.expanding.insert(target);
+        self.clip_depth += 1;
         let siblings = std::mem::take(&mut self.inner_clips);
         let index = self.new_clip(target, user_space);
+        self.clip_depth -= 1;
         self.expanding.remove(&target);
         self.inner_clips = siblings;
         let (index, around) = index?;
@@ -74,7 +82,7 @@ impl<'a> Builder<'a> {
         let attrs = self.tree[target].attrs.clone();
         let own = self.transform(&attrs);
         let p = self.props(target);
-        let mut around = self.clips(p.get(Name::ClipPath), own, true)?;
+        let mut around = self.clips(p.get(Name::ClipPath), own, true, Vec::new())?;
         let mut k = Clip {
             user_space,
             ..Clip::default()
@@ -94,11 +102,12 @@ impl<'a> Builder<'a> {
                 if k.end - k.start == 1 {
                     let inner = std::mem::take(&mut self.inner_clips);
                     for (reference, transform) in &inner {
-                        around.extend(self.clips(
+                        around = self.clips(
                             Some(reference),
                             transform.then(own),
                             user_space,
-                        )?);
+                            std::mem::take(&mut around),
+                        )?;
                     }
                 } else if !self.inner_clips.is_empty() {
                     self.warn("clip-path on one of several shapes in a clipPath is ignored");
@@ -122,14 +131,20 @@ impl<'a> Builder<'a> {
         reference: Option<&str>,
         moved: Transform,
         user_space: bool,
+        mut list: Vec<i32>,
     ) -> Result<Vec<i32>, Error> {
         let index = self.clip_reference(reference)?;
         if index < 0 {
-            return Ok(Vec::new());
+            return Ok(list);
         }
-        let mut list = self.outer_clips.get(&index).cloned().unwrap_or_default();
+        let first = list.len();
+        let outer = self.outer_clips.get(&index).map_or(&[][..], |o| o);
+        if first + outer.len() >= self.limits.max_clips {
+            return error(format!("more than {} clip paths", self.limits.max_clips));
+        }
+        list.extend_from_slice(outer);
         list.push(index);
-        for slot in &mut list {
+        for slot in &mut list[first..] {
             let mut clip = self.c.clips[*slot as usize];
             if clip.user_space && (!moved.is_identity() || !user_space) {
                 clip.user_space = user_space;
