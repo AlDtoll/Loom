@@ -31,6 +31,8 @@ pub struct Target {
     pub swallows_in_tree: bool,
     pub hover_questions: Option<u8>,
     pub on_scroll: Option<ActionId>,
+    pub on_swipe: Option<ActionId>,
+    pub has_swipe_handlers: Option<bool>,
     pub on_drag: Option<ActionId>,
     pub on_press: Option<ActionId>,
     pub on_double_tap: Option<ActionId>,
@@ -188,6 +190,11 @@ pub struct TimedInput<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    Swipe {
+        instance: u32,
+        action: ActionId,
+        direction: i32,
+    },
     Pick {
         instance: u32,
         index: usize,
@@ -317,6 +324,7 @@ pub struct Controls {
     wheel_router: super::chain::Router,
     wheel_chain: Vec<super::chain::Target>,
     wheel_owner: Option<u32>,
+    view_swipe: Option<(u32, f64)>,
     scroll_point: Point,
     pinch_point: Point,
     pinches: [PinchTarget; 2],
@@ -749,6 +757,7 @@ impl Controls {
                     self.pinch(scene, Pinch::Rotate, self.pinch_point, Phase::Cancelled, 0.);
                 }
                 Input::CancelScroll => {
+                    self.view_swipe = None;
                     self.wheel_router.reset();
                     self.wheel_owner = None;
                     if let Some(instance) = self.scroll.cancel()
@@ -851,6 +860,12 @@ impl Controls {
                     inverted,
                 } => {
                     self.scroll_point = point;
+                    if precise
+                        && momentum == Phase::None
+                        && self.continue_view_swipe(scene, dx, phase, input.time)
+                    {
+                        continue;
+                    }
                     if scene
                         .targets
                         .get(scene.root as usize)
@@ -878,6 +893,14 @@ impl Controls {
                                 self.wheel_router.reset();
                                 self.wheel_owner = None;
                             } else {
+                                if precise
+                                    && momentum == Phase::None
+                                    && !matches!(phase, Phase::Ended | Phase::MayBegin)
+                                    && dx.abs() > dy.abs()
+                                    && self.begin_view_swipe(scene, point, dx, input.time)
+                                {
+                                    continue;
+                                }
                                 self.wheel_containers(
                                     scene,
                                     point,
@@ -961,6 +984,10 @@ impl Controls {
                 }
                 Input::Detached(id) => {
                     self.scroll.forget(id);
+                    if self.view_swipe.is_some_and(|(i, _)| i == id) {
+                        self.view_swipe = None;
+                        self.wheel_router.reset();
+                    }
                     self.dynamics.forget(id);
                     for pinch in &mut self.pinches {
                         if pinch.instance == Some(id) {
@@ -1191,6 +1218,57 @@ impl Controls {
             id = scene.tree.nodes[i as usize].parent.filter(|p| *p < i);
         }
         false
+    }
+
+    fn begin_view_swipe(&mut self, scene: &Scene<'_>, point: Point, dx: f64, time: f64) -> bool {
+        if self.wheel_router.locked(time)
+            || scene
+                .targets
+                .get(scene.root as usize)
+                .is_none_or(|t| t.has_swipe_handlers == Some(false))
+        {
+            return false;
+        }
+        let Some(hit) = self.hit(scene, point, |_, t| {
+            t.on_swipe.is_some() && !t.control.disabled
+        }) else {
+            return false;
+        };
+        self.view_swipe = Some((hit.instance, dx));
+        self.wheel_owner = None;
+        self.wheel_router.claim(time);
+        self.changes.push(Change::Consumed);
+        true
+    }
+
+    fn continue_view_swipe(&mut self, scene: &Scene<'_>, dx: f64, phase: Phase, time: f64) -> bool {
+        let Some((instance, distance)) = self.view_swipe else {
+            return false;
+        };
+        if matches!(phase, Phase::Ended | Phase::Cancelled) {
+            self.view_swipe = None;
+            self.wheel_router.reset();
+            self.scroll.cancel();
+            if let Some(t) = scene.targets.get(instance as usize)
+                && phase == Phase::Ended
+                && distance.abs() > 50.
+                && !t.control.disabled
+                && let Some(action) = t.on_swipe
+            {
+                let direction = if (distance > 0.) != t.rtl { -1 } else { 1 };
+                self.changes.push(Change::Swipe {
+                    instance,
+                    action,
+                    direction,
+                });
+                return true;
+            }
+        } else {
+            self.view_swipe = Some((instance, distance + dx));
+            self.wheel_router.claim(time);
+        }
+        self.changes.push(Change::Consumed);
+        true
     }
 
     fn wheel_containers(
@@ -1431,7 +1509,7 @@ impl Controls {
 
 #[derive(Default)]
 pub struct CapturedInstances {
-    ids: [Option<crate::identity::InstanceId>; 13],
+    ids: [Option<crate::identity::InstanceId>; 14],
 }
 
 impl Controls {
@@ -1451,6 +1529,7 @@ impl Controls {
             self.wheel_owner,
             self.hover_content,
             self.press_look,
+            self.view_swipe.map(|v| v.0),
         ];
         CapturedInstances {
             ids: active.map(|id| {
@@ -1465,7 +1544,7 @@ impl Controls {
         captured: CapturedInstances,
         instances: &[crate::session::Instance],
     ) {
-        let mut indices = [None; 13];
+        let mut indices = [None; 14];
         let mut unresolved = captured.ids.iter().filter(|i| i.is_some()).count();
         if unresolved != 0 {
             for (index, instance) in instances.iter().enumerate() {
@@ -1494,7 +1573,12 @@ impl Controls {
             wheel_owner,
             hover_content,
             press_look,
+            view_swipe,
         ] = indices;
+        if self.view_swipe.is_some() && view_swipe.is_none() {
+            self.wheel_router.reset();
+        }
+        self.view_swipe = self.view_swipe.zip(view_swipe).map(|((_, d), id)| (id, d));
         self.hover_content = hover_content;
         self.press_look = press_look;
         self.wheel_owner = wheel_owner;

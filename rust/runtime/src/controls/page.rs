@@ -99,6 +99,7 @@ fn read_properties(
                 }
             }
             179 | 180 => target.state_content |= color(v)?,
+            157 => target.on_swipe = p.action,
             160 => target.on_hover = p.action,
             171 => target.scrub_hover = p.action.is_some(),
             174 => {
@@ -186,6 +187,7 @@ impl ControlPage {
             return Err(Error::InvalidReference);
         }
         let mut swallows = false;
+        let mut swipes = false;
         let mut hover_questions = 0u8;
         for (index, item) in instances.iter().enumerate() {
             let e = page
@@ -299,6 +301,7 @@ impl ControlPage {
             self.nodes.push(node);
             self.focus.push(focus);
             swallows |= target.swallows_scroll;
+            swipes |= target.on_swipe.is_some();
             hover_questions |= target.hover_mask();
             self.targets.push(target);
             self.rows.push(item.row_index.unwrap_or(n.row));
@@ -377,6 +380,7 @@ impl ControlPage {
         }
         if let Some(root) = self.targets.first_mut() {
             root.swallows_in_tree = swallows;
+            root.has_swipe_handlers = Some(swipes);
             root.hover_questions = Some(hover_questions);
         }
         self.ready = true;

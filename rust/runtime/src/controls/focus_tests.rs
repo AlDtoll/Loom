@@ -513,3 +513,52 @@ fn nested_buttons_own_their_state_images() {
     nodes[3].hidden = true;
     assert!(!super::appearance::content_targets(&nodes, &edges, &mut targets).unwrap());
 }
+
+#[test]
+fn horizontal_wheel_skips_disabled_child_and_keeps_owner_outside_row() {
+    use super::wheel::Phase;
+    let mut fixture = Fixture::default();
+    fixture.targets[0].on_swipe = Some(ActionId(6));
+    fixture.targets[1].on_swipe = Some(ActionId(7));
+    fixture.targets[1].control.disabled = true;
+    let mut c = Controls::default();
+    let wheel = |time, x, dx, phase| TimedInput {
+        time,
+        event: Input::Wheel {
+            point: Point { x, y: 15. },
+            dx,
+            dy: 0.,
+            precise: true,
+            phase,
+            momentum: Phase::None,
+            modifiers: 0,
+            inverted: true,
+        },
+    };
+    let mut scene = fixture.scene();
+    let changes = c.batch(
+        &mut scene,
+        &[
+            wheel(0., 35., -10., Phase::Began),
+            wheel(0.01, 180., -40., Phase::Changed),
+            wheel(0.02, 180., -1., Phase::Changed),
+            wheel(0.03, 180., 0., Phase::Ended),
+        ],
+    );
+    assert_eq!(
+        changes.last(),
+        Some(&Change::Swipe {
+            instance: 0,
+            action: ActionId(6),
+            direction: 1
+        })
+    );
+    for end in [Phase::Ended, Phase::Cancelled] {
+        let dx = if end == Phase::Ended { -50. } else { -80. };
+        let changes = c.batch(
+            &mut scene,
+            &[wheel(1., 35., dx, Phase::Began), wheel(1.1, 35., 0., end)],
+        );
+        assert_eq!(changes, [Change::Consumed, Change::Consumed]);
+    }
+}

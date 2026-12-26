@@ -290,6 +290,19 @@ impl Actions {
                         self.change(instance, props, value);
                     }
                 }
+                Change::Swipe {
+                    instance,
+                    action,
+                    direction,
+                } => {
+                    self.send(
+                        s,
+                        instance,
+                        157,
+                        action,
+                        &[Input::Int(i64::from(direction))],
+                    )?;
+                }
                 Change::ContextMenu {
                     instance,
                     action,
