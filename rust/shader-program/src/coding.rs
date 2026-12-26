@@ -301,7 +301,12 @@ impl Decoder {
     }
 }
 
+const LONGEST_NUMBER: usize = 16_384;
+
 fn double(s: &str) -> Option<f64> {
+    if s.len() > LONGEST_NUMBER {
+        return None;
+    }
     let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);
     let Some(hex) = unsigned.strip_prefix("0x").or_else(|| unsigned.strip_prefix("0X")) else { return s.parse().ok() };
     let (digits, mut power) = if let Some((digits, e)) = hex.split_once(['p', 'P']) {

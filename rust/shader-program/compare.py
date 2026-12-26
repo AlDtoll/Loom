@@ -41,6 +41,14 @@ def corpus(swift):
             yield "document", data
 
 
+def marked(programs):
+    for p in programs[:200]:
+        for word in (b"fill", b"kind"):
+            text = bytes([len(word)]) + word
+            if text in p:
+                yield "mark", p.replace(text, bytes([len(word) + 3]) + b"\xef\xbb\xbf" + word, 1)
+
+
 def damaged(programs):
     rng = random.Random(0x54ADE)
     ordered = sorted(set(programs), key=lambda b: (len(b), b))
@@ -99,7 +107,7 @@ def main():
     swift, rust = out / ("swift" + exe), out / "target/release/examples" / ("compare" + exe)
     cases = list(corpus(swift))
     programs = [p for tag, p in cases if tag in ("test", "document", "random")]
-    compare(swift, rust, itertools.chain(cases, damaged(programs)))
+    compare(swift, rust, itertools.chain(cases, marked(programs), damaged(programs)))
 
 
 if __name__ == "__main__":

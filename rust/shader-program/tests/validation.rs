@@ -236,3 +236,52 @@ fn a_complete_value_can_be_embedded_in_metadata() {
     assert_eq!(fields.iter().map(|(key, _)| *key).collect::<Vec<_>>(), ["f", "g", "gv", "kind", "v"]);
     assert_eq!(p.work().unwrap(), 3.);
 }
+
+#[test]
+fn long_number_texts_are_refused() {
+    let decode = |text| {
+        let e = List(vec![Int(3), List(vec![Int(0), Value::String(text)])]);
+        Program::from_value(&value(vec![e], 0, 1)).map(drop)
+    };
+    let longest = format!("1.{}", "0".repeat(16_382));
+    let too_long = format!("{longest}0");
+    for (text, accepted) in [("0x1", true), ("0X1", true), (&longest, true), (&too_long, false)] {
+        let answer = decode(text.to_string().leak());
+        assert_eq!(answer.err().as_deref() == Some("bad shader float"), !accepted, "{}", text.len())
+    }
+}
+
+#[test]
+fn a_byte_order_mark_is_dropped_from_texts() {
+    let bytes = program(vec![], vec![]).encode().unwrap();
+    let at = bytes.windows(5).position(|w| w == b"\x04fill").unwrap();
+    let marked = [&bytes[..at], b"\x07\xef\xbb\xbffill", &bytes[at + 5..]].concat();
+    assert_eq!(Program::decode(&marked).unwrap(), program(vec![], vec![]));
+}
+
+#[test]
+fn an_endless_branch_keeps_the_order_of_swift() {
+    let call = |i| Stmt::Result(Some(Expr::Call(i, vec![])));
+    let run = |count, body| Stmt::Loop { slot: 0, start: 0, count, step: 1, body };
+    let cost = |yes: Vec<Stmt>, no: Vec<Stmt>| {
+        let mut p = program(vec![], vec![]);
+        p.functions = (0..127)
+            .map(|i| Function {
+                parameters: 0,
+                locals: vec![Type::INT],
+                returns: Type::FLOAT4,
+                body: vec![run(1024, if i == 0 { vec![] } else { vec![call(i - 1)] })],
+            })
+            .collect();
+        p.functions.push(Function {
+            parameters: 0,
+            locals: vec![Type::INT],
+            returns: Type::FLOAT4,
+            body: vec![Stmt::Branch(Expr::Bool(true), yes, no)],
+        });
+        p.work().unwrap()
+    };
+    let never = || vec![run(0, vec![call(126)])];
+    assert_eq!(cost(never(), vec![Stmt::Result(Some(Expr::Call(0, vec![])))]), 1.);
+    assert!(cost(vec![Stmt::Result(Some(Expr::Call(0, vec![])))], never()) > 1000.);
+}

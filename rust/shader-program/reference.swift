@@ -45,7 +45,7 @@ func main() throws {
     switch CommandLine.arguments[1] {
     case "corpus":
         try fixtures()
-        for number: Value in [.bool(true), .string("-0.0"), .string("0x1.bcp+2"), .string("1e-46"), .string("1e39"),
+        for number: Value in [.bool(true), .string("-0.0"), .string("0x1.bcp+2"), .string("1e-46"), .string("1e39"), .string("0x1p3"), .string("1." + String(repeating: "0", count: 16_382)),
                               .double(.infinity), .double(-.infinity), .double(.nan), .double(Double(Float.greatestFiniteMagnitude))] {
             let expression = Value.list([.int(13), .int(48), .list([.int(0), number])])
             let function = Value.record(["p": .bool(false), "l": .list([]), "r": .double(48.1),

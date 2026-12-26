@@ -10,6 +10,9 @@ impl Program {
         Ok(costs.last().copied().unwrap_or(1.0).max(1.0))
     }
 }
+fn larger(a: f64, b: f64) -> f64 {
+    if b >= a { b } else { a }
+}
 fn block(body: &[Stmt], costs: &[f64]) -> f64 {
     body.iter().fold(0., |sum, s| match s {
         Stmt::Assign(_, path, v) => {
@@ -20,7 +23,7 @@ fn block(body: &[Stmt], costs: &[f64]) -> f64 {
                     _ => sum,
                 })
         }
-        Stmt::Branch(c, a, b) => sum + 1. + expr(c, costs) + block(a, costs).max(block(b, costs)),
+        Stmt::Branch(c, a, b) => sum + 1. + expr(c, costs) + larger(block(a, costs), block(b, costs)),
         Stmt::Loop { count, body, .. } => sum + 1. + *count as f64 * (1. + block(body, costs)),
         Stmt::Result(e) => sum + 1. + e.as_ref().map_or(0., |e| expr(e, costs)),
         Stmt::Exit | Stmt::Skip => sum + 1.,

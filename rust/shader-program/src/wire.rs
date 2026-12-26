@@ -164,7 +164,7 @@ impl<'a> Reader<'a> {
             let n = self.uint(self.bytes.len().min(MAX_STRING_BYTES))?;
             let bytes = self.bytes.get(self.pos..self.pos + n).ok_or_else(|| self.error("string past end"))?;
             let s = std::str::from_utf8(bytes).map_err(|_| self.error("bad utf8"))?;
-            self.strings.push(s);
+            self.strings.push(s.strip_prefix('\u{feff}').unwrap_or(s));
             self.pos += n;
         }
         let count = self.uint(MAX_SHAPES)?;
