@@ -111,6 +111,10 @@ name = "loom-svg"
 version = "0.1.0"
 
 [[package]]
+name = "loom-terrain-particles"
+version = "0.1.0"
+
+[[package]]
 name = "loom-text-tools"
 version = "0.1.0"
 
