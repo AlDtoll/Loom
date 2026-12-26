@@ -94,6 +94,9 @@ impl Edit {
 }
 
 fn same(a: Values<'_>, x: Value, b: Values<'_>, y: Value, depth: usize) -> Option<bool> {
+    if x == y && std::ptr::eq(a.arena, b.arena) {
+        return Some(true);
+    }
     if depth > COMPARED_DEPTH {
         return None;
     }

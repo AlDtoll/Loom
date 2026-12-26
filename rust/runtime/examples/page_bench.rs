@@ -116,7 +116,7 @@ fn timed(count: usize, mut run: impl FnMut(usize)) -> Vec<u128> {
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [bundle, width, height, slot, first, second, mode] = &arguments[..] else {
-        eprintln!("page_bench BUNDLE WIDTH HEIGHT SLOT FIRST SECOND time|hold|open");
+        eprintln!("page_bench BUNDLE WIDTH HEIGHT SLOT FIRST SECOND time|hold|open|change|scroll");
         std::process::exit(2);
     };
     let bytes = std::fs::read(format!("{bundle}/page.loomb")).unwrap();
@@ -158,7 +158,8 @@ fn main() {
     let mut slots = document.slots.iter();
     let index = slots.position(|s| document.constants.string(s.name) == Some(slot));
     let slot = SlotId(index.unwrap() as u32);
-    staged("change", 200, &mut open, |open, at| {
+    let changes = [200, 200_000][usize::from(mode == "change")];
+    staged("change", changes, &mut open, |open, at| {
         let value = input(if at % 2 == 0 { second } else { first });
         open.session.step(&[Event::Set(slot, value)]).unwrap();
         open.update();
@@ -166,8 +167,10 @@ fn main() {
     if let Some(target) = open.scrollable(open.page.root()) {
         let back = open.page.layout.offset(target).y > 0.0;
         let distance = if back { -40.0 } else { 40.0 };
-        staged("scroll", 300, &mut open, |open, _| {
-            open.page.scroll_by(target, distance);
+        let frames = [300, 200_000][usize::from(mode == "scroll")];
+        staged("scroll", frames, &mut open, |open, at| {
+            let turns = mode == "scroll" && at / 8 % 2 == 1;
+            open.page.scroll_by(target, if turns { -distance } else { distance });
             open.update();
         });
     }

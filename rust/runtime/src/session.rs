@@ -9,6 +9,7 @@ mod row_facts;
 mod row_inputs;
 pub use row_edit::Edit;
 pub use row_facts::RowFacts;
+pub use row_inputs::RowInputs;
 mod rows;
 use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;

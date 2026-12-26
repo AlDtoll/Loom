@@ -10,7 +10,8 @@ use crate::hashing::{Map, WordHasher};
 use crate::display::{Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
-use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, Session};
+use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
+use std::collections::hash_map::Entry;
 use crate::values::{Error, Result, Values};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -122,6 +123,7 @@ pub struct PageLayout {
     keys: Map<u32, (u64, Vec<u64>)>,
     pub(super) targets: Vec<Target>,
     pub(super) facts: Map<InstanceId, Learned>,
+    inputs: Map<u32, RowInputs>,
     learned: u64,
     versions: u64,
     relearned: bool,
@@ -158,6 +160,7 @@ impl Default for PageLayout {
             keys: Map::default(),
             targets: Vec::new(),
             facts: Map::default(),
+            inputs: Map::default(),
             learned: 0,
             versions: 0,
             relearned: false,
@@ -564,7 +567,11 @@ impl PageLayout {
             self.lists.iter().map(|&e| self.identity(e)).collect()
         };
         for &id in &lists {
-            let revision = session.row_facts_revision(id)?;
+            let node = session.list_node(id).ok_or(Error::InvalidReference)?;
+            let revision = match self.inputs.entry(node) {
+                Entry::Occupied(known) => session.newest(known.get())?,
+                Entry::Vacant(place) => session.newest(place.insert(session.row_inputs(id)?))?,
+            };
             let known = self.facts.get_mut(&id);
             if known.as_ref().is_some_and(|known| known.revision == revision) {
                 continue;
