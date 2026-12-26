@@ -749,3 +749,38 @@ VStack { Text(str(double(n))) }"#;
     assert_eq!(functions["unused"], DocumentFunction::Pure { index: 2, arity: 1 });
     assert_eq!(functions["change"], DocumentFunction::Action { asynchronous: false });
 }
+
+#[test]
+fn repeated_components_keep_the_call_chain_for_each_copy() {
+    use loom_compiler::{Trust, compile_with_source_map};
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: Some("screen.loom"),
+        lints: true,
+        pixels: false,
+    };
+    let source = r#"component Title(text) { Text(text) }
+component Card(title) {
+  VStack { Title(title) Text("b") Text("c") Text("d") }
+}
+VStack {
+  Card("a").padding(3)
+  Card("a")
+}"#;
+    let (built, map) = compile_with_source_map(source, &options, None, false).unwrap();
+    let symbols = built.symbols.unwrap();
+    assert_eq!(built.document.nodes.len(), 11);
+    assert_eq!(built.document.encoded().unwrap(), compile(source, &options).unwrap().document.encoded().unwrap());
+    for (node, line) in [(0, 6), (5, 7)] {
+        let title = &symbols.calls[symbols.node_calls[&node] as usize];
+        assert_eq!((title.name.as_str(), title.site.line), ("Title", 3));
+        let card = &symbols.calls[title.parent.unwrap() as usize];
+        assert_eq!((card.name.as_str(), card.site.line), ("Card", line));
+        assert_eq!(symbols.node_sites[&node].line, 1);
+        assert_eq!(map[&node], map[&0]);
+    }
+}

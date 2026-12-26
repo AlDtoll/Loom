@@ -13,6 +13,7 @@ mod modifiers;
 mod modules;
 mod pixels;
 mod repair;
+mod repeated;
 mod scans;
 mod scene3d;
 mod shaders;
@@ -55,6 +56,7 @@ pub(crate) struct ScopeData {
     locals: RefCell<HashMap<String, i32>>,
     local_types: RefCell<HashMap<String, LoomType>>,
     params: RefCell<HashMap<String, (Ast, Scope)>>,
+    value_numbers: RefCell<HashMap<String, i32>>,
     component_slots: RefCell<Option<Rc<ComponentSlots>>>,
     caller: RefCell<Option<Scope>>,
     local_count: Cell<i32>,
@@ -74,6 +76,7 @@ impl Scope {
             locals: RefCell::default(),
             local_types: RefCell::default(),
             params: RefCell::default(),
+            value_numbers: RefCell::default(),
             component_slots: RefCell::default(),
             caller: RefCell::default(),
             local_count: Cell::new(parent.map_or(0, Scope::local_count)),
@@ -327,6 +330,7 @@ pub(crate) struct CpsWorkItem {
 
 pub(crate) struct Codegen<'a> {
     branches: branches::Branches,
+    repeated: repeated::Repeated,
     trust: crate::Trust,
     file: Rc<FileAst>,
     shader_info: HashMap<String, shaders::Block>,
@@ -746,6 +750,7 @@ impl<'a> Codegen<'a> {
         }
         Codegen {
             branches: branches::Branches::default(),
+            repeated: repeated::Repeated::default(),
             trust,
             textures: Default::default(),
             shader_info: file

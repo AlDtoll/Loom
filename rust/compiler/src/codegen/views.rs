@@ -1132,7 +1132,7 @@ impl Codegen<'_> {
             }
             user
         });
-        let mut out = self.views(&comp.body, &inner)?;
+        let mut out = self.component_views(comp, &inner)?;
         if let (Some(notes), Some(user)) = (&mut self.notes, user) {
             notes.user = user;
         }
@@ -1175,7 +1175,8 @@ impl Codegen<'_> {
             check_flips(node.kind, &node.props, loc)?;
             check_scroll_insets(node.kind, &node.props, loc)?;
             node.props = dedupe(node.props);
-            self.nodes[target as usize] = node;
+            let old = std::mem::replace(&mut self.nodes[target as usize], node);
+            if self.view_sites.is_some() { self.repeated.replace(target, old); }
             if split < modifiers.len() {
                 out = vec![self.masked(out[0], &modifiers[split..], scope)?];
             }
