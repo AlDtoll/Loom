@@ -2,10 +2,13 @@
 #[allow(dead_code)]
 #[path = "page_layout.rs"]
 mod page_layout;
+#[path = "support/display_rows.rs"]
+mod display_rows;
 #[allow(dead_code)]
 #[path = "../../runtime-proof/session.rs"]
 mod proof;
 
+use loom_runtime::display::Theme;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::page::PageLayout;
 use loom_runtime::session::Session;
@@ -41,23 +44,30 @@ fn shown(list: &str) -> String {
     all.join(" ")
 }
 
-fn transcript(text: &str) -> Vec<Rows> {
-    let mut steps: Vec<Rows> = Vec::new();
+fn transcript(text: &str) -> Vec<(Rows, display_rows::Shown)> {
+    let mut steps: Vec<(Rows, display_rows::Shown)> = Vec::new();
     for line in text.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let [step, path, property, payload] = fields[..] else { continue };
         let Ok(step) = step.parse::<usize>() else { continue };
         if steps.len() <= step {
-            steps.resize_with(step + 1, Rows::new);
+            steps.resize_with(step + 1, Default::default);
         }
         if !path.starts_with('@') {
+            continue;
+        }
+        if property == "paint.scenePixels" {
+            continue;
+        }
+        if property.starts_with("display.") || property.starts_with("paint.") {
+            steps[step].1.push([path, property, payload].map(str::to_owned));
             continue;
         }
         let field = match property {
             "kind" | "node" | "frame" | "scroll" => property,
             _ => continue,
         };
-        let row = steps[step].entry(path.to_owned()).or_default();
+        let row = steps[step].0.entry(path.to_owned()).or_default();
         *match field {
             "kind" => &mut row.kind,
             "node" => &mut row.node,
@@ -168,6 +178,8 @@ fn main() {
     let mut blocked = 0;
     let mut stopped: Option<String> = None;
     let mut first: Option<String> = None;
+    let (mut drawn, mut undrawn) = (0, None);
+    let mut display = loom_runtime::display::Display::default();
     while let Some((length, tail)) = rest.split_first_chunk::<4>() {
         let (frame, tail) = tail.split_at(u32::from_le_bytes(*length) as usize);
         rest = tail;
@@ -177,8 +189,8 @@ fn main() {
             page.layout.scale = 1.0;
             page.row_keep = Some(4.0);
         }
-        let want = &steps[index];
-        let sides: Vec<f64> = steps[index].get("@0").map_or(vec![0.0; 4], |root| {
+        let (want, want_shown) = &steps[index];
+        let sides: Vec<f64> = want.get("@0").map_or(vec![0.0; 4], |root| {
             root.frame.trim_matches(['[', ']']).split(',').map(number).collect()
         });
         let viewport = Size { width: sides[2], height: sides[3] };
@@ -231,6 +243,26 @@ fn main() {
             Ok(count) => {
                 same += 1;
                 elements += count;
+                let mut compare = |page: &mut PageLayout| {
+                    let host = &mut page_layout::Cells;
+                    let got = display_rows::rows(page, open, viewport, &mut display, host);
+                    display_rows::difference(want_shown, &got)
+                };
+                let mut found = compare(&mut page);
+                if opens && found.is_some() {
+                    page.wear(Theme::standard(true), open).unwrap();
+                    if compare(&mut page).is_none() {
+                        found = None;
+                    } else {
+                        page.wear(Theme::standard(false), open).unwrap();
+                    }
+                }
+                match found {
+                    None => drawn += 1,
+                    Some(text) => {
+                        undrawn.get_or_insert_with(|| format!("step {index}: {text}"));
+                    }
+                }
             }
             Err(error) => {
                 first.get_or_insert_with(|| format!("step {index}: {error}"));
@@ -240,7 +272,7 @@ fn main() {
     }
     let all = index > 0 && same == index && index == steps.len();
     println!(
-        "{}\t{same}/{}\t{blocked}\t{elements}\t{}\t{}",
+        "{}\t{same}/{}\t{blocked}\t{elements}\t{}\t{}\t{drawn}\t{}",
         if all {
             "same"
         } else if first.is_none() {
@@ -250,7 +282,8 @@ fn main() {
         },
         steps.len(),
         first.unwrap_or_default(),
-        stopped.unwrap_or_default()
+        stopped.unwrap_or_default(),
+        undrawn.unwrap_or_default()
     );
     std::process::exit(!all as i32);
 }

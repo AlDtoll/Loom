@@ -4,6 +4,7 @@ use super::geometry::Target;
 use super::style::{Input, LayoutStyle, flag};
 use super::tree::{Kind, NIL, ParentChange, Tree};
 use super::window::{Margins, Pin};
+use crate::display::{Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{EvaluatedProperty, Instance, RowFacts, Session};
@@ -69,6 +70,10 @@ pub trait TextHost {
 pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
+    pub theme: Theme,
+    pub(crate) paints: Vec<Paint>,
+    pub(crate) poses: HashMap<u32, Pose>,
+    pub(crate) pictures: usize,
     root: u32,
     bound: Vec<Bound>,
     elements: Vec<u32>,
@@ -92,6 +97,10 @@ impl Default for PageLayout {
         Self {
             layout: Layout::default(),
             row_keep: None,
+            theme: Theme::standard(false),
+            paints: Vec::new(),
+            poses: HashMap::new(),
+            pictures: 0,
             root: NIL,
             bound: Vec::new(),
             elements: Vec::new(),
@@ -118,6 +127,8 @@ struct Described {
     value: f64,
     elastic: bool,
     insets: [f64; 2],
+    paint: Paint,
+    pose: Pose,
 }
 
 fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
@@ -137,7 +148,15 @@ fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
     Ok(found)
 }
 
-fn describe(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Result<Described> {
+fn describe(
+    session: &Session<'_>,
+    theme: &mut Theme,
+    kind: Kind,
+    props: &[EvaluatedProperty],
+) -> Result<Described> {
+    let values = session.values();
+    let mut paint = Paint::default();
+    let mut pose = Pose::default();
     let mut style = LayoutStyle::default();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut value = 0.0;
@@ -145,11 +164,16 @@ fn describe(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Resu
     let mut edges = [0.0; 2];
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
+        if Pose::has(prop.key) {
+            pose.apply(prop.key, v);
+        } else {
+            paint.apply(theme, prop.key, v);
+        }
         match prop.key {
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {
                 value = v.double().unwrap_or(0.0);
-                if matches!(kind, Kind::Text | Kind::TextField) {
+                if writes_text(kind) {
                     values.text(prop.value)?.hash(&mut hasher);
                 }
             }
@@ -168,12 +192,21 @@ fn describe(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Resu
             }
         }
     }
+    if kind == Kind::Svg {
+        let picture = session.document().vectors().get(paint.vector as usize);
+        style.leaf = picture.map_or_else(Size::default, |p| Size {
+            width: p.width as f64,
+            height: p.height as f64,
+        });
+    }
     Ok(Described {
         style: style.derived(),
         content: hasher.finish(),
         value,
         elastic,
         insets: edges,
+        paint,
+        pose,
     })
 }
 
@@ -279,7 +312,73 @@ fn last(props: &[EvaluatedProperty], keys: &[u16]) -> Option<Value> {
         .map(|p| p.value)
 }
 
+fn is_field(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::CodeField | Kind::KeyEntry
+    )
+}
+
+fn writes_text(kind: Kind) -> bool {
+    matches!(kind, Kind::Text | Kind::TextField)
+}
+
+fn content(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Result<(String, Value)> {
+    let mut text = String::new();
+    let mut spans = Value::Null;
+    for prop in props.iter().filter(|p| p.action.is_none()) {
+        match prop.key {
+            TEXT => text = values.text(prop.value)?,
+            BINDING if writes_text(kind) || is_field(kind) => text = values.text(prop.value)?,
+            SPANS => {
+                spans = prop.value;
+                text.clear();
+            }
+            _ => {}
+        }
+    }
+    if text.is_empty() && !matches!(spans, Value::Null) {
+        text = plain_text(values, spans)?;
+    }
+    Ok((text, spans))
+}
+
 impl PageLayout {
+    pub fn content(&self, session: &Session<'_>, instance: u32) -> Result<(String, Value)> {
+        let instance = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
+        let props = instance.properties.slice(session.properties());
+        let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
+        content(session.values(), kind, props.ok_or(Error::InvalidReference)?)
+    }
+
+    pub fn text_size<H: TextHost>(
+        &self,
+        session: &Session<'_>,
+        host: &mut H,
+        e: u32,
+        width: f64,
+    ) -> Result<Size> {
+        let mut measurer = PageMeasurer {
+            session,
+            bound: &self.bound,
+            host,
+            failure: None,
+        };
+        measurer.answer(e, width).map(|answer| answer.size)
+    }
+
+    pub fn wear(&mut self, theme: Theme, session: &Session<'_>) -> Result<()> {
+        self.theme = theme;
+        for index in 0..self.elements.len() {
+            self.refresh(session, index)?;
+        }
+        Ok(())
+    }
+
+    pub fn pose(&self, e: u32) -> Pose {
+        self.poses.get(&e).copied().unwrap_or_default()
+    }
+
     pub fn root(&self) -> u32 {
         self.root
     }
@@ -288,7 +387,7 @@ impl PageLayout {
         self.elements.get(instance).copied()
     }
 
-    pub(super) fn instance_of(&self, element: u32) -> u32 {
+    pub(crate) fn instance_of(&self, element: u32) -> u32 {
         self.bound[element as usize].instance
     }
 
@@ -327,6 +426,7 @@ impl PageLayout {
         }
         if self.revision == 0 {
             self.margins = Margins::read(session)?;
+            self.pictures = session.document().vectors().len();
         }
         let instances = session.instances();
         let same = self.elements.len() == instances.len()
@@ -384,6 +484,7 @@ impl PageLayout {
                     };
                     if e as usize == self.bound.len() {
                         self.bound.push(bound);
+                        self.paints.push(Paint::default());
                     } else {
                         self.bound[e as usize] = bound;
                     }
@@ -412,7 +513,13 @@ impl PageLayout {
             .ok_or(Error::InvalidReference)?;
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
-        let next = describe(session.values(), kind, props)?;
+        let next = describe(session, &mut self.theme, kind, props)?;
+        self.paints[e as usize] = next.paint;
+        if next.pose != Pose::default() {
+            self.poses.insert(e, next.pose);
+        } else if !self.poses.is_empty() {
+            self.poses.remove(&e);
+        }
         let old = tree.style(e);
         let restyled = *old != next.style;
         let rewritten = self.bound[e as usize].content != next.content;
@@ -487,6 +594,7 @@ impl PageLayout {
         }
         for e in self.removed.drain(..) {
             self.keys.remove(&e);
+            self.poses.remove(&e);
             self.layout.tree.remove(e);
         }
         self.layout.tree.recycle();
@@ -624,12 +732,8 @@ impl<H: TextHost> PageMeasurer<'_, '_, H> {
         let (instance, props) = self.properties(e);
         let values = self.session.values();
         let line_limit = last(props, &[LINE_LIMIT]).and_then(|v| values.integer(v));
-        let spans = last(props, &[SPANS]).filter(|v| !matches!(v, Value::Null));
-        let text = match (spans, last(props, &[TEXT, BINDING])) {
-            (Some(spans), _) => plain_text(values, spans)?,
-            (None, Some(text)) => values.text(text)?,
-            (None, None) => String::new(),
-        };
+        let kind = Kind::from_code(self.session.instances()[instance as usize].kind);
+        let (text, _) = content(values, kind.unwrap_or(Kind::Group), props)?;
         Ok(self.host.text(
             TextItem {
                 text: &text,

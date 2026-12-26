@@ -4,7 +4,7 @@ use crate::number::{double_text, parse_double};
 use crate::values::{Arena, Error, Result, Values};
 
 #[derive(Clone)]
-enum Color<'a> {
+pub(crate) enum Color<'a> {
     Token(&'a str),
     Rgba(u32),
     Pair(Box<(Self, Self)>),
@@ -12,13 +12,13 @@ enum Color<'a> {
     Mix(Box<(Self, Self)>, Blend, f64),
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Adjustment {
+pub(crate) enum Adjustment {
     Shade,
     Opacity,
     Fixed,
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Blend {
+pub(crate) enum Blend {
     Premultiplied,
     Rgb,
     Hsb,
@@ -54,7 +54,7 @@ fn nested_argument(s: &str) -> Option<(&str, &str)> {
 }
 
 impl<'a> Color<'a> {
-    fn parse(s: &'a str) -> Option<Self> {
+    pub(crate) fn parse(s: &'a str) -> Option<Self> {
         if !fits(s) || s.is_empty() {
             return None;
         }

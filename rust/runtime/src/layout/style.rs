@@ -124,7 +124,7 @@ impl Input<'_> {
         }
     }
 
-    fn text(&self) -> Option<&str> {
+    pub fn text(&self) -> Option<&str> {
         match self {
             Input::Text(t) => Some(t),
             _ => None,

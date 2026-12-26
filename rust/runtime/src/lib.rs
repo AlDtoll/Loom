@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod controls;
+pub mod display;
 pub mod layout;
 pub mod binary;
 pub mod document;
