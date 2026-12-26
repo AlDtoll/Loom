@@ -334,10 +334,31 @@ fn flat_instance_tables_match_all_six_operations() {
         picture: 0,
         drawing: 0,
     };
-    let drawings = [DisplayList {
-        commands: &fixture.commands[6..],
-        ..fixture.list()
-    }];
+    use loom_render::{
+        list::Trust,
+        vector::{VectorDrawing, VectorPaint, VectorPicture},
+    };
+    let mut source = VectorPicture {
+        view_box: [0., 0., 96., 72.],
+        verbs: vec![0, 1, 1, 4].into(),
+        ..Default::default()
+    };
+    source.nodes.to_mut().resize_with(1, Default::default);
+    let node = &mut source.nodes.to_mut()[0];
+    node.end = 1;
+    node.verb_count = 4;
+    node.fill = VectorPaint::Current;
+    for p in [61., 9., 92., 12., 80., 52.] {
+        source.points.push(p);
+    }
+    let Op::Vector {
+        frame, color, tint, ..
+    } = fixture.runtime.as_ref().unwrap().ops[6]
+    else {
+        panic!()
+    };
+    let drawing = VectorDrawing::new(&source, frame, color, tint, Trust::Untrusted).unwrap();
+    let drawings = [drawing.list()];
     let prepared = Prepared {
         instances: &instances,
         corners: &clip,

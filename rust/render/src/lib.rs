@@ -10,3 +10,4 @@ mod path;
 pub mod radial;
 pub mod runtime;
 pub mod text;
+pub mod vector;

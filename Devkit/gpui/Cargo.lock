@@ -3293,6 +3293,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-motion"
+version = "0.1.0"
+
+[[package]]
 name = "loom-regex"
 version = "0.1.0"
 
@@ -3307,6 +3311,7 @@ dependencies = [
 name = "loom-runtime"
 version = "0.1.0"
 dependencies = [
+ "loom-motion",
  "loom-regex",
  "loom-text-tools",
  "loom-vectors",

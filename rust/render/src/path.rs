@@ -41,16 +41,7 @@ impl Path {
             .coordinates
             .slice(list.coordinates)
             .ok_or(Error::Index)?;
-        let mut needed = 0;
-        for verb in verbs {
-            needed += match verb {
-                0 | 1 => 2,
-                2 => 4,
-                3 => 6,
-                4 => 0,
-                _ => return Err(Error::Geometry),
-            };
-        }
+        let needed = coordinate_count(verbs)?;
         if needed != points.len() {
             return Err(Error::Index);
         }
@@ -79,4 +70,18 @@ impl Path {
             }
         }
     }
+}
+
+pub(crate) fn coordinate_count(verbs: &[u8]) -> Result<usize, Error> {
+    let mut needed = 0;
+    for verb in verbs {
+        needed += match verb {
+            0 | 1 => 2,
+            2 => 4,
+            3 => 6,
+            4 => 0,
+            _ => return Err(Error::Geometry),
+        };
+    }
+    Ok(needed)
 }
