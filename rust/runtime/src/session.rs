@@ -361,7 +361,7 @@ impl Turn<'_, '_> {
                             Some(values) => values.transfer(old, &mut self.state.arena, 0)?,
                             None => old,
                         };
-                        if !self.values().equal(old, new)? {
+                        if !self.values().equivalent(old, new)? {
                             changed = true;
                             break;
                         }
@@ -992,7 +992,7 @@ impl<'a> Session<'a> {
         let result = (|| {
             let value = input.value(&self.document.constants, &mut self.frame.arena)?;
             if std::mem::discriminant(&old) == std::mem::discriminant(&value)
-                && self.values().equal(old, value)?
+                && self.values().equivalent(old, value)?
             {
                 return Ok(None);
             }

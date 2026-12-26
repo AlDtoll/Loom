@@ -52,7 +52,7 @@ impl Turn<'_, '_> {
                 };
                 let new = self.state.properties[watch.property].value;
                 if std::mem::discriminant(&old) != std::mem::discriminant(&new)
-                    || !self.values().equal(old, new)?
+                    || !self.values().equivalent(old, new)?
                 {
                     batch.push((watch.dependency, watch.instance, watch.action, new, old));
                 }

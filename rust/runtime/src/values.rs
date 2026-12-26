@@ -1,6 +1,7 @@
 use crate::binary::Constants;
 use crate::model::{StringId, TableRange, Value};
 use crate::number;
+use std::borrow::Cow;
 
 pub const STRING_BYTES: usize = 1 << 20;
 pub const VALUE_NODES: usize = 1 << 20;
@@ -109,9 +110,6 @@ impl Arena {
                 arena: self,
             };
             let name = view.string(key)?;
-            if !name.is_ascii() && self.forms.is_none() {
-                return Err(Error::Unsupported("Unicode record ordering"));
-            }
             let name = view.canonical(name)?;
             fields
                 .entry(name)
@@ -210,20 +208,20 @@ impl<'a> Values<'a> {
             .ok_or(Error::InvalidReference)
     }
 
-    pub(crate) fn canonical<'s>(self, text: &'s str) -> Result<&'s str>
+    pub(crate) fn canonical<'s>(self, text: &'s str) -> Result<Cow<'s, str>>
     where
         'a: 's,
     {
         if text.is_ascii() {
-            return Ok(text);
+            return Ok(Cow::Borrowed(text));
         }
         match self.arena.forms.as_deref() {
-            Some(forms) => forms.key(text),
-            None => Ok(text),
+            Some(forms) => forms.key(text).map(Cow::Borrowed),
+            None => Ok(loom_strings::canonical(text)),
         }
     }
 
-    pub(crate) fn key(self, id: StringId) -> Result<&'a str> {
+    pub(crate) fn key(self, id: StringId) -> Result<Cow<'a, str>> {
         self.canonical(self.string(id)?)
     }
 
@@ -525,6 +523,25 @@ impl Arena {
 mod tests {
     use super::*;
     use crate::session::Input;
+
+    #[test]
+    fn composed_keys_and_text_match_without_changing_link_bytes() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let record = Input::Record(&[("é", Input::Int(1)), ("e\u{301}", Input::Int(2))])
+            .value(&c, &mut a)
+            .unwrap();
+        let x = a.push_text("é").unwrap();
+        let y = a.push_text("e\u{301}").unwrap();
+        let v = Values {
+            constants: &c,
+            arena: &a,
+        };
+        assert_eq!(v.lookup(record, "e\u{301}").unwrap(), Value::Int(2));
+        assert_eq!(v.text(record).unwrap(), "{é: 2}");
+        assert!(v.equivalent(x, y).unwrap());
+        assert!(!v.equal(x, y).unwrap());
+    }
 
     #[test]
     fn repeated_large_strings_share_storage_but_pay_for_each_result() {

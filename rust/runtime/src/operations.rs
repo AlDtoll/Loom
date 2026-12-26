@@ -26,10 +26,17 @@ impl Values<'_> {
                 if x == y {
                     return Ok(Some(Equal));
                 }
-                if self.arena.forms.is_none() && (!x.is_ascii() || !y.is_ascii()) {
-                    return Err(Error::Unsupported("Unicode comparison"));
+                if self.arena.forms.is_none() {
+                    if loom_strings::equal(x, y) {
+                        Equal
+                    } else if loom_strings::less(x, y) {
+                        Less
+                    } else {
+                        Greater
+                    }
+                } else {
+                    self.canonical(x)?.cmp(&self.canonical(y)?)
                 }
-                self.canonical(x)?.cmp(self.canonical(y)?)
             }
             _ => {
                 let (Some(x), Some(y)) = (self.double(a), self.double(b)) else {
@@ -41,6 +48,13 @@ impl Values<'_> {
     }
 
     pub(crate) fn equal(self, a: Value, b: Value) -> Result<bool> {
+        if let (String(x), String(y)) = (a, b) {
+            return Ok(x == y || self.string(x)? == self.string(y)?);
+        }
+        self.equivalent(a, b)
+    }
+
+    pub(crate) fn equivalent(self, a: Value, b: Value) -> Result<bool> {
         self.equality(a, b, true, &mut (1 << 20), 0)
     }
 
@@ -60,7 +74,11 @@ impl Values<'_> {
             (String(x), String(y)) => {
                 return Ok(x == y
                     || self.string(x)? == self.string(y)?
-                    || self.key(x)? == self.key(y)?);
+                    || if self.arena.forms.is_none() {
+                        loom_strings::equal(self.string(x)?, self.string(y)?)
+                    } else {
+                        self.key(x)? == self.key(y)?
+                    });
             }
             (Int(i), Double(d)) | (Double(d), Int(i)) if numeric => {
                 return Ok(d.is_finite() && mixed_order(i, d) == Equal);
@@ -74,6 +92,13 @@ impl Values<'_> {
                     return Ok(false);
                 }
                 for (a, b) in x.runs.iter().zip(y.runs) {
+                    if let (String(x), String(y)) = (
+                        self.lookup(a.attributes, "link")?,
+                        self.lookup(b.attributes, "link")?,
+                    ) && self.string(x)? != self.string(y)?
+                    {
+                        return Ok(false);
+                    }
                     if (a.location, a.length) != (b.location, b.length)
                         || !self.equality(a.attributes, b.attributes, false, left, depth + 1)?
                     {
@@ -127,7 +152,7 @@ impl Values<'_> {
         let (mut start, mut end) = (0, keys.len());
         while start < end {
             let mid = start + (end - start) / 2;
-            match self.key(keys[mid])?.cmp(field) {
+            match self.key(keys[mid])?.cmp(&field) {
                 Less => start = mid + 1,
                 Greater => end = mid,
                 Equal => return Ok(Some(mid)),
@@ -180,8 +205,8 @@ pub(crate) fn binary(
 ) -> Result<Value> {
     let values = Values { constants, arena };
     match op {
-        5 => return Ok(Bool(values.equal(a, b)?)),
-        6 => return Ok(Bool(!values.equal(a, b)?)),
+        5 => return Ok(Bool(values.equivalent(a, b)?)),
+        6 => return Ok(Bool(!values.equivalent(a, b)?)),
         7..=10 => {
             let order = values.compare(a, b)?;
             return Ok(Bool(matches!(

@@ -127,7 +127,7 @@ impl Turn<'_, '_> {
             .get(slot.0 as usize)
             .ok_or(Error::InvalidReference)?;
         if std::mem::discriminant(&old) == std::mem::discriminant(&value)
-            && self.values().equal(old, value)?
+            && self.values().equivalent(old, value)?
         {
             return Ok(());
         }

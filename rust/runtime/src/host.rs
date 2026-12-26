@@ -249,7 +249,7 @@ pub(crate) fn arguments_match(
                 constants: constants,
                 arena,
             })
-            .equal(expected, actual)?
+            .equivalent(expected, actual)?
             {
                 return Ok(false);
             }

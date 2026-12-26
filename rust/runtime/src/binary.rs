@@ -193,13 +193,10 @@ impl<'a> Reader<'a> {
             for _ in 0..count {
                 let key = self.string_id()?;
                 let text = self.constants.strings[key.0 as usize];
-                if let Some(previous) = last {
-                    if !text.is_ascii() || !previous.is_ascii() {
-                        return Err(self.error("unsupported Unicode shape ordering"));
-                    }
-                    if previous >= text {
-                        return Err(self.error("shape keys not sorted"));
-                    }
+                if let Some(previous) = last
+                    && !loom_strings::less(previous, text)
+                {
+                    return Err(self.error("shape keys not sorted"));
                 }
                 self.constants.keys.push(key);
                 last = Some(text);
@@ -253,11 +250,11 @@ impl<'a> Reader<'a> {
         for _ in 0..count {
             let key = self.string_id()?;
             let text = self.constants.strings[key.0 as usize];
-            if !text.is_ascii() {
-                return Err(self.error("unsupported Unicode record ordering"));
-            }
             let value = self.value(depth)?;
-            fields.insert(text, (key, value));
+            fields
+                .entry(loom_strings::canonical(text))
+                .and_modify(|pair: &mut (StringId, Value)| pair.1 = value)
+                .or_insert((key, value));
         }
         let count = fields.len() as u32;
         let keys = TableRange {
@@ -368,6 +365,29 @@ mod tests {
             values_left: 1 << 20,
             instructions_left: 1 << 20,
         }
+    }
+
+    #[test]
+    fn unicode_shapes_use_swift_order_and_legacy_duplicates_keep_the_first_spelling() {
+        let mut valid = reader(&[1, 2, 0, 1]);
+        valid.constants.strings = vec!["z", "é"];
+        valid.read_shapes().unwrap();
+        for names in [["é", "z"], ["é", "e\u{301}"], ["K", "K"]] {
+            let mut invalid = reader(&[1, 2, 0, 1]);
+            invalid.constants.strings = names.to_vec();
+            assert_eq!(
+                invalid.read_shapes().unwrap_err().message,
+                "shape keys not sorted"
+            );
+        }
+        let mut r = reader(&[7, 2, 0, 3, 2, 1, 3, 4]);
+        r.constants.strings = vec!["e\u{301}", "é"];
+        let Value::Record(id) = r.value(0).unwrap() else {
+            panic!()
+        };
+        let (keys, values) = r.constants.record(id).unwrap();
+        assert_eq!(keys, &[StringId(0)]);
+        assert_eq!(values, &[Value::Int(2)]);
     }
 
     #[test]

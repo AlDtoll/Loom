@@ -121,7 +121,7 @@ impl Keys {
         let actual = self.key(turn, row, at)?;
         Ok(
             std::mem::discriminant(&actual) == std::mem::discriminant(&key)
-                && turn.values().equal(actual, key)?,
+                && turn.values().equivalent(actual, key)?,
         )
     }
 
