@@ -227,6 +227,7 @@ impl Codegen<'_> {
             "Mesh" => {
                 set_field("kind", string("mesh"), &mut fields);
                 for (i, a) in args.iter().enumerate() {
+                    let loc = a.loc.unwrap_or(loc);
                     let ArgValue::Expr(e) = &a.value else { return Err(error("Mesh takes values", Some(loc))) };
                     match a.label.as_deref() {
                         None if i == 0 => {
@@ -343,6 +344,12 @@ impl Codegen<'_> {
             refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         }
         let (rest, all) = self.node_3d_modifiers(modifiers, fields, panel.is_some())?;
+        if name != "Model" && all.iter().any(|(key, _)| key == "materialColors") {
+            return Err(error(
+                format!(".materialColors colours the glTF materials of a Model, not a {name}"),
+                Some(loc),
+            ));
+        }
         let mut props = vec![Prop::new(PropKey::Node3d, self.prop_value(&Ast::Record(all), scope)?)];
         if let Some(panel) = panel {
             props.push(Prop::new(PropKey::Panel3d, self.prop_value(&panel, scope)?));
@@ -375,6 +382,7 @@ impl Codegen<'_> {
         let mut fields = input;
         let mut rest = Vec::new();
         let mut joints = Vec::new();
+        let mut mixes = Vec::new();
         for m in modifiers {
             if panel
                 && !matches!(
@@ -429,27 +437,27 @@ impl Codegen<'_> {
                     set_field("meshes", Ast::Record(record), &mut fields);
                     continue;
                 }
-                "play" => {
-                    let mut play = Vec::new();
-                    for (i, a) in m.args.iter().enumerate() {
-                        let ArgValue::Expr(e) = &a.value else {
-                            return Err(error(".play takes values, not actions", Some(m.loc)));
-                        };
-                        let label =
-                            a.label.clone().unwrap_or_else(|| if i == 0 { "clip".into() } else { String::new() });
-                        if !PLAY_LABELS.contains(&label.as_str()) {
-                            let shown = if label.is_empty() { format!("#{}", i + 1) } else { label };
-                            return Err(error(
-                                format!("unknown .play argument {shown} ({})", sorted(&PLAY_LABELS).join(", ")),
-                                Some(m.loc),
-                            ));
+                "sway" => {
+                    set_field("sway", sway(m)?, &mut fields);
+                    continue;
+                }
+                "materialColors" => {
+                    set_field("materialColors", material_colors(m)?, &mut fields);
+                    continue;
+                }
+                "play" | "mix" => {
+                    let layer = animation_layer(m)?;
+                    if m.name == "mix" {
+                        if mixes.len() == 4 {
+                            return Err(error("at most 4 .mix layers per model", Some(m.loc)));
                         }
-                        play.push((label, e.clone()));
+                        if mixes.is_empty() {
+                            set_field("mix", Ast::List(Vec::new()), &mut fields);
+                        }
+                        mixes.push(layer);
+                    } else {
+                        set_field("play", layer, &mut fields);
                     }
-                    if !play.iter().any(|f| f.0 == "clip") {
-                        return Err(error(".play(\"clip\", loop:, blend:) needs a clip name", Some(m.loc)));
-                    }
-                    set_field("play", Ast::Record(play), &mut fields);
                     continue;
                 }
                 "stop" => {
@@ -494,6 +502,9 @@ impl Codegen<'_> {
                 }
                 _ => set_field(key, Ast::List(values), &mut fields),
             }
+        }
+        if !mixes.is_empty() {
+            set_field("mix", Ast::List(mixes), &mut fields);
         }
         if !joints.is_empty() {
             set_field("joints", Ast::List(joints), &mut fields);
@@ -636,6 +647,133 @@ const CAMERAS: &[&str] = &["fixed", "follow"];
 const FIELD_KINDS: &[&str] = &["buoyancy", "drag", "gravity", "magnet", "vortex", "wind"];
 
 const FIELD_PARAMS: &[&str] = &["center", "mask", "radius", "size", "strength", "vector"];
+
+fn animation_layer(m: &Modifier) -> Result<Ast> {
+    let mix = m.name == "mix";
+    let allowed: &[&str] = if mix { &["additive", "clip", "joint", "loop", "sync", "weight"] } else { &PLAY_LABELS };
+    let mut fields = Vec::new();
+    for (i, a) in m.args.iter().enumerate() {
+        let loc = a.loc.or(Some(m.loc));
+        let ArgValue::Expr(e) = &a.value else {
+            return Err(error(format!(".{} takes values, not actions", m.name), loc));
+        };
+        let label = a.label.as_deref().unwrap_or(match i {
+            0 => "clip",
+            1 if mix => "weight",
+            _ => "",
+        });
+        if !allowed.contains(&label) || mix && fields.iter().any(|(key, _)| key == label) {
+            let shown = if label.is_empty() { format!("#{}", i + 1) } else { label.to_owned() };
+            return Err(error(format!("unknown .{} argument {shown} ({})", m.name, sorted(allowed).join(", ")), loc));
+        }
+        fields.push((label.to_owned(), e.clone()));
+    }
+    if !fields.iter().any(|(k, _)| k == "clip") {
+        let message = if mix {
+            ".mix(\"clip\", weight:) needs a clip name"
+        } else {
+            ".play(\"clip\", loop:, blend:) needs a clip name"
+        };
+        return Err(error(message, Some(m.loc)));
+    }
+    Ok(Ast::Record(fields))
+}
+
+fn sway(m: &Modifier) -> Result<Ast> {
+    const LABELS: &[&str] = &["amount", "damping", "kick", "push", "radius", "stiffness", "wind"];
+    let mut fields = Vec::new();
+    for a in &m.args {
+        let (Some(label), ArgValue::Expr(e)) = (a.label.as_deref().filter(|l| LABELS.contains(l)), &a.value) else {
+            return Err(error(format!(".sway takes {}:", LABELS.join(":, ")), Some(m.loc)));
+        };
+        if let Ast::Literal(v) = e
+            && let Some(d) = v.as_double()
+        {
+            let range = match label {
+                "radius" if !(0.05..=20.0).contains(&d) => Some("0.05…20"),
+                "stiffness" if !(0.5..=40.0).contains(&d) => Some("0.5…40"),
+                "damping" if !(0.0..=2.0).contains(&d) => Some("0…2"),
+                "amount" if !(0.0..=4.0).contains(&d) => Some("0…4"),
+                _ => None,
+            };
+            if let Some(range) = range {
+                return Err(error(format!(".sway({label}:) is {range}"), Some(m.loc)));
+            }
+        }
+        fields.push((label.to_owned(), e.clone()));
+    }
+    Ok(Ast::Record(fields))
+}
+
+fn material_colors(m: &Modifier) -> Result<Ast> {
+    let shape = || {
+        error(
+            ".materialColors takes one record of glTF material names (or \"prefix.*\" and \"*\") to a colour or [\"color\": c, \"texture\": false, \"tint\": true]",
+            Some(m.loc),
+        )
+    };
+    let ([Arg { label: None, value: ArgValue::Expr(value), .. }], None) = (m.args.as_slice(), &m.views) else {
+        return Err(shape());
+    };
+    match value {
+        Ast::Record(entries) => {
+            if entries.len() > 32 {
+                return Err(error(
+                    format!(".materialColors takes at most 32 materials, got {}", entries.len()),
+                    Some(m.loc),
+                ));
+            }
+            for (name, entry) in entries {
+                if name.is_empty() || crate::text::count(name) > 200 {
+                    return Err(error(".materialColors material names are 1…200 characters", Some(m.loc)));
+                }
+                let check = |color: &Ast| {
+                    let valid = match color {
+                        Ast::Literal(Value::Int(i)) => (0..=0xffffff).contains(i),
+                        Ast::Literal(Value::String(s)) => {
+                            let digits = s.strip_prefix('#').unwrap_or(s);
+                            matches!(digits.len(), 3 | 6 | 8) && digits.bytes().all(|b| b.is_ascii_hexdigit())
+                        }
+                        Ast::Literal(_) => false,
+                        _ => true,
+                    };
+                    if valid {
+                        Ok(())
+                    } else {
+                        Err(error(format!(".materialColors for \"{name}\" is a colour \"#rrggbb\""), Some(m.loc)))
+                    }
+                };
+                if let Ast::Record(fields) = entry {
+                    let mut found = false;
+                    for (key, v) in fields {
+                        match key.as_str() {
+                            "color" => {
+                                check(v)?;
+                                found = true;
+                            }
+                            "texture" | "tint" => {}
+                            _ => {
+                                return Err(error(
+                                    format!(".materialColors for \"{name}\" takes color, texture, tint"),
+                                    Some(m.loc),
+                                ));
+                            }
+                        }
+                    }
+                    if !found {
+                        return Err(error(format!(".materialColors for \"{name}\" needs color:"), Some(m.loc)));
+                    }
+                } else {
+                    check(entry)?;
+                }
+            }
+        }
+        Ast::Literal(Value::Null) => {}
+        Ast::Literal(_) => return Err(shape()),
+        _ => {}
+    }
+    Ok(value.clone())
+}
 
 fn physics_modifier(m: &Modifier, joint: bool) -> Result<Ast> {
     let (allowed, first, default_field, default_value) =

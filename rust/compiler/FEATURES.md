@@ -216,10 +216,11 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `size`, `material`, `visible`, `castShadow`, `receiveShadow` | Partly | Like `Scene3D`: they compile, and nothing is drawn in a scene yet. |
 | `spin`, `move`, `play`, `stop`, `time` | Partly | Like `Scene3D`: they compile, and nothing is drawn in a scene yet. |
 | `meshes` | Supported | |
-| `attach`, `mix`, `materialColors` | Not yet | |
+| `attach` | Not yet | |
+| `mix`, `materialColors`, `sway` | Supported | |
 | `hoverable`, `tag`, `events`, `part` | Supported | |
 | `footIK`, `lookAt`, `springBones`, `locomotion` | Not yet | Characters, for games. |
-| `ascii`, `sway` | Not yet | Glyph looks, for games. |
+| `ascii` | Not yet | Glyph looks, for games. |
 | `origin` | Supported | With `NavGrid`. |
 
 `position` is in the controls' table, because a name counts once. On a `Segments` it is `Segments.position`, which isn't supported yet.
@@ -230,7 +231,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | --- | --- | --- |
 | `body3d`, `joint3d` | Supported | |
 | `body`, `joint`, `letters`, `game` | Not yet | Physics and games. |
-| `audio`, `sound` | Not yet | Audio. |
+| `audio`, `sound` | Supported | Audio. |
 
 ## Functions
 
@@ -270,7 +271,7 @@ Grouped as in Loom's documentation. Some names are properties that the compiler 
 | `theme` | | Not yet | The theme and the backing scale, as values. |
 | `g3d` | | Not yet | Queries, physics, vehicles, walking and terrain in a 3D scene. |
 | `p2d` | | Not yet | Physics. |
-| `audio` | | Not yet | Audio. |
+| `audio` | | Supported | Audio. |
 | `haptic` | | Not yet | Force Touch. |
 
 The rest of what a page imports, such as the rest of `ui` or the chats, comes from the app.

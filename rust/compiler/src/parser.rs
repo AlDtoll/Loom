@@ -985,7 +985,7 @@ impl Parser {
                 continue;
             }
             if self.is_symbol("{") {
-                args.push(Arg { loc: Some(self.loc()), label: None, value: ArgValue::Action(self.action_block()?) });
+                args.push(Arg { loc: None, label: None, value: ArgValue::Action(self.action_block()?) });
             }
             modifiers.push(Modifier { name, args, loc: ml, views: None });
         }

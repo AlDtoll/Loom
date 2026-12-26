@@ -356,6 +356,30 @@ impl Codegen<'_> {
                 props.push(self.shader_prop(&m.args, false, &m.name, scope, m.loc)?);
                 return Ok(());
             }
+            "sound" => {
+                const LABELS: &[&str] =
+                    &["fade", "loop", "pan", "pitch", "playing", "range", "spatial", "trigger", "voices", "volume"];
+                let mut fields = Vec::new();
+                for (index, arg) in m.args.iter().enumerate() {
+                    let loc = arg.loc.or(Some(m.loc));
+                    let ArgValue::Expr(value) = &arg.value else {
+                        return Err(error("sound takes values, not actions", loc));
+                    };
+                    let label = arg.label.as_deref().unwrap_or(if index == 0 { "name" } else { "" });
+                    if label != "name" && !LABELS.contains(&label) {
+                        return Err(error(format!("sound takes a name, then {}:", LABELS.join(":, ")), loc));
+                    }
+                    if fields.iter().any(|(k, _)| k == label) {
+                        return Err(error(format!("sound repeats {label}"), loc));
+                    }
+                    fields.push((label.to_owned(), value.clone()));
+                }
+                if !fields.iter().any(|(label, _)| label == "name") {
+                    return Err(error(".sound(\"name\") needs a sound name", Some(m.loc)));
+                }
+                props.push(Prop::new(PropKey::Sound, self.prop_value(&Ast::Record(fields), scope)?));
+                return Ok(());
+            }
             "audio" => {
                 const LABELS: &[&str] = &[
                     "crossfade",

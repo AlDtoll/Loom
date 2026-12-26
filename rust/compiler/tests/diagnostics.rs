@@ -475,3 +475,64 @@ fn declared_enum_case_checked_inside_higher_order_function() {
     let source = "enum Tab { all, unread }\nfunc badge(tab: Tab, format: fn) = format(tab == .missing)\nText(badge(.all, x => str(x)))";
     assert_eq!(compiled(source).err().unwrap().to_string(), "2:50: unknown case missing on Tab");
 }
+
+#[test]
+fn swift_scene_and_sound_arguments() {
+    for (source, line, column, message) in [
+        (
+            "Scene3D { Mesh(geometry: [\"points\": [1]]) }",
+            1,
+            16,
+            "Mesh(geometry:) takes colors, indices, normals, positions, not points",
+        ),
+        (
+            "Scene3D(camera: .perspective()) { Model(\"a.glb\").mix(\"x\", blend: 1) }",
+            1,
+            59,
+            "unknown .mix argument blend (additive, clip, joint, loop, sync, weight)",
+        ),
+        (
+            "Scene3D(camera: .perspective()) { Model(\"a.glb\").mix(weight: 1) }",
+            1,
+            50,
+            ".mix(\"clip\", weight:) needs a clip name",
+        ),
+        (
+            "Scene3D(camera: .ortho(size: 4)) { Mesh(.cone) }",
+            1,
+            41,
+            "Mesh shape is one of .box, .cylinder, .plane, .sphere",
+        ),
+        (
+            "Scene3D(background: \"#000\") { Mesh(.box).materialColors([\"hood\": \"#111111\"]) }.frame(height: 100)",
+            1,
+            31,
+            ".materialColors colours the glTF materials of a Model, not a Mesh",
+        ),
+        (
+            "Scene3D(background: \"#000\") { Mesh(.box).sway(stiffness: 100) }.frame(height: 100)",
+            1,
+            42,
+            ".sway(stiffness:) is 0.5…40",
+        ),
+        (
+            "Scene3D(background: \"#000\") { Mesh(.box).sway(gust: 1) }.frame(height: 100)",
+            1,
+            42,
+            ".sway takes amount:, damping:, kick:, push:, radius:, stiffness:, wind:",
+        ),
+        ("Text(\"x\").sound(loop: true)", 1, 11, ".sound(\"name\") needs a sound name"),
+        (
+            "Text(\"x\").sound(\"a\", bogus: 1)",
+            1,
+            22,
+            "sound takes a name, then fade:, loop:, pan:, pitch:, playing:, range:, spatial:, trigger:, voices:, volume:",
+        ),
+        ("Text(\"x\").sound(\"a\", loop: true, loop: false)", 1, 34, "sound repeats loop"),
+        ("Text(\"x\").sound(\"a\") { }", 1, 11, "sound takes values, not actions"),
+        ("import audio\non key(code) { audio.nothing() }\nText(\"x\")", 2, 16, "unknown function audio.nothing"),
+    ] {
+        let error = compiled(source).err().unwrap();
+        assert_eq!((error.line, error.column, error.message.as_str()), (line, column, message), "{source}");
+    }
+}
