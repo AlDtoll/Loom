@@ -200,27 +200,6 @@ pub(super) fn call(
             };
             arena.string(text)?
         }
-        49 => {
-            let [value, low, high] = args else {
-                return Ok(Null);
-            };
-            match (
-                v.compare(*value, *low)?,
-                v.compare(*value, *high)?,
-                v.compare(*low, *high)?,
-            ) {
-                (Some(below), Some(above), Some(bounds)) if !bounds.is_gt() => {
-                    if below.is_lt() {
-                        *low
-                    } else if above.is_gt() {
-                        *high
-                    } else {
-                        *value
-                    }
-                }
-                _ => Null,
-            }
-        }
         71 | 72 => match a {
             Int(i) if op == 72 => Double(i as f64),
             Int(_) => a,

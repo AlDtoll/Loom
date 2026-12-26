@@ -40,7 +40,10 @@ pub(crate) fn finish(
             args.first().copied().unwrap_or(Value::Null),
             Some(&properties),
         ),
-        (op @ (11 | 19 | 22 | 41 | 74), Reply::Canonical(forms)) => {
+        (op @ (62 | 64), Reply::Canonical(forms)) => {
+            super::wire::with_forms(constants, arena, op, args, &forms)
+        }
+        (op @ (4 | 5 | 11 | 19 | 22 | 41 | 49 | 68 | 74), Reply::Canonical(forms)) => {
             collection::with_forms(constants, arena, op, args, &forms)
         }
         _ => Err(Error::InvalidReference),
@@ -58,7 +61,7 @@ pub(crate) trait Host {
     ) -> Result<()>;
 }
 fn supports_host(op: u8) -> bool {
-    matches!(op,0..=5|11|19|20|22|24|31..=33|41|46|47|49|55..=60|63|65..=67|74|75|81..=87|96|101..=103|105..=108|112)
+    matches!(op,0..=5|11|19|20|22|24|31..=33|41|46|47|49|55..=60|62..=68|74|75|81..=87|96|101..=103|105..=108|112)
 }
 pub(crate) fn evaluate(
     constants: &Constants<'_>,

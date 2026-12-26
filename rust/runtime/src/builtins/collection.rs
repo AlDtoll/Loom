@@ -266,6 +266,17 @@ fn sort_partial(order: &mut [usize], precedes: impl Fn(usize, usize) -> bool) {
     }
 }
 
+fn compare_spellings(a: &str, alen: usize, b: &str, blen: usize) -> Ordering {
+    if a.len() != b.len()
+        && (a.len() != alen || b.len() != blen)
+        && (a.starts_with(b) || b.starts_with(a))
+    {
+        alen.cmp(&blen)
+    } else {
+        a.cmp(b)
+    }
+}
+
 fn ordered(
     forms: &super::canonical::Forms,
     v: Values<'_>,
@@ -353,14 +364,7 @@ fn ordered(
             (String(_), String(_)) => {
                 let (a, alen) = &spellings[i];
                 let (b, blen) = &spellings[j];
-                if a.len() != b.len()
-                    && (a.len() != *alen || b.len() != *blen)
-                    && (a.starts_with(b.as_ref()) || b.starts_with(a.as_ref()))
-                {
-                    alen.cmp(blen)
-                } else {
-                    a.cmp(b)
-                }
+                compare_spellings(a, *alen, b, *blen)
             }
             _ => v.compare(x, y).ok().flatten().unwrap_or(Ordering::Equal),
         }
@@ -382,12 +386,13 @@ pub(super) fn call(
     op: u8,
     args: &[Value],
 ) -> Result<Value> {
+    let forms = arena.forms.clone();
     with_forms(
         constants,
         arena,
         op,
         args,
-        &super::canonical::Forms::default(),
+        forms.as_deref().unwrap_or(&Default::default()),
     )
 }
 pub(crate) fn with_forms(
@@ -400,6 +405,85 @@ pub(crate) fn with_forms(
     let v = Values { constants, arena };
     let a = args.first().copied().unwrap_or(Null);
     let b = args.get(1).copied().unwrap_or(Null);
+    let compare = |a, b| {
+        if let (String(x), String(y)) = (a, b) {
+            let (x, y) = (v.string(x)?, v.string(y)?);
+            if x == y {
+                return Ok(Some(Ordering::Equal));
+            }
+            Ok(Some(compare_spellings(
+                forms.key(x)?,
+                x.len(),
+                forms.key(y)?,
+                y.len(),
+            )))
+        } else {
+            v.compare(a, b)
+        }
+    };
+    if op == 49 {
+        let [value, low, high] = args else {
+            return Ok(Null);
+        };
+        return Ok(
+            match (
+                compare(*value, *low)?,
+                compare(*value, *high)?,
+                compare(*low, *high)?,
+            ) {
+                (Some(below), Some(above), Some(bounds)) if !bounds.is_gt() => {
+                    if below.is_lt() {
+                        *low
+                    } else if above.is_gt() {
+                        *high
+                    } else {
+                        *value
+                    }
+                }
+                _ => Null,
+            },
+        );
+    }
+    if matches!(op, 4 | 5) {
+        let values = match args {
+            [List(range)] => v.list(*range)?,
+            [_] => &[],
+            other => other,
+        };
+        let mut best = Null;
+        for &item in values {
+            if item == Null {
+                continue;
+            }
+            if best == Null {
+                best = item;
+                continue;
+            }
+            let order = compare(item, best)?;
+            if order
+                == Some(if op == 4 {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                })
+            {
+                best = item;
+            }
+        }
+        return Ok(best);
+    }
+    if op == 11
+        && let Record(id) = a
+    {
+        let key = super::text::text(v, b)?;
+        for &name in v.record(id)?.0 {
+            let name = v.string(name)?;
+            if name == key || forms.key(name)? == forms.key(&key)? {
+                return Ok(Bool(true));
+            }
+        }
+        return Ok(Bool(false));
+    }
     if op == 68 {
         let mut fields = BTreeMap::new();
         for &val in args {
@@ -412,14 +496,17 @@ pub(crate) fn with_forms(
                 return Ok(Null);
             }
             for (&key, &value) in keys.iter().zip(values) {
-                fields.insert(v.string(key)?, (key, value));
+                let field = fields
+                    .entry(forms.key(v.string(key)?)?)
+                    .or_insert((key, value));
+                field.1 = value;
             }
             if fields.len() > 256 {
                 return Ok(Null);
             }
         }
         let (keys, values): (Vec<_>, Vec<_>) = fields.into_values().unzip();
-        let result = arena.record(constants, &keys, &values)?;
+        let result = arena.record_ordered(constants, &keys, &values)?;
         return admit(Values { constants, arena }, result);
     }
     let List(range) = a else {
@@ -579,13 +666,14 @@ pub(crate) fn finish_each(
     source: Value,
     keys: &[Value],
 ) -> Result<Value> {
+    let forms = arena.forms.clone();
     finish_each_with_forms(
         constants,
         arena,
         op,
         source,
         keys,
-        &super::canonical::Forms::default(),
+        forms.as_deref().unwrap_or(&Default::default()),
     )
 }
 

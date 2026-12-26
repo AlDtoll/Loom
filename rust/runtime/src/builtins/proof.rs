@@ -55,7 +55,16 @@ fn decode(input: &str, arena: &mut Arena) -> Value {
                 keys.push(id);
                 values.push(decode(pair[1], arena));
             }
-            arena.record(&Constants::default(), &keys, &values).unwrap()
+            let c = Constants::default();
+            let v = Values {
+                constants: &c,
+                arena,
+            };
+            if keys.iter().any(|&key| !v.string(key).unwrap().is_ascii()) {
+                arena.record_ordered(&c, &keys, &values).unwrap()
+            } else {
+                arena.record(&c, &keys, &values).unwrap()
+            }
         }
         "t" => Bool(true),
         "f" => Bool(false),
@@ -654,6 +663,7 @@ fn swift_reference() {
     compare(include_str!("helpers.tsv"), helpers);
     compare(include_str!("span-tests.tsv"), "");
     compare(include_str!("rich-tests.tsv"), "");
+    compare(include_str!("unicode-records.tsv"), "");
     if let Some(path) = std::env::var_os("LOOM_BUILTIN_CORPUS") {
         compare(&std::fs::read_to_string(path).unwrap(), "")
     }

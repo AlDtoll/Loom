@@ -20,7 +20,6 @@ use crate::binary::Constants;
 use crate::model::Value::{self, *};
 use crate::operations::{binary, character_count};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
-use std::cmp::Ordering::{Greater, Less};
 
 pub(crate) fn cost(v: Values<'_>, op: u8, args: &[Value]) -> Result<usize> {
     let first = args.first().copied().unwrap_or(Null);
@@ -126,42 +125,21 @@ pub(crate) fn call(
         }),
         1 if matches!(a, String(_)) => a,
         1 => arena.string(v.text(a)?)?,
-        4 | 5 => {
-            let mut found = Null;
-            for &item in if args.len() == 1 { list } else { args } {
-                if item != Null
-                    && (found == Null
-                        || v.compare(item, found)? == Some(if op == 4 { Less } else { Greater }))
-                {
-                    found = item;
-                }
-            }
-            found
-        }
         6..=9 | 34..=39 => number(v, op, a, b),
         2 | 3 | 24 | 31..=33 | 44 | 45 | 96..=100 | 105 | 108 => {
             return text::call(constants, arena, op, args);
         }
-        10 | 27 | 49 | 71 | 72 | 77 | 89..=95 => return numeric::call(constants, arena, op, args),
+        10 | 27 | 71 | 72 | 77 | 89..=95 => return numeric::call(constants, arena, op, args),
         29 | 30 | 75 | 76 | 78..=80 | 88 | 110 => return color::call(constants, arena, op, args),
         74 if matches!(a, String(_)) => return text::call(constants, arena, op, args),
-        19 | 41..=43 | 68 | 73 | 74 => return collection::call(constants, arena, op, args),
+        4 | 5 | 19 | 41..=43 | 49 | 68 | 73 | 74 => {
+            return collection::call(constants, arena, op, args);
+        }
         109 => return disc::call(constants, arena, a),
         104 => return spans::text_runs(constants, arena, args),
         55..=60 | 65..=67 | 81..=87 | 102 | 103 => return locale::call(constants, arena, op, args),
         11 => match a {
             String(id) => Bool(text::find(v.string(id)?, &text::text(v, b)?, 0)? >= 0),
-            Record(id) => {
-                let key = v.text(b)?;
-                let mut found = false;
-                for &id in v.record(id)?.0 {
-                    if v.string(id)? == key {
-                        found = true;
-                        break;
-                    }
-                }
-                Bool(found)
-            }
             _ => return collection::call(constants, arena, op, args),
         },
         12 => {
