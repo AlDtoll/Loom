@@ -1,6 +1,9 @@
 #![allow(unsafe_code)]
 
-use crate::{DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, find, free, read, spelling};
+use crate::{
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, find, free, read,
+    spelling,
+};
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
     LOOM_PHYSICS_ERR_PANIC, LOOM_PHYSICS_OK, protocol,
@@ -154,6 +157,53 @@ fn physics(
                 LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL
             }
         })
+    })
+}
+
+#[macro_export]
+macro_rules! border {
+    ($(answer $name:ident = $work:expr;)*) => {
+        $(#[unsafe(no_mangle)]
+        extern "C" fn $name(id: u64, input: *const u8, count: usize) -> $crate::LoomBridgeAnswer {
+            unsafe { $crate::answer(id, (input, count), $work) }
+        })*
+    };
+    ($(fill $name:ident = $work:expr;)*) => {
+        $(#[unsafe(no_mangle)]
+        extern "C" fn $name(
+            id: u64,
+            input: *const u8,
+            count: usize,
+            output: *mut u8,
+            length: usize,
+        ) -> u32 {
+            unsafe { $crate::answer_into(id, (input, count), (output, length), $work) }
+        })*
+    };
+}
+
+#[doc(hidden)]
+pub unsafe fn answer(
+    id: u64,
+    (input, count): (*const u8, usize),
+    work: impl FnOnce(u64, &[u8]) -> LoomBridgeAnswer,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(input, count, |input| {
+            input.map_or(REFUSED_ANSWER, |input| work(id, input))
+        })
+    })
+}
+
+#[doc(hidden)]
+pub unsafe fn answer_into(
+    id: u64,
+    (input, count): (*const u8, usize),
+    (output, length): (*mut u8, usize),
+    work: impl FnOnce(u64, &[u8], &mut [u8]) -> bool,
+) -> u32 {
+    fill(input, count, output, length, |input, output| {
+        work(id, input, output)
     })
 }
 
