@@ -138,6 +138,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-scene-3d"
+version = "0.1.0"
+dependencies = [
+ "loom-game",
+ "loom-model-payload",
+ "loom-motion",
+ "loom-raster-3d",
+ "loom-terrain-particles",
+]
+
+[[package]]
 name = "loom-shader-program"
 version = "0.1.0"
 

@@ -1,0 +1,245 @@
+#![forbid(unsafe_code)]
+#![allow(non_snake_case)]
+use loom_scene_3d::*;
+const HERO: Id = Id {
+    index: 0,
+    generation: 1,
+};
+fn at(x: f32) -> Node {
+    Node {
+        pose: Pose {
+            position: [x, 0., 0.],
+            ..Default::default()
+        },
+        shape: Some(Bounds {
+            lo: [-0.5; 3],
+            hi: [0.5; 3],
+        }),
+        ..Default::default()
+    }
+}
+#[test]
+fn testTickBudgetFreezesAfterRepeatedOverruns() {
+    let mut b = TickBudget::new(Trust::Untrusted, 2.);
+    assert!(!(0..30).any(|_| b.record(50.)));
+    assert_eq!((0..8).position(|_| b.record(3.)), Some(7));
+    assert!(b.frozen && b.diagnostic.contains("3.00 ms"));
+}
+#[test]
+fn testConfigEffectiveFlagsAndClamping() {
+    let c = Config {
+        background: 0xff332211,
+        fog: Some([5., 25.]),
+        seed: -42.,
+        idle_fps: 120.,
+        frost: 2.,
+        gust: 9.,
+        wetness: -1.,
+        vignette: 0.75,
+        contacts: true,
+        linear: true,
+        ascii: true,
+        ..Default::default()
+    }
+    .effective(60.);
+    assert_eq!(
+        (c.seed, c.idle_fps, c.frost, c.gust, c.wetness),
+        (42., 60., 1., 6., 0.)
+    );
+    assert_eq!(c.fog_color, Some(c.background));
+    assert_eq!(c.fog, Some([5., 25.]));
+    assert!(!c.ascii && !c.contacts);
+    assert_eq!(c.vignette, 0.);
+    assert_eq!(c.atmosphere.mist, 0.);
+    let ascii = Config {
+        vignette: 0.6,
+        ascii: true,
+        ..Default::default()
+    }
+    .effective(60.);
+    assert!(ascii.ascii && ascii.contacts);
+    assert_eq!(ascii.vignette, 0.);
+    assert_eq!(
+        Config {
+            vignette: 0.6,
+            ..Default::default()
+        }
+        .effective(60.)
+        .vignette,
+        0.6
+    )
+}
+fn follow() -> GameCamera {
+    let mut camera = GameCamera::default();
+    camera.follow = Some(Follow {
+        id: HERO,
+        offset: [0., 5., 5.],
+        smoothing: 0.15,
+    });
+    camera
+}
+#[test]
+fn testTheFollowCameraKeepsItsDeadZoneAndItsBounds() {
+    let mut s = Scene::new(Trust::App);
+    let mut c = follow();
+    c.rigged = true;
+    c.follow.as_mut().unwrap().smoothing = 0.;
+    c.rig.dead_zone = [2., 0., 2.];
+    c.rig.bounds_min = Some([-5., 0., -5.]);
+    c.rig.bounds_max = Some([5., 0., 5.]);
+    c.look(
+        &s.frame(0., 0., &[Command::Add(None, at(0.))], &mut NoPhysics),
+        0.,
+        None,
+    );
+    for (x, target) in [(0.5, 0.), (3., 2.), (30., 5.), (4., 5.), (2., 3.)] {
+        let f = s.frame(0., 0., &[Command::Set(HERO, at(x))], &mut NoPhysics);
+        for _ in 0..120 {
+            c.look(&f, 1. / 60., None);
+        }
+        let p = c.look(&f, 0., None).position;
+        assert!((p[0] - target).abs() < 0.0001);
+        assert_eq!(p[1], 5.);
+        assert!(c.settled);
+    }
+}
+#[test]
+fn testTheFollowCameraCatchesUpWhenTheDocumentMovesItsTarget() {
+    for (i, x) in [4., 3.5, 4., 3.].into_iter().enumerate() {
+        let mut s = Scene::new(Trust::App);
+        let mut c = follow();
+        c.rigged = i != 0;
+        match i {
+            1 => c.rig.dead_zone = [1.; 3],
+            2 => c.rig.look_ahead = [0.3; 3],
+            3 => {
+                c.rig.bounds_min = Some([-3., 0., -3.]);
+                c.rig.bounds_max = Some([3., 0., 3.])
+            }
+            _ => (),
+        }
+        c.look(
+            &s.frame(0., 0., &[Command::Add(None, at(0.))], &mut NoPhysics),
+            0.,
+            None,
+        );
+        assert!(c.settled);
+        let f = s.frame(0., 0., &[Command::Set(HERO, at(4.))], &mut NoPhysics);
+        c.look(&f, 0., None);
+        assert!(!c.settled);
+        for _ in 0..1200 {
+            c.look(&f, 1. / 60., None);
+        }
+        assert!((c.look(&f, 0., None).position[0] - x).abs() < 0.002);
+        assert!(c.settled)
+    }
+}
+#[test]
+fn testANewFollowTargetStartsTheCameraAfresh() {
+    let mut c = follow();
+    c.rigged = true;
+    c.rig.dead_zone = [1.; 3];
+    let mut s = Scene::new(Trust::App);
+    let f = s.frame(
+        0.,
+        0.,
+        &[Command::Add(None, at(0.)), Command::Add(None, at(8.))],
+        &mut NoPhysics,
+    );
+    assert_eq!(c.look(&f, 0., None).position[0], 0.);
+    c.follow.as_mut().unwrap().id = f.added[1];
+    assert_eq!(c.look(&f, 0., None).position[0], 8.);
+    assert!(c.settled)
+}
+#[test]
+fn batch_and_preview() {
+    let mut d = Driver::new(Trust::Untrusted);
+    d.camera = follow();
+    let f = d.frame(
+        0.01,
+        [400., 200.],
+        &[Command::Add(None, at(0.))],
+        &mut NoPhysics,
+        &mut Rest,
+    );
+    assert!(f.tick.is_none());
+    let (o, dir) = f.projection.ray([200., 100.], [400., 200.]).unwrap();
+    assert_eq!(f.snapshot.pick(o, dir, |_| true).unwrap().0, HERO);
+    let f = d.frame(0.03, [400., 200.], &[], &mut NoPhysics, &mut Rest);
+    assert_eq!(f.tick, Some(0.04));
+    assert!(f.snapshot.changed.is_empty());
+    let mut p = Pointer::default();
+    p.press([1., 1.], true);
+    p.drag([5., 1.]);
+    assert_eq!(p.release(Some([1., 1.])), Some([1., 1.]));
+    p.press([0.; 2], true);
+    p.drag([4., 1.]);
+    assert!(p.release(Some([0.; 2])).is_none());
+    assert!(p.hover(Some(HERO), false, false));
+    assert!(!p.hover(Some(HERO), false, false))
+}
+#[test]
+fn nav_agents_arrive_in_body_order() {
+    let mut nav = Navigation::default();
+    nav.mesh = Some(loom_game::NavMesh::new(
+        &[[[0., 0., 0.], [0., 0., 5.], [5., 0., 5.], [5., 0., 0.]]],
+        0.25,
+        0.01,
+    ));
+    for id in (0..32).rev() {
+        assert_eq!(
+            nav.navigate(id, [1., 0., 1.], [4., 0., 4.], 3.),
+            Some(Walk::Wake(id))
+        )
+    }
+    assert_eq!(nav.navigate(32, [1., 0., 1.], [4., 0., 4.], 3.), None);
+    let mut out = Vec::new();
+    nav.step(0.1, &[(2, [1., 0., 1.]), (1, [1., 0., 1.])], &mut out);
+    assert!(matches!(&out[..], [Walk::Move(1, _), Walk::Move(2, _)]));
+    out.clear();
+    nav.step(0.1, &[(1, [4., 0., 4.])], &mut out);
+    assert_eq!(out, [Walk::Arrive(1)])
+}
+#[test]
+fn grid_query_budget_refills_with_time() {
+    let mut grids = NavGrids::default();
+    let id = Id {
+        index: 0,
+        generation: 1,
+    };
+    assert!(grids.configure(id, Trust::Untrusted, [0.; 2], [4.; 2], 1., &[], &[]));
+    for _ in 0..120 {
+        assert_eq!(
+            grids.query(
+                id,
+                Trust::Untrusted,
+                0.,
+                GridQuery::Reachable([0.; 2], [2.; 2]),
+                0.
+            ),
+            Some(GridAnswer::Reachable(true))
+        )
+    }
+    assert!(
+        grids
+            .query(
+                id,
+                Trust::Untrusted,
+                0.,
+                GridQuery::NearestFree([1.; 2]),
+                0.
+            )
+            .is_none()
+    );
+    assert!(
+        grids
+            .query(
+                id,
+                Trust::Untrusted,
+                1.,
+                GridQuery::Path([0.; 2], [2.; 2]),
+                0.
+            )
+            .is_some()
+    );
+}
