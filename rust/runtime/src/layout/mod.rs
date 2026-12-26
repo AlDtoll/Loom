@@ -2,6 +2,7 @@ pub mod box_model;
 pub mod containers;
 pub mod engine;
 pub mod grid;
+mod geometry;
 mod lists;
 pub mod page;
 pub mod rows;

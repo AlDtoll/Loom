@@ -1,11 +1,12 @@
 use super::box_model::Size;
 use super::engine::{Layout, Measurer, TextAnswer};
+use super::geometry::Target;
 use super::style::{Input, LayoutStyle, flag};
 use super::tree::{Kind, NIL, ParentChange, Tree};
 use super::window::{Margins, Pin};
 use crate::identity::InstanceId;
 use crate::model::Value;
-use crate::session::{EvaluatedProperty, Instance, Session};
+use crate::session::{EvaluatedProperty, Instance, RowFacts, Session};
 use crate::values::{Error, Result, Values};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -17,7 +18,7 @@ const IMAGE: u16 = 29;
 const ELASTIC: u16 = 225;
 const BINDING: u16 = 37;
 const STEPS: u16 = 65;
-const ROW_HEIGHT: u16 = 290;
+const CONTENT_INSETS: u16 = 245;
 const SPANS: u16 = 125;
 const MAX_SPANS: usize = 512;
 const PAINT_ONLY: [u64; 5] = [
@@ -79,6 +80,8 @@ pub struct PageLayout {
     pub(super) lists: Vec<u32>,
     pub(super) margins: Margins,
     pub(super) held: Vec<Pin>,
+    pub(super) targets: Vec<Target>,
+    pub(super) facts: HashMap<InstanceId, RowFacts>,
     revision: u64,
 }
 
@@ -98,6 +101,8 @@ impl Default for PageLayout {
             lists: Vec::new(),
             margins: Margins::default(),
             held: Vec::new(),
+            targets: Vec::new(),
+            facts: HashMap::new(),
             revision: 0,
         }
     }
@@ -108,6 +113,24 @@ struct Described {
     content: u64,
     value: f64,
     elastic: bool,
+    insets: [f64; 2],
+}
+
+fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
+    let mut found = [0.0; 2];
+    if let Value::Record(id) = value {
+        let (keys, fields) = values.record(id)?;
+        for (&key, &field) in keys.iter().zip(fields) {
+            let at = match values.string(key)? {
+                "top" => 0,
+                "bottom" => 1,
+                _ => continue,
+            };
+            let length = input(values, field)?.finite();
+            found[at] = if length.is_nan() { 0.0 } else { length };
+        }
+    }
+    Ok(found)
 }
 
 fn describe(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Result<Described> {
@@ -115,6 +138,7 @@ fn describe(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Resu
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     let mut value = 0.0;
     let mut elastic = false;
+    let mut edges = [0.0; 2];
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
         match prop.key {
@@ -126,6 +150,7 @@ fn describe(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Resu
                 }
             }
             ELASTIC => elastic = v.truthy(),
+            CONTENT_INSETS => edges = insets(values, prop.value)?,
             38..=40 | 290 => {}
             STEPS if matches!(kind, Kind::Segments | Kind::StepSlider) => {
                 let (count, titled) = steps(values, prop.value)?;
@@ -144,6 +169,7 @@ fn describe(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Resu
         content: hasher.finish(),
         value,
         elastic,
+        insets: edges,
     })
 }
 
@@ -260,6 +286,23 @@ impl PageLayout {
         self.bound.get(element as usize).map(|b| b.instance)
     }
 
+    pub(super) fn learn(&mut self, session: &mut Session<'_>) -> Result<()> {
+        if self.revision == session.revision() {
+            return Ok(());
+        }
+        let lists: Vec<InstanceId> = session
+            .instances()
+            .iter()
+            .filter(|i| i.kind == Kind::ForEach as u8 && session.lazy_rows(i.identity).is_some())
+            .map(|i| i.identity)
+            .collect();
+        self.facts.clear();
+        for id in lists {
+            self.facts.insert(id, session.row_facts(id)?);
+        }
+        Ok(())
+    }
+
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
         if self.revision == session.revision() {
             return Ok(());
@@ -286,6 +329,7 @@ impl PageLayout {
         }
         if !same {
             self.connect(session)?;
+            self.find_targets(session)?;
         }
         self.layout.tree.end_marks();
         self.revision = session.revision();
@@ -357,6 +401,8 @@ impl PageLayout {
             layout |= pager && scroll.value != next.value;
             scroll.value = next.value;
             scroll.elastic = next.elastic;
+            layout |= [scroll.inset_top, scroll.inset_bottom] != next.insets;
+            [scroll.inset_top, scroll.inset_bottom] = next.insets;
         }
         self.bound[e as usize].content = next.content;
         if layout {
@@ -422,26 +468,35 @@ impl PageLayout {
         let e = self.elements[index];
         self.lists.push(e);
         let tree = &mut self.layout.tree;
+        let facts = self.facts.get(&session.instances()[index].identity);
+        let hint = |at: usize| {
+            facts.and_then(|f| f.heights.get(at)).map_or(0.0, |&h| super::rows::stored(h))
+        };
         if !tree.is_lazy(e) {
-            let hint = session.instances()[index]
-                .properties
-                .slice(session.properties())
-                .and_then(|props| last(props, &[ROW_HEIGHT]))
-                .and_then(|v| session.values().double(v))
-                .filter(|h| (0.0..=i32::MAX as f64).contains(h))
-                .map_or(0.0, super::rows::stored);
             let rows = tree.make_lazy(e);
             rows.elements = vec![NIL; count];
-            rows.heights = vec![hint; count];
+            rows.heights = (0..count).map(hint).collect();
             tree.mark(e, true, ParentChange::None);
         }
         while tree.rows(e).count() < count {
             let end = tree.rows(e).count();
             tree.edit_rows(e, end, true);
+            tree.rows_mut(e).heights[end] = hint(end);
         }
         while tree.rows(e).count() > count {
             let end = tree.rows(e).count() - 1;
             tree.edit_rows(e, end, false);
+        }
+        let headers = facts.map_or(&[][..], |f| &f.sections);
+        if tree.rows(e).headers != headers {
+            let rows = tree.rows_mut(e);
+            rows.headers = headers.to_vec();
+            rows.request_reflow(0, usize::MAX, true);
+            for at in 0..tree.children(e).len() {
+                let row = tree.children(e)[at];
+                tree.invalidate(row);
+            }
+            tree.mark(e, true, ParentChange::None);
         }
         for element in tree.rows_mut(e).elements.iter_mut() {
             *element = NIL;

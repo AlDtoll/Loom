@@ -1,5 +1,7 @@
 mod changes;
 mod edits;
+mod row_facts;
+pub use row_facts::RowFacts;
 mod rows;
 use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;

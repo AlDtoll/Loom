@@ -188,11 +188,13 @@ fn main() {
                 page.scroll_by(target, 240.0);
             }
         }
-        let step = if scrolls {
-            Ok(session.is_some())
-        } else {
-            proof::step(&mut session, &bytes, frame)
-        };
+        let mut laid = Ok(());
+        let step = proof::step_with(&mut session, &bytes, frame, scrolls, |session| {
+            laid = page
+                .show(session, &mut page_layout::Cells, viewport)
+                .map_err(|e| format!("{e:?}"));
+            Ok(())
+        });
         match step {
             Ok(true) => {}
             Ok(false) => {
@@ -208,16 +210,15 @@ fn main() {
                 continue;
             }
         }
-        let open = session.as_mut().unwrap();
-        let outcome = (|| {
-            page.show(open, &mut page_layout::Cells, viewport).map_err(|e| format!("{e:?}"))?;
+        let open = session.as_ref().unwrap();
+        let outcome = laid.and_then(|()| {
             let mut got = Rows::new();
             own(&page, open, page.root(), "@0".to_owned(), &mut got);
             match difference(want, &got) {
                 Some(text) => Err(text),
                 None => Ok(got.len()),
             }
-        })();
+        });
         match outcome {
             Ok(count) => {
                 same += 1;

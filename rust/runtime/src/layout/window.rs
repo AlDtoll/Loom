@@ -13,6 +13,7 @@ const ROW_PADDING: f64 = 0.25;
 const LEAST_KEPT: f64 = 1.5;
 const PINNED_ROWS: usize = 160;
 const SETTLING_ROUNDS: usize = 10_000;
+const PUBLISHING_ROUNDS: usize = 4;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Margins {
@@ -199,10 +200,11 @@ fn wanted(
     };
     let ahead = margins.ahead(is_grid(tree, rows));
     let first = first_row(tree, rows, seen.top - seen.length * ahead);
-    if state.estimate == 0.0 && now.is_empty() {
-        return first as u32..(first + 1).min(count) as u32;
-    }
     let limit = seen.top + seen.length * (1.0 + ahead);
+    if state.estimate == 0.0 && now.is_empty() {
+        let shown = state.offsets.get(first).is_some_and(|&o| o <= limit);
+        return if shown { first as u32..first as u32 + 1 } else { now };
+    }
     let end = state.offsets.partition_point(|&o| o <= limit);
     if first >= end {
         return now;
@@ -388,12 +390,29 @@ impl PageLayout {
         host: &mut H,
         viewport: Size,
     ) -> Result<()> {
+        self.show_rows(session, host, viewport)?;
+        for _ in 0..PUBLISHING_ROUNDS {
+            if self.targets.is_empty() || !self.publish(session)? {
+                break;
+            }
+            self.show_rows(session, host, viewport)?;
+        }
+        Ok(())
+    }
+
+    fn show_rows<H: TextHost>(
+        &mut self,
+        session: &mut Session<'_>,
+        host: &mut H,
+        viewport: Size,
+    ) -> Result<()> {
         let mut held = std::mem::take(&mut self.held);
         for pin in &mut held {
             if self.layout.tree.is_live(pin.scroll) {
                 pin.offset = position(&self.layout.tree, pin.scroll);
             }
         }
+        self.learn(session)?;
         self.layout(session, host, viewport)?;
         held.retain_mut(|pin| self.restore(pin));
         let mut releases = true;
@@ -408,6 +427,7 @@ impl PageLayout {
                 session.step(&[Event::Rows(id, range)])?;
             }
             let mut pins = self.pins(viewport, 1, &held);
+            self.learn(session)?;
             self.layout(session, host, viewport)?;
             for pin in held.iter_mut().chain(&mut pins) {
                 self.restore(pin);

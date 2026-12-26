@@ -220,7 +220,17 @@ fn slots<'a>(
         .collect()
 }
 
-pub fn step<'a>(session: &mut Option<Session<'a>>, bytes: &'a [u8], frame: &[u8]) -> Result<bool> {
+fn step<'a>(session: &mut Option<Session<'a>>, bytes: &'a [u8], frame: &[u8]) -> Result<bool> {
+    step_with(session, bytes, frame, false, |_| Ok(()))
+}
+
+pub fn step_with<'a>(
+    session: &mut Option<Session<'a>>,
+    bytes: &'a [u8],
+    frame: &[u8],
+    scrolls: bool,
+    settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
+) -> Result<bool> {
     let mut r = Reader {
         bytes: frame,
         nodes: Vec::new(),
@@ -273,12 +283,14 @@ pub fn step<'a>(session: &mut Option<Session<'a>>, bytes: &'a [u8], frame: &[u8]
                         s.step(&[Event::Handler(name, args)]).map_err(err)?;
                     }
                     "observe" | "idle" => s.step(&[]).map_err(err)?,
+                    "scrollIfPresent" if scrolls => s.step(&[]).map_err(err)?,
                     other => return Err(format!("unsupported event {other}")),
                 }
             }
             Ok(())
         },
     )?;
+    settle(session.as_mut().ok_or("missing session")?)?;
     let s = session.as_ref().unwrap();
     let fields = r.record(expected)?;
     if fields.len() != s.state().len() {

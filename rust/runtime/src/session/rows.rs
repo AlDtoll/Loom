@@ -3,8 +3,8 @@ use super::*;
 pub(super) struct List {
     pub(super) count: u32,
     pub(super) window: Range<u32>,
-    instance: u32,
-    items: Value,
+    pub(super) instance: u32,
+    pub(super) items: Value,
 }
 
 impl Turn<'_, '_> {
@@ -20,7 +20,7 @@ impl Turn<'_, '_> {
         false
     }
 
-    fn row(
+    pub(super) fn row(
         &mut self,
         node: Node,
         items: Value,
@@ -138,28 +138,35 @@ impl Session<'_> {
             .ok_or(Error::InvalidReference)?
             .to_vec();
         let mark = self.frame.arena.mark();
-        let result = (|| {
-            let mut turn = Turn {
-                ids: Identities::new(1),
-                windows: HashMap::new(),
-                animation_ms: 0,
-                action_steps: 0,
-                exclusive: None,
-                target: None,
-                doc: &self.document,
-                hosts: &self.hosts,
-                trust: self.trust,
-                state: &mut self.frame,
-                budget: Budget::frame(),
-            };
+        let result = self.with_turn(|turn| {
             let mut keys = Vec::with_capacity(range.len());
             for i in range {
                 turn.state.reads.clear();
                 keys.push(turn.row(node, items, i, &mut scope)?);
             }
             Ok(visit(turn.values(), &keys))
-        })();
+        });
         self.frame.arena.rewind(mark);
         result
+    }
+
+    pub(super) fn with_turn<R>(
+        &mut self,
+        work: impl FnOnce(&mut Turn<'_, '_>) -> Result<R>,
+    ) -> Result<R> {
+        let mut turn = Turn {
+            ids: Identities::new(1),
+            windows: HashMap::new(),
+            animation_ms: 0,
+            action_steps: 0,
+            exclusive: None,
+            target: None,
+            doc: &self.document,
+            hosts: &self.hosts,
+            trust: self.trust,
+            state: &mut self.frame,
+            budget: Budget::frame(),
+        };
+        work(&mut turn)
     }
 }
