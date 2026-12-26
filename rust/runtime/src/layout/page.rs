@@ -288,6 +288,10 @@ impl PageLayout {
         self.elements.get(instance).copied()
     }
 
+    pub(super) fn instance_of(&self, element: u32) -> u32 {
+        self.bound[element as usize].instance
+    }
+
     pub(super) fn identity(&self, element: u32) -> InstanceId {
         self.bound[element as usize].identity
     }

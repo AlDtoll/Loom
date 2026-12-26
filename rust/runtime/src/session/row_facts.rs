@@ -11,6 +11,9 @@ pub struct RowFacts {
     pub keys: Vec<u64>,
     pub sections: Vec<usize>,
     pub heights: Vec<f64>,
+    pub sticky: Vec<usize>,
+    pub sticky_nodes: Vec<u32>,
+    pub fixed: bool,
 }
 
 fn property(doc: &Document<'_>, node: &Node, key: u16) -> Option<PropertyValue> {
@@ -40,6 +43,38 @@ fn has_header(doc: &Document<'_>, id: NodeId, depth: usize) -> Result<bool> {
     Ok(false)
 }
 
+fn sticky_nodes(
+    doc: &Document<'_>,
+    values: Values<'_>,
+    id: NodeId,
+    nodes: &mut Vec<u32>,
+    depth: usize,
+) -> Result<bool> {
+    if depth > TEMPLATE_DEPTH {
+        return Err(Error::Limit("element depth"));
+    }
+    let node = doc.tree.node(id).ok_or(Error::InvalidReference)?;
+    if !matches!(node.kind, 15 | 19 | 28) {
+        let found = property(doc, node, STICKY);
+        if let Some(value) = found {
+            let never = matches!(value, PropertyValue::Constant(v) if !values.truth(v)?);
+            if !never {
+                nodes.push(id.0);
+            }
+        }
+        return Ok(found.is_some());
+    }
+    let children = node
+        .children
+        .slice(&doc.tree.children)
+        .ok_or(Error::InvalidReference)?;
+    let mut found = false;
+    for &child in children {
+        found |= sticky_nodes(doc, values, child, nodes, depth + 1)?;
+    }
+    Ok(found)
+}
+
 impl Turn<'_, '_> {
     fn resolved(&mut self, value: PropertyValue, scope: &[Value]) -> Result<Value> {
         match value {
@@ -55,7 +90,13 @@ impl Turn<'_, '_> {
         }
     }
 
-    fn section(&mut self, id: NodeId, scope: &mut Vec<Value>, depth: usize) -> Result<Option<bool>> {
+    fn header(
+        &mut self,
+        id: NodeId,
+        key: u16,
+        scope: &mut Vec<Value>,
+        depth: usize,
+    ) -> Result<Option<Value>> {
         self.budget.charge(1)?;
         if !has_header(self.doc, id, depth)? {
             return Ok(None);
@@ -73,7 +114,7 @@ impl Turn<'_, '_> {
                 let value = self.resolved(condition, scope)?;
                 let branch = usize::from(!self.values().truth(value)?);
                 match children.get(branch) {
-                    Some(&child) => self.section(child, scope, depth + 1)?,
+                    Some(&child) => self.header(child, key, scope, depth + 1)?,
                     None => None,
                 }
             }
@@ -91,23 +132,31 @@ impl Turn<'_, '_> {
                 }
                 let mut found = None;
                 for &child in children {
-                    found = self.section(child, scope, depth + 1)?;
+                    found = self.header(child, key, scope, depth + 1)?;
                     if found.is_some() {
                         break;
                     }
                 }
                 found
             }
-            _ => match property(doc, &node, SECTION) {
-                Some(value) => {
-                    let value = self.resolved(value, scope)?;
-                    Some(self.values().truth(value)?)
-                }
+            _ => match property(doc, &node, key) {
+                Some(value) => Some(self.resolved(value, scope)?),
                 None => None,
             },
         };
         scope.resize(base, Value::Null);
         Ok(found)
+    }
+}
+
+impl Turn<'_, '_> {
+    fn first_header(&mut self, children: &[NodeId], key: u16, scope: &mut Vec<Value>) -> Result<Option<Value>> {
+        for &child in children {
+            if let Some(value) = self.header(child, key, scope, 0)? {
+                return Ok(Some(value));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -128,10 +177,12 @@ impl Session<'_> {
             .ok_or(Error::InvalidReference)?
             .to_vec();
         let mut headed = false;
+        let mut facts = RowFacts::default();
+        let mut sticks = false;
         for &child in &children {
             headed |= has_header(&self.document, child, 0)?;
+            sticks |= sticky_nodes(&self.document, self.values(), child, &mut facts.sticky_nodes, 0)?;
         }
-        let mut facts = RowFacts::default();
         let mut scope = instance
             .locals
             .slice(&self.frame.locals)
@@ -152,13 +203,18 @@ impl Session<'_> {
                 if !headed {
                     continue;
                 }
-                for &child in &children {
-                    if let Some(section) = turn.section(child, &mut scope, 0)? {
-                        if section {
-                            facts.sections.push(index as usize);
-                        }
-                        break;
-                    }
+                if sticks && let Some(value) = turn.first_header(&children, STICKY, &mut scope)?
+                    && turn.values().truth(value)?
+                {
+                    facts.fixed |= matches!(value, Value::String(id) if turn.values().string(id)? == "fixed");
+                    facts.sticky.push(index as usize);
+                    facts.sections.push(index as usize);
+                    continue;
+                }
+                if let Some(value) = turn.first_header(&children, SECTION, &mut scope)?
+                    && turn.values().truth(value)?
+                {
+                    facts.sections.push(index as usize);
                 }
             }
             Ok(())
