@@ -162,48 +162,91 @@ impl<'a> Fields<'a> for Object<'a> {
             .transpose()
     }
 }
-fn value<'a>(s: &mut Scanner<'a>, depth: usize) -> Option<Value<'a>> {
-    Some(
-        match s.read_value_start(depth > 0, NumberMode::Exact, false)? {
-            ValueStart::Null => Value::Null,
-            ValueStart::Bool(b) => Value::Bool(b),
-            ValueStart::String(t) => Value::Text(t),
-            ValueStart::Number(n) => Value::Number(match n {
-                Number::Int(i) => i as f64,
-                Number::Double(v) => v,
-            }),
-            ValueStart::Object => {
-                let mut object = Object::new();
-                if !s.take(b'}') {
-                    loop {
-                        let k = s.read_string(false)?;
-                        if !s.take_member_separator() {
-                            return None;
-                        }
-                        let field = value(s, depth - 1)?;
-                        object.0.push((k, field));
-                        if s.take_container_end(b'}', true)? {
-                            break;
-                        }
+fn foundation_number(raw: &[u8]) -> Option<()> {
+    let literal = raw.strip_prefix(b"-").unwrap_or(raw);
+    let end = literal
+        .iter()
+        .position(|b| matches!(b, b'e' | b'E'))
+        .unwrap_or(literal.len());
+    let mut mantissa = &literal[..end];
+    let exponent = if end == literal.len() {
+        0
+    } else {
+        let suffix = literal.get(end + 1..)?;
+        if suffix.len() > 4 {
+            return None;
+        }
+        std::str::from_utf8(suffix).ok()?.parse::<i32>().ok()?
+    };
+    if mantissa.starts_with(b"0.") {
+        mantissa = &mantissa[1..];
+    }
+    let point = mantissa.iter().position(|&b| b == b'.');
+    let digits = mantissa.len() - usize::from(point.is_some());
+    if digits > 17 {
+        let fraction = point.map_or(0, |at| mantissa.len() - at - 1);
+        i8::try_from(exponent.checked_sub(i32::try_from(fraction).ok()?)?).ok()?;
+    }
+    Some(())
+}
+
+fn value<'a>(s: &mut Scanner<'a>, data: &'a [u8], depth: usize) -> Option<Value<'a>> {
+    let start = s.cursor();
+    let token = s.read_value_start(depth > 0, NumberMode::Exact, false);
+    if cfg!(target_vendor = "apple") && matches!(data.get(start), Some(b'-' | b'0'..=b'9')) {
+        let raw = data.get(start..s.cursor())?;
+        if raw.len() > 17 {
+            foundation_number(raw)?;
+        }
+        if token.is_none()
+            && raw.starts_with(b"-")
+            && raw.len() <= 16384
+            && raw.iter().any(|c| matches!(c, b'e' | b'E'))
+            && std::str::from_utf8(raw).ok()?.parse::<f64>().ok()? == f64::NEG_INFINITY
+        {
+            foundation_number(raw)?;
+            return Some(Value::Null);
+        }
+    }
+    Some(match token? {
+        ValueStart::Null => Value::Null,
+        ValueStart::Bool(b) => Value::Bool(b),
+        ValueStart::String(t) => Value::Text(t),
+        ValueStart::Number(n) => Value::Number(match n {
+            Number::Int(i) => i as f64,
+            Number::Double(v) => v,
+        }),
+        ValueStart::Object => {
+            let mut object = Object::new();
+            if !s.take(b'}') {
+                loop {
+                    let k = s.read_string(false)?;
+                    if !s.take_member_separator() {
+                        return None;
+                    }
+                    let field = value(s, data, depth - 1)?;
+                    object.0.push((k, field));
+                    if s.take_container_end(b'}', true)? {
+                        break;
                     }
                 }
-                object.finish();
-                Value::Object(object)
             }
-            ValueStart::Array => {
-                let mut list = Vec::new();
-                if !s.take(b']') {
-                    loop {
-                        list.push(value(s, depth - 1)?);
-                        if s.take_container_end(b']', true)? {
-                            break;
-                        }
+            object.finish();
+            Value::Object(object)
+        }
+        ValueStart::Array => {
+            let mut list = Vec::new();
+            if !s.take(b']') {
+                loop {
+                    list.push(value(s, data, depth - 1)?);
+                    if s.take_container_end(b']', true)? {
+                        break;
                     }
                 }
-                Value::Array(list)
             }
-        },
-    )
+            Value::Array(list)
+        }
+    })
 }
 fn foundation_string_bytes(data: &[u8]) -> Option<String> {
     let mut rest = data;
@@ -241,7 +284,7 @@ fn owned_object(o: Object<'_>) -> Object<'static> {
 pub fn parse(data: &[u8], depth: usize) -> Result<Object<'_>> {
     let mut scanner = Scanner::new(data, true);
     scanner.skip_whitespace();
-    if let Some(v) = value(&mut scanner, depth.min(128)) {
+    if let Some(v) = value(&mut scanner, data, depth.min(128)) {
         scanner.skip_whitespace();
         if scanner.is_at_end() {
             match v {

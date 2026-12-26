@@ -178,6 +178,12 @@ def fixtures():
                     yield base64.b64encode(json.dumps(case).encode())
         return
     yield from seeds
+    if args.stage=="payload":
+        base=base64.b64decode(seeds[2])
+        for token in ("0e29999999999999999","0e000000000000001","0e0000000000000001","-1e309","1e309",
+                      "0.12345678901234567e-129","0.123456789012345678e-110","0.123456789012345678e-111",
+                      "123456789012345678e127","123456789012345678e128","0.12345678901234e-0100"):
+            yield base64.b64encode(b'{"extra":'+token.encode()+b','+base[1:])
     if args.stage in ("limits","payload"):
         return
     if args.stage=="scene":
