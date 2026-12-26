@@ -1,4 +1,4 @@
-use super::{Scene, Shape, Surface};
+use super::{Fill, Scene, Shape, Surface};
 use gpui::{Bounds, Pixels};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,13 +35,15 @@ pub(super) fn changed(old: &Scene, new: &Scene, surface: Surface) -> Damage {
     }
     let before = old.items();
     let after = new.items();
-    if old.stops() != new.stops()
+    if !old.cycles_alike(new)
+        || !old.parts_alike(new)
         || before.iter().chain(after).any(|item| {
             !matches!(
                 item.shape,
                 Shape::Specks(..)
                     | Shape::Quad(..)
                     | Shape::Shadow(..)
+                    | Shape::Path(..)
                     | Shape::Image(..)
                     | Shape::Text(..)
             )
@@ -49,7 +51,6 @@ pub(super) fn changed(old: &Scene, new: &Scene, surface: Surface) -> Damage {
     {
         return Damage::Full;
     }
-    let (before, after) = differing(before, after);
     let mut region: Option<Bounds<Pixels>> = None;
     let mut include = |bounds: Bounds<Pixels>, clip| {
         let bounds = bounds.intersect(&clip);
@@ -58,6 +59,28 @@ pub(super) fn changed(old: &Scene, new: &Scene, surface: Surface) -> Damage {
         }
     };
     let painted = |bounds| super::super::as_painted(bounds, surface.scale);
+    if old.stops() != new.stops() {
+        for (scene, other) in [(old, new), (new, old)] {
+            for item in scene.items() {
+                let (Shape::Quad(_, _, fill, ..) | Shape::Path(_, fill)) = &item.shape else {
+                    continue;
+                };
+                let Fill::Gradient { start, len, .. } = *fill else {
+                    continue;
+                };
+                let range = start as usize..start as usize + len as usize;
+                if scene.stops().get(range.clone()) == other.stops().get(range) {
+                    continue;
+                }
+                match &item.shape {
+                    Shape::Quad(bounds, ..) => include(painted(*bounds), item.clip),
+                    Shape::Path(outline, _) => include(outline.area, item.clip),
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+    let (before, after) = differing(before, after);
     if let ([a], [b]) = (before, after)
         && a.clip == b.clip
         && let (Shape::Specks(old), Shape::Specks(new)) = (&a.shape, &b.shape)
@@ -71,10 +94,12 @@ pub(super) fn changed(old: &Scene, new: &Scene, surface: Surface) -> Damage {
             match &item.shape {
                 Shape::Quad(bounds, ..) => include(painted(*bounds), item.clip),
                 Shape::Image(draw) => include(draw.bounds, item.clip),
-                Shape::Shadow(..) => match super::super::layer::drawn(item) {
-                    Some(b) => include(b, item.clip),
-                    None => return Damage::Full,
-                },
+                Shape::Shadow(..) | Shape::Path(..) | Shape::Text(..) => {
+                    match super::super::layer::drawn(item) {
+                        Some(b) => include(b, item.clip),
+                        None => return Damage::Full,
+                    }
+                }
                 Shape::Specks(values) => {
                     for speck in values {
                         include(painted(speck.bounds()), item.clip);

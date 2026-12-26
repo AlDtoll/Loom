@@ -1023,3 +1023,65 @@ fn blocks_wait_for_the_last_retained_window_to_release_them() {
         .unwrap();
     assert!(!text::batch::has_line(handle, 0));
 }
+
+#[test]
+fn damage_contains_every_changed_pixel_of_text_outlines_and_gradient_stops() {
+    let _guard = media::tests::exclusive();
+    for scale in [1., 1.5, 2.] {
+        let mut capture = Capture::open(160., 96., scale).unwrap();
+        let mut presenter = Presenter::default();
+        let mut fixture = Fixture::read(
+            "quad 0 0 160 96 0 ffffffff 0 00000000\ntext 8 20 12 .SystemUIFont café ffb550ff Loom aaffffff\ngradient 10 54 65 24 5 000000ff 0 00000000 90 0 884400ff 1 aa88ccff\npathFill 01114 ee4422ff 0 98 12 116 12 116 46 98 46",
+        );
+        fixture.prepare_resources().unwrap();
+        let surface = Surface {
+            width: 160.,
+            height: 96.,
+            scale,
+            effects: false,
+        };
+        let mut revision = Revision {
+            session: 1,
+            display: 1,
+            resources: 1,
+        };
+        let mut previous = capture.render(revision, fixture.list()).unwrap().unwrap();
+        assert_eq!(
+            presenter.update(surface, revision, fixture.list()),
+            Ok(Damage::Full)
+        );
+        for i in 0..4 {
+            match i {
+                0 => fixture.text[0].x += 7.25,
+                1 => fixture.paths[0].transform.ty += 12.,
+                2 => fixture.stops[0].color = 0x0000aaff,
+                _ => fixture.paths[0].color = 0x112244ff,
+            }
+            revision.display += 1;
+            let damage = presenter.update(surface, revision, fixture.list()).unwrap();
+            let Damage::Pixels {
+                left,
+                top,
+                right,
+                bottom,
+            } = damage
+            else {
+                panic!("change {i}: {damage:?}")
+            };
+            let image = capture.render(revision, fixture.list()).unwrap().unwrap();
+            let mut count = 0;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                if previous.get_pixel(x, y) != pixel {
+                    assert!(
+                        x >= left && x < right && y >= top && y < bottom,
+                        "change {i} at {scale}x, {x} {y} outside {damage:?}"
+                    );
+                    count += 1;
+                }
+            }
+            assert!(count > 0);
+            assert!(right - left < image.width() || bottom - top < image.height());
+            previous = image;
+        }
+    }
+}
