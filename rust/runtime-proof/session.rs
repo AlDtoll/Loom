@@ -220,7 +220,7 @@ fn slots<'a>(
         .collect()
 }
 
-fn step<'a>(session: &mut Option<Session<'a>>, bytes: &'a [u8], frame: &[u8]) -> Result<bool> {
+pub fn step<'a>(session: &mut Option<Session<'a>>, bytes: &'a [u8], frame: &[u8]) -> Result<bool> {
     let mut r = Reader {
         bytes: frame,
         nodes: Vec::new(),

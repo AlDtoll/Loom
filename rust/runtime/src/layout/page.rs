@@ -246,6 +246,10 @@ impl PageLayout {
         self.elements.get(instance).copied()
     }
 
+    pub fn instance(&self, element: u32) -> Option<u32> {
+        self.bound.get(element as usize).map(|b| b.instance)
+    }
+
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
         if self.revision == session.revision() {
             return Ok(());
