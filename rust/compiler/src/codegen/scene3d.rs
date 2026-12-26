@@ -291,6 +291,10 @@ impl Codegen<'_> {
                     return Err(error("Model(\"asset.usdz\") needs an asset name", Some(loc)));
                 }
             }
+            "Emitter3D" => {
+                set_field("kind", string("emitter"), &mut fields);
+                set_field("emitter", emitter(args, loc)?, &mut fields);
+            }
             "Group" => {
                 set_field("kind", string("group"), &mut fields);
                 if !args.is_empty() {
@@ -303,7 +307,7 @@ impl Codegen<'_> {
                 }
                 return Err(error(
                     format!(
-                        "only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); {name} is not a 3D node"
+                        "only Mesh, Light, Voxels, Terrain, Model, GlyphGrass, NavGrid, Particles3D, Emitter3D, Sprites3D, Group, Panel3D, for, if and components go inside Scene3D(camera:); {name} is not a 3D node"
                     ),
                     Some(loc),
                 ));
@@ -345,6 +349,23 @@ impl Codegen<'_> {
         let mut rest = Vec::new();
         for m in modifiers {
             match m.name.as_str() {
+                "meshes" => {
+                    let mut record = Fields::new();
+                    for a in &m.args {
+                        if let (Some(label @ ("hide" | "show")), ArgValue::Expr(e)) = (a.label.as_deref(), &a.value)
+                            && !record.iter().any(|(k, _)| k == label)
+                        {
+                            record.push((label.to_owned(), e.clone()));
+                        } else {
+                            return Err(error(
+                                ".meshes takes hide: and show: lists of glTF mesh node names or \"prefix.*\"",
+                                Some(m.loc),
+                            ));
+                        }
+                    }
+                    set_field("meshes", Ast::Record(record), &mut fields);
+                    continue;
+                }
                 "play" => {
                     let mut play = Vec::new();
                     for (i, a) in m.args.iter().enumerate() {
@@ -413,4 +434,114 @@ impl Codegen<'_> {
         }
         Ok((rest, fields))
     }
+}
+
+fn emitter(args: &[Arg], loc: Location) -> Result<Ast> {
+    const LABELS: &[&str] = &[
+        "image",
+        "frames",
+        "fps",
+        "rate",
+        "life",
+        "velocity",
+        "direction",
+        "across",
+        "spread",
+        "area",
+        "from",
+        "gravity",
+        "fields",
+        "size",
+        "sizeCurve",
+        "color",
+        "variation",
+        "colorCurve",
+        "opacityCurve",
+        "intensity",
+        "angle",
+        "stretch",
+        "facing",
+        "blend",
+        "warmUp",
+        "speed",
+        "seed",
+    ];
+    let mut fields = Fields::new();
+    for a in args {
+        let loc = a.loc.unwrap_or(loc);
+        let (label, mut e) = match (a.label.as_deref(), &a.value) {
+            (Some(label), ArgValue::Expr(e)) if LABELS.contains(&label) && !fields.iter().any(|(k, _)| k == label) => {
+                (label, e.clone())
+            }
+            _ => return Err(error(format!("Emitter3D takes {}:", sorted(LABELS).join(":, ")), Some(loc))),
+        };
+        let fail = |msg: String| error(msg, Some(loc));
+        let choices = match label {
+            "blend" => Some(["additive", "alpha"]),
+            "from" => Some(["surface", "volume"]),
+            _ => None,
+        };
+        if let Some([first, second]) = choices {
+            if let Ast::EnumCase(name) = &e {
+                e = Ast::Literal(Value::string(name));
+            }
+            if let Ast::Literal(v) = &e
+                && ![Some(first), Some(second)].contains(&v.as_str())
+            {
+                return Err(fail(format!("Emitter3D({label}:) is \"{first}\" or \"{second}\"")));
+            }
+        }
+        let max = match label {
+            "fps" => Some(120),
+            "rate" => Some(10000),
+            "spread" => Some(180),
+            "stretch" => Some(10),
+            "warmUp" => Some(30),
+            "speed" => Some(20),
+            _ => None,
+        };
+        if let (Some(max), Ast::Literal(v)) = (max, &e)
+            && !v.as_double().is_some_and(|d| (0.0..=f64::from(max)).contains(&d))
+        {
+            return Err(fail(format!("Emitter3D({label}:) is 0…{max}")));
+        }
+        if label == "direction"
+            && let Ast::Literal(v) = &e
+            && v.as_str() != Some("random")
+        {
+            return Err(fail("Emitter3D(direction:) is [x, y, z] or \"random\"".into()));
+        }
+        if label == "fields"
+            && let Ast::List(items) = &e
+        {
+            if items.len() > 4 {
+                return Err(fail(format!("Emitter3D takes at most 4 fields, got {}", items.len())));
+            }
+            for item in items {
+                let Ast::Record(field) = item else { continue };
+                for (key, value) in field {
+                    if !matches!(key.as_str(), "kind" | "at" | "axis" | "strength" | "size") {
+                        return Err(fail("Emitter3D fields take at, axis, kind, size, strength".into()));
+                    }
+                    if key == "kind"
+                        && let Ast::Literal(v) = value
+                        && !matches!(v.as_str(), Some("radial" | "vortex"))
+                    {
+                        return Err(fail("Emitter3D field kind is \"radial\" or \"vortex\"".into()));
+                    }
+                }
+            }
+        }
+        if label.ends_with("Curve")
+            && let Ast::List(keys) = &e
+            && keys.len() > 16
+        {
+            return Err(fail(format!("Emitter3D({label}:) takes at most 16 [time, value] keys, got {}", keys.len())));
+        }
+        fields.push((label.to_owned(), e));
+    }
+    if !fields.iter().any(|(label, _)| label == "image") {
+        return Err(error("Emitter3D needs image: the name of a picture", Some(loc)));
+    }
+    Ok(Ast::Record(fields))
 }

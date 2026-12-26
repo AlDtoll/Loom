@@ -374,6 +374,35 @@ impl Codegen<'_> {
                 props.push(Prop::new(PropKey::Audio, self.prop_value(&Ast::Record(fields), scope)?));
                 return Ok(());
             }
+            "rowPin" => {
+                let mut fields = Vec::new();
+                for a in &m.args {
+                    let loc = a.loc.or(Some(m.loc));
+                    let (
+                        Some(label @ ("id" | "from" | "to" | "until" | "line" | "edge" | "top" | "bottom" | "level")),
+                        ArgValue::Expr(value),
+                    ) = (a.label.as_deref(), &a.value)
+                    else {
+                        return Err(error(
+                            "rowPin takes id:, from:, to: or until:, line:, edge:, top:, bottom: and level:",
+                            loc,
+                        ));
+                    };
+                    if label == "edge" && matches!(value, Ast::EnumCase(c) if c != "top" && c != "bottom") {
+                        return Err(error("rowPin edge is .top or .bottom", loc));
+                    }
+                    fields.push((label.to_owned(), value.clone()));
+                }
+                let has = |name: &str| fields.iter().any(|(label, _)| label == name);
+                if has("to") && has("until") {
+                    return Err(error("rowPin ends at to: or before until:, not both", Some(m.loc)));
+                }
+                if !has("from") {
+                    return Err(error("rowPin needs the key of its first row: rowPin(from: row.k)", Some(m.loc)));
+                }
+                props.push(Prop::new(PropKey::RowPin, self.prop_value(&Ast::Record(fields), scope)?));
+                return Ok(());
+            }
             "scrollPath" => {
                 let mut fields = Vec::new();
                 for a in &m.args {
