@@ -297,3 +297,38 @@ fn testSpriteReturnsAfterAMissingFrame() {
     s.frame(&[], 0., false, false);
     assert_eq!(s.picture(id).unwrap().unit.unwrap()[2], 0.5);
 }
+#[test]
+fn lastPoseOfEachSurvivingSpriteIsShown() {
+    let mut s = Sprites::default();
+    let k = s.sheet(SpriteSheet::new("s", [1, 1], 1, vec![]), [1, 1]);
+    let a = s.insert(k).unwrap();
+    let b = s.insert(k).unwrap();
+    let p = |id, x| SpriteCommand::Pose {
+        id,
+        position: [x, 4.],
+        rotation: [0., 1.],
+        scale: 3.,
+        center: [1., 2.],
+    };
+    assert_eq!(
+        s.frame(
+            &[
+                p(a, 1.),
+                p(b, 2.),
+                p(a, 3.),
+                p(b, 4.),
+                SpriteCommand::Remove(a)
+            ],
+            0.,
+            false,
+            false
+        )
+        .poses,
+        [(b, [11., 10., 0., 1.])]
+    );
+    assert_eq!(
+        s.frame(&[p(b, 1.)], 0., false, false).poses,
+        [(b, [2., 10., 0., 1.])]
+    );
+    assert!(s.frame(&[], 0., false, false).poses.is_empty());
+}

@@ -456,3 +456,42 @@ fn testControllerWalksOnTheGroundAndJumps() {
     assert!(c.state.grounded);
     assert!(c.state.facing >= 0.);
 }
+#[test]
+fn testPlatformerActionsKeepTheirTargetsAfterRemovingAndAddingControllers() {
+    let make = |id| {
+        Controller::new(
+            BodyFilter {
+                id,
+                category: 1,
+                mask: u32::MAX,
+            },
+            [8.; 2],
+            50.,
+            [0.; 2],
+            false,
+            |_| None,
+        )
+        .unwrap()
+    };
+    let mut runners = Controllers::default();
+    for i in 0..3 {
+        runners.set(make(i));
+    }
+    let velocity = |r: &Controllers, id| r.get(id).map(|c| c.record([0.; 2], 50.).velocity[0]);
+    assert_eq!(velocity(&runners, 2), Some(0.));
+    runners.remove(1);
+    assert_eq!(velocity(&runners, 1), None);
+    runners
+        .get_mut(2)
+        .unwrap()
+        .set_velocity([42., 0.], 50., false);
+    assert_eq!(velocity(&runners, 2), Some(42.));
+    assert_eq!(velocity(&runners, 0), Some(0.));
+    runners.set(make(1));
+    runners
+        .get_mut(1)
+        .unwrap()
+        .set_velocity([-30., 0.], 50., false);
+    assert_eq!(velocity(&runners, 1), Some(-30.));
+    assert_eq!(velocity(&runners, 2), Some(42.));
+}

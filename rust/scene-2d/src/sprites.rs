@@ -57,12 +57,15 @@ struct Slot {
     flip: Option<bool>,
     body_flip: bool,
     body_mode: Option<usize>,
+    stationary: bool,
     playing: bool,
     shown: Option<(i32, bool)>,
+    pose_index: usize,
 }
 #[derive(Default)]
 pub struct Sprites {
     sheets: Vec<(SpriteSheet, [i64; 2])>,
+    locomotion: Vec<[Option<usize>; 2]>,
     slots: Vec<Option<Slot>>,
     active: Vec<u64>,
     dirty: Vec<usize>,
@@ -72,6 +75,8 @@ pub struct Sprites {
 impl Sprites {
     pub fn sheet(&mut self, sheet: SpriteSheet, size: [i64; 2]) -> usize {
         let id = self.sheets.len();
+        self.locomotion
+            .push([sheet.clip_index("idle"), sheet.clip_index("walk")]);
         self.sheets.push((sheet, size));
         id
     }
@@ -99,10 +104,12 @@ impl Sprites {
             flip: None,
             body_flip: false,
             body_mode: None,
+            stationary: false,
             playing: true,
             shown: None,
+            pose_index: usize::MAX,
         }));
-        if id % 64 == 0 {
+        if id.is_multiple_of(64) {
             self.active.push(0)
         }
         self.queued.push(false);
@@ -176,6 +183,7 @@ impl Sprites {
                 });
             }
         };
+        let mut removed = false;
         for command in commands {
             use SpriteCommand::*;
             let id = match command {
@@ -197,18 +205,24 @@ impl Sprites {
                     center,
                     ..
                 } => {
-                    self.output.poses.push((
-                        id,
-                        [
-                            position[0] as f64 * scale as f64 - center[0],
-                            position[1] as f64 * scale as f64 - center[1],
-                            rotation[0] as f64,
-                            rotation[1] as f64,
-                        ],
-                    ));
+                    let pose = [
+                        position[0] as f64 * scale as f64 - center[0],
+                        position[1] as f64 * scale as f64 - center[1],
+                        rotation[0] as f64,
+                        rotation[1] as f64,
+                    ];
+                    if let Some((owner, last)) = self.output.poses.get_mut(slot.pose_index)
+                        && *owner == id
+                    {
+                        *last = pose;
+                    } else {
+                        slot.pose_index = self.output.poses.len();
+                        self.output.poses.push((id, pose));
+                    }
                     continue;
                 }
                 Remove(_) => {
+                    removed = true;
                     self.slots[id] = None;
                     self.active[id / 64] &= !(1u64 << (id % 64));
                 }
@@ -241,15 +255,14 @@ impl Sprites {
                     ..
                 } => {
                     slot.body_flip = facing < 0.;
-                    slot.body_mode = mode
-                        .or(if walking {
-                            Some("walk")
-                        } else if sheet.clip_index("walk") == Some(slot.animator.clip() as usize) {
-                            Some("idle")
-                        } else {
-                            None
-                        })
-                        .and_then(|m| sheet.clip_index(m));
+                    slot.stationary = mode.is_none() && !walking;
+                    slot.body_mode = if let Some(mode) = mode {
+                        sheet.clip_index(mode)
+                    } else if walking {
+                        self.locomotion[slot.sheet][1]
+                    } else {
+                        None
+                    };
                 }
                 Play { clip, restart, .. } => {
                     if let Some(k) = sheet.clip_index(clip) {
@@ -262,6 +275,11 @@ impl Sprites {
                 self.queued[id] = true;
                 self.dirty.push(id)
             }
+        }
+        if removed {
+            self.output
+                .poses
+                .retain(|(id, _)| self.slots[*id].is_some());
         }
         for &id in &self.dirty {
             self.active[id / 64] |= 1u64 << (id % 64);
@@ -276,8 +294,14 @@ impl Sprites {
                 };
                 let sheet = &self.sheets[slot.sheet].0;
                 let before = slot.animator.frame(sheet);
+                let [idle, walk] = self.locomotion[slot.sheet];
+                let mode = if slot.stationary && walk == Some(slot.animator.clip() as usize) {
+                    idle
+                } else {
+                    slot.body_mode
+                };
                 if slot.explicit.is_none()
-                    && let Some(k) = slot.body_mode
+                    && let Some(k) = mode
                     && k != slot.animator.clip() as usize
                     && (sheet
                         .clips

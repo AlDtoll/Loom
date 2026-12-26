@@ -122,3 +122,73 @@ impl Controller {
         world.move_body(self.filter.id, v, v != [0.; 2]);
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControllerRecord {
+    pub position: [f64; 2],
+    pub velocity: [f64; 2],
+    pub grounded: bool,
+    pub state: &'static str,
+    pub facing: i32,
+    pub wall: i64,
+    pub coyote: f64,
+}
+impl Controller {
+    pub fn record(&self, position: [f32; 2], scale: f32) -> ControllerRecord {
+        let coords = |p: [f32; 2]| p.map(|x| ((x * scale) as f64 * 10.).round() / 10.);
+        ControllerRecord {
+            position: coords(position),
+            velocity: coords(self.state.velocity),
+            grounded: self.state.grounded,
+            state: self.state.mode.name(),
+            facing: if self.state.facing < 0. { -1 } else { 1 },
+            wall: self.state.wall as i64,
+            coyote: (self.state.coyote as f64 * 1000.).round() / 1000.,
+        }
+    }
+    pub fn set_velocity(&mut self, v: [f32; 2], scale: f32, add: bool) -> bool {
+        if !v.iter().all(|v| v.is_finite()) || !scale.is_finite() || scale <= 0. {
+            return false;
+        }
+        for (speed, input) in self.state.velocity.iter_mut().zip(v) {
+            let n = input.clamp(-20000., 20000.) / scale;
+            *speed = if add { *speed + n } else { n }
+        }
+        if self.state.velocity[1] < 0. {
+            self.state.grounded = false
+        }
+        true
+    }
+}
+#[derive(Default)]
+pub struct Controllers {
+    order: Vec<Controller>,
+    indices: std::collections::HashMap<i32, usize>,
+}
+impl Controllers {
+    pub fn set(&mut self, c: Controller) {
+        let i = self.indices.entry(c.filter.id).or_insert(self.order.len());
+        if *i == self.order.len() {
+            self.order.push(c)
+        } else {
+            self.order[*i] = c
+        }
+    }
+    pub fn get(&self, id: i32) -> Option<&Controller> {
+        self.order.get(*self.indices.get(&id)?)
+    }
+    pub fn get_mut(&mut self, id: i32) -> Option<&mut Controller> {
+        self.order.get_mut(*self.indices.get(&id)?)
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Controller> {
+        self.order.iter_mut()
+    }
+    pub fn remove(&mut self, id: i32) -> Option<Controller> {
+        let i = self.indices.remove(&id)?;
+        let c = self.order.remove(i);
+        for (k, shifted) in self.order[i..].iter().enumerate() {
+            self.indices.insert(shifted.filter.id, i + k);
+        }
+        Some(c)
+    }
+}
