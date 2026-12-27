@@ -147,16 +147,6 @@ impl<'a> Cursor<'a> {
         Some(bytes)
     }
 
-    #[inline]
-    fn pass_plain(&mut self) -> bool {
-        let size = match self.0.first() {
-            Some(0..=2) => 1,
-            Some(3 | 4) => 9,
-            _ => return false,
-        };
-        self.0.split_off(..size).is_some()
-    }
-
     fn pass(&mut self, level: usize, left: &mut usize, all: &mut Amounts) -> Option<()> {
         if level >= 64 {
             return None;
@@ -166,39 +156,41 @@ impl<'a> Cursor<'a> {
             3 | 4 => {
                 self.eight()?;
             }
-            5 => {
-                let text = self.bytes()?;
-                if text.len() > STRING_BYTES {
+            5 => self.pass_text(all)?,
+            tag @ (6 | 7) => {
+                let record = tag == 7;
+                let n = self.items(left, if record { 5 } else { 1 })?;
+                all.values += n;
+                all.records += usize::from(record);
+                if n > 0 && level == 63 {
                     return None;
                 }
-                all.texts += 1;
-                all.bytes += text.len();
-            }
-            6 => {
-                let n = self.items(left, 1)?;
-                all.values += n;
                 for _ in 0..n {
-                    if level >= 63 || !self.pass_plain() {
-                        self.pass(level + 1, left, all)?;
-                    }
-                }
-            }
-            7 => {
-                let n = self.items(left, 5)?;
-                all.values += n;
-                all.records += 1;
-                for _ in 0..n {
-                    if self.bytes()?.len() > STRING_BYTES {
+                    if record && self.bytes()?.len() > STRING_BYTES {
                         return None;
                     }
-                    if level >= 63 || !self.pass_plain() {
-                        self.pass(level + 1, left, all)?;
+                    match self.0 {
+                        [0..=2, rest @ ..] => self.0 = rest,
+                        [3 | 4, rest @ ..] => self.0 = rest.get(8..)?,
+                        [5, rest @ ..] => {
+                            self.0 = rest;
+                            self.pass_text(all)?;
+                        }
+                        _ => self.pass(level + 1, left, all)?,
                     }
                 }
             }
             _ => return None,
         }
         Some(())
+    }
+
+    #[inline]
+    fn pass_text(&mut self, all: &mut Amounts) -> Option<()> {
+        let size = self.bytes()?.len();
+        all.texts += 1;
+        all.bytes += size;
+        (size <= STRING_BYTES).then_some(())
     }
 
     fn items(&mut self, left: &mut usize, minimum: usize) -> Option<usize> {
