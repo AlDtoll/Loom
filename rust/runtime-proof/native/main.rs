@@ -4,8 +4,7 @@
 #[path = "../session.rs"]
 mod session;
 
-use loom_gpui::runtime_render::Capture;
-use loom_render::bindings::{PageScene, Prepared};
+use loom_gpui::runtime_render::{Capture, NativePage};
 use std::{
     io::{self, Write},
     path::Path,
@@ -22,6 +21,7 @@ fn main() -> Result<(), String> {
         .filter(|s| [1, 2].contains(s))
         .ok_or("invalid scale")?;
     let mut window = None;
+    let mut page = NativePage::default();
     let mut viewport = None;
     let mut out = io::stdout().lock();
     session::project::replay(
@@ -38,10 +38,10 @@ fn main() -> Result<(), String> {
                 viewport = Some(size);
             }
             let capture = window.as_mut().ok_or("no capture surface")?;
-            let scene = PageScene::new(snapshot, Prepared::default());
+            let scene = page.proof_scene(snapshot).map_err(|cause| format!("frame {step}: {cause}"))?;
             let picture = match capture
                 .render(scene.revision(), scene.frame())
-                .map_err(|e| format!("frame {step}: {e:?}"))?
+                .map_err(|e| format!("frame {step}: gpui display presentation: {e:?}"))?
             {
                 Some(image) => image,
                 None => capture.expose().map_err(|e| format!("expose: {e:?}"))?,

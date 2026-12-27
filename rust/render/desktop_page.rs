@@ -11,7 +11,8 @@ use loom_render::{
 };
 
 #[derive(Default)]
-struct NativePage {
+pub struct NativePage {
+    reported: std::collections::HashSet<String>,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
 }
@@ -66,6 +67,15 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
 
 impl NativePage {
     fn prepare(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
+        self.prepare_resources(snapshot, false).map_err(|(_, error)| error)
+    }
+
+    pub fn proof_scene<'a>(&'a mut self, snapshot: &Snapshot<'a, '_>) -> Result<PageScene<'a>, String> {
+        self.prepare_resources(snapshot, true).map_err(|(kind, error)| format!("{kind}: {error:?}"))?;
+        Ok(self.resources.scene(snapshot, Prepared::default()))
+    }
+
+    fn prepare_resources(&mut self, snapshot: &Snapshot<'_, '_>, strict: bool) -> Result<(), (String, Error)> {
         if self.resources.text.revision() != Some(snapshot.into()) {
             for layer in snapshot
                 .display
@@ -77,16 +87,16 @@ impl NativePage {
                     .session
                     .instances()
                     .get(layer.instance as usize)
-                    .ok_or(Error::Index)?;
+                    .ok_or_else(|| ("text instance".into(), Error::Index))?;
                 let props = instance
                     .properties
                     .slice(snapshot.session.properties())
-                    .ok_or(Error::Index)?;
+                    .ok_or_else(|| ("text properties".into(), Error::Index))?;
                 if props.iter().any(|p| {
                     matches!(p.key, 164 | 241 | 244 | 286)
                         && !matches!(p.value, Value::Null | Value::Bool(false))
                 }) {
-                    return Err(Error::Resource);
+                    return Err(("protected capture".into(), Error::Resource));
                 }
             }
             self.blocks.clear();
@@ -124,17 +134,26 @@ impl NativePage {
                 }
                 self.blocks.push(block);
                 Ok(())
-            })?;
+            }).map_err(|e| ("text rows".into(), e))?;
         }
+        let mut missing = None;
         self.resources
             .images
             .prepare(snapshot, Affine::IDENTITY, |request| {
                 if request.name.is_empty() {
                     Ok(None)
                 } else {
-                    Err(Error::Resource)
+                    if strict {
+                        missing = Some(format!("picture {}", request.name));
+                        return Err(Error::Resource);
+                    }
+                    if !self.reported.contains(request.name.as_ref()) {
+                        self.reported.insert(request.name.to_string());
+                        eprintln!("missing picture {}", request.name);
+                    }
+                    Ok(None)
                 }
-            })?;
+            }).map_err(|e| (missing.unwrap_or_else(|| "picture placement".into()), e))?;
         Ok(())
     }
 }
