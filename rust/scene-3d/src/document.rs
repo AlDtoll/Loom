@@ -1,3 +1,5 @@
+mod ascii;
+pub use ascii::AsciiStyle;
 mod deformed_mesh;
 mod geometry;
 mod rigid;
@@ -532,6 +534,11 @@ impl DocumentScene {
         } else {
             self.driver.scene.bodies().specs.remove(&element.key);
         }
+        if let style @ 1.. = r.ascii_node() {
+            self.driver.ascii_nodes.insert(element.key, style);
+        } else {
+            self.driver.ascii_nodes.remove(&element.key);
+        }
         self.driver.clouds.remove(&element.key);
         self.driver.materials.remove(&element.key);
         self.driver.sprites.remove(&element.key);
@@ -725,7 +732,9 @@ impl DocumentScene {
         rig.shake_decay = camera.float("shakeDecay", 1.6).clamp(0.01, 20.);
         d.camera.rigged =
             follow && (camera.get("deadZone").is_some() || camera.get("lookAhead").is_some());
+        d.ascii = r.ascii_style();
         let cfg = &mut d.config;
+        cfg.ascii = d.ascii.is_some();
         cfg.seed = r.get("seed").and_then(|v| r.values.double(v)).unwrap_or(1.);
         rig.seed(cfg.effective(60.).seed as u64);
         cfg.background = r.color(r.get("background"), 0);
@@ -996,6 +1005,7 @@ impl DocumentScene {
             bodies.wheels.retain(|k, _| next.contains_key(k));
             self.driver.scene.bodies().specs.retain(|k, _| next.contains_key(k));
             self.driver.deformables.retain(&next);
+            self.driver.ascii_nodes.retain(|k, _| next.contains_key(k));
             self.driver.materials.retain(|k, _| next.contains_key(k));
             self.driver.sprites.retain(|k, _| next.contains_key(k));
             self.driver.clouds.retain(|k, _| next.contains_key(k));

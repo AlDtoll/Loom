@@ -25,6 +25,7 @@ impl DesktopScenes {
         missing: &mut Option<String>,
     ) -> Result<(), Error> {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.backing;
+        self.frames.glyph_mask = Some(glyph_mask);
         let updated =
             self.frames
                 .prepare_panels(snapshot, scale, capture, |instance, backing| {
@@ -103,4 +104,75 @@ fn texture(
     runtime_batch::submit(prepared.frame(), &mut batch, None)?;
     let (width, height, pixels) = panel::finish_texture(backing as f32).ok_or(Error::Resource)?;
     PanelTexture::new(width, height, pixels).map_err(|_| Error::Resource)
+}
+
+fn glyph_mask(c: char, [width, height]: [usize; 2], bold: bool) -> Option<Vec<u8>> {
+    use crate::desktop::{glass, text};
+    if !(2..=256).contains(&width)
+        || !(2..=256).contains(&height)
+        || c.len_utf16() != 1
+        || c.is_control()
+    {
+        return None;
+    }
+    if c == ' ' {
+        return Some(vec![0; width * height]);
+    }
+    if c.is_whitespace()
+        || matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{200b}'..='\u{200f}' | '\u{feff}')
+    {
+        return None;
+    }
+    let mut face = super::resources::Face {
+        family: super::desktop_text::monospaced(),
+        size: 10.,
+        weight: if bold { 600. } else { 500. },
+        flags: 0,
+        color: u32::MAX,
+    };
+    let probe = text::batch::metrics(face);
+    let clusters = text::batch::shape("M", face, 0.);
+    if probe.ascent <= 0. || clusters.len() != 1 {
+        return None;
+    }
+    let advance = (clusters[0].advance / 10.).max(0.4);
+    let line = ((probe.ascent + probe.descent) / 10.).max(0.8);
+    face.size = (width as f32 / advance).min(height as f32 / line).max(1.);
+    let metrics = text::batch::metrics(face);
+    let baseline =
+        height as f32 - ((height as f32 - metrics.ascent + metrics.descent) / 2.).round();
+    let mut buf = [0; 4];
+    let made = glass::label_mask(
+        c.encode_utf8(&mut buf),
+        face.family,
+        face.size,
+        face.weight,
+        0,
+        1.,
+        [0., baseline],
+        true,
+    );
+    let (w, h) = (made.width as usize, made.height as usize);
+    if !(1..=512).contains(&w) || !(1..=512).contains(&h) || !(0.0..=512.).contains(&made.advance) {
+        return None;
+    }
+    let x = made.x as i64 + ((width as f32 - made.advance) / 2.).round() as i64;
+    let y = made.y as i64;
+    let (left, right) = (x.max(0), (x + w as i64).min(width as i64));
+    let (top, bottom) = (y.max(0), (y + h as i64).min(height as i64));
+    if left >= right || top >= bottom {
+        return None;
+    }
+    let mut pixels = vec![0; w * h];
+    if !glass::loom_label_mask_read(pixels.as_mut_slice().into()) {
+        return None;
+    }
+    let mut cell = vec![0; width * height];
+    let n = (right - left) as usize;
+    for row in top..bottom {
+        let start = (row - y) as usize * w + (left - x) as usize;
+        let to = row as usize * width + left as usize;
+        cell[to..to + n].copy_from_slice(&pixels[start..start + n]);
+    }
+    Some(cell)
 }

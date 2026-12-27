@@ -6,6 +6,7 @@ rust-version = "1.96"
 publish = false
 
 [dependencies]
+loom-ascii-3d = { path = "../ascii-3d" }
 loom-physics = { path = "../physics" }
 loom-shader-program = { path = "../shader-program" }
 loom-wire-bytes = { path = "../wire-bytes" }

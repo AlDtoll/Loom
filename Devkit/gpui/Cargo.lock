@@ -3403,6 +3403,7 @@ version = "0.1.0"
 name = "loom-render"
 version = "0.1.0"
 dependencies = [
+ "loom-ascii-3d",
  "loom-glass",
  "loom-pixels",
  "loom-raster-3d",
@@ -3442,6 +3443,7 @@ dependencies = [
 name = "loom-scene-3d"
 version = "0.1.0"
 dependencies = [
+ "loom-ascii-3d",
  "loom-game",
  "loom-model-payload",
  "loom-motion",

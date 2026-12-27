@@ -14,6 +14,8 @@ use loom_runtime::{
 use loom_scene_3d::{DocumentScene, Driver, NoPhysics, Rest, Trust};
 use std::sync::{Arc, Mutex};
 mod world;
+mod ascii;
+pub use ascii::GlyphMask;
 use world::{Live, World};
 
 pub struct SceneImage {
@@ -139,10 +141,12 @@ struct Retained {
     identity: u64,
     world: Arc<World>,
     raster: Renderer,
+    ascii: Option<Box<ascii::Pass>>,
 }
 
 #[derive(Default)]
 pub struct ScenePictures {
+    pub glyph_mask: Option<GlyphMask>,
     revision: Option<(Revision, u64)>,
     session: Option<u64>,
     retained: Vec<Retained>,
@@ -261,6 +265,7 @@ impl ScenePictures {
                         inputs: SceneInputs::default(),
                         identity,
                         raster: Renderer::default(),
+                        ascii: None,
                         world: Arc::new(World(Mutex::new(Live {
                             document: DocumentScene::new(trust),
                             clock: SceneClock { last: now, interval: 0. },
@@ -285,6 +290,7 @@ impl ScenePictures {
                     && world.document.driver.raster_size == Some([width, height])
                     && self.scratch.capture(snapshot, cmd.instance as usize).is_some()
                     && self.scratch.0 == state.inputs.0;
+                world.document.driver.glyphs_available = self.glyph_mask.is_some();
                 world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
                 let drawn = world
@@ -317,20 +323,26 @@ impl ScenePictures {
                 } else {
                     drawn
                 };
-                if drawn.picture.view.ascii {
-                    return Err(Error::Resource);
-                }
                 let start = std::time::Instant::now();
                 let lively = drawn.lively;
-                let refine = refine && (elapsed == 0. || !lively);
-                let image = if refine {
-                    state.raster.refine_with_sprites(drawn.picture)
+                let refine = refine && (elapsed == 0. || !lively) && !drawn.picture.view.ascii;
+                let pixels = if drawn.picture.view.ascii {
+                    state.ascii.get_or_insert_with(Default::default).draw(
+                        &mut state.raster, drawn.picture, [width, height],
+                        drawn.ascii.ok_or(Error::Resource)?,
+                        self.glyph_mask.ok_or(Error::Resource)?,
+                    )?
                 } else {
-                    state.raster.draw_progressive(drawn.picture, width, height)
-                }
-                .map_err(|_| Error::Resource)?;
+                    state.ascii = None;
+                    let image = if refine {
+                        state.raster.refine_with_sprites(drawn.picture)
+                    } else {
+                        state.raster.draw_progressive(drawn.picture, width, height)
+                    }
+                    .map_err(|_| Error::Resource)?;
+                    Arc::from(image.pixels)
+                };
                 let duration = start.elapsed().as_secs_f64();
-                let pixels = Arc::from(image.pixels);
                 world.lively = lively;
                 if !refine || state.raster.refining() {
                     world.clock.painted(now, duration, capture);

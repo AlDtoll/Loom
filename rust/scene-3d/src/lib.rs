@@ -202,4 +202,4 @@ mod raster;
 pub use raster::generated_mesh;
 mod document;
 pub use document::shaders::fills::{DocumentFills, FillImage};
-pub use document::{DocumentError, DocumentScene, GameAnswer};
+pub use document::{AsciiStyle, DocumentError, DocumentScene, GameAnswer};

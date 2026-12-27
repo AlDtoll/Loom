@@ -2,8 +2,11 @@ use super::*;
 use loom_raster_3d::Light;
 pub struct Driver {
     pub scene: Scene,
+    pub(crate) ascii: Option<AsciiStyle>,
+    pub(crate) ascii_nodes: std::collections::HashMap<u64, u8>,
     pub(crate) deformables: document::soft_scene::Deformables,
     pub(crate) materials: std::collections::HashMap<u64, document::material::MaterialProgram>,
+    pub glyphs_available: bool,
     pub raster_size: Option<[usize; 2]>,
     pub(crate) sprites: std::collections::HashMap<u64, document::shaders::Sprites>,
     pub(crate) clouds: std::collections::HashMap<u64, document::particles::Cloud>,
@@ -35,10 +38,17 @@ pub struct Frame<'a> {
     pub projection: Projection,
     pub light: &'a Light,
     pub picture: &'a loom_raster_3d::Scene,
+    pub ascii: Option<AsciiFrame<'a>>,
     pub tick: Option<f64>,
     pub lively: bool,
     pub panels: &'a [PanelView],
 }
+pub struct AsciiFrame<'a> {
+    pub style: &'a AsciiStyle,
+    pub grid: loom_ascii_3d::Grid,
+    pub fog: u32,
+}
+
 impl Driver {
     pub const MAX_SCENES: usize = 4;
     pub fn new(trust: Trust) -> Self {
@@ -46,6 +56,9 @@ impl Driver {
             deformables: Default::default(),
             materials: Default::default(),
             sprites: Default::default(),
+            ascii: None,
+            ascii_nodes: Default::default(),
+            glyphs_available: true,
             raster_size: None,
             clouds: Default::default(),
             scene: Scene::new(trust),
@@ -208,7 +221,7 @@ impl Driver {
         view.up = projection.up;
         view.background = c.background;
         view.linear = c.linear;
-        view.ascii = c.ascii;
+        view.ascii = c.ascii && self.glyphs_available;
         view.vignette = c.vignette;
         view.clouds_moving = self.phases.moving;
         picture.detail.time = self.time;
@@ -263,14 +276,36 @@ impl Driver {
             self.trust,
             self.wind.map(|v| v * self.phases.gust as f32),
         );
-        let lively = deforming
+        let ascii_moves = picture.view.ascii && self.ascii.as_ref().is_some_and(|style| {
+            style.config.animates_without_nodes()
+                || (style.config.animate && self.ascii_nodes.values().any(|n| matches!(n, 1 | 2)))
+        });
+        let lively = ascii_moves
+            || deforming
             || particles_active
             || snapshot.moving
             || snapshot.tweening
             || !self.camera.settled
             || sprites_active;
         self.panels.compose(&snapshot, size, layout, picture);
+        let ascii = self.ascii.as_ref().filter(|_| picture.view.ascii).and_then(|style| {
+            let target = self.raster_size?;
+            let scale = (target[0] as f32 / size[0]).min(target[1] as f32 / size[1]);
+            let shadow = if picture.view.light.projection.is_some() { 4 << 20 } else { 0 };
+            let budget = self.trust.limits().texture_bytes.checked_sub(shadow)?
+                .checked_sub(target[0].checked_mul(target[1])?.checked_mul(4)?)?;
+            let grid = loom_ascii_3d::Grid::desktop(target, scale, &style.config, budget)?;
+            picture.view.view_proj = multiply(grid.projection(target), picture.view.view_proj);
+            for (item, slot) in picture.instances.iter_mut().zip(&self.picture.slots) {
+                item.surface.ascii_style = snapshot.at(*slot)
+                    .and_then(|(id, _)| snapshot.key(id))
+                    .and_then(|key| self.ascii_nodes.get(&key).copied())
+                    .unwrap_or_default();
+            }
+            Some(AsciiFrame {style, grid, fog: c.fog_color.unwrap_or(c.background)})
+        });
         Frame {
+            ascii,
             panels: &self.panels.views,
             snapshot,
             light: &picture.view.light,

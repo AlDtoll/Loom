@@ -1336,3 +1336,60 @@ ZStack {
     }).collect::<Vec<_>>();
     assert_eq!(fills, widths);
 }
+
+#[test]
+fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static MASKS: AtomicUsize = AtomicUsize::new(0);
+    fn mask(c: char, [w, h]: [usize; 2], bold: bool) -> Option<Vec<u8>> {
+        assert!(bold);
+        assert!(matches!((w, h), (6, 10) | (12, 20)));
+        MASKS.fetch_add(1, Ordering::Relaxed);
+        let mut alpha = vec![0; w * h];
+        if c != ' ' {
+            for row in alpha.chunks_exact_mut(w) {
+                row[w / 2] = 255;
+            }
+        }
+        Some(alpha)
+    }
+
+    let bytes = loom_compiler::compile(
+        r##"Scene3D(camera: .perspective(fov: 50, position: [0, 0, 4], target: [0, 0, 0])) {
+            Mesh(.box).size(2).material(.unlit("#ffffff")).ascii(.glow)
+        }.ascii(true, cell: [6, 10], ramp: " .#", bold: true, background: "#123456")
+        .frame(width: 96, height: 80)"##,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface {
+        viewport: Size { width: 96., height: 80. },
+        ..Surface::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes.glyph_mask = Some(mask);
+    for scale in [1, 2] {
+        let before = MASKS.load(Ordering::Relaxed);
+        scenes.prepare_frame(&page.snapshot().unwrap(), scale as f64, true).unwrap();
+        let image = &scenes.images()[0];
+        assert_eq!([image.width, image.height], [96 * scale, 80 * scale]);
+        assert!(image.pixels.chunks_exact(4).any(|p| p != &image.pixels[..4]));
+        assert!(MASKS.load(Ordering::Relaxed) > before);
+    }
+}
