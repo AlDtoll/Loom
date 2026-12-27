@@ -45,6 +45,8 @@ mod shader;
 mod shimmer;
 mod space;
 mod theme;
+mod defaults;
+pub(crate) use defaults::Defaults;
 mod timing;
 mod update;
 mod wallpaper;
