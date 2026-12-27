@@ -327,6 +327,26 @@ fn offscreen_clipped_container_visited_for_spread_does_not_wake_for_child_repeat
     assert_eq!(scene.wake, None);
 }
 
+#[test]
+fn culled_non_leaf_container_does_not_wake_for_repeats_outside_the_window() {
+    let mut page = repeaters(2);
+    let root = page.root();
+    let kids: Vec<u32> = page.layout.tree.children(root).to_vec();
+    let (holder, dot) = (kids[0], kids[1]);
+    page.effects.remove(&holder);
+    page.effects.remove(&dot);
+    page.layout.tree.set_children(root, &[holder]);
+    page.layout.tree.set_children(holder, &[dot]);
+    page.layout.tree.put(holder, Frame { x: 0., y: 120., width: 200., height: 40. });
+    page.layout.tree.put(dot, Frame { x: 0., y: 0., width: 12., height: 12. });
+    let slide = Input::List(&[Input::Int(-168), Input::Int(0)]);
+    animate(&mut page, holder, &[("x", slide), ("duration", Input::Double(3.5)), ("repeat", Input::Bool(true))]);
+    page.layout.tree.forget_reach(holder);
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.), Size { width: 420., height: 100. }, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+}
+
 fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
     use crate::display::{Effects, keyframes::Keyframes, motion::Motions};
     use crate::values::{Arena, Values};
