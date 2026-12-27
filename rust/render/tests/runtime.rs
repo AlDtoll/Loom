@@ -1653,6 +1653,50 @@ ZStack(alignment: .topLeading) {
     assert_eq!(width, Some(120.));
 }
 
+#[test]
+fn a_centered_label_that_changes_size_starts_at_the_corner_of_the_moving_frame() {
+    use loom_render::page_text::PageText;
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = drawing_document(
+        r#"
+state filled = true
+ZStack(alignment: .topLeading) {
+    Text(filled ? "Example address" : "Host").textAlign(.center)
+        .frame(width: filled ? 120 : 40, height: filled ? 40 : 20)
+        .margin(leading: filled ? 10 : 50).animation(duration: 0.15, curve: "easeOut")
+}.fillWidth()
+"#,
+    );
+    let surface = Surface {
+        viewport: Size {
+            width: 350.,
+            height: 100.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snapshot = page
+        .step(
+            &[Event::Set(SlotId(0), Input::Bool(false))],
+            &[],
+            surface,
+            &mut Lines,
+        )
+        .unwrap();
+    let mut text = PageText::default();
+    let mut place = None;
+    text.prepare(&snapshot, |label, _| {
+        place = Some(label.inner);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(place, Some(loom_runtime::model::Frame { x: 10., y: 0., width: 40., height: 20. }));
+}
+
 struct Room;
 impl loom_runtime::access::AccessHost for Room {}
 impl TextHost for Room {
