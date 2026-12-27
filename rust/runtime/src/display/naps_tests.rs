@@ -347,6 +347,40 @@ fn culled_non_leaf_container_does_not_wake_for_repeats_outside_the_window() {
     assert_eq!(scene.wake, None);
 }
 
+#[test]
+fn empty_or_invisible_leaf_does_not_wake_forever_for_repeats() {
+    let mut page = repeaters(3);
+    let root = page.root();
+    let kids: Vec<u32> = page.layout.tree.children(root).to_vec();
+    let (empty_box, clear_dot, zero_box) = (kids[0], kids[1], kids[2]);
+    page.effects.remove(&empty_box);
+    page.effects.remove(&clear_dot);
+    page.effects.remove(&zero_box);
+    page.layout.tree.set_children(root, &[empty_box, clear_dot, zero_box]);
+    let pulse = Input::List(&[Input::Double(1.0), Input::Double(0.3)]);
+    page.layout.tree.m(empty_box).kind = Kind::ZStack;
+    page.paints[empty_box as usize].background = crate::display::theme::Ink::NONE;
+    page.paints[empty_box as usize].foreground = crate::display::theme::Ink::NONE;
+    page.paints[empty_box as usize].border = 0.0;
+    page.layout.tree.put(empty_box, Frame { x: 10., y: 10., width: 14., height: 14. });
+    animate(&mut page, empty_box, &[("opacity", pulse), ("duration", Input::Double(1.5)), ("repeat", Input::Bool(true))]);
+
+    let clear = page.theme.ink("#00000000", true);
+    page.paints[clear_dot as usize].background = clear;
+    page.paints[clear_dot as usize].foreground = clear;
+    page.paints[clear_dot as usize].border = 0.0;
+    page.layout.tree.put(clear_dot, Frame { x: 30., y: 10., width: 14., height: 14. });
+    animate(&mut page, clear_dot, &[("opacity", pulse), ("duration", Input::Double(1.5)), ("repeat", Input::Bool(true))]);
+
+    page.layout.tree.put(zero_box, Frame { x: 50., y: 10., width: 0., height: 0. });
+    let slide = Input::List(&[Input::Int(0), Input::Int(20)]);
+    animate(&mut page, zero_box, &[("x", slide), ("duration", Input::Double(1.0)), ("repeat", Input::Bool(true))]);
+
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.), Size { width: 420., height: 100. }, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+}
+
 fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
     use crate::display::{Effects, keyframes::Keyframes, motion::Motions};
     use crate::values::{Arena, Values};

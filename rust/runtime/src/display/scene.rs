@@ -803,16 +803,60 @@ impl PageLayout {
         let (shown, again) = self.moving(e, kind, &model, &stage)?;
         if let Some(again) = again
             && wake.is_none_or(|old| again < old)
-            && !(self.cycle_is_far(e, scope.clip, scope.origin)
-                && scope.physics.is_none()
-                && !self.entrances.affects_reach(e)
-                && self.matching.arriving_frame(e).is_none()
-                && self.row_flight(e).is_none()
+            && !(self.quiet_repeat(e, kind, own, scope)
                 && self.movers.motions.get(&e).is_some_and(|motion| motion.only_repeats()))
         {
             *wake = Some(again);
         }
         Some(shown)
+    }
+
+    fn quiet_repeat(&self, e: u32, kind: Kind, own: Frame, scope: &Scope) -> bool {
+        if scope.physics.is_some()
+            || self.entrances.affects_reach(e)
+            || self.matching.arriving_frame(e).is_some()
+            || self.row_flight(e).is_some()
+        {
+            return false;
+        }
+        if self.cycle_is_far(e, scope.clip, scope.origin) {
+            return true;
+        }
+        let paint = &self.paints[e as usize];
+        let effects = self.effects.get(&e);
+        if effects.is_some_and(|fx| fx.one_sided) {
+            return true;
+        }
+        let keys = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref());
+        if paint.opacity <= UNSEEN && !keys.is_some_and(|k| k.animates_opacity()) {
+            return true;
+        }
+        let leaf = self.layout.tree.n(e).kids.count == 0;
+        let animates_size = keys.is_some_and(|k| k.animates_size());
+        if empty(own)
+            && !animates_size
+            && effects.is_none_or(|fx| fx.path.is_none() && fx.shadow.is_none() && fx.plain_shadow <= 0.0)
+            && (leaf || (paint.clips && self.clips_children(e, kind)))
+        {
+            return true;
+        }
+        if !leaf || !is_plain(kind) {
+            return false;
+        }
+        let has_fill = paint
+            .background
+            .shown()
+            .is_some_and(|ink| self.theme.rgba(ink)[3] > 0.0)
+            || (matches!(kind, Kind::Circle | Kind::Rect)
+                && paint
+                    .foreground
+                    .shown()
+                    .is_some_and(|ink| self.theme.rgba(ink)[3] > 0.0));
+        let has_border = paint.border > 0.0
+            && self.color(paint.border_ink, Named::Separator)[3] > 0.0;
+        let has_keyed_paint = keys.is_some_and(|k| k.paints());
+        let has_effect_paint = effects.is_some_and(|fx| fx.paints_self());
+        !has_fill && !has_border && !has_keyed_paint && !has_effect_paint
     }
 
     pub fn mask_operand(&self, element: u32) -> Option<&MaskOperand> {
