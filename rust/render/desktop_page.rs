@@ -71,6 +71,28 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
 impl NativePage {
     fn prepare(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
         if self.resources.text.revision() != Some(snapshot.into()) {
+            for layer in snapshot
+                .display
+                .layers
+                .iter()
+                .filter(|layer| layer.opacity > 0.)
+            {
+                let instance = snapshot
+                    .session
+                    .instances()
+                    .get(layer.instance as usize)
+                    .ok_or(Error::Index)?;
+                let props = instance
+                    .properties
+                    .slice(snapshot.session.properties())
+                    .ok_or(Error::Index)?;
+                if props.iter().any(|p| {
+                    matches!(p.key, 164 | 241 | 244 | 286)
+                        && !matches!(p.value, Value::Null | Value::Bool(false))
+                }) {
+                    return Err(Error::Resource);
+                }
+            }
             self.blocks.clear();
             self.resources.text.prepare(snapshot, |request, output| {
                 let font = face(&request)?;
@@ -125,6 +147,8 @@ impl NativePage {
 pub(crate) struct DesktopPage {
     root: NativePage,
     children: Vec<(String, u64, NativePage)>,
+    empty: Vec<String>,
+    empty_used: usize,
     used: usize,
     revisions: HostedRevisions,
     presenter: Presenter,
@@ -136,17 +160,31 @@ impl DesktopPage {
     pub(crate) fn begin(&mut self) {
         self.pending = None;
         self.used = 0;
+        self.empty_used = 0;
     }
     pub(crate) fn child(&mut self, name: &str, handle: u64) -> bool {
         if name.is_empty()
             || name.len() > 4096
-            || handle == 0
-            || self.used >= 64
+            || self.used + self.empty_used >= 64
+            || self.empty[..self.empty_used]
+                .iter()
+                .any(|slot| slot == name)
             || self.children[..self.used]
                 .iter()
                 .any(|c| c.0 == name || c.1 == handle)
         {
             return false;
+        }
+        if handle == 0 {
+            if self.empty_used == self.empty.len() {
+                self.empty.push(name.to_owned());
+                self.last = None;
+            } else if self.empty[self.empty_used] != name {
+                self.empty[self.empty_used] = name.to_owned();
+                self.last = None;
+            }
+            self.empty_used += 1;
+            return true;
         }
         if self.used == self.children.len() {
             self.last = None;
@@ -161,6 +199,10 @@ impl DesktopPage {
     }
 
     pub(crate) fn draw(&mut self, handle: u64, surface: Surface) -> Result<(), Error> {
+        if self.empty.len() != self.empty_used {
+            self.last = None;
+            self.empty.truncate(self.empty_used);
+        }
         if self.children.len() != self.used {
             self.last = None;
             self.children.truncate(self.used);
@@ -186,11 +228,16 @@ impl DesktopPage {
                 if let Some(slot) = paint.media_slot(layer)? {
                     if let Some(index) = self.children.iter().position(|c| c.0 == slot.source) {
                         slots.push((layer.instance, index));
+                    } else if layer.opacity > 0.
+                        && !slot.source.is_empty()
+                        && !self.empty.iter().any(|s| s == slot.source.as_ref())
+                    {
+                        return Err(Error::Resource);
                     }
                 }
             }
             slots.sort_unstable();
-            borrow_children(&mut self.children, 0, &[], &mut |pages| {
+            borrow_children(&mut self.children, &self.empty, 0, &[], &mut |pages| {
                 let mut hosts = Vec::with_capacity(slots.len());
                 let mut stamps = Vec::with_capacity(slots.len());
                 for &(instance, index) in &slots {
@@ -312,6 +359,7 @@ type ChildFrame<'a> = (loom_render::runtime::RuntimeFrame<'a>, Revision);
 
 fn borrow_children(
     children: &mut [(String, u64, NativePage)],
+    empty: &[String],
     index: usize,
     previous: &[ChildFrame<'_>],
     draw: &mut dyn FnMut(&[ChildFrame<'_>]) -> Result<(), Error>,
@@ -320,12 +368,26 @@ fn borrow_children(
         return draw(previous);
     };
     loom_bridge::with_page_snapshot(*handle, |snapshot| {
+        let paint = PagePaint::new(snapshot.session);
+        for layer in snapshot
+            .display
+            .layers
+            .iter()
+            .filter(|layer| layer.opacity > 0.)
+        {
+            if let Some(slot) = paint.media_slot(layer)?
+                && !slot.source.is_empty()
+                && !empty.iter().any(|s| s == slot.source.as_ref())
+            {
+                return Err(Error::Resource);
+            }
+        }
         page.prepare(&snapshot)?;
         let scene: PageScene<'_> = page.resources.scene(&snapshot, Prepared::default());
         let mut frames = Vec::with_capacity(index + 1);
         frames.extend_from_slice(previous);
         frames.push((scene.frame(), scene.revision()));
-        borrow_children(rest, index + 1, &frames, draw)
+        borrow_children(rest, empty, index + 1, &frames, draw)
     })
     .ok_or(Error::Resource)?
 }
