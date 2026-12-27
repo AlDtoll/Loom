@@ -32,6 +32,8 @@ pub use desktop_page::{DesktopMeasurer, NativePage};
 
 #[path = "cut.rs"]
 mod cut;
+#[path = "exit_groups.rs"]
+mod exit_groups;
 
 #[path = "rings.rs"]
 mod rings;
@@ -69,6 +71,7 @@ pub fn with_page_scene<'a, T>(
 
 #[derive(Default)]
 pub struct Presenter {
+    exits: exit_groups::Groups,
     #[cfg(feature = "capture")]
     retried_media: Vec<loom_render::runtime::DisplayLayer>,
     stage: Stage,
@@ -145,7 +148,7 @@ impl Presenter {
                 }
                 batch.submit()
             }
-            Input::Runtime(frame) => runtime_batch::submit(frame, &mut batch, solid_clip),
+            Input::Runtime(frame) => self.exits.submit(frame, &mut batch, solid_clip),
         };
         #[cfg(feature = "capture")]
         {
@@ -171,6 +174,7 @@ impl Presenter {
                 Shape::Text(handle, ..) => Some(handle),
                 _ => None,
             }));
+            self.exits.commit(list, &next, batch.sources);
             self.scene = Some(next);
             self.last = Some((surface, revision));
             changed
@@ -246,6 +250,7 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
+    sources: Vec<exit_groups::Source>,
     #[cfg(feature = "capture")]
     retrying: bool,
     #[cfg(feature = "capture")]
@@ -265,6 +270,7 @@ impl<'a> Batch<'a> {
         Self {
             #[cfg(feature = "capture")]
             retrying: false,
+            sources: Vec::new(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),
             runtime: None,

@@ -127,7 +127,7 @@ pub(super) fn page(
         flat: false,
         mixing: false,
     };
-    painter.walk(batch, 0..scene.commands.len(), canvas)
+    super::exit_groups::walk(batch, scene, |batch, range| painter.walk(batch, range, canvas))
 }
 
 fn even(t: Affine) -> bool {

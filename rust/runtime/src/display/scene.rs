@@ -98,6 +98,7 @@ pub struct Command {
 
 #[derive(Default)]
 pub struct Scene {
+    pub exits: super::ExitGroups,
     pub commands: Vec<Command>,
     pub masks: Vec<MaskOperand>,
     pub mask_bands: Vec<(u32, super::MaskBand)>,
@@ -520,6 +521,7 @@ impl PageLayout {
         if into.simulations.finish() {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
+        into.exits.update(self, stage, viewport, grid, &into.commands, &mut into.wake);
         self.movers.updates.end();
         into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });
         into.drawn = now;
@@ -659,6 +661,7 @@ impl PageLayout {
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();
+        into.exits = Default::default();
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };

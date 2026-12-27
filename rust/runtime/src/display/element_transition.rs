@@ -1,3 +1,5 @@
+mod exit_groups;
+pub use exit_groups::ExitGroups;
 use super::{Grid, Stage, motion::FRAME};
 use crate::{
     hashing::Map,
