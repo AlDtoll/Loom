@@ -176,7 +176,8 @@ impl PageLayout {
     }
 
     pub(crate) fn draw_outline(&self, scene: &mut Scene) {
-        if let Some(FocusOutline::Field { active, .. }) = &self.outline
+        if scene.focused_field_seen
+            && let Some(FocusOutline::Field { active, .. }) = &self.outline
             && let Some(now) = self.movers.time
             && let Some(delay) = active.wake(now)
         {

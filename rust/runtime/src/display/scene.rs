@@ -168,6 +168,7 @@ pub struct Scene {
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
+    pub(crate) focused_field_seen: bool,
     reduced_transparency: bool,
     glass_tints: super::GlassTints,
     pub wake: Option<f64>,
@@ -268,7 +269,7 @@ impl Scene {
         self.missing.clear();
         self.order.clear();
         self.open.clear();
-        (self.guarded, self.overflow, self.depth) = (false, false, 0);
+        (self.guarded, self.focused_field_seen, self.overflow, self.depth) = (false, false, false, 0);
         (self.wake, self.due) = (None, f64::INFINITY);
     }
 }
@@ -1449,6 +1450,9 @@ impl Traversal<'_> {
             && (!empty(crossing(wide, clip)) || scope.presenting && self.layout.tree.ink_in_range(e, wide, clip));
         let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
+            if !empty(frame) && !empty(crossing(frame, clip)) && self.active_field(pen.instance).is_some() {
+                pen.into.focused_field_seen = true;
+            }
             if !bare {
                 self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
             }

@@ -692,3 +692,67 @@ fn the_suffix_of_a_field_has_the_color_of_a_hint() {
     assert_eq!(label.color, view.layout.theme.token("text"));
     assert_eq!(label.suffix, Some((1, view.layout.theme.token("secondary"))));
 }
+
+#[test]
+fn an_offscreen_or_empty_viewport_focused_field_does_not_schedule_caret_wakes() {
+    use loom_runtime::controls::{
+        batch::{Input, TimedInput},
+        field::TextEdit,
+        field_display::FieldUpdate,
+    };
+    let hex = include_str!("fixtures/field-suffix.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let mut host = Host::default();
+    let mut surface = surface();
+    surface.now = 1.;
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut host).unwrap();
+    let view = page.snapshot().unwrap();
+    let instance = view
+        .session
+        .instances()
+        .iter()
+        .position(|i| i.kind == 9)
+        .unwrap() as u32;
+    let identity = view.session.instances()[instance as usize].identity;
+    let edit = TextEdit::new("ab", 0, false);
+    let (view, _) = page
+        .step_inputs(
+            &[],
+            &[
+                TimedInput {
+                    time: surface.now,
+                    event: Input::Focus(Some(instance)),
+                },
+                TimedInput {
+                    time: surface.now,
+                    event: Input::Field(FieldUpdate {
+                        identity,
+                        edit: &edit,
+                        key_window: true,
+                    }),
+                },
+            ],
+            surface,
+            &mut host,
+            |_, _, _| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(view.display.drawing().unwrap().wake, Some(0.51));
+    surface.viewport = Size {
+        width: 0.0,
+        height: 0.0,
+    };
+    surface.now = 1.1;
+    let hidden = page.step(&[], &[], surface, &mut host).unwrap();
+    assert_eq!(hidden.display.drawing().unwrap().wake, None);
+    surface.viewport = Size {
+        width: 320.0,
+        height: 240.0,
+    };
+    surface.now = 1.2;
+    let restored = page.step(&[], &[], surface, &mut host).unwrap();
+    assert!(restored.display.drawing().unwrap().wake.is_some());
+}
