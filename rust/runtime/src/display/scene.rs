@@ -1627,7 +1627,10 @@ impl Traversal<'_> {
         }
         let clips = self.clips_children(e, kind);
         let body = pen.into.open.len();
-        let shows = seen && (!is_plain(kind) || effects.is_some_and(|fx| fx.game_art.is_some() || fx.sprite.is_some())) && !empty(frame);
+        let linear_slider = effects.and_then(|fx| fx.slider.as_ref()).is_some_and(super::slider::Slider::is_linear)
+            && touches_margin(wide, clip, CULL_MARGIN);
+        let shows = seen && (!is_plain(kind) || effects.is_some_and(|fx| fx.game_art.is_some() || fx.sprite.is_some())) && !empty(frame)
+            || !transparent && linear_slider;
         if shows && clips_itself(kind) {
             self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
@@ -2035,7 +2038,7 @@ impl Traversal<'_> {
 impl PageLayout {
     pub(crate) fn clips_children(&self, e: u32, kind: Kind) -> bool {
         let effects = self.effects.get(&e);
-        if effects.is_some_and(|fx| fx.backdrop.is_some() || fx.glass.is_some_and(|g| g.clip)) {
+        if effects.is_some_and(|fx| fx.glass.is_some_and(|g| g.clip)) {
             return true;
         }
         let is_glass = effects.is_some_and(|fx| fx.glass.is_some_and(|g| g.lens || g.baked));

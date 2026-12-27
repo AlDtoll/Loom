@@ -995,10 +995,18 @@ impl<'a> Values<'a> {
             return Err(limit);
         }
         for &item in items {
-            self.charge_state(item, remaining, depth + 1)?;
+            if depth < VALUE_DEPTH && is_plain(item) {
+                *remaining = remaining.checked_sub(16).ok_or(limit.clone())?;
+            } else {
+                self.charge_state(item, remaining, depth + 1)?;
+            }
         }
         Ok(())
     }
+}
+
+fn is_plain(value: Value) -> bool {
+    matches!(value, Value::Null | Value::Bool(_) | Value::Int(_) | Value::Double(_))
 }
 
 fn emit(out: &mut String, s: &str) {
@@ -1018,12 +1026,15 @@ impl Values<'_> {
         match value {
             Value::String(id) if id.0 >= DYNAMIC => into.push_text(self.string(id)?),
             Value::List(range) if range.start >= DYNAMIC => {
-                let items = self
-                    .list(range)?
-                    .iter()
-                    .map(|&v| self.transfer(v, into, depth + 1))
-                    .collect::<Result<Vec<_>>>()?;
-                into.list(&items)
+                let items = self.list(range)?;
+                if depth < 128 && items.iter().all(|&item| is_plain(item)) {
+                    return into.list(items);
+                }
+                let mut copies = Vec::with_capacity(items.len());
+                for &item in items {
+                    copies.push(self.transfer(item, into, depth + 1)?);
+                }
+                into.list(&copies)
             }
             Value::Record(id) if id >= DYNAMIC => {
                 if let Some(copy) = into.copy_of(self.arena, id) {
@@ -1045,10 +1056,19 @@ impl Values<'_> {
 
     fn transfer_record(self, id: u32, into: &mut Arena, depth: usize) -> Result<Value> {
         let (keys, items) = self.record(id)?;
-        let items = items
-            .iter()
-            .map(|&v| self.transfer(v, into, depth + 1))
-            .collect::<Result<Vec<_>>>()?;
+        let mut few = [Value::Null; 32];
+        let mut many = Vec::new();
+        let copies = match few.get_mut(..items.len()) {
+            Some(few) => few,
+            None => {
+                many.resize(items.len(), Value::Null);
+                &mut many[..]
+            }
+        };
+        for (copy, &item) in copies.iter_mut().zip(items) {
+            *copy = self.transfer(item, into, depth + 1)?;
+        }
+        let items = &*copies;
         let names = keys.iter().map(|&key| self.string(key));
         let &(from, _) = self
             .arena
@@ -1057,7 +1077,7 @@ impl Values<'_> {
             .ok_or(Error::InvalidReference)?;
         let at = from.start as usize;
         if let Some(shape) = into.shared_shape(self.constants, names.clone())? {
-            return into.shaped(shape, &items);
+            return into.shaped(shape, items);
         }
         if let Some(&start) = into.moved.get(at) {
             let shape = TableRange {
@@ -1065,7 +1085,7 @@ impl Values<'_> {
                 count: from.count,
             };
             if into.has_names(self.constants, shape, names)? {
-                return into.shaped(shape, &items);
+                return into.shaped(shape, items);
             }
         }
         let keys = keys
@@ -1079,7 +1099,7 @@ impl Values<'_> {
                 Ok(key)
             })
             .collect::<Result<Vec<_>>>()?;
-        let made = into.record_ordered(self.constants, &keys, &items)?;
+        let made = into.record_ordered(self.constants, &keys, items)?;
         if let Some(&(shape, _)) = into.records.last() {
             if into.moved.len() <= at {
                 into.moved

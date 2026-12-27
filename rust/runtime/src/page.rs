@@ -157,12 +157,12 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
-        use crate::document::{VectorLimits, decode_with_vector_limits};
+        use crate::document::shared;
         catch_unwind(AssertUnwindSafe(|| {
             let session = if trust == Trust::App {
-                let document = decode(bytes, DecodeProfile::Bundled).map_err(OpenError::Decode)?;
+                let document = shared(bytes, DecodeProfile::Bundled).map_err(OpenError::Decode)?;
                 Session::open_with_environment(
-                    document.into_owned(),
+                    document,
                     trust,
                     initial,
                     bindings,
@@ -170,14 +170,9 @@ impl<'doc> Page<'doc> {
                 )
                 .map_err(OpenError::Runtime)?
             } else {
-                let document = decode_with_vector_limits(
-                    bytes,
-                    DecodeProfile::Standard,
-                    VectorLimits::UNTRUSTED,
-                )
-                .map_err(OpenError::Decode)?;
+                let document = shared(bytes, DecodeProfile::Standard).map_err(OpenError::Decode)?;
                 Session::start_restricted(
-                    document.into_owned(),
+                    document,
                     trust,
                     initial,
                     bindings,
