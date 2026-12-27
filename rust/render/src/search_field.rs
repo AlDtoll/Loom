@@ -8,7 +8,10 @@ use crate::{
 };
 use loom_runtime::{
     controls::{Point, search::Layout},
-    layout::tree::{Kind, bit},
+    layout::{
+        style::flag,
+        tree::{Kind, bit},
+    },
     model::Value,
 };
 
@@ -27,15 +30,13 @@ impl SearchField {
         request: &TextRequest<'_>,
     ) -> Result<Option<Self>, Error> {
         let node = s.layout.layout.tree.n(layer.element);
-        if node.kind != Kind::SearchField {
-            return Ok(None);
-        }
-        let bare = request
-            .properties
-            .iter()
-            .rev()
-            .find(|p| p.key == 227 && p.action.is_none());
-        if bare.is_some_and(|p| request.values.truth(p.value).unwrap_or(true)) {
+        if node.kind != Kind::SearchField
+            || s.layout
+                .layout
+                .tree
+                .style(layer.element)
+                .has(flag::BARE_SEARCH)
+        {
             return Ok(None);
         }
         let tint = s

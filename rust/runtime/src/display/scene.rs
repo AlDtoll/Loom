@@ -762,8 +762,11 @@ impl Traversal<'_> {
             height: frame.height + 2.0 * spread,
         };
         let seen = !transparent && !empty(wide) && !empty(crossing(wide, clip));
+        let bare = kind == Kind::SearchField && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
-            self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
+            if !bare {
+                self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
+            }
             if let Some(effects) = effects {
                 pen.into.guarded |= effects.guarded;
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
@@ -817,7 +820,7 @@ impl Traversal<'_> {
             mask_scope = Scope {clip, ..inner};
         }
         pen.close(body);
-        if seen {
+        if seen && !bare {
             self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
         }
         if let Some((group, MaskKind::Content)) = stencil {

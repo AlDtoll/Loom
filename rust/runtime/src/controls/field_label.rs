@@ -3,7 +3,7 @@ use crate::display::{Display, DisplayLayer, Op, Rgba};
 use crate::layout::{
     box_model::Size,
     page::PageLayout,
-    style::Align,
+    style::{Align, flag},
     tree::{Kind, NIL, bit},
 };
 use crate::model::{Frame, Value};
@@ -15,7 +15,6 @@ const PLACEHOLDER: u16 = 33;
 const DISABLED: u16 = 58;
 const SECURE: u16 = 63;
 const PLACEHOLDER_LINES: u16 = 151;
-const BARE_SEARCH: u16 = 227;
 const PREFIX: u16 = 166;
 const SUFFIX: u16 = 175;
 const SECRET_FIELD: u16 = 241;
@@ -103,7 +102,9 @@ impl FieldLabel {
             label
         };
         if label.is_empty() {
-            if !search { return Ok(None); }
+            if !search {
+                return Ok(None);
+            }
             label.push('\u{200b}');
         }
         let paint = layout.paint(layer.element);
@@ -135,7 +136,11 @@ impl FieldLabel {
             Align::Start
         };
         if search {
-            let bare = values.truth(get(BARE_SEARCH))?;
+            let bare = layout
+                .layout
+                .tree
+                .style(layer.element)
+                .has(flag::BARE_SEARCH);
             if bare && hint {
                 return Ok(None);
             }

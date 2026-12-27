@@ -294,6 +294,7 @@ fn describe(
             paint.apply(theme, prop.key, v);
         }
         match prop.key {
+            227 if kind == Kind::SearchField => style.set_flag(flag::BARE_SEARCH, v.truthy()),
             51 => transition = if let Value::String(id) = prop.value { Some(id) } else { None },
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {
