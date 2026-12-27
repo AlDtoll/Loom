@@ -60,15 +60,21 @@ impl KeyboardOutline {
                     return Ok(false);
                 };
                 if input.text(name) != Ok("key")
-                    || !matches!(input.nodes[modifiers].item, Item::Record(_))
+                    || !matches!(input.nodes[modifiers].item, Item::List(_) | Item::Record(_))
                 {
                     return Ok(false);
                 }
                 let key = input.text(key)?;
-                let shift = input.record(modifiers)?.iter().any(|&(name, value)| {
-                    name == "shift"
-                        && matches!(input.nodes[value].item, Item::Scalar(Input::Bool(true)))
-                });
+                let shift = match &input.nodes[modifiers].item {
+                    Item::List(items) => items
+                        .iter()
+                        .any(|&value| input.text(value) == Ok("shift")),
+                    Item::Record(fields) => fields.iter().any(|&(name, value)| {
+                        name == "shift"
+                            && matches!(input.nodes[value].item, Item::Scalar(Input::Bool(true)))
+                    }),
+                    _ => false,
+                };
                 let focus = self.index(session);
                 self.controls
                     .sync(session, page)

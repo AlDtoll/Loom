@@ -66,7 +66,7 @@ final class ProofSurface: LoomViewSurface, LoomSurfaceControls {
         guard let chord = LoomKeyChord(key) else { return false }
         let name = LoomKeyNames.navigation(chord.keyCode) ?? chord.key
         let flags = chord.modifiers
-        let modifiers: Value = .record(["shift": .bool(flags.contains(.shift)), "command": .bool(flags.contains(.command)), "control": .bool(flags.contains(.control)), "option": .bool(flags.contains(.option))])
+        let modifiers = flags.names
         if let e = focused, let id = LoomFocusTraversal.fieldId(e), session.runtime.handle("fieldKey", [.string(name),.string(id),.bool(false)]) {
             Self.input?("handle", [.string("fieldKey"),.string(name),.string(id),.bool(false)])
             return true
