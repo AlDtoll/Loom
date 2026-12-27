@@ -497,25 +497,22 @@ impl Presenter {
                     frame
                 }
             };
-            let snap_shell = |mut shell: Shell| {
-                let next = snap_frame(shell.frame);
-                if next != shell.frame {
-                    shell.frame = next;
-                    if item.kind == Kind::Circle as u8 {
-                        let half = 0.5 * shell.frame.width.min(shell.frame.height).max(0.);
-                        shell.radii = [half; 4];
-                    }
-                }
-                shell
-            };
-            let corner_curve = || -> Option<&str> {
-                let props = item.properties.slice(s.session.properties())?;
-                let value = props
+            let props = item.properties.slice(s.session.properties())?;
+            let prop_value = |key: u16| {
+                props
                     .iter()
                     .rev()
-                    .find(|p| p.action.is_none() && p.key == 109)?
-                    .value;
-                let Value::Record(record) = value else { return None };
+                    .find(|p| p.action.is_none() && p.key == key)
+                    .map_or(Value::Null, |p| p.value)
+            };
+            let corners_prop = prop_value(109);
+            let corner_radius_prop = s
+                .session
+                .values()
+                .double(prop_value(19))
+                .filter(|r| r.is_finite() && *r > 0.);
+            let corner_curve = || -> Option<&str> {
+                let Value::Record(record) = corners_prop else { return None };
                 let values = s.session.values();
                 let (keys, fields) = values.record(record).ok()?;
                 keys.iter()
@@ -528,6 +525,33 @@ impl Presenter {
             let curve = corner_curve();
             let path_corners = curve == Some("path");
             let drawn_corners = curve == Some("drawn");
+            let snap_shell = |mut shell: Shell| {
+                let next = snap_frame(shell.frame);
+                let snapped_box = next != shell.frame;
+                if snapped_box {
+                    shell.frame = next;
+                }
+                let half = 0.5 * shell.frame.width.min(shell.frame.height).max(0.);
+                if item.kind == Kind::TextField as u8
+                    && !matches!(corners_prop, Value::Record(_))
+                    && let Some(r) = corner_radius_prop
+                {
+                    shell.radii = [r; 4];
+                } else if snapped_box {
+                    if item.kind == Kind::Circle as u8 {
+                        shell.radii = [half; 4];
+                    } else if !matches!(corners_prop, Value::Record(_)) {
+                        if let Some(r) = corner_radius_prop {
+                            shell.radii = [r.min(half); 4];
+                        } else {
+                            shell.radii = shell.radii.map(|r| r.min(half));
+                        }
+                    } else if !path_corners {
+                        shell.radii = shell.radii.map(|r| r.min(half));
+                    }
+                }
+                shell
+            };
             let native_radius = |shell: Shell| {
                 (!drawn_corners)
                     .then(|| uniform_radius(shell.radii))
