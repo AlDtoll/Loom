@@ -226,7 +226,7 @@ fn read_properties(
 impl ControlPage {
     pub fn sync(&mut self, session: &Session<'_>, page: &mut PageLayout) -> Result<()> {
         if self.keeps(session, page) && self.follow_scrolls(&page.layout.tree) {
-            return Ok(());
+            return self.follow_sliders(session);
         }
         self.ready = false;
         let instances = session.instances();
@@ -444,6 +444,17 @@ impl ControlPage {
         let focus = (&self.focus, &self.logical, self.order.items());
         let read = (&self.targets, &self.sliders, &self.z, &self.rows);
         format!("{:?}", (self.revision, tree, focus, read))
+    }
+
+    fn follow_sliders(&mut self, session: &Session<'_>) -> Result<()> {
+        for slider in &mut self.sliders {
+            let props = session.instances()[slider.instance as usize]
+                .properties
+                .slice(session.properties())
+                .ok_or(Error::InvalidReference)?;
+            slider.current = super::tracking::current(session, props);
+        }
+        Ok(())
     }
 
     fn follow_scrolls(&mut self, tree: &Tree) -> bool {

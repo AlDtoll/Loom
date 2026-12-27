@@ -210,6 +210,16 @@ fn children_in_another_order_are_read_again() {
 }
 
 #[test]
+fn a_slider_that_moved_without_a_new_state_is_read_again() {
+    let bytes = bytes(PAGE);
+    let mut shown = Shown::open(&bytes);
+    let last = shown.table();
+    shown.view.scene().unwrap().sliders[0].current = 9.;
+    assert!(shown.view.keeps(&shown.page.session, &shown.page.layout));
+    assert_eq!(last, shown.table());
+}
+
+#[test]
 fn a_new_theme_is_read_again_and_changes_no_control() {
     let bytes = bytes(SHAPE);
     let mut shown = Shown::open(&bytes);
