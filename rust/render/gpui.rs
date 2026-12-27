@@ -69,6 +69,8 @@ pub fn with_page_scene<'a, T>(
 
 #[derive(Default)]
 pub struct Presenter {
+    #[cfg(feature = "capture")]
+    retried_media: Vec<loom_render::runtime::DisplayLayer>,
     stage: Stage,
     scene: Option<Scene>,
     blocks: std::rc::Rc<text::batch::Retained>,
@@ -145,6 +147,10 @@ impl Presenter {
             }
             Input::Runtime(frame) => runtime_batch::submit(frame, &mut batch, solid_clip),
         };
+        #[cfg(feature = "capture")]
+        {
+            self.retried_media = batch.retried_media;
+        }
         let committed = compiled.map(|()| {
             let next = super::end();
             let same_environment = self.last.is_some_and(|(previous, stamp)| {
@@ -240,6 +246,10 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
+    #[cfg(feature = "capture")]
+    retrying: bool,
+    #[cfg(feature = "capture")]
+    retried_media: Vec<loom_render::runtime::DisplayLayer>,
     runtime: Option<RuntimeFrame<'a>>,
     list: DisplayList<'a>,
     effects: bool,
@@ -253,6 +263,10 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
+            #[cfg(feature = "capture")]
+            retrying: false,
+            #[cfg(feature = "capture")]
+            retried_media: Vec::new(),
             runtime: None,
             list,
             effects,

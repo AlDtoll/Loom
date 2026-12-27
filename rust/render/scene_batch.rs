@@ -660,6 +660,13 @@ impl Painter<'_> {
             if layer::loom_fade_end(canvas.alpha as f32) {
                 return Ok(());
             }
+            #[cfg(feature = "capture")]
+            {
+                let previous = std::mem::replace(&mut batch.retrying, true);
+                let result = self.inner(batch, range.start, range.end, canvas);
+                batch.retrying = previous;
+                return result;
+            }
         }
         self.inner(batch, range.start, range.end, canvas)
     }
@@ -1187,6 +1194,10 @@ impl Painter<'_> {
                 if self.frame.has_hosted_content(command.instance) {
                     let layer = self.layer(command.element, command.instance, frame);
                     return self.draw(batch, &layer, &[], canvas);
+                }
+                #[cfg(feature = "capture")]
+                if batch.retrying && kind == Kind::Media && frame.width > 0. && frame.height > 0. {
+                    batch.retried_media.push(self.layer(command.element, command.instance, frame));
                 }
                 if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
                     return list(batch, canvas, fills, canvas.alpha);

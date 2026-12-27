@@ -138,6 +138,10 @@ impl Capture {
         self.expose().map(Some)
     }
 
+    pub fn retried_media(&self) -> Vec<loom_render::runtime::DisplayLayer> {
+        self.presenter.borrow().retried_media.clone()
+    }
+
     pub fn expose(&mut self) -> Result<image::RgbaImage, Error> {
         let image = self
             .context
