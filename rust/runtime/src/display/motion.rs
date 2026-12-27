@@ -1,9 +1,10 @@
 use super::keyframes::{Channel, Keyframes, Playing, Settling};
+use super::letters::{Moment, ShownLetters, Timeline};
 use super::theme::{Ink, Rgba, Theme};
 use super::update::{Updates, is_near};
 use crate::hashing::Map;
 use crate::layout::page::PageLayout;
-use crate::layout::tree::{Kind, bit};
+use crate::layout::tree::{Kind, NIL, bit};
 use crate::model::Frame;
 use loom_motion::Curve;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ pub struct Motions {
     pub curve: Option<Curve>,
     pub color: Option<Curve>,
     pub keyframes: Option<Arc<Keyframes>>,
+    pub has_own_text: bool,
     pub scrub: Option<f64>,
 }
 
@@ -138,7 +140,7 @@ pub struct Shown {
     pub line_width: Option<f64>,
     pub phase: Option<f64>,
     pub shadow_opacity: Option<f64>,
-    pub rect_mask: Option<Frame>,
+    pub window: Option<super::rect_mask::Window>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -273,6 +275,7 @@ pub(super) mod path_motion;
 
 pub(crate) struct Motion {
     keyed_path: Option<Arc<str>>,
+    letters: Option<Box<ShownLetters>>,
     path: Option<Box<path_motion::Outline>>,
     paint: u32,
     pub lent: bool,
@@ -316,6 +319,7 @@ impl Motion {
         let Frame { x, y, width, height } = shown.frame;
         Self {
             keyed_path: None,
+            letters: None,
             path: traits.path.as_ref().map(path_motion::Outline::new),
             paint: 0,
             lent: false,
@@ -471,6 +475,7 @@ pub(crate) struct Movers {
     pub lending: bool,
     pub time: Option<f64>,
     pub media_offset: f64,
+    lettered: bool,
     pub lag: f64,
     pub tail: f64,
     pub is_calm: bool,
@@ -501,6 +506,7 @@ impl Movers {
             self.lending = !self.updates.left.is_empty() || self.motions.values().any(|motion| motion.lent);
         }
         self.painted = 0;
+        self.lettered = false;
         self.paint = self.paint.wrapping_add(1);
         self.is_still = size != self.size;
         self.is_settled = !self.lending && self.updates.is_quiet();
@@ -509,6 +515,13 @@ impl Movers {
 
     pub fn keyed_path(&self, e: u32) -> Option<&Arc<str>> {
         self.motions.get(&e).filter(|m| m.paint == self.paint)?.keyed_path.as_ref()
+    }
+
+    pub fn letters(&self, e: u32) -> Option<&ShownLetters> {
+        if !self.lettered {
+            return None;
+        }
+        self.motions.get(&e).filter(|m| m.paint == self.paint)?.letters.as_deref()
     }
 
     pub fn shown_path(&self, e: u32) -> Option<&Arc<str>> {
@@ -585,9 +598,10 @@ fn held(origin: f64, length: f64, shown: Option<f64>, anchor: f64, moves_anchor:
 
 fn play(playing: &Playing, traits: &Traits, shown: &mut Shown, theme: &Theme, blur_limit: f64, progress: f64) -> bool {
     let has_shadow = shown.shadow.is_some();
-    let sees = |channel| traits.sees(channel, has_shadow);
+    let glides = |channel| playing.source.is_sampled && matches!(channel, Channel::Opacity | Channel::X | Channel::Y);
+    let sees = |channel| traits.sees(channel, has_shadow) && !glides(channel);
     let has_colors = playing.has_colors(traits.is_shape);
-    if shown.rect_mask.is_none() && !has_colors && !playing.has(sees) {
+    if shown.window.is_none() && !has_colors && !playing.has(sees) {
         return false;
     }
     let sample = |channel| if sees(channel) { playing.value(channel, progress) } else { None };
@@ -644,6 +658,20 @@ fn play(playing: &Playing, traits: &Traits, shown: &mut Shown, theme: &Theme, bl
     true
 }
 
+fn glide(playing: &Playing, traits: &Traits, shown: &mut Shown, moment: Moment) -> bool {
+    let [opacity, across, down] = [Channel::Opacity, Channel::X, Channel::Y].map(|channel| playing.sampled(channel, moment));
+    if let Some(opacity) = opacity {
+        shown.opacity = opacity.clamp(0.0, 1.0);
+    }
+    if let Some(across) = across {
+        shown.turn.offset[0] = if traits.is_mirrored { -across } else { across };
+    }
+    if let Some(down) = down {
+        shown.turn.offset[1] = down;
+    }
+    opacity.is_some() || across.is_some() || down.is_some()
+}
+
 fn settle(settling: &Settling, shown: &mut Shown, now: f64) -> bool {
     let Some(share) = settling.share(now) else { return false };
     if settling.moves(Channel::Opacity) {
@@ -666,6 +694,26 @@ fn settle(settling: &Settling, shown: &mut Shown, now: f64) -> bool {
 }
 
 impl PageLayout {
+    fn timeline(&self, e: u32) -> Option<Timeline> {
+        let mut at = self.layout.tree.n(e).parent;
+        while at != NIL {
+            let timeline = self.effects.get(&at).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()?.timeline);
+            if timeline.is_some() {
+                return timeline;
+            }
+            at = self.layout.tree.n(at).parent;
+        }
+        None
+    }
+
+    pub fn letters(&self, e: u32) -> Option<&ShownLetters> {
+        self.movers.letters(e)
+    }
+
+    pub fn only_drives_control(&self, e: u32) -> bool {
+        self.effects.get(&e).and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref()).is_some_and(|keys| keys.only_drives_control())
+    }
+
     pub(crate) fn traits(&self, e: u32, kind: Kind) -> Traits {
         let node = self.layout.tree.n(e);
         let effects = self.effects.get(&e);
@@ -732,6 +780,7 @@ impl PageLayout {
         let is_carried = self.movers.updates.scrolled.carry != [0.0; 2] && self.is_carried(e);
         let limits = self.limits;
         let blur_limit = limits.blur;
+        let timeline = motions.keyframes.as_ref().filter(|keys| keys.follows_timeline()).and_then(|_| self.timeline(e));
         let (theme, movers) = (&self.theme, &mut self.movers);
         let update = movers.updates.now;
         let paint = movers.paint;
@@ -792,7 +841,7 @@ impl PageLayout {
         }
         let mut wake = motion.runs().then_some(FRAME);
         if stage.reduces_motion {
-            (motion.playing, motion.settling, motion.settled) = (None, None, false);
+            (motion.playing, motion.settling, motion.settled, motion.letters) = (None, None, false, None);
             if lag == 0.0 && tail == 0.0 {
                 movers.naps.visit(e);
             }
@@ -829,11 +878,30 @@ impl PageLayout {
             motion.playing = next.map(|next| Playing::new(next, now, stage.media_offset));
         }
         motion.keyed_path = None;
+        motion.letters = None;
         let mut is_scrubbed = false;
         let mut keeps_shown = false;
-        if let Some(playing) = &motion.playing {
+        if let Some(playing) = &mut motion.playing {
             let progress = motions.scrub.or_else(|| playing.progress(played));
-            shown.rect_mask = playing.rect_mask(progress);
+            if playing.source.is_timed() {
+                let timeline = timeline.filter(|_| motions.scrub.is_none());
+                let moment = playing.moment(timeline, progress, played);
+                let glides = playing.source.is_sampled && moment.is_some_and(|moment| glide(playing, &traits, &mut shown, moment));
+                let letters = playing.letters(progress, moment, motions.has_own_text || motions.scrub.is_some(), shown.opacity);
+                if letters.as_ref().is_some_and(|letters| !letters.copies.is_empty()) {
+                    shown.opacity = 1.0;
+                }
+                if glides || letters.is_some() {
+                    is_scrubbed = motions.scrub.is_some();
+                    if !is_scrubbed {
+                        let next = playing.next_letter(progress, played).filter(|_| wake.is_none() && lag == 0.0);
+                        wake = Some(next.unwrap_or(0.0).max(FRAME));
+                    }
+                }
+                movers.lettered |= letters.is_some();
+                motion.letters = letters.map(Box::new);
+            }
+            shown.window = playing.window(progress, [shown.frame.width, shown.frame.height]);
             if traits.is_path || matches!(effects.mask, Some(super::MaskOperand::Path { .. })) {
                 motion.keyed_path = progress.and_then(|u| playing.source.path.as_ref()?.sample(u));
             }
@@ -858,7 +926,7 @@ impl PageLayout {
         if lag == 0.0 && tail == 0.0 {
             movers.naps.visit(e);
         }
-        (wake.is_some() || is_scrubbed || keeps_shown || shown.rect_mask.is_some()).then_some((shown, wake))
+        (wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some()).then_some((shown, wake))
     }
 
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {

@@ -1,4 +1,4 @@
-use super::{Presenter, Sink, Tree, find, send};
+use super::{Presenter, Sink, Tree, find, is_root, send};
 use loom_runtime::page::Snapshot;
 use std::sync::Mutex;
 
@@ -25,7 +25,7 @@ fn plan(tree: &Tree, s: &Snapshot<'_, '_>, scroll: u32) -> Option<Plan> {
         .nodes
         .iter()
         .map(|(id, node)| {
-            let own = (*id != 0).then(|| s.layout.element(node.instance as usize)).flatten();
+            let own = (!is_root(*id)).then(|| s.layout.element(node.instance as usize)).flatten();
             (*id, own.is_some_and(|e| {
                 s.layout.is_inside(e, element) && !pinned.iter().any(|&view| e == view || s.layout.is_inside(e, view))
             }))
@@ -76,7 +76,7 @@ pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f
             let mut moved = super::Node { style: node.style.clone(), ..super::Node::default() };
             moved.style.inner[1] += distance;
             inner = moved.style.inner;
-            send(sink, ctx, if *id == 0 { 9 } else { 8 }, *id, &moved);
+            send(sink, ctx, if is_root(*id) { 9 } else { 8 }, *id, &moved);
         }
     }
     for (id, node) in state.previous.nodes.iter().filter(|(id, _)| plan.fixed.contains(id)) {
