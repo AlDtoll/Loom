@@ -691,3 +691,32 @@ fn source_locations_and_suggestions_follow_swift_spelling() {
         "unknown modifier .hover (did you mean .hoverColor, .hoverImage, .hoverTint?); its labels set properties of the view itself"
     );
 }
+
+#[test]
+fn logical_operators_pass_values_and_preserve_the_result_type() {
+    for (source, message) in [
+        ("func choose(a: string, b: string) -> int = a || b", "expected int, got string"),
+        ("func choose(a: bool, b: bool) -> int = a && b", "expected int, got bool"),
+    ] {
+        let failure = compiled(&format!("{source}\nText(\"\")")).err().expect("expected compile diagnostic");
+        assert_eq!((failure.line, failure.column, failure.message.as_str()), (1, 6, message));
+    }
+    for source in [
+        "func choose(a: string?, b: string) -> string = a || b\nText(choose(nil, \"Ada\"))",
+        "func ranked(options: record) -> [record] = sortBy(options, item => -item.value)\nText(\"\")",
+        "func shown(tags: [string?]) -> string = str(tags)\nstate tags: [string] = [\"a\"]\nText(shown(tags))",
+    ] {
+        compiled(source).unwrap();
+    }
+}
+
+#[test]
+fn trailing_action_arguments_and_plain_event_names() {
+    for action in ["emit(\"a\",)", "send(\"a\", 1,)", "items.append(\"c\",)", "items.remove(at: 0,)", "items.remove(at)"] {
+        compiled(&format!("state items = [\"a\"]\nstate at = 0\nText(\"a\").onTap {{ {action} }}")).unwrap();
+    }
+    let invalid = compiled(r#"Text("").onTap { emit("event-\(1)") }"#).err().expect("expected compile diagnostic");
+    assert!(invalid.message.starts_with("emit needs an event name as a string literal"));
+    let title = compiled("state x = 1\ntitle \"X \\(x)\"\nText(\"\")").err().expect("expected compile diagnostic");
+    assert_eq!((title.line, title.column, title.message.as_str()), (2, 7, r"title is plain text and cannot hold \(…)"));
+}

@@ -449,6 +449,9 @@ impl Parser {
             let TokenKind::String(s) = &self.tok().kind else {
                 return Err(self.error("expected title string"));
             };
+            if !self.tok().interpolations.is_empty() {
+                return Err(self.error(r"title is plain text and cannot hold \(…)"));
+            }
             f.title = s.clone();
             self.next();
         } else if self.is_ident("state") || self.is_ident("let") || self.is_ident("var") {
@@ -1227,19 +1230,22 @@ impl Parser {
         let send = self.is_ident("send");
         self.next();
         self.expect("(")?;
-        let TokenKind::String(name) = &self.tok().kind else {
+        let name = match &self.tok().kind {
+            TokenKind::String(name) if self.tok().interpolations.is_empty() => name.clone(),
+            _ => {
             return Err(self.error(if send {
                 "send(…) is emit(…), which needs an event name as a string literal first: send(\"name\", …); name a function of your own something else"
             } else {
                 "emit needs an event name as a string literal first: emit(\"name\", value, …); the name cannot be a variable"
             }));
+            }
         };
-        let name = name.clone();
         let l = self.loc();
         self.next();
         let mut args = Vec::new();
         while self.is_symbol(",") {
             self.next();
+            if self.is_symbol(")") { break }
             args.push(self.expr()?);
         }
         self.expect(")")?;
@@ -1347,6 +1353,7 @@ impl Parser {
                 "append" => {
                     self.expect("(")?;
                     let e = self.expr()?;
+                    if self.is_symbol(",") { self.next(); }
                     self.expect(")")?;
                     if simple {
                         return Ok(Stmt::Append(name, e, l));
@@ -1361,17 +1368,18 @@ impl Parser {
                 }
                 "remove" => {
                     self.expect("(")?;
-                    if self.is_ident("at") {
+                    if self.is_ident("at") && self.is_symbol_at(":", 1) {
                         self.next();
                         self.expect(":")?;
                     }
                     let e = self.expr()?;
+                    if self.is_symbol(",") { self.next(); }
                     self.expect(")")?;
                     if simple {
                         return Ok(Stmt::Remove(name, e, l));
                     }
                     let current = read(&name, &index, &field, l, field_location);
-                    return Ok(store(name, index, field, Expr::Call("removeAt".into(), vec![current, e], l), l));
+                    return Ok(store(name, index, field, Expr::Call("$removeAt".into(), vec![current, e], l), l));
                 }
                 _ => {
                     return Err(self.error(format!(
