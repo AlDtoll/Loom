@@ -252,6 +252,35 @@ pub(in crate::desktop) fn shape_joined(source: &str, spans: &[Span<'_>]) -> std:
     shaped
 }
 
+pub(in crate::desktop) fn plain_lines_valid(
+    lines: &[loom_render::list::TextLine],
+) -> Result<bool, crate::desktop::runtime_render::Error> {
+    use crate::desktop::runtime_render::Error;
+    super::STATE.with_borrow(|state| {
+        let mut last: Option<(u32, usize)> = None;
+        for line in lines {
+            if let Some((id, count)) = last
+                && id == line.block
+            {
+                if (line.line as usize) >= count {
+                    return Err(Error::Resource);
+                }
+                continue;
+            }
+            let block = state.blocks.get(&line.block).ok_or(Error::Resource)?;
+            if matches!(block.source, super::Storage::Piece(..)) {
+                return Ok(false);
+            }
+            let count = block.lines.len();
+            if (line.line as usize) >= count {
+                return Err(Error::Resource);
+            }
+            last = Some((line.block, count));
+        }
+        Ok(true)
+    })
+}
+
 pub(in crate::desktop) fn line_clip(
     handle: u32,
     line: u32,
