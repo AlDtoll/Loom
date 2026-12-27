@@ -1001,7 +1001,7 @@ impl PageLayout {
                 stroke(effects, paint.border, color, dash)
             });
             let index=pen.into.paths.len() as u32;
-            pen.into.paths.push(path.clone());
+            pen.into.paths.push(self.movers.shown_path(pen.element).unwrap_or(path).clone());
             let outline = Step::Path {
                 path:index,
                 frame: shell.frame,
