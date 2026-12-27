@@ -1654,6 +1654,45 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn a_played_bar_follows_the_clock_and_asks_for_a_frame_per_pixel() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = drawing_document(
+        r##"
+state clock = ["duration": 100, "begin": 1000, "offset": 20, "speed": 2]
+Slider(0.7, lineWidth: 4).linear(["align": "center"]).background("#00ff00").tint("#ff0000")
+    .playback(clock).frame(width: 200, height: 10)
+"##,
+    );
+    let surface = |now| Surface {
+        viewport: Size { width: 200., height: 10. },
+        now,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(900.), &mut Lines).unwrap();
+    let mut shown = |events: &[Event<'_>], now| {
+        let snapshot = page.step(events, &[], surface(now), &mut Lines).unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        let red = scene.commands.iter().filter_map(|command| match command.step {
+            Step::Fill { shell, color } if color == [1., 0., 0., 1.] => Some(shell.frame.width),
+            _ => None,
+        });
+        (red.last(), scene.wake)
+    };
+    assert_eq!(shown(&[], 900.), (None, Some(90.)));
+    assert_eq!(shown(&[], 1000.), (Some(40.), Some(0.25)));
+    assert_eq!(shown(&[], 1010.), (Some(80.), Some(0.25)));
+    assert_eq!(shown(&[], 1040.), (Some(200.), None));
+    let paused = [("duration", Input::Int(100)), ("begin", Input::Int(0)), ("offset", Input::Int(25)), ("speed", Input::Int(0))];
+    assert_eq!(shown(&[Event::Set(SlotId(0), Input::Record(&paused))], 1041.), (Some(50.), None));
+    assert_eq!(shown(&[Event::Set(SlotId(0), Input::Null)], 1042.), (Some(140.), None));
+}
+
+#[test]
 fn baked_glass_without_a_size_draws_no_outline() {
     use loom_runtime::page::{Page, Surface};
     for (width, count) in [(0., 0), (20., 2)] {
@@ -2069,6 +2108,70 @@ ZStack {{
     assert!(!clipped(r#"radius: 12, look: "baked""#));
     assert!(clipped(r#"radius: 12, forceBlur: true"#));
     assert!(clipped(r#"radius: 12, clip: true"#));
+}
+
+#[test]
+fn a_background_lies_under_real_glass_and_over_a_flat_panel() {
+    use loom_runtime::{
+        display::Step,
+        page::{Page, Surface},
+    };
+    let order = |glass: &str| {
+        let bytes = compiled(&format!(
+            r##"
+ZStack {{ Text("2") }}.frame(width: 40, height: 40).background("#3388cc").glass({glass})
+"##
+        ));
+        let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let scene = page.snapshot().unwrap().display.drawing().unwrap();
+        let blue = [51. / 255., 136. / 255., 204. / 255., 1.];
+        let own = scene.commands.iter().position(|c| {
+            matches!(c.step, Step::Fill { color, .. } if (0..4).all(|i| (color[i] - blue[i]).abs() < 1e-6))
+        });
+        let [(range, _)] = scene.glass[..] else { panic!("one glass panel") };
+        (own.unwrap(), range.start as usize, (range.start + range.count) as usize)
+    };
+    for glass in ["radius: 12, interactive: false", r#"radius: 12, look: "baked""#] {
+        let (own, start, _) = order(glass);
+        assert!(own < start, "{glass}");
+    }
+    let (own, _, end) = order("radius: 12, forceBlur: true");
+    assert!(own >= end);
+}
+
+#[test]
+fn a_physics_page_hears_ticks_sensors_collisions_and_rest() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = drawing_document(r#"
+state ticks = 0
+state entered = ""
+state hits = 0
+state settled = 0
+state left = 0
+on fixedTick(dt) { ticks += dt }
+on sensor(zone, other) { entered = entered + zone + ":" + other + " " }
+on physicsSensorExit(zone, other) { left += 1 }
+on collide(a, b, speed) { if speed > 0 && (a == "ball" || b == "ball") { hits += 1 } }
+on settle() { settled += 1 }
+Physics(gravity: [0, 900]) {
+    Rect().frame(width: 100, height: 10).offset(x: 0, y: 90).body(.static).id("floor")
+    Rect().frame(width: 100, height: 20).offset(x: 0, y: 30).body(.sensor).id("gate")
+    Rect().frame(width: 10, height: 10).offset(x: 40, y: 0).body(.dynamic).id("ball")
+}.frame(width: 100, height: 100)
+"#);
+    let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    for frame in 1..=240 {
+        page.step(&[], &[], Surface { now: f64::from(frame) / 60., ..surface }, &mut Lines).unwrap();
+    }
+    let shown = page.snapshot().unwrap();
+    let (state, values) = (shown.session.state(), shown.session.values());
+    assert!((values.double(state[0]).unwrap() - 4.).abs() < 0.02);
+    assert_eq!(values.text(state[1]).as_deref(), Ok("gate:ball "));
+    assert!(values.double(state[2]).unwrap() >= 1.);
+    assert_eq!(values.double(state[3]), Some(1.));
+    assert_eq!(values.double(state[4]), Some(1.));
 }
 
 #[test]

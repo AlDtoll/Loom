@@ -139,15 +139,19 @@ impl World {
         };
         let workers = if many { def.workers as usize } else { 1 };
         let parts = self.lend_to_solver().most_parts();
-        Shift::run(&mut self.solving, workers, parts, |shift| {
-            let (joints, plan) = (&mut self.joints[..], &mut self.joint_plan);
-            shift.solve(joints, plan, substeps);
-            if plan.needs_the_first_order(&shift.work.states) {
-                plan.go_back(self.active_joints.as_slice(), joints, (&shift.work.sims, &shift.work.states));
+        if workers == 1 && self.active_joints.is_empty() {
+            Shift::work_mut(&mut self.solving).solve_alone(substeps);
+        } else {
+            Shift::run(&mut self.solving, workers, parts, |shift| {
+                let (joints, plan) = (&mut self.joints[..], &mut self.joint_plan);
                 shift.solve(joints, plan, substeps);
-            }
-            shift.end();
-        });
+                if plan.needs_the_first_order(&shift.work.states) {
+                    plan.go_back(self.active_joints.as_slice(), joints, (&shift.work.sims, &shift.work.states));
+                    shift.solve(joints, plan, substeps);
+                }
+                shift.end();
+            });
+        }
         self.lend_to_solver();
         self.joint_plan.store(&mut self.joints);
         Shift::work_mut(&mut self.solving).store(&mut self.contacts);

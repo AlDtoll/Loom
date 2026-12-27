@@ -3461,6 +3461,7 @@ dependencies = [
  "loom-physics-2d",
  "loom-regex",
  "loom-scene-2d",
+ "loom-sorting",
  "loom-strings",
  "loom-terrain-particles",
  "loom-text-tools",
@@ -3505,6 +3506,10 @@ version = "0.1.0"
 dependencies = [
  "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-sorting"
+version = "0.1.0"
 
 [[package]]
 name = "loom-spelling"

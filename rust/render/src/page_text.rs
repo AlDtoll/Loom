@@ -47,10 +47,37 @@ pub struct TextPlace {
     pub natural: bool,
 }
 
+pub struct TextLayerKey<'a> {
+    pub identity: InstanceId,
+    pub kind: u8,
+    pub frame: Frame,
+    pub inner: Frame,
+    pub color: Rgba,
+    pub alignment: Align,
+    pub natural: bool,
+    pub font: crate::page_font::PageFont<'a>,
+    pub properties: &'a [EvaluatedProperty],
+    pub values: Values<'a>,
+}
+
 pub fn requested<T>(
     session: &Session<'_>,
     instance: u32,
     properties: &[EvaluatedProperty],
+    text: String,
+    spans: Value,
+    place: TextPlace,
+    visit: impl FnOnce(TextRequest<'_>) -> T,
+) -> Result<T, Error> {
+    let font = crate::page_font::PageFont::read(session, instance)?;
+    requested_with_font(session, instance, properties, font, text, spans, place, visit)
+}
+
+fn requested_with_font<T>(
+    session: &Session<'_>,
+    instance: u32,
+    properties: &[EvaluatedProperty],
+    font: crate::page_font::PageFont<'_>,
     text: String,
     spans: Value,
     place: TextPlace,
@@ -62,7 +89,6 @@ pub fn requested<T>(
         .rev()
         .find(|p| p.key == 67 && p.action.is_none())
         .map_or(Value::Null, |p| p.value);
-    let font = crate::page_font::PageFont::read(session, instance)?;
     let smooth_fonts = properties.iter().rev()
         .find(|p| p.key == 145 && p.action.is_none())
         .map(|p| session.values().truth(p.value))
@@ -141,6 +167,8 @@ pub struct TextOutput<'a> {
     view: Frame,
     clip: &'a mut Option<Frame>,
     first_background: usize,
+    first_spoiler: usize,
+    first_picture: usize,
     quote: &'a mut Option<QuoteBox>,
     backgrounds: &'a mut Vec<TextBackground>,
     spoilers: &'a mut Vec<Frame>,
@@ -173,6 +201,34 @@ fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>
 impl TextOutput<'_> {
     pub fn take_lines(&mut self) -> Vec<TextLine> {
         self.lines.split_off(self.first_line)
+    }
+
+    pub fn written_lines(&self) -> &[TextLine] {
+        &self.lines[self.first_line..]
+    }
+
+    pub fn written_backgrounds(&self) -> &[TextBackground] {
+        &self.backgrounds[self.first_background..]
+    }
+
+    pub fn written_spoilers(&self) -> &[Frame] {
+        &self.spoilers[self.first_spoiler..]
+    }
+
+    pub fn written_pictures(&self) -> &[Picture] {
+        &self.pictures[self.first_picture..]
+    }
+
+    pub fn current_quote(&self) -> Option<QuoteBox> {
+        *self.quote
+    }
+
+    pub fn current_clip(&self) -> Option<Frame> {
+        *self.clip
+    }
+
+    pub fn set_clip(&mut self, clip: Option<Frame>) {
+        *self.clip = clip;
     }
 
     pub fn fit(&mut self, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>) {
@@ -246,6 +302,7 @@ pub struct PageText {
     entries: Vec<Entry>,
     lines: Vec<TextLine>,
     pictures: Vec<Picture>,
+    font_slots: Vec<u16>,
 }
 
 fn appended(start: usize, end: usize) -> Result<TableRange, Error> {
@@ -272,6 +329,28 @@ impl PageText {
         s: &Snapshot<'_, '_>,
         mut shape: impl FnMut(&DisplayLayer, Option<FieldLines>, TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
     ) -> Result<bool, Error> {
+        self.prepare_layers_cached(
+            s,
+            &mut (),
+            |_, _, _| Ok(false),
+            |_, layer, field_lines, request, _, output| shape(layer, field_lines, request, output),
+        )
+    }
+
+    pub fn prepare_layers_cached<C>(
+        &mut self,
+        s: &Snapshot<'_, '_>,
+        cache: &mut C,
+        mut reuse: impl FnMut(&mut C, &TextLayerKey<'_>, &mut TextOutput<'_>) -> Result<bool, Error>,
+        mut shape: impl FnMut(
+            &mut C,
+            &DisplayLayer,
+            Option<FieldLines>,
+            TextRequest<'_>,
+            Option<&TextLayerKey<'_>>,
+            &mut TextOutput<'_>,
+        ) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         let stamp = Revision::from(s);
         if self.revision == Some(stamp) {
             return Ok(false);
@@ -282,6 +361,9 @@ impl PageText {
         self.spoilers.clear();
         self.lines.clear();
         self.pictures.clear();
+        self.font_slots.clear();
+        self.font_slots.resize(s.session.instances().len(), 0);
+        let mut fonts = Vec::with_capacity(8);
         crate::scene_content::visit_text(s.display, |layer, op| {
             let Op::Text {
                 frame,
@@ -314,67 +396,147 @@ impl PageText {
                 self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None, clip: None });
                 return Ok(());
             }
-            let field =
-                loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
-                    .map_err(|_| Error::Resource)?;
             let node = s.layout.layout.tree.n(layer.element);
             let frame = if node.kind == loom_runtime::layout::tree::Kind::Text {
                 Frame { width: node.frame.width, height: node.frame.height, ..frame }
             } else {
                 frame
             };
-            let field_lines = field.as_ref().and_then(|label| label.lines);
-            let suffix = field.as_ref().and_then(|label| label.suffix);
-            let (text, spans, inner) = if let Some(field) = field {
-                (field.text, Value::Null, field.frame)
-            } else if node.kind == loom_runtime::layout::tree::Kind::TextField {
-                return Err(Error::Resource);
-            } else {
-                let (text, spans) = s
-                    .layout
-                    .content(s.session, layer.instance)
-                    .map_err(|_| Error::Resource)?;
-                let padding = s.layout.insets(layer.element);
-                (
-                    text,
-                    spans,
-                    Frame {
-                        x: frame.x + padding.leading,
-                        y: frame.y + padding.top,
-                        width: (frame.width - padding.horizontal()).max(0.),
-                        height: (frame.height - padding.vertical()).max(0.),
-                    },
-                )
-            };
+            let font = crate::page_font::PageFont::read_indexed(
+                &mut self.font_slots,
+                &mut fonts,
+                s.session,
+                layer.instance,
+            )?;
             let lines = self.lines.len();
             let pictures = self.pictures.len();
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
             let mut quote = None;
             let mut clip = None;
-            let place = TextPlace {
-                inner,
-                color,
-                suffix,
-                alignment: align,
-                natural: s.layout.paint(layer.element).natural,
-            };
-            requested(s.session, layer.instance, props, text, spans, place, |request| {
-                shape(
-                    layer, field_lines, request,
-                    &mut TextOutput {
-                        first_line: lines,
-                        view: frame,
-                        first_background: backgrounds,
-                        clip: &mut clip,
-                        backgrounds: &mut self.backgrounds,
-                        spoilers: &mut self.spoilers,
-                        quote: &mut quote,
-                        lines: &mut self.lines,
-                        pictures: &mut self.pictures,
-                    },
-                )
-            })??;
+            let natural = s.layout.paint(layer.element).natural;
+            let is_field = matches!(
+                node.kind,
+                loom_runtime::layout::tree::Kind::TextField
+                    | loom_runtime::layout::tree::Kind::SearchField
+                    | loom_runtime::layout::tree::Kind::TokenField
+            );
+            if !is_field {
+                let padding = s.layout.insets(layer.element);
+                let inner = Frame {
+                    x: frame.x + padding.leading,
+                    y: frame.y + padding.top,
+                    width: (frame.width - padding.horizontal()).max(0.),
+                    height: (frame.height - padding.vertical()).max(0.),
+                };
+                let key = TextLayerKey {
+                    identity: item.identity,
+                    kind: item.kind,
+                    frame,
+                    inner,
+                    color,
+                    alignment: align,
+                    natural,
+                    font,
+                    properties: props,
+                    values: s.session.values(),
+                };
+                let mut output = TextOutput {
+                    first_line: lines,
+                    view: frame,
+                    first_background: backgrounds,
+                    first_spoiler: spoilers,
+                    first_picture: pictures,
+                    clip: &mut clip,
+                    backgrounds: &mut self.backgrounds,
+                    spoilers: &mut self.spoilers,
+                    quote: &mut quote,
+                    lines: &mut self.lines,
+                    pictures: &mut self.pictures,
+                };
+                if reuse(cache, &key, &mut output)? {
+                    self.entries.push(Entry {
+                        instance: layer.instance,
+                        lines: appended(lines, self.lines.len())?,
+                        pictures: appended(pictures, self.pictures.len())?,
+                        backgrounds: appended(backgrounds, self.backgrounds.len())?,
+                        spoilers: appended(spoilers, self.spoilers.len())?,
+                        quote,
+                        clip,
+                    });
+                    return Ok(());
+                }
+                let (text, spans) = s
+                    .layout
+                    .content(s.session, layer.instance)
+                    .map_err(|_| Error::Resource)?;
+                let place = TextPlace {
+                    inner,
+                    color,
+                    suffix: None,
+                    alignment: align,
+                    natural,
+                };
+                requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
+                    shape(cache, layer, None, request, Some(&key), &mut output)
+                })??;
+            } else {
+                let field =
+                    loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
+                        .map_err(|_| Error::Resource)?;
+                let field_lines = field.as_ref().and_then(|label| label.lines);
+                let suffix = field.as_ref().and_then(|label| label.suffix);
+                let (text, spans, inner) = if let Some(field) = field {
+                    (field.text, Value::Null, field.frame)
+                } else if node.kind == loom_runtime::layout::tree::Kind::TextField {
+                    return Err(Error::Resource);
+                } else {
+                    let (text, spans) = s
+                        .layout
+                        .content(s.session, layer.instance)
+                        .map_err(|_| Error::Resource)?;
+                    let padding = s.layout.insets(layer.element);
+                    (
+                        text,
+                        spans,
+                        Frame {
+                            x: frame.x + padding.leading,
+                            y: frame.y + padding.top,
+                            width: (frame.width - padding.horizontal()).max(0.),
+                            height: (frame.height - padding.vertical()).max(0.),
+                        },
+                    )
+                };
+                let place = TextPlace {
+                    inner,
+                    color,
+                    suffix,
+                    alignment: align,
+                    natural,
+                };
+                requested_with_font(s.session, layer.instance, props, font, text, spans, place, |request| {
+                    shape(
+                        cache,
+                        layer,
+                        field_lines,
+                        request,
+                        None,
+                        &mut TextOutput {
+                            first_line: lines,
+                            view: frame,
+                            first_background: backgrounds,
+                            first_spoiler: spoilers,
+                            first_picture: pictures,
+                            clip: &mut clip,
+                            backgrounds: &mut self.backgrounds,
+                            spoilers: &mut self.spoilers,
+                            quote: &mut quote,
+                            lines: &mut self.lines,
+                            pictures: &mut self.pictures,
+                        },
+                    )
+                })??;
+            }
             self.entries.push(Entry {
                 instance: layer.instance,
                 lines: appended(lines, self.lines.len())?,

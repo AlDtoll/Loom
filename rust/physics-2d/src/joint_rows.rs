@@ -8,7 +8,9 @@ use crate::joint_solver;
 use crate::joints::Joint;
 use crate::lanes::{F4, I4, LANES, transpose};
 use crate::math::relative_angle;
-use crate::shared_state::{SharedState, pack, unpack};
+#[cfg(target_arch = "x86_64")]
+use crate::shared_state::pack;
+use crate::shared_state::{SharedState, unpack};
 use crate::types::BodySim;
 use crate::wide_vector::V2W;
 
@@ -74,6 +76,7 @@ pub(crate) struct Turns {
 struct Motion {
     v: V2W,
     w: F4,
+    #[cfg(target_arch = "x86_64")]
     flags: F4,
 }
 
@@ -97,11 +100,46 @@ fn columns(rows: [[u64; 2]; LANES]) -> [F4; LANES] {
     }))
 }
 
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 fn rows(columns: [F4; LANES]) -> [[u64; 2]; LANES] {
     transpose(columns).map(|F4([a, b, c, d])| [pack(a, b), pack(c, d)])
 }
 
+macro_rules! load_fast {
+    ($states:expr, $ids:expr) => {{
+        let (I4([a, b, c, d]), states): (I4, &[SharedState]) = ($ids, $states);
+        let bodies = [a, b, c, d].map(|i| &states[i as usize]);
+        let [a, b, c, d] = bodies.map(SharedState::velocity_row);
+        let [px, py, qx, qy] = columns(bodies.map(SharedState::place_words));
+        (
+            Motion {
+                v: V2W { x: F4([a[0], b[0], c[0], d[0]]), y: F4([a[1], b[1], c[1], d[1]]) },
+                w: F4([a[2], b[2], c[2], d[2]]),
+                #[cfg(target_arch = "x86_64")]
+                flags: F4::ZERO,
+            },
+            Place { dp: V2W { x: px, y: py }, dq: V2W { x: qx, y: qy } },
+        )
+    }};
+}
+
+macro_rules! keep_fast {
+    ($states:expr, $ids:expr, $motion:expr, $writes:expr) => {{
+        let (motion, writes): (Motion, u8) = ($motion, $writes);
+        for lane in 0..LANES {
+            if writes & (1 << lane) != 0 {
+                $states[$ids.0[lane] as usize].set_velocity_row(
+                    motion.v.x.0[lane],
+                    motion.v.y.0[lane],
+                    motion.w.0[lane],
+                );
+            }
+        }
+    }};
+}
+
+#[cfg(target_arch = "x86_64")]
 macro_rules! load {
     ($states:expr, $ids:expr, $columns:path) => {{
         let (I4([a, b, c, d]), states): (I4, &[SharedState]) = ($ids, $states);
@@ -112,6 +150,7 @@ macro_rules! load {
     }};
 }
 
+#[cfg(target_arch = "x86_64")]
 macro_rules! keep {
     ($states:expr, $ids:expr, $motion:expr, $writes:expr, $rows:path) => {{
         let (motion, writes): (Motion, u8) = ($motion, $writes);
@@ -124,6 +163,7 @@ macro_rules! keep {
     }};
 }
 
+#[cfg(target_arch = "x86_64")]
 macro_rules! run_row {
     ($stage:expr, $row:expr, $turns:expr, $timing:expr, $states:expr, $columns:path, $rows:path) => {{
         let (row, states): (&mut RevoluteRow, &[SharedState]) = ($row, $states);
@@ -166,7 +206,22 @@ macro_rules! run_steps {
 
 pub(crate) fn run(stage: JointStage, plan: &mut JointPlan, joints: &mut [Joint], states: &[SharedState]) {
     let (turns, timing) = (&mut plan.turns, plan.timing);
-    let mut one = |row: &mut RevoluteRow| run_row!(stage, row, turns, timing, states, columns, rows);
+    let mut one = |row: &mut RevoluteRow| {
+        let ((a, at_a), (b, at_b)) = (load_fast!(states, row.a), load_fast!(states, row.b));
+        let mut bodies = Bodies { a, b, at_a, at_b };
+        match stage {
+            JointStage::WarmStart => row.warm_start(&mut bodies),
+            JointStage::Solve(use_bias) => {
+                if let Some(turns) = turns.get_mut(row.turns as usize) {
+                    turns.solve(row, &mut bodies, timing, use_bias);
+                }
+                row.solve(&mut bodies, timing, use_bias);
+            }
+        }
+        let writes = (bodies.a.writes(row.moves_a, row.fixed_a), bodies.b.writes(row.moves_b, row.fixed_b));
+        keep_fast!(states, row.a, bodies.a, writes.0);
+        keep_fast!(states, row.b, bodies.b, writes.1);
+    };
     run_steps!(stage, plan, joints, states, |row| one(row), |pair| pair.iter_mut().for_each(&mut one));
 }
 

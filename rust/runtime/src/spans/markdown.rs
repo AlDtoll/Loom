@@ -1,9 +1,11 @@
 use super::rich;
 use crate::binary::Constants;
-use crate::model::Value::{self, Bool, Null, Record, Spans, String};
+use crate::model::{
+    StringId,
+    Value::{self, Bool, Null, Record, Spans, String},
+};
 use crate::span_storage::SpanRun;
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
-use std::collections::BTreeMap;
 
 pub(crate) trait Provider {
     fn parse(
@@ -82,6 +84,14 @@ impl Provider for Native {
     }
 }
 
+pub(crate) fn has_marker(mode: &str, s: &str) -> bool {
+    match mode {
+        "links" => s.contains('['),
+        "rich" => super::emphasis::has_marker(s),
+        _ => s.contains('[') || s.contains("**"),
+    }
+}
+
 pub(crate) fn compose(
     c: &Constants<'_>,
     a: &mut Arena,
@@ -91,6 +101,47 @@ pub(crate) fn compose(
     link_weight: &str,
 ) -> Result<Value> {
     compose_with(c, a, input, mode, ink, link_weight, &mut Native)
+}
+
+fn utf8_run_ranges(source: &str, runs: &[SpanRun]) -> Result<Option<Vec<(usize, usize)>>> {
+    let mut ranges = Vec::with_capacity(runs.len());
+    let mut chars = source.char_indices().peekable();
+    let mut utf16 = 0u32;
+    let mut byte = 0usize;
+    for run in runs {
+        if run.location < utf16 {
+            return Ok(None);
+        }
+        while utf16 < run.location {
+            let Some((_, ch)) = chars.next() else {
+                return Err(Error::InvalidReference);
+            };
+            utf16 += ch.len_utf16() as u32;
+            byte += ch.len_utf8();
+        }
+        if utf16 != run.location {
+            return Err(Error::InvalidReference);
+        }
+        let start = byte;
+        let end_target = run.location.checked_add(run.length).ok_or(Error::InvalidReference)?;
+        while utf16 < end_target {
+            let Some((_, ch)) = chars.next() else {
+                return Err(Error::InvalidReference);
+            };
+            utf16 += ch.len_utf16() as u32;
+            byte += ch.len_utf8();
+        }
+        if utf16 != end_target {
+            return Err(Error::InvalidReference);
+        }
+        ranges.push((start, byte));
+    }
+    Ok(Some(ranges))
+}
+
+enum RunText {
+    Slice(usize, usize),
+    Interned(StringId),
 }
 
 pub(crate) fn compose_with(
@@ -115,12 +166,7 @@ pub(crate) fn compose_with(
     let p = v.spans(id)?;
     let p_text = p.text;
     let source = v.string(p.text)?;
-    let marker = |s: &str| match mode {
-        "links" => s.contains('['),
-        "rich" => super::emphasis::has_marker(s),
-        _ => s.contains('[') || s.contains("**"),
-    };
-    if !marker(source) {
+    if !has_marker(mode, source) {
         return Ok(Spans(id));
     }
     let bases = if p.plain {
@@ -142,7 +188,31 @@ pub(crate) fn compose_with(
     {
         marked.push(String(p.text));
         positions.push(0);
-        texts.push(String(p.text));
+        texts.push(RunText::Interned(p.text));
+    } else if let Some(ranges) = utf8_run_ranges(source, &bases)? {
+        let mut to_intern = Vec::new();
+        for (index, &(start, end)) in ranges.iter().enumerate() {
+            let slice = &source[start..end];
+            if has_marker(mode, slice) {
+                to_intern.push((index, start, end));
+            }
+            texts.push(RunText::Slice(start, end));
+        }
+        for (index, start, end) in to_intern {
+            let slice = Values {
+                constants: c,
+                arena: a,
+            }
+            .string(p_text)?[start..end]
+                .to_owned();
+            let value = a.string(slice)?;
+            let String(sid) = value else {
+                return Err(Error::InvalidReference);
+            };
+            texts[index] = RunText::Interned(sid);
+            marked.push(value);
+            positions.push(index);
+        }
     } else {
         let units: Vec<_> = source.encode_utf16().collect();
         for (index, r) in bases.iter().enumerate() {
@@ -150,9 +220,12 @@ pub(crate) fn compose_with(
                 .get(r.location as usize..(r.location + r.length) as usize)
                 .ok_or(Error::InvalidReference)?;
             let s = std::string::String::from_utf16(part).map_err(|_| Error::InvalidReference)?;
-            let has = marker(&s);
+            let has = has_marker(mode, &s);
             let value = a.string(s)?;
-            texts.push(value);
+            let String(sid) = value else {
+                return Err(Error::InvalidReference);
+            };
+            texts.push(RunText::Interned(sid));
             if has {
                 marked.push(value);
                 positions.push(index);
@@ -184,10 +257,10 @@ pub(crate) fn compose_with(
     }
     let mut inner = positions.into_iter().zip(decoded).peekable();
     let mut combined = std::string::String::new();
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(bases.len() + 4);
     let mut location = 0u32;
     for (i, (base, text)) in bases.iter().zip(texts).enumerate() {
-        let (s, runs) = if inner.peek().is_some_and(|(index, _)| *index == i) {
+        let (part_slice, runs, units) = if inner.peek().is_some_and(|(index, _)| *index == i) {
             let Some((_, Spans(inner_id))) = inner.next() else {
                 return Err(Error::InvalidReference);
             };
@@ -196,21 +269,23 @@ pub(crate) fn compose_with(
                 arena: a,
             };
             let unit = v.spans(inner_id)?;
-            (unit.text, unit.runs.to_vec())
-        } else if let String(id) = text {
-            (id, Vec::new())
+            let part = v.string(unit.text)?;
+            let units = crate::builtins::text::utf16_count(part) as u32;
+            (RunText::Interned(unit.text), unit.runs.to_vec(), units)
         } else {
-            return Err(Error::InvalidReference);
+            (text, Vec::new(), base.length)
         };
         let v = Values {
             constants: c,
             arena: a,
         };
-        let part = v.string(s)?;
+        let part = match part_slice {
+            RunText::Slice(start, end) => &v.string(p_text)?[start..end],
+            RunText::Interned(sid) => v.string(sid)?,
+        };
         if combined.len() + part.len() > STRING_BYTES {
             return Err(Error::Limit("markdown text"));
         }
-        let units = crate::builtins::text::utf16_count(part) as u32;
         if units == 0 {
             continue;
         }
@@ -269,45 +344,130 @@ fn overlay(
     if inner == Null {
         return Ok(base);
     }
+    let mut weight = None;
+    let mut link = None;
+    let mut italic = None;
+    let mut strike = None;
+    let mut spoiler = None;
+    let mut code = None;
+    let mut background = None;
+    let mut mono_key = None;
+    if let Record(inner_id) = inner {
+        let v = Values {
+            constants: c,
+            arena: a,
+        };
+        let (keys, values) = v.record(inner_id)?;
+        for (&key, &val) in keys.iter().zip(values) {
+            match v.string(key)? {
+                "weight" if val != Null => weight = Some((key, val)),
+                "link" if val != Null => link = Some((key, val)),
+                "italic" if val == Bool(true) => italic = Some(key),
+                "strike" if val == Bool(true) => strike = Some(key),
+                "spoiler" if val == Bool(true) => spoiler = Some(key),
+                "code" if val == Bool(true) => code = Some(key),
+                "mono" => mono_key = Some(key),
+                "background" if val != Null => background = Some((key, val)),
+                _ => {}
+            }
+        }
+    }
+    let mono_id = if code.is_some() {
+        Some(match mono_key {
+            Some(key) => key,
+            None => {
+                let String(key) = a.push_text("mono")? else {
+                    return Err(Error::InvalidReference);
+                };
+                key
+            }
+        })
+    } else {
+        None
+    };
+    let mut has_base_link = false;
+    let mut has_base_bg = false;
+    let mut entries: Vec<(StringId, Value)> = Vec::with_capacity(12);
+    {
+        let v = Values {
+            constants: c,
+            arena: a,
+        };
+        if let Record(base_id) = base {
+            let (keys, values) = v.record(base_id)?;
+            for (&key, &val) in keys.iter().zip(values) {
+                match v.string(key)? {
+                    "link" => has_base_link = true,
+                    "background" => has_base_bg = true,
+                    _ => {}
+                }
+                entries.push((key, val));
+            }
+        }
+    }
+    let needs_color = weight.is_some() && ink != Null && link.is_none() && !has_base_link;
+    let color_id = if needs_color {
+        let String(key) = a.push_text("color")? else {
+            return Err(Error::InvalidReference);
+        };
+        Some(key)
+    } else {
+        None
+    };
     let v = Values {
         constants: c,
         arena: a,
     };
-    let mut fields = BTreeMap::new();
-    if let Record(id) = base {
-        let (keys, values) = v.record(id)?;
-        for (&key, &value) in keys.iter().zip(values) {
-            fields.insert(v.string(key)?.to_owned(), value);
+    let mut set = |name: &str, key: StringId, val: Value| -> Result<()> {
+        for (existing_key, existing_val) in &mut entries {
+            if v.string(*existing_key)? == name {
+                *existing_val = val;
+                return Ok(());
+            }
+        }
+        entries.push((key, val));
+        Ok(())
+    };
+    if let Some((key, val)) = weight {
+        set("weight", key, val)?;
+    }
+    if let Some((key, val)) = link {
+        set("link", key, val)?;
+    }
+    if let Some(key) = italic {
+        set("italic", key, Bool(true))?;
+    }
+    if let Some(key) = strike {
+        set("strike", key, Bool(true))?;
+    }
+    if let Some(key) = spoiler {
+        set("spoiler", key, Bool(true))?;
+    }
+    if let Some(key) = code {
+        set("code", key, Bool(true))?;
+        if let Some(mono) = mono_id {
+            set("mono", mono, Bool(true))?;
+        }
+        if !has_base_bg
+            && let Some((bg_key, bg_val)) = background
+        {
+            set("background", bg_key, bg_val)?;
         }
     }
-    let weight = v.lookup(inner, "weight")?;
-    for name in ["weight", "link"] {
-        let value = v.lookup(inner, name)?;
-        if value != Null {
-            fields.insert(name.into(), value);
-        }
+    if let Some(key) = color_id {
+        set("color", key, ink)?;
     }
-    for name in ["italic", "strike", "spoiler"] {
-        if v.lookup(inner, name)? == Bool(true) {
-            fields.insert(name.into(), Bool(true));
-        }
-    }
-    if v.lookup(inner, "code")? == Bool(true) {
-        fields.insert("code".into(), Bool(true));
-        fields.insert("mono".into(), Bool(true));
-        let bg = v.lookup(inner, "background")?;
-        if bg != Null {
-            fields.entry("background".into()).or_insert(bg);
-        }
-    }
-    if weight != Null && ink != Null && !fields.contains_key("link") {
-        fields.insert("color".into(), ink);
-    }
-    if fields.is_empty() {
+    if entries.is_empty() {
         return Ok(Null);
     }
-    let fields: Vec<_> = fields.iter().map(|(k, &v)| (k.as_str(), v)).collect();
-    crate::builtins::locale::record(c, a, &fields)
+    entries.sort_by(|(ka, _), (kb, _)| {
+        v.string(*ka)
+            .unwrap_or("")
+            .cmp(v.string(*kb).unwrap_or(""))
+    });
+    let keys: Vec<StringId> = entries.iter().map(|&(k, _)| k).collect();
+    let values: Vec<Value> = entries.iter().map(|&(_, val)| val).collect();
+    a.record_ordered(c, &keys, &values)
 }
 
 pub(crate) struct Inline<'a> {

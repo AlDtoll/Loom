@@ -8,32 +8,56 @@ pub(crate) fn source_columns(source: &str) -> Vec<(u32, u32)> {
     boundaries(source, true)
 }
 
-fn boundaries(source: &str, split_delimiters: bool) -> Vec<(u32, u32)> {
-    let mut out: Vec<(u32, u32)> = Vec::with_capacity(source.len());
-    let mut previous: Option<char> = None;
-    let mut regional = 0;
-    for (start, c) in source.char_indices() {
-        let end = (start + c.len_utf8()) as u32;
-        let joins = match previous {
+#[derive(Default)]
+struct Joining {
+    previous: Option<char>,
+    regional: usize,
+}
+
+impl Joining {
+    fn joins(&mut self, c: char, length: usize, split_delimiters: bool) -> bool {
+        let joins = match self.previous {
             Some('"' | ')') if split_delimiters => false,
-            Some('\r') => c == '\n' && out.last().is_some_and(|(s, e)| e - s == 1),
+            Some('\r') => c == '\n' && length == 1,
             Some(p) if is_control(p) => false,
             Some('\u{200D}') => !is_control(c),
-            Some(_) => extends(c) || (is_regional(c) && regional % 2 == 1),
+            Some(_) => extends(c) || (is_regional(c) && self.regional % 2 == 1),
             None => false,
         };
-        if joins {
+        if !joins {
+            self.regional = 0;
+        }
+        if is_regional(c) {
+            self.regional += 1;
+        }
+        self.previous = Some(c);
+        joins
+    }
+}
+
+fn boundaries(source: &str, split_delimiters: bool) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = Vec::with_capacity(source.len());
+    let mut joining = Joining::default();
+    for (start, c) in source.char_indices() {
+        let end = (start + c.len_utf8()) as u32;
+        let length = out.last().map_or(0, |(s, e)| (e - s) as usize);
+        if joining.joins(c, length, split_delimiters) {
             out.last_mut().unwrap().1 = end;
         } else {
             out.push((start as u32, end));
-            regional = 0;
         }
-        if is_regional(c) {
-            regional += 1;
-        }
-        previous = Some(c);
     }
     out
+}
+
+pub(crate) fn first_column(source: &str) -> &str {
+    let mut joining = Joining::default();
+    for (at, c) in source.char_indices() {
+        if !joining.joins(c, at, true) && at > 0 {
+            return &source[..at];
+        }
+    }
+    source
 }
 
 fn is_control(c: char) -> bool {
@@ -66,23 +90,35 @@ pub fn count(text: &str) -> usize {
     if simple(text) { text.len() } else { clusters(text).len() }
 }
 
-pub(crate) fn holds(text: &str, part: &str) -> bool {
+pub(crate) fn surely_splits(text: &str, at: usize) -> bool {
+    match (text[..at].chars().next_back(), text[at..].chars().next()) {
+        (Some(before), Some(after)) => {
+            !matches!(before, '\r' | '\u{200D}')
+                && !extends(after)
+                && !is_regional(after)
+                && loom_strings::stands_alone(after)
+        }
+        _ => true,
+    }
+}
+
+pub(crate) fn find(text: &str, part: &str) -> Option<usize> {
     const SHORT: usize = 64;
     if text.len() > SHORT {
-        return text.contains(part);
+        return text.find(part);
     }
     let (text, part) = (text.as_bytes(), part.as_bytes());
-    let Some((&first, rest)) = part.split_first() else { return true };
+    let Some((&first, rest)) = part.split_first() else { return Some(0) };
     let mut from = 0;
     while let Some(p) = text[from..].iter().position(|&b| b == first) {
         from += p + 1;
         match text.get(from..from + rest.len()) {
-            Some(next) if next == rest => return true,
+            Some(next) if next == rest => return Some(from - 1),
             Some(_) => {}
-            None => return false,
+            None => return None,
         }
     }
-    false
+    None
 }
 
 pub(crate) fn scratch<R>(build: impl FnOnce(&mut String) -> R) -> R {
@@ -107,17 +143,67 @@ mod tests {
     }
 
     #[test]
-    fn holds_finds_what_contains_finds() {
+    fn columns_found_one_by_one_match_the_table() {
+        const CHARS: [char; 16] = [
+            'a',
+            '"',
+            ')',
+            '\r',
+            '\n',
+            '\0',
+            '\u{85}',
+            '\u{301}',
+            '\u{200d}',
+            '\u{1f469}',
+            '\u{1f3fb}',
+            '\u{1f1e6}',
+            '\u{1f1e7}',
+            '\u{fe0f}',
+            '\u{e9}',
+            ' ',
+        ];
+        let mut state = 1u64;
+        let mut next = |limit: usize| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (state >> 33) as usize % limit
+        };
+        for _ in 0..20_000 {
+            let source: String = (0..next(12)).map(|_| CHARS[next(CHARS.len())]).collect();
+            let mut found = Vec::new();
+            let mut at = 0;
+            while at < source.len() {
+                let end = at + first_column(&source[at..]).len();
+                found.push((at as u32, end as u32));
+                at = end;
+            }
+            assert_eq!(found, source_columns(&source), "{source:?}");
+        }
+    }
+
+    #[test]
+    fn a_short_text_is_searched_like_a_long_one() {
         let texts = ["", "a", "aab", "abcabd", "chen 12", "e\u{301}é", "ééé", &"ab".repeat(40), &"é".repeat(30)];
         let parts = ["", "a", "b", "ab", "abd", "aab", "n 1", "12", "é", "\u{301}é", "éé", "bab", "ba", "c"];
         for text in texts {
             for part in parts {
-                assert_eq!(holds(text, part), text.contains(part), "{text:?} {part:?}");
+                assert_eq!(find(text, part), text.find(part), "{text:?} {part:?}");
             }
             for end in (0..=text.len()).filter(|&e| text.is_char_boundary(e)) {
-                assert!(holds(text, &text[..end]) && holds(text, &text[end..]));
+                assert!(find(text, &text[..end]).is_some() && find(text, &text[end..]).is_some());
             }
         }
+    }
+
+    #[test]
+    fn a_sure_split_is_the_edge_of_a_character() {
+        for text in ["e\u{301}x", "a\r\nb\r\r\n", "\n\u{301}", "🇮🇹🇫🇷", "👩\u{200D}💻!", "мир й", "กำ"] {
+            let edges: Vec<usize> = clusters(text).iter().map(|&(start, _)| start as usize).chain([text.len()]).collect();
+            for at in (0..=text.len()).filter(|&at| text.is_char_boundary(at)) {
+                assert!(!surely_splits(text, at) || edges.contains(&at), "{text:?} {at}");
+            }
+        }
+        assert!(surely_splits("мир", 2));
+        assert!(!surely_splits("\u{1100}\u{1161}", 3) && !surely_splits("\u{304b}\u{3099}", 3));
     }
 
     #[test]
