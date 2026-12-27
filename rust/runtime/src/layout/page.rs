@@ -226,7 +226,7 @@ pub struct PageLayout {
     serial: u64,
     pub(crate) paints: Vec<Paint>,
     pub(crate) raised: usize,
-    blend_paths: Vec<bool>,
+    blend_paths: Option<std::sync::Arc<[bool]>>,
     pub(crate) reaches: Vec<Reach>,
     pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
@@ -313,7 +313,7 @@ impl Default for PageLayout {
             serial: PAGES.fetch_add(1, Ordering::Relaxed),
             paints: Vec::new(),
             raised: 0,
-            blend_paths: Vec::new(),
+            blend_paths: None,
             reaches: Vec::new(),
             effects: EffectTable::default(),
             chart_widths: [0.; 8],
@@ -1000,7 +1000,7 @@ impl PageLayout {
 
     pub fn contains_blend(&self, element: u32) -> bool {
         self.bound.get(element as usize)
-            .and_then(|bound| self.blend_paths.get(bound.node as usize))
+            .and_then(|bound| self.blend_paths.as_deref()?.get(bound.node as usize))
             .copied().unwrap_or(false)
     }
 
@@ -1222,10 +1222,11 @@ impl PageLayout {
             self.dirty.all = true;
         }
         let doc = session.document();
+        let facts = doc.facts();
         let doc_tag = (doc.tree.nodes.len(), doc.tree.properties.len(), doc.vectors().len());
         if self.templates.sync_doc(&mut self.layout.tree, doc_tag) || self.revision == 0 {
-            self.doc_has_targets = super::geometry::has_target_bindings(&doc.tree.properties);
-            self.matching.configure(&doc.tree.properties);
+            self.doc_has_targets = facts.doc_has_targets;
+            self.matching.set_matches_views(facts.matches_views);
         }
         self.templates.sync_limits(&mut self.layout.tree, self.limits);
         if self.revision == 0 || self.const_inks_gen != self.theme.generation() {
@@ -1237,14 +1238,14 @@ impl PageLayout {
             self.templates.clear(&mut self.layout.tree);
         }
         if self.revision == 0 {
-            self.blend_paths = Effects::blend_paths(&doc.tree);
+            self.blend_paths = Some(std::sync::Arc::clone(&facts.blend_paths));
             self.margins = Margins::read(session)?;
             self.layout.fractional_frames = self.margins.fractional;
             if let Some(duration) = self.margins.structural {
                 self.structural_animation = duration;
             }
-            self.pictures = session.document().vectors().len();
-            self.animates = session.document().program.operations.iter().any(|op| matches!(op, crate::document::ActionOp::Animate(..)));
+            self.pictures = doc.vectors().len();
+            self.animates = facts.animates;
         }
         let instances = session.instances();
         let all = self.dirty.all;

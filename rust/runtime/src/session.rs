@@ -1295,14 +1295,14 @@ impl<'a> Session<'a> {
         let next_identity = turn.ids.next();
         let calls = turn.budget.take_calls();
         frame.written.clear();
+        let facts = document.facts();
+        let heard = facts.heard;
+        let has_appearance = facts.has_appearance;
+        let loads_more = facts.loads_more;
         Ok(Self {
-            heard: crate::display::PhysicsHeard::of(&document),
-            has_appearance: document
-                .tree
-                .properties
-                .iter()
-                .any(|p| matches!(p.key, 267 | 268)),
-            loads_more: document.tree.properties.iter().any(|p| p.key == 217),
+            heard,
+            has_appearance,
+            loads_more,
             appeared: None,
             published_size: None,
             settled: settle::Settled::new(&frame.arena, imported.0, imported.1),
