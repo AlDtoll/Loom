@@ -15,10 +15,10 @@ public enum LoomSVG {
     }
 
     static func compile(_ source: String, limits: VectorLimits, steps: inout Int) throws -> (vector: LoomVector, warnings: [String]) {
-        var source = source
+        let bytes = Array(source.utf8)
         let numbers = [limits.maxNodes, limits.maxPoints, limits.maxStops, limits.maxDepth, limits.maxGradients, limits.maxClips, limits.maxDash, limits.maxSourceBytes, limits.maxUseDepth].map { UInt64(clamping: $0) }
         do {
-            var reply = Reply(try source.withUTF8 { try loom_svg_compile($0.baseAddress ?? UnsafePointer(bitPattern: 1)!, $0.count, numbers, numbers.count).bytes() })
+            var reply = Reply(try loom_svg_compile(bytes, bytes.count, numbers, numbers.count).bytes())
             let drawn = try reply.byte() == 0
             steps += try Int(clamping: reply.number())
             guard drawn else { throw SVGError(message: try reply.text()) }

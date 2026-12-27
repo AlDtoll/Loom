@@ -240,7 +240,7 @@ public final class LoomVector: Hashable {
         return vector
     }
 
-    public static func decode(_ bytes: [UInt8], from start: Int, limits: VectorLimits = .app, checked: Bool = true) throws -> (vector: LoomVector, end: Int) {
+    package static func decode(_ bytes: [UInt8], from start: Int, limits: VectorLimits = .app, checked: Bool = true) throws -> (vector: LoomVector, end: Int) {
         var dl = DecodeLimits()
         (dl.vectors, dl.checksVectors) = (limits, checked)
         var r = Reader(bytes, limits: dl)
@@ -476,12 +476,29 @@ extension Reader {
     mutating func floats(max: Int) throws -> [Float] {
         let n = try uint(max: max)
         guard n <= (bytes.count - pos) / 4 else { throw fail("floats past end") }
-        defer { pos += n * 4 }
-        return bytes.withUnsafeBytes { raw in
-            [Float](unsafeUninitializedCapacity: n) { out, count in
-                UnsafeMutableRawBufferPointer(out).copyMemory(from: UnsafeRawBufferPointer(rebasing: raw[pos ..< pos + n * 4]))
-                count = n
-            }
+        if n >= 64, #available(macOS 10.14.4, *) {
+            let end = pos + n * 4
+            let out = Self.decodeFloats(bytes[pos..<end], count: n)
+            pos = end
+            return out
         }
+        var out = [Float](repeating: 0, count: n)
+        for i in 0..<n { out[i] = try float() }
+        return out
+    }
+
+    @available(macOS 10.14.4, *)
+    @inline(never)
+    private static func decodeFloats(_ bytes: ArraySlice<UInt8>, count: Int) -> [Float] {
+        let input = bytes.span
+        var result = [Float](repeating: 0, count: count)
+        var offset = 0
+        for i in 0..<count {
+            let bits = UInt32(input[offset]) | UInt32(input[offset + 1]) << 8 |
+                UInt32(input[offset + 2]) << 16 | UInt32(input[offset + 3]) << 24
+            result[i] = Float(bitPattern: bits)
+            offset += 4
+        }
+        return result
     }
 }
