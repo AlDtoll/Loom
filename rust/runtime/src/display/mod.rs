@@ -1,3 +1,4 @@
+pub use effects::{BackdropFilter, Replicas};
 mod chart;
 pub use chart::{ChartSeriesStyle, ChartSource};
 mod affine;

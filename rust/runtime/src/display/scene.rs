@@ -48,6 +48,7 @@ pub struct Stroke {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Effect {
     Transform(Affine),
+    Replicate { copies: super::Replicas, frame: Frame },
     Mix(Mixing),
     Opacity(f64),
     Blur(f64),
@@ -63,7 +64,7 @@ pub enum Step {
     Shade { shell: Shell, gradient: u32 },
     Border { shell: Shell, stroke: Stroke },
     Path { path:u32, frame: Frame, fits: bool, fill: Option<Rgba>, even_odd: bool, stroke: Option<Stroke> },
-    Backdrop(Shell),
+    Backdrop { shell: Shell, filter: super::BackdropFilter },
     Content(Op),
     Control { kind: Kind, frame: Frame },
     Group { effect: Effect, end: u32 },
@@ -87,6 +88,7 @@ pub struct Scene {
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
+    reduced_transparency: bool,
     pub wake: Option<f64>,
     due: f64,
     drawn: f64,
@@ -100,6 +102,13 @@ pub struct Scene {
 impl Scene {
     pub fn is_complete(&self) -> bool {
         !self.overflow
+    }
+
+    pub fn set_reduced_transparency(&mut self, reduced: bool) {
+        if self.reduced_transparency != reduced {
+            self.reduced_transparency = reduced;
+            self.shown = None;
+        }
     }
 
     fn clear(&mut self) {
@@ -478,6 +487,7 @@ impl Traversal<'_> {
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
         let first = pen.into.commands.len();
+        let first_glass = pen.into.glass.len();
         let mut is_flat = false;
         let turn = shown.map(|shown| shown.turn).filter(|&turn| turn != Turn::STILL);
         let pose = match shown {
@@ -527,14 +537,20 @@ impl Traversal<'_> {
             self.put_content(e, kind, &paint, frame, ink, grid, &mut pen);
         }
         if clips && !(leaf && is_plain(kind)) {
-            pen.open(Effect::Clip(shell));
+            let clip_shell = effects.and_then(|fx| fx.glass).filter(|g| g.clip).map_or(shell, |g| g.shell(shell));
+            pen.open(Effect::Clip(clip_shell));
         }
         if shows && !clips_itself(kind) {
             self.put_content(e, kind, &paint, frame, ink, grid, &mut pen);
         }
-        let next = if clips { crossing(clip, frame) } else { clip };
+        let mut next = if clips { crossing(clip, frame) } else { clip };
         let mut mask_scope = scope;
         if !leaf && !empty(next) {
+            if let Some(copies) = effects.and_then(|e| e.replicas).filter(|r| r.count > 1) {
+                pen.open(Effect::Replicate { copies, frame });
+                let extent = f64::from(f32::MAX);
+                next = Frame { x: -extent, y: -extent, width: 2. * extent, height: 2. * extent };
+            }
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
             let inner = Scope {
@@ -563,6 +579,7 @@ impl Traversal<'_> {
         pen.close(above);
         if is_flat {
             pen.into.commands.truncate(first);
+            pen.into.glass.truncate(first_glass);
         }
     }
 
@@ -605,6 +622,9 @@ impl Traversal<'_> {
 
 impl PageLayout {
     pub(crate) fn clips_children(&self, e: u32, kind: Kind) -> bool {
+        if self.effects.get(&e).is_some_and(|fx| fx.backdrop.is_some() || fx.glass.is_some_and(|g| g.clip)) {
+            return true;
+        }
         let clips = self.paints[e as usize].clips
             || matches!(kind, Kind::Scroll | Kind::HScroll | Kind::InfiniteProgress);
         clips && self.effects.get(&e).is_none_or(|effects| effects.path.is_none() && effects.plain_shadow == 0.0)
@@ -701,23 +721,25 @@ impl PageLayout {
             });
             return;
         }
-        if let Some(glass)=effects.and_then(|e|e.glass) {
-            let mut panel=shell;
-            if glass.radius.is_some() || panel.radii==[0.;4] {
-                panel.radii=[glass.radius.unwrap_or(16.).clamp(0.,0.5*panel.frame.width.min(panel.frame.height).max(0.));4];
-                panel.smooth=false;
+        if let Some(glass) = effects.and_then(|e| e.glass) {
+            let panel = glass.shell(shell);
+            let start = pen.into.commands.len() as u32;
+            if glass.shadow {
+                pen.put(Step::Shadow { shell: panel, offset: [0., 1.], radius: 6., color: [0., 0., 0., 0.12] });
             }
-            let start=pen.into.commands.len() as u32;
-            if glass.shadow {pen.put(Step::Shadow{shell:panel,offset:[0.,1.],radius:6.,color:[0.,0.,0.,0.12]});}
-            let fill=glass.tint.filter(|c|glass.force_blur && glass.custom_tint && c[3]>=1.).unwrap_or_else(||super::glass_fill(theme,glass.dark,glass.tint,glass.strength,false));
-            pen.put(Step::Fill{shell:panel,color:fill});
+            let fill = glass.tint.filter(|c| glass.force_blur && glass.custom_tint && c[3] >= 1.).unwrap_or_else(||
+                super::glass_fill(theme, glass.dark, glass.tint, glass.strength, pen.into.reduced_transparency));
+            pen.put(Step::Fill { shell: panel, color: fill });
             if glass.border {
-                let color=if glass.dark{[1.,1.,1.,0.12]}else{[0.,0.,0.,0.06]};
-                pen.put(Step::Border{shell:panel,stroke:Stroke{width:0.5,color,dash:TableRange::default(),phase:0.,trim:None,cap:Cap::Butt,join:Join::Miter}});
+                let color = if glass.dark { [1., 1., 1., 0.12] } else { [0., 0., 0., 0.06] };
+                let stroke = Stroke { width: 0.5, color, dash: TableRange::default(), phase: 0., trim: None,
+                    cap: Cap::Butt, join: Join::Miter };
+                pen.put(Step::Border { shell: panel, stroke });
             }
-            pen.into.glass.push((TableRange{start,count:pen.into.commands.len() as u32-start},glass));
-        } else if effects.is_some_and(|effects| effects.backdrop) {
-            pen.put(Step::Backdrop(shell));
+            let count = pen.into.commands.len() as u32 - start;
+            pen.into.glass.push((TableRange { start, count }, glass));
+        } else if let Some(filter) = effects.and_then(|effects| effects.backdrop) {
+            pen.put(Step::Backdrop { shell, filter });
         }
         if let Some(shades) = effects.and_then(|effects| effects.gradient.as_ref()) {
             let gradient = pen.into.gradients.len() as u32;

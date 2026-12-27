@@ -15,6 +15,8 @@ const VIEWPORT: Size = Size { width: 300.0, height: 600.0 };
 
 struct Cells;
 
+impl loom_runtime::access::AccessHost for Cells {}
+
 impl TextHost for Cells {
     fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
         TextAnswer {
@@ -264,4 +266,43 @@ fn chart_commands_resolve_live_samples_for_the_shared_plotter() {
             page.draw(VIEWPORT);
         }
     }
+}
+
+#[test]
+fn surface_groups_limit_replication_and_backdrop_filters_by_document_trust() {
+    use loom_runtime::page::{Page as LivePage, Surface};
+    let bytes = hex_bytes(include_str!("fixtures/surface-filters.txt"));
+    for (trust, limit, blur) in [(Trust::App, 1000, 200.), (Trust::Untrusted, 64, 30.)] {
+        let surface = Surface { viewport: VIEWPORT, ..Surface::default() };
+        let mut page = LivePage::open_bytes(&bytes, trust, &[], &[], surface, &mut Cells).unwrap();
+        let snap = page.snapshot().unwrap();
+        let mut scene = Scene::default();
+        assert!(snap.layout.display_scene(snap.display, &mut scene));
+        let (copies, inside) = scene.commands.iter().enumerate().find_map(|(i, c)| match c.step {
+            Step::Group { effect: Effect::Replicate { copies, .. }, end } => Some((copies, i + 1..end as usize)),
+            _ => None,
+        }).unwrap();
+        assert!(scene.commands[inside].iter().any(|c| matches!(c.step, Step::Fill { .. })));
+        assert_eq!((copies.count, copies.offset, copies.scale, copies.delay), (limit, [3., 0.], 0.5, 0.1));
+        assert_eq!(copies.rotation, std::f64::consts::PI);
+        assert_eq!([0, 1, 4, 9].map(|i| copies.opacity(i)), [1., 0.75, 0., 0.]);
+        let filter = scene.commands.iter().find_map(|c| match c.step {
+            Step::Backdrop { filter, .. } => Some(filter), _ => None,
+        }).unwrap();
+        assert_eq!((filter.blur, filter.saturation, filter.brightness), (blur, 1.5, -0.25));
+        let next = page.step(&[Event::Set(SlotId(0), Input::Int(-3))], &[], surface, &mut Cells).unwrap();
+        assert!(next.layout.display_scene(next.display, &mut scene));
+        assert!(!scene.commands.iter().any(|c| matches!(c.step, Step::Group { effect: Effect::Replicate { .. }, .. })));
+    }
+}
+
+#[test]
+fn reducing_transparency_invalidates_the_glass_panel_once() {
+    let bytes = hex_bytes(include_str!("fixtures/glass-surface.txt"));
+    let mut page = Page::open(&bytes);
+    page.scene.set_reduced_transparency(true);
+    assert!(page.draw(VIEWPORT));
+    let (range,_) = page.scene.glass[0];
+    assert!(range.slice(&page.scene.commands).unwrap().iter().any(|c|matches!(c.step,Step::Fill{color,..} if color[3]==1.)));
+    assert!(!page.draw(VIEWPORT));
 }
