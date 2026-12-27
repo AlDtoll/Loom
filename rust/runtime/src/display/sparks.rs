@@ -6,6 +6,7 @@ use crate::model::{Frame, Value};
 use crate::values::Result;
 use loom_terrain_particles::rules::{self, Area, CellRates};
 use std::f64::consts::{FRAC_PI_2, TAU};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Shape {
@@ -259,6 +260,51 @@ impl Emitter {
     }
 }
 
+pub(super) struct Emission {
+    emitter: Arc<Emitter>,
+    now: f64,
+    delay: f64,
+    runs: bool,
+    since: f64,
+    pub(super) drawn: bool,
+}
+
+impl Emission {
+    pub(super) fn new(emitter: Arc<Emitter>, time: f64, runs: bool) -> Self {
+        let mut emission = Self {
+            emitter,
+            now: 0.,
+            delay: 0.,
+            runs: true,
+            since: 0.,
+            drawn: true,
+        };
+        emission.move_to(time, runs);
+        emission.since = emission.now;
+        emission
+    }
+
+    fn move_to(&mut self, time: f64, runs: bool) {
+        if runs && !self.runs {
+            self.delay = time - self.now;
+        }
+        if runs {
+            self.now = time - self.delay;
+        }
+        self.runs = runs;
+    }
+
+    pub(super) fn advance(&mut self, emitter: &Arc<Emitter>, time: f64, runs: bool) -> f64 {
+        self.move_to(time, runs);
+        if self.emitter != *emitter || self.now < self.since {
+            self.emitter = Arc::clone(emitter);
+            self.since = self.now;
+        }
+        self.drawn = true;
+        self.now - self.since
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +389,25 @@ mod tests {
         assert_eq!(dots.len(), 2);
         assert_eq!(dots[0], dots[1]);
         assert!(((dots[0].x - 12.).hypot(dots[0].y - 12.) - 16.).abs() < 1e-12);
+    }
+
+    #[test]
+    fn inactive_emission_clock_pauses_and_resumes_without_jumping() {
+        let spark = Arc::new(emitter());
+        let mut paused = Emission::new(Arc::clone(&spark), 5., false);
+        assert_eq!(paused.now - paused.since, 0.);
+        assert_eq!(paused.advance(&spark, 5.5, false), 0.);
+        assert_eq!(paused.advance(&spark, 10., true), 0.);
+        assert_eq!(paused.advance(&spark, 10.25, true), 0.25);
+        assert_eq!(paused.advance(&spark, 12., false), 0.25);
+        assert_eq!(paused.advance(&spark, 20., true), 0.25);
+        assert_eq!(paused.advance(&spark, 20.5, true), 0.75);
+
+        let mut active = Emission::new(Arc::clone(&spark), 2., true);
+        assert_eq!(active.now - active.since, 0.);
+        assert_eq!(active.advance(&spark, 2.25, true), 0.25);
+        assert_eq!(active.advance(&spark, 4., false), 0.25);
+        assert_eq!(active.advance(&spark, 9., true), 0.25);
+        assert_eq!(active.advance(&spark, 9.5, true), 0.75);
     }
 }

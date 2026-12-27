@@ -137,7 +137,7 @@ pub struct Scene {
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
-    emissions: Map<InstanceId, (Arc<super::sparks::Emitter>, f64, bool)>,
+    emissions: Map<InstanceId, super::sparks::Emission>,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
@@ -150,7 +150,7 @@ pub struct Scene {
     open: Vec<u32>,
     depth: usize,
     overflow: bool,
-    shown: Option<([u64; 5], Size, Grid, Option<[bool; 2]>)>,
+    shown: Option<([u64; 5], Size, Grid, Option<[bool; 3]>)>,
 }
 
 impl Scene {
@@ -510,7 +510,7 @@ impl PageLayout {
     }
 
     pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool) -> bool {
-        let rules = stage.map(|stage| [stage.reduces_motion, stage.is_tracking]);
+        let rules = stage.map(|stage| [stage.reduces_motion, stage.is_tracking, stage.active]);
         let shown = Some((self.stamp(), viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
         if !flights && into.shown == shown && (now < into.due || now == into.drawn) {
@@ -546,7 +546,7 @@ impl PageLayout {
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
-        into.emissions.retain(|_, state| std::mem::take(&mut state.2));
+        into.emissions.retain(|_, state| std::mem::take(&mut state.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
@@ -1109,12 +1109,14 @@ impl Traversal<'_> {
                 pen.into.guarded |= effects.guarded;
                 if let Some(emitter) = &effects.emitter {
                     let now = scope.stage.map_or(0., |stage| stage.time);
-                    let state = pen.into.emissions.entry(self.identity(e)).or_insert_with(|| (emitter.clone(), now, true));
-                    if state.0 != *emitter || now < state.1 {
-                        *state = (emitter.clone(), now, true);
-                    }
-                    state.2 = true;
-                    let age = now - state.1;
+                    let runs = scope.stage.is_some_and(|stage| stage.active);
+                    let id = self.identity(e);
+                    let age = if let Some(state) = pen.into.emissions.get_mut(&id) {
+                        state.advance(emitter, now, runs)
+                    } else {
+                        pen.into.emissions.insert(id, super::sparks::Emission::new(emitter.clone(), now, runs));
+                        0.
+                    };
                     let base = self.theme.color(paint.foreground, "white");
                     let active = emitter.emit(frame, base, age, |shell, color| {
                         if pen.into.commands.len() >= MAX_LAYERS {
@@ -1124,7 +1126,7 @@ impl Traversal<'_> {
                         pen.put(Step::Fill { shell, color });
                         true
                     });
-                    if active && self.movers.loops().is_some() { pen.again(FRAME); }
+                    if runs && active && self.movers.loops().is_some() { pen.again(FRAME); }
                 }
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
                 if bends && kind == Kind::Svg {

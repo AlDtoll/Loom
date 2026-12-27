@@ -392,11 +392,12 @@ pub struct Stage {
     pub media_offset: f64,
     pub reduces_motion: bool,
     pub is_tracking: bool,
+    pub active: bool,
 }
 
 impl Stage {
     pub fn at(time: f64) -> Self {
-        Self { time, media_offset: 0.0, reduces_motion: false, is_tracking: false }
+        Self { time, media_offset: 0.0, reduces_motion: false, is_tracking: false, active: true }
     }
 }
 

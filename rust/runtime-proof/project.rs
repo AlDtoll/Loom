@@ -934,7 +934,10 @@ impl Report {
                     self.record(0, state.err());
                     let s = session.as_ref().ok_or("missing session")?;
                     if let Some(capture) = capture {
-                        let stage = loom_runtime::display::Stage::at(host.now / 1000.0);
+                        let stage = loom_runtime::display::Stage {
+                            active: false,
+                            ..loom_runtime::display::Stage::at(host.now / 1000.0)
+                        };
                         let grid = loom_runtime::display::Grid { factor: 1., backing: scale };
                         outline.update(&mut page, s)?;
                         if slides.display(&mut page, stage, size, grid, &mut display) {
