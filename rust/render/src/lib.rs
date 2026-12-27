@@ -23,3 +23,4 @@ pub mod text;
 pub mod vector;
 
 pub mod picture;
+pub mod picture_layer;

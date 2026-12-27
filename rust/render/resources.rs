@@ -166,15 +166,34 @@ impl DecodedPicture {
         &self,
         bitmap: &loom_render::picture::PictureBitmap,
     ) -> Result<(), Error> {
-        let handle = self.handle()?;
         let [w, h] = bitmap.size();
+        self.replace_rows(w, h, bitmap.stride(), bitmap.bgra())
+    }
+
+    pub fn from_layer(layer: &loom_render::picture_layer::PictureLayer) -> Result<Self, Error> {
+        let picture = Self::create();
+        picture.replace_layer(layer)?;
+        Ok(picture)
+    }
+
+    pub fn replace_layer(
+        &self,
+        layer: &loom_render::picture_layer::PictureLayer,
+    ) -> Result<(), Error> {
+        let area = layer.area();
+        let width = (area.columns.end - area.columns.start) as usize;
+        let height = (area.rows.end - area.rows.start) as usize;
+        self.replace_rows(width, height, width * 4, layer.bgra())
+    }
+
+    fn replace_rows(&self, w: usize, h: usize, stride: usize, pixels: &[u8]) -> Result<(), Error> {
         let dimension = |n| u32::try_from(n).map_err(|_| Error::Limit);
         media::loom_image_push_rows(
-            handle,
+            self.handle()?,
             dimension(w)?,
             dimension(h)?,
-            dimension(bitmap.stride())?,
-            Some(bitmap.bgra().into()),
+            dimension(stride)?,
+            Some(pixels.into()),
         )
         .then_some(())
         .ok_or(Error::Resource)
