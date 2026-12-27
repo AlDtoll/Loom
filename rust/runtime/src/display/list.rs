@@ -896,7 +896,12 @@ impl PageLayout {
                 self.layout.tree.children(e)[at]
             };
             if !inner.pinned.contains(&child) && inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
-                self.show_element(child, &inner, grid, into);
+                let ink = if layered { self.inherited_ink(child, e, inner.ink) } else { inner.ink };
+                if ink == inner.ink {
+                    self.show_element(child, &inner, grid, into);
+                } else {
+                    self.show_element(child, &Scope { ink, ..inner }, grid, into);
+                }
             }
         }
         into.order.truncate(first);
@@ -982,10 +987,25 @@ impl PageLayout {
         }
     }
 
+    pub(super) fn inherited_ink(&self, child: u32, under: u32, fallback: Ink) -> Ink {
+        let tree = &self.layout.tree;
+        let mut at = tree.n(child).parent;
+        while at != NIL && at != under {
+            let foreground = self.paints[at as usize].foreground;
+            if !foreground.is_none() {
+                return foreground;
+            }
+            at = tree.n(at).parent;
+        }
+        fallback
+    }
+
     pub(super) fn stack_children(&self, e: u32, pages: Option<&[u32]>, order: &mut Vec<u32>) {
         let first = order.len();
         if let Some(pages) = pages {
             order.extend_from_slice(pages);
+        } else if self.layout.tree.is_pager(e) {
+            order.extend_from_slice(self.layout.tree.children(e));
         } else {
             self.gather_children(e, 0, order);
         }

@@ -2059,7 +2059,12 @@ impl Traversal<'_> {
             let child =
                 if copied { into.order[first + at] } else { self.layout.tree.children(e)[at] };
             if !self.paints[child as usize].masks && !inner.pinned.contains(&child) && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
-                self.follow(child, inner, grid, into);
+                let ink = if copied { self.inherited_ink(child, e, inner.ink) } else { inner.ink };
+                if ink == inner.ink {
+                    self.follow(child, inner, grid, into);
+                } else {
+                    self.follow(child, &Scope { ink, ..*inner }, grid, into);
+                }
             }
         }
         into.order.truncate(first);
