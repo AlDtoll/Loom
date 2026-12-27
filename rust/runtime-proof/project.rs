@@ -70,6 +70,21 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
         return Err("missing target".into());
     };
     let index = instance(session, id)?;
+    if op == "tap" {
+        let mut target = Some(index);
+        while let Some(at) = target {
+            let node = &session.instances()[at as usize];
+            let props = node.properties.slice(session.properties()).ok_or("tap properties")?;
+            for prop in props {
+                if (prop.key == 259 || (at == index && node.kind == 7 && prop.key == 58))
+                    && session.values().truth(prop.value).map_err(|e| format!("tap #{id}: {e:?}"))?
+                {
+                    return session.step(&[]).map_err(|e| format!("tap #{id}: {e:?}"));
+                }
+            }
+            target = node.parent;
+        }
+    }
     if op == "move" {
         let to = match args.get(1) {
             Some(Input::Int(n)) => u32::try_from(*n).ok(),
