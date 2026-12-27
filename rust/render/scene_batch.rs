@@ -722,7 +722,8 @@ impl Painter<'_> {
                 } else {
                     body.end
                 };
-                let operand = self.scene.masks.get(operand as usize).ok_or(Error::Index)?;
+                let index = operand;
+                let operand = self.scene.masks.get(index as usize).ok_or(Error::Index)?;
                 self.masked(
                     batch,
                     body.start..split,
@@ -731,6 +732,7 @@ impl Painter<'_> {
                     kind,
                     bounds,
                     operand,
+                    index,
                 )?;
             }
             Effect::AlphaFilter(_) | Effect::Shader { .. } => {
@@ -794,8 +796,35 @@ impl Painter<'_> {
         kind: MaskKind,
         bounds: Frame,
         operand: &MaskOperand,
+        index: u32,
     ) -> Result<(), Error> {
         let mut trace = None;
+        let mut image = None;
+        let mut kind = kind;
+        if let MaskOperand::Image { slice, asset_scale, fallback, .. } = operand {
+            if let Some(asset) = self.frame.resources.mask_image(index) {
+                use loom_render::placement::{ImageDrawing, Placement};
+                let mut drawing = ImageDrawing::default();
+                let size = if let Some(scale) = asset_scale.filter(|v| v.is_finite() && *v > 0.) {
+                    loom_render::runtime::Size {
+                        width: f64::from(host::media::loom_image_width(asset.handle)) / scale,
+                        height: f64::from(host::media::loom_image_height(asset.handle)) / scale,
+                    }
+                } else { asset.size };
+                let picture = Picture {
+                    handle: asset.handle, time: asset.time,
+                    shape: BoxShape { frame: bounds, ..Default::default() },
+                    image: bounds, tint: Some(0xffffffff), opacity: 1., grows: asset.grows,
+                };
+                drawing.prepare(picture, Placement::parse(slice.as_deref().unwrap_or("fit")).unwrap_or_default(),
+                    size, canvas.t, stage(|s| f64::from(s.scale)), asset.viewport)?;
+                image = Some(drawing);
+            } else if let Some(fallback) = fallback {
+                kind = *fallback;
+            } else {
+                return self.walk(batch, body, canvas);
+            }
+        }
         let extent = match (kind, operand) {
             (MaskKind::Sweep | MaskKind::Shimmer, _) => {
                 return self.swept(batch, body, canvas, kind, bounds, operand);
@@ -865,7 +894,7 @@ impl Painter<'_> {
                 trace = Some(found);
                 area
             }
-            (MaskKind::Image, _) => return self.walk(batch, body, canvas),
+            (MaskKind::Image, _) => canvas.t.bounds(bounds),
             _ => {
                 let Some(shell) = kind.shell(bounds) else {
                     return self.walk(batch, body, canvas);
@@ -894,6 +923,7 @@ impl Painter<'_> {
         };
         let cut = unclipped(batch, |batch| match (kind, operand, &trace) {
             (MaskKind::Content, ..) => self.walk(batch, stencil, ink),
+            (MaskKind::Image, ..) => list(batch, ink, image.as_ref().ok_or(Error::Resource)?.list(), 1.),
             (_, MaskOperand::Path { .. }, Some(trace)) => {
                 Self::path_mask(batch, ink, bounds, operand, trace, None)
             }
