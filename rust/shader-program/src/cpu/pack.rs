@@ -134,10 +134,8 @@ pub(super) fn pack(
     for (start, end, at, width) in ranges {
         while start >= boundary && frame < frames.len() {
             live.clear();
-            if frame > 0 {
-                for free in &mut available {
-                    free.clear()
-                }
+            for free in &mut available {
+                free.clear()
             }
             boundary = prepare.len() + frames[frame].body.end;
             frame += 1;
