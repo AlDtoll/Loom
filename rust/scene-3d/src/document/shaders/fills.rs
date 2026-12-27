@@ -300,11 +300,13 @@ impl<'a> Coster<'a> {
             Expr::Intrinsic(k, args) => {
                 let mut cost = 0u64;
                 let mut steady = true;
+                let mut last = true;
                 let mut ts = Vec::with_capacity(args.len());
                 for arg in args {
                     let (c, s, aty) = self.expr(arg);
                     cost = cost.saturating_add(c);
                     steady &= s;
+                    last = s;
                     ts.push(aty);
                 }
                 let res = k.result(&ts).unwrap_or(Type::FLOAT);
@@ -331,13 +333,14 @@ impl<'a> Coster<'a> {
                     Intrinsic::Fract | Intrinsic::Rsqrt | Intrinsic::Step => emit(1, 2 * w, steady),
                     Intrinsic::Fwidth => emit(1, 5 * w, steady),
                     Intrinsic::Fmod | Intrinsic::Mod => emit(1, 4 * w, steady),
+                    Intrinsic::Dot => emit(1, aw, steady),
                     Intrinsic::Length => emit(1, aw + 1, steady),
                     Intrinsic::Distance => emit(1, 2 * aw + 1, steady),
                     Intrinsic::Normalize => emit(1, 2 * aw + 2, steady),
                     Intrinsic::Cross => emit(1, 12, steady),
                     Intrinsic::Reflect => emit(1, 3 * aw + 1, steady),
                     Intrinsic::Faceforward => emit(1, 2 * aw + 2, steady),
-                    Intrinsic::Refract => emit(1, 5 * aw + 7, steady),
+                    Intrinsic::Refract => emit(1, 5 * aw + 9 - usize::from(last), steady),
                     Intrinsic::Determinant => {
                         let ops = match ts[0].size {
                             2 => 3,
@@ -825,6 +828,23 @@ mod tests {
         assert_eq!(image.pixels.len(), 17 * 4);
         assert_eq!(&image.pixels[..4], &[128, 64, 191, 191]);
         assert_eq!(&image.pixels[64..], &[191, 64, 191, 191]);
+    }
+    #[test]
+    fn the_cost_of_a_dot_product_and_a_refraction_counts_every_component() {
+        use loom_shader_program::{Expr, Function, Program, Stmt, Type};
+        let place = || Expr::Input(Input::Position);
+        let cost = |value: Expr, returns: Type| {
+            Coster::cost(&Program {
+                kind: Kind::Fill,
+                globals: vec![],
+                global_values: vec![],
+                functions: vec![Function { parameters: 0, locals: vec![], returns, body: vec![Stmt::Result(Some(value))] }],
+            })
+        };
+        assert_eq!(cost(Expr::Intrinsic(Intrinsic::Dot, vec![place(), place()]), Type::FLOAT), 1 + 1 + 2 + 1);
+        let bent = |ratio| cost(Expr::Intrinsic(Intrinsic::Refract, vec![place(), place(), ratio]), Type::FLOAT2);
+        assert_eq!(bent(Expr::Float(0.5)), 1 + 2 + 18 + 2);
+        assert_eq!(bent(Expr::Swizzle(Box::new(place()), vec![0])), 1 + 2 + 19 + 2);
     }
     #[test]
     fn fills_sample_value_textures_through_input_zero() {
