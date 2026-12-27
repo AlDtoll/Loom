@@ -823,6 +823,50 @@ mod page_tests {
     }
 
     #[test]
+    fn host_palette_reaches_the_open_page_and_refreshes_in_place() {
+        let doc = document();
+        let palette = |red| {
+            let mut record = vec![7, 1, 0, 0, 0, 7, 0, 0, 0];
+            record.extend(b"surface");
+            record.extend(list(&[int(red), int(0), int(1), int(1)]));
+            let mut bytes = packet(list(&[]), list(&[]));
+            bytes[5..9].copy_from_slice(&5u32.to_le_bytes());
+            bytes.extend(record);
+            bytes
+        };
+        let open = palette(0);
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, open.as_ptr(), open.len());
+        assert_eq!(page.state, DONE);
+        let colors = || {
+            crate::with_page_snapshot(page.id, |s| {
+                (
+                    s.resources,
+                    s.layout.theme.token("surface"),
+                    s.layout.theme.token("background"),
+                )
+            })
+            .unwrap()
+        };
+        let (revision, first, background) = colors();
+        assert_eq!(first, [0., 0., 1., 1.]);
+        assert_eq!(background, [1.; 4]);
+        let invalid = palette(2);
+        assert_eq!(
+            loom_page_refresh_environment(page.id, invalid.as_ptr(), invalid.len()).state,
+            REFUSED
+        );
+        assert_eq!(colors().0, revision);
+        let refresh = palette(1);
+        frame(loom_page_refresh_environment(
+            page.id,
+            refresh.as_ptr(),
+            refresh.len(),
+        ));
+        assert_eq!(colors(), (revision + 1, [1., 0., 1., 1.], background));
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
     fn pages_share_a_language_table_and_can_switch_independently() {
         let doc = [
             76, 79, 79, 77, 4, 0, 3, 0, 4, 110, 97, 109, 101, 5, 84, 105, 116, 108, 101, 0, 1, 1,
