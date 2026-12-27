@@ -373,7 +373,6 @@ final class LoomRustPage {
         if made.element.kind == .text { _ = view.textSystem.measureText(made.element, maxWidth: frame.width) }
         if made.element.kind == .segments || made.element.kind == .stepSlider { _ = view.textSystem.measureControl(made.element, maxWidth: frame.width) }
         renderer.render(made.element, removed: [], animation: 0, rootFrame: CGRect(origin: .zero, size: frame.size))
-        if kind == .shader, (layer.sublayers?.first as? LoomLayer)?.shader == nil { return nil }
         drawn[id] = Drawn(request: bytes, size: frame.size, theme: theme, element: made.element, ancestors: made.ancestors, renderer: renderer, layer: layer)
         return layer
     }
