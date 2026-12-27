@@ -486,6 +486,23 @@ fn mixing(name: &str) -> Option<Mixing> {
     })
 }
 
+fn named_glass_tint(theme: &mut Theme, name: Option<&str>) -> super::Rgba {
+    let ink = name.map_or(Ink::NONE, |s| theme.ink(s, false));
+    theme.color(ink, "card")
+}
+
+#[test]
+fn clear_glass_names_use_the_card_fallback_but_transparent_hex_is_a_color() {
+    for dark in [false, true] {
+        let mut theme = Theme::standard(dark);
+        let card = theme.token("card");
+        for name in ["clear", "none"] {
+            assert_eq!(named_glass_tint(&mut theme, Some(name)), card);
+        }
+        assert_eq!(named_glass_tint(&mut theme, Some("#00000000")), [0.; 4]);
+    }
+}
+
 fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
     let number = |key| -> Result<Option<f64>> {
         Ok(fields
@@ -527,8 +544,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
         }
         Some(v) => {
             let name = input(fields.values, v)?;
-            let ink = name.text().map_or(Ink::NONE, |s| theme.ink(s, true));
-            Some(theme.color(ink, "card"))
+            Some(named_glass_tint(theme, name.text()))
         }
     };
     let custom_tint = tint.is_some() && flag("customTint", false)?;
