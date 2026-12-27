@@ -26,7 +26,7 @@ static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
     return image;
 }
 
-static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element) {
+static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element, CGFloat assetScale) {
     if (!handle || !loom_ca_bitmap_info || !loom_picture_read) return nil;
     BitmapInfo b = loom_ca_bitmap_info(handle,page,element);
     if (!b.width || !b.height || b.width > SIZE_MAX / 4 / b.height) return nil;
@@ -37,6 +37,7 @@ static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element) {
     CALayer *layer = CALayer.layer;
     layer.contents = (__bridge id)image;
     CGImageRelease(image);
+    if (b.sliced) layer.contentsScale = assetScale;
     layer.contentsGravity = b.sliced ? kCAGravityResize : kCAGravityResizeAspect;
     layer.contentsCenter = CGRectMake(b.center[0],b.center[1],b.center[2],b.center[3]);
     return layer;
@@ -142,7 +143,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
             if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
-                content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0]);
+                content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
             }
             if (!content && mask) return missingPicture(display,key,name,YES);
             if (!content && s->kind == LoomMacResourcePicture) {

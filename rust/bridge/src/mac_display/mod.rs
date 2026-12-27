@@ -620,12 +620,14 @@ impl Presenter {
                                 style.shell(shell);
                             } else if let Some(loom_runtime::display::MaskOperand::Image {
                                 name,
+                                asset_scale,
                                 ..
                             }) = scene.masks.get(operand as usize)
                             {
                                 style.kind = 18;
                                 style.rect(bounds);
                                 style.args[0] = f64::from(cmd.element);
+                                style.args[1] = asset_scale.unwrap_or(1.);
                                 node.resource = s.resources;
                                 node.name = name.to_string();
                             } else {
