@@ -22,12 +22,13 @@ impl DesktopScenes {
         capture: bool,
         snapshot: &Snapshot<'_, '_>,
         handles: &mut Vec<(u32, u32)>,
+        missing: &mut Option<String>,
     ) -> Result<(), Error> {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.backing;
         let updated =
             self.frames
                 .prepare_panels(snapshot, scale, capture, |instance, backing| {
-                    texture(snapshot, instance, backing, capture).map(Some)
+                    texture(snapshot, instance, backing, capture, missing).map(Some)
                 })?;
         if !updated && self.uploaded {
             return Ok(());
@@ -64,6 +65,7 @@ fn texture(
     instance: usize,
     backing: f64,
     capture: bool,
+    missing: &mut Option<String>,
 ) -> Result<PanelTexture, Error> {
     let grid = Grid {
         factor: 1.,
@@ -89,7 +91,10 @@ fn texture(
     };
     let mut page = NativePage::default();
     page.prepare_resources(&inner, capture)
-        .map_err(|(_, error)| error)?;
+        .map_err(|(name, error)| {
+            *missing = Some(name);
+            error
+        })?;
     let prepared = page.resources.scene(&inner, Prepared::default());
     let mut stage = PanelStage(Stage::default());
     swap(&mut stage.0);
