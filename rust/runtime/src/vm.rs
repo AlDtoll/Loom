@@ -12,6 +12,7 @@ const TAIL_DEPTH: usize = 96;
 const DEPTH_UNIT: usize = 128;
 
 mod calls;
+pub(crate) use calls::Calls;
 #[cfg(test)]
 mod calls_tests;
 
@@ -65,6 +66,18 @@ impl Budget {
 
     pub(crate) fn end_action(&mut self) {
         self.action_floor = None;
+    }
+
+    pub(crate) fn swap_calls(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.calls, &mut other.calls);
+    }
+
+    pub(crate) fn swap_calls_with(&mut self, calls: &mut Calls) {
+        std::mem::swap(&mut self.calls, calls);
+    }
+
+    pub(crate) fn take_calls(&mut self) -> Calls {
+        std::mem::take(&mut self.calls)
     }
 
     pub(crate) fn check_time(&self) -> Result<()> {
@@ -649,6 +662,13 @@ impl Machine<'_, '_> {
                 Apply(f, n) => {
                     let start = base.max(self.stack.len().saturating_sub(n as usize));
                     let tail = pc == code.len() && stop == usize::MAX;
+                    if tail {
+                        let next_tail = depth / DEPTH_UNIT + 1;
+                        self.budget.calls.peak_tail = self.budget.calls.peak_tail.max(next_tail);
+                    } else {
+                        let next_depth = depth % DEPTH_UNIT + 1;
+                        self.budget.calls.peak_depth = self.budget.calls.peak_depth.max(next_depth);
+                    }
                     if (tail && depth / DEPTH_UNIT >= TAIL_DEPTH)
                         || (!tail && depth % DEPTH_UNIT >= CALL_DEPTH)
                     {
@@ -677,11 +697,7 @@ impl Machine<'_, '_> {
                         continue;
                     } else {
                         self.budget.consume(slice - left);
-                        let value = match self.stack[start..] {
-                            [] => self.apply(f, None, start, depth + 1)?,
-                            [Value::Int(n)] => self.apply(f, Some(n), start, depth + 1)?,
-                            _ => self.run_from(f, start, depth + 1, 0, usize::MAX, 0)?,
-                        };
+                        let value = self.apply(f, start, depth + 1)?;
                         self.stack.truncate(start);
                         self.budget.instruction(1 + self.value_cost(value, true)?)?;
                         slice = self.budget.slice();
@@ -696,6 +712,8 @@ impl Machine<'_, '_> {
                         Value::Null
                     };
                     let source = self.pop(base);
+                    let next_depth = depth % DEPTH_UNIT + 1;
+                    self.budget.calls.peak_depth = self.budget.calls.peak_depth.max(next_depth);
                     if depth % DEPTH_UNIT >= CALL_DEPTH {
                         self.stack.push(Value::Null);
                         continue;
