@@ -466,7 +466,7 @@ impl Painter<'_> {
                     continue;
                 }
             }
-            if matches!(step, Step::Fill { .. }) && self.slider_fill(batch, canvas, at, range_end)? {
+            if matches!(step, Step::Fill { .. } | Step::Shade { .. }) && self.slider_fill(batch, canvas, at, range_end)? {
                 at += 2;
                 continue;
             }
