@@ -114,7 +114,8 @@ impl NativePage {
         let scale = snapshot.layout.layout.scale;
         for entry in paint.presented_media(snapshot.layout, snapshot.display) {
             let (layer, slot) = entry.map_err(|e| format!("hosted slot: {e:?}"))?;
-            let frame = layer.frame;
+            let (frame, requested) = PagePaint::media_geometry(snapshot.layout, &layer)
+                .map_err(|e| format!("hosted size: {e:?}"))?;
             if slot.source.is_empty()
                 || bound(&slot.source)
                 || frame.width == 0.
@@ -136,8 +137,8 @@ impl NativePage {
                         source: slot.source.to_string(),
                         mode: mode.to_string(),
                         current,
-                        width: frame.width,
-                        height: frame.height,
+                        width: requested.width,
+                        height: requested.height,
                         picture,
                         sinks: departure.sinks,
                     };
@@ -148,8 +149,8 @@ impl NativePage {
             let image = pictures.slot(
                 &slot.source,
                 mode,
-                frame.width,
-                frame.height,
+                requested.width,
+                requested.height,
                 scale,
                 snapshot.seconds,
                 current,

@@ -495,6 +495,60 @@ fn display_preserves_mirrored_zero_and_directional_text_alignment() {
 }
 
 #[test]
+fn hosted_padding_insets_both_the_requested_size_and_the_current_placement() {
+    use loom_render::{Kind, page_paint::PagePaint};
+    use loom_runtime::layout::{box_model::Insets, style::LayoutStyle, tree::bit};
+
+    let mut page = PageLayout::default();
+    let tree = &mut page.layout.tree;
+    let element = tree.create(Kind::Media, LayoutStyle {
+        padding: Insets { leading: 4., top: 8., trailing: 6., bottom: 12. },
+        ..Default::default()
+    });
+    tree.put(element, Frame { x: 1., y: 3., width: 90., height: 70. });
+    let frame = Frame { x: 5., y: 10., width: 100., height: 95. };
+    let layer = DisplayLayer { element, instance: 0, frame, clip: frame, opacity: 1., ops: 0 };
+    let (shown, requested) = PagePaint::media_geometry(&page, &layer).unwrap();
+    assert_eq!(shown, Frame { x: 9., y: 18., width: 90., height: 75. });
+    assert_eq!(requested, Size { width: 80., height: 50. });
+    page.layout.tree.nodes[element as usize].bits |= bit::RTL;
+    let (rtl, size) = PagePaint::media_geometry(&page, &layer).unwrap();
+    assert_eq!(rtl, Frame { x: 11., ..shown });
+    assert_eq!(size, requested);
+}
+
+#[test]
+fn hosted_resize_requests_the_destination_while_the_picture_is_moving() {
+    use loom_render::page_paint::PagePaint;
+    use loom_runtime::{display::Stage, model::SlotId, session::{Event, Input}};
+
+    let hex = "4c4f4f4d060009000668656967687404726f7773056375727665086475726174696f6e066c696e656172056368696c640a746f704c656164696e6706726573697a650102030400010103a80a0002010100010003fc070101000001021700051d0005020a0003bc050b01002b0008000505049a9999999999d93f3000050600020003020005070a0003bc050b0003a80a0100010108000000070000";
+    let data: Vec<u8> = (0..hex.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i+2], 16).unwrap())
+        .collect();
+    let doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 350., height: 660. };
+    let mut display = Display::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    page.display_at(Stage::at(0.), size, Grid::default(), &mut display);
+    session.step(&[Event::Set(SlotId(0), Input::Int(510))]).unwrap();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let paint = PagePaint::new(&session);
+    for time in [0.2, 0.3, 0.7] {
+        page.display_at(Stage::at(time), size, Grid::default(), &mut display);
+        let (layer, _) = paint.presented_media(&page, &display).next().unwrap().unwrap();
+        let (frame, requested) = PagePaint::media_geometry(&page, &layer).unwrap();
+        assert_eq!(frame, layer.frame);
+        assert_eq!(requested, Size { width: 350., height: 510. });
+        if time == 0.3 {
+            assert!(layer.frame.height > 510. && layer.frame.height < 660., "{:?}", layer.frame);
+        }
+    }
+}
+
+#[test]
 fn entering_media_only_asks_for_visible_frames() {
     use loom_render::page_paint::PagePaint;
     use loom_runtime::{display::Stage, model::SlotId, session::{Event, Input}};
