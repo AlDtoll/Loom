@@ -251,8 +251,10 @@ impl PageLayout {
             node.kids.count != 0 && self.posed(e, node.frame).is_some()
         });
         if self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
-            matches!(self.layout.tree.n(layer.element).kind,
-                Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
+            let node = self.layout.tree.n(layer.element);
+            let paint = &self.paints[layer.element as usize];
+            matches!(node.kind, Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
+                || (node.kids.count != 0 && paint.radius > 0. && self.clips_children(layer.element, node.kind))
         }) {
             return flat || drawing.is_some();
         }
