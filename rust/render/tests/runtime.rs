@@ -2582,3 +2582,45 @@ ZStack {
         .unwrap();
     assert_eq!(seen, vec!["anim"]);
 }
+
+#[test]
+fn delayed_replicate_lags_child_keyframes_per_copy() {
+    use loom_render::drawing::{Effect, Step};
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+ZStack(alignment: .topLeading) {
+    Path("M0 0L40 0").contentMode("original").border("#ffffff", 2).stroke(start: 0, end: 1)
+        .frame(width: 40, height: 40)
+        .keyframes(strokeStart: [0, 1], duration: 1, repeat: true, curve: "linear")
+}.frame(width: 40, height: 40).replicate(count: 3, rotation: 90, delay: 0.25)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface {
+        viewport: Size { width: 40., height: 40. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+    surface.now = 0.5;
+    let snap = page.step(&[], &[], surface, &mut Room).unwrap();
+    let drawing = snap.display.drawing().expect("drawing");
+    let replicas = drawing
+        .commands
+        .iter()
+        .filter(|c| matches!(c.step, Step::Group { effect: Effect::Replica { .. }, .. }))
+        .count();
+    assert_eq!(replicas, 3);
+    let starts: Vec<f64> = drawing
+        .commands
+        .iter()
+        .filter_map(|c| match c.step {
+            Step::Path { stroke: Some(stroke), .. } => stroke.trim.map(|trim| trim[0]),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 3);
+    assert!((starts[0] - 0.5).abs() < 1e-6);
+    assert!((starts[1] - 0.25).abs() < 1e-6);
+    assert!((starts[2] - 0.0).abs() < 1e-6);
+}
