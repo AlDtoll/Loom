@@ -722,9 +722,12 @@ impl<'a> Batch<'a> {
             }
             Layer::Transform(t) if self.direct_translation(t, children, opacity) => self.exact(t, children, opacity),
             Layer::Transform(t) => {
-                let translation = t.a == 1. && t.d == 1. && t.b == 0. && t.c == 0.;
-                if self.scene_content && translation
-                    && children.iter().all(|item| matches!(item, Command::Quad(_) | Command::Path(_)))
+                if self.scene_content && t.a > 0. && t.a == t.d && t.b == 0. && t.c == 0.
+                    && children.iter().all(|item| match *item {
+                        Command::Quad(_) | Command::Path(_) => true,
+                        Command::Group { layer, .. } => matches!(self.list.layers[layer as usize], Layer::Opacity(_)),
+                        _ => false,
+                    })
                 {
                     return self.exact(t, children, opacity);
                 }
