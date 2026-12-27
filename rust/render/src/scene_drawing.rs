@@ -98,6 +98,7 @@ impl SceneDrawing {
         }
         let fields = super::scene_content::FieldLabels::read(scene, display)?;
         let mut drawing = Self::default();
+        let mut following = Vec::new();
         for (at, item) in scene.commands.iter().enumerate() {
             let cmd = match item.step {
                 Step::Group { effect, end } => {
@@ -215,6 +216,12 @@ impl SceneDrawing {
                     });
                     Command::Picture(index)
                 }
+                Step::Path { path, frame, fits, fill, even_odd, stroke: Some(stroke) } => {
+                    let data = scene.paths.get(path as usize).ok_or(Error::Index)?;
+                    let (command, edge) = drawing.paths.stroked(data, frame, fits, fill, even_odd, stroke)?;
+                    if let Some(edge) = edge { following.push((at, edge)); }
+                    command
+                }
                 Step::Path { path, frame, fits, fill, even_odd, stroke: None } => {
                     match fill {
                         Some(color) => drawing.paths.path(scene.paths.get(path as usize).ok_or(Error::Index)?, frame, fits, PathStyle::Fill { even_odd }, packed(color, 1.))?,
@@ -244,8 +251,8 @@ impl SceneDrawing {
             };
             drawing.commands.push(cmd);
         }
-        if scene.masks.iter().any(|mask| matches!(mask, loom_runtime::display::MaskOperand::Path { .. })) {
-            drawing.paths.apply(scene, &mut drawing.commands, &mut drawing.layers)?;
+        if !following.is_empty() || scene.masks.iter().any(|mask| matches!(mask, loom_runtime::display::MaskOperand::Path { .. })) {
+            drawing.paths.apply(scene, &mut drawing.commands, &mut drawing.layers, &following)?;
         }
         drawing
             .list()

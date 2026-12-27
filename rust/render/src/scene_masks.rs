@@ -121,6 +121,7 @@ impl ScenePaths {
         scene: &Scene,
         commands: &mut Vec<Command>,
         layers: &mut [Layer],
+        following: &[(usize, Command)],
     ) -> Result<(), Error> {
         struct Group {
             end: usize,
@@ -128,6 +129,7 @@ impl ScenePaths {
             split: Option<usize>,
             stencil: Option<Command>,
         }
+        let mut following = following.iter().peekable();
         let mut stack = Vec::<Group>::new();
         let mut offsets = Vec::with_capacity(commands.len());
         let input = std::mem::take(commands);
@@ -189,6 +191,9 @@ impl ScenePaths {
                 stack.push(group);
             }
             commands.push(command);
+            if let Some(&(_, next)) = following.next_if(|(index, _)| *index == at) {
+                commands.push(next);
+            }
         }
         if commands.len() > MAX_COMMANDS {
             return Err(Error::Limit);
