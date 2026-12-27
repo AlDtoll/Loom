@@ -9,7 +9,7 @@ use loom_runtime::{
     },
     model::{Trust, Value},
     page::{Page, Scroll, Surface},
-    session::{Event, OpenError},
+    session::{Event, OpenError, Session},
     values::Error,
 };
 
@@ -25,6 +25,7 @@ fn document() -> Vec<u8> {
 struct Host {
     calls: usize,
     fault: bool,
+    media: f64,
 }
 
 impl AccessHost for Host {}
@@ -42,6 +43,9 @@ impl TextHost for Host {
     }
     fn image(&mut self, _: &str) -> Size {
         Size::default()
+    }
+    fn page_media(&mut self, _: u32, offered: Size, _: &Session<'_>) -> Option<Size> {
+        Some(Size { width: offered.width, height: self.media })
     }
 }
 
@@ -755,4 +759,24 @@ fn an_offscreen_or_empty_viewport_focused_field_does_not_schedule_caret_wakes() 
     surface.now = 1.2;
     let restored = page.step(&[], &[], surface, &mut host).unwrap();
     assert!(restored.display.drawing().unwrap().wake.is_some());
+}
+
+#[test]
+fn a_view_of_the_host_decides_the_height_of_its_place() {
+    let hex = "4c4f4f4d04000300077072657669657708696e66696e6974790000000000031700021d0005010d000502001100020a0003280b00032800000001010003000200010200000700";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host { media: 40., ..Host::default() };
+    let mut next = surface();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], next, &mut host).unwrap();
+    let heights = |page: &Page| {
+        let s = page.snapshot().unwrap();
+        [1, 2].map(|at| s.layout.layout.tree.n(s.layout.element(at).unwrap()).frame)
+    };
+    let first = heights(&page);
+    assert_eq!((first[0].width, first[0].height), (320., 40.));
+    host.media = 90.;
+    next.resources += 1;
+    page.step(&[], &[], next, &mut host).unwrap();
+    let second = heights(&page);
+    assert_eq!((second[0].height, second[1].y - first[1].y), (90., 25.));
 }

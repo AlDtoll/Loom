@@ -12,6 +12,7 @@ pub(crate) const PICTURE: u32 = 1;
 pub(crate) const FUNCTION: u32 = 2;
 pub(crate) const BUILTIN: u32 = 3;
 pub(crate) const REFUSAL: u32 = 4;
+pub(crate) const MEDIA: u32 = 5;
 
 const INHERITED: [u16; 9] = [18, 24, 25, 26, 53, 107, 108, 172, 256];
 

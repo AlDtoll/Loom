@@ -163,6 +163,9 @@ pub trait TextHost {
     fn page_image(&mut self, item: ImageItem<'_>, _: &Session<'_>) -> Size {
         self.image(item.name)
     }
+    fn page_media(&mut self, _instance: u32, _offered: Size, _: &Session<'_>) -> Option<Size> {
+        None
+    }
     fn text_broke(&mut self, _: InstanceId) -> Option<bool> {
         None
     }
@@ -1941,6 +1944,10 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         let mut measured = widths.iter().copied();
         titles.measure(tree.style(e), max_width, |_, _| measured.next())
+    }
+
+    fn media(&mut self, _: &Tree, e: u32, offered: Size) -> Option<Size> {
+        self.host.page_media(self.bound[e as usize].instance, offered, self.session)
     }
 
     fn text(&mut self, _: &Tree, e: u32, max_width: f64) -> TextAnswer {

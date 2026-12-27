@@ -170,6 +170,19 @@ impl Hosted {
         self.pictures.insert(request, size);
         Some(size)
     }
+
+    fn media(&self, instance: u32, offered: Size, session: &Session<'_>) -> Option<Size> {
+        let instances = session.instances();
+        let node = instances.get(instance as usize)?.node;
+        let before = instances[..instance as usize].iter().filter(|other| other.node == node).count();
+        let mut request = offered.width.to_le_bytes().to_vec();
+        request.extend(offered.height.to_le_bytes());
+        request.extend(node.0.to_le_bytes());
+        request.extend(u32::try_from(before).ok()?.to_le_bytes());
+        request.extend(host::element(session, instance)?);
+        let [width, height] = self.sizes(host::MEDIA, request)?;
+        Some(Size { width, height })
+    }
 }
 
 impl Measurements {
@@ -309,6 +322,10 @@ impl TextHost for Measurements {
             return answer;
         }
         self.styled_text(item, width, session.values(), props)
+    }
+
+    fn page_media(&mut self, instance: u32, offered: Size, session: &Session<'_>) -> Option<Size> {
+        self.hosted.as_ref()?.media(instance, offered, session)
     }
 
     fn page_image(&mut self, item: loom_runtime::layout::page::ImageItem<'_>, session: &Session<'_>) -> Size {
@@ -1051,7 +1068,7 @@ fn perform(
 }
 
 #[cfg(test)]
-mod motion_tests {
+pub(crate) mod motion_tests {
     use super::*;
 
     fn packet(shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
@@ -1113,7 +1130,7 @@ mod motion_tests {
         expected
     }
 
-    fn page(hex: &str) -> u64 {
+    pub(crate) fn page(hex: &str) -> u64 {
         let doc: Vec<_> = (0..hex.len()).step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
         let answer = open(Some(&doc), 2, Some(&packet(None, None)));
