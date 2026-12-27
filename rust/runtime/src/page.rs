@@ -435,11 +435,17 @@ impl<'doc> Page<'doc> {
                 }
                 Ok(changed)
             })?;
-            if changed {
+            let field = interaction.controls.pending_field.take().and_then(|index| {
+                match inputs[index].event {
+                    crate::controls::batch::Input::Field(update) => Some(update),
+                    _ => None,
+                }
+            });
+            if changed || field.is_some() {
                 let captured = interaction
                     .controls
                     .capture_instances(self.session.instances());
-                self.present(surface, host, false)?;
+                self.present_with_field(surface, host, false, field)?;
                 if let Some(state) = self.interaction.as_mut() {
                     state
                         .controls
@@ -519,6 +525,16 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
         environment_changed: bool,
     ) -> Result<()> {
+        self.present_with_field(surface, host, environment_changed, None)
+    }
+
+    fn present_with_field(
+        &mut self,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+        environment_changed: bool,
+        field: Option<crate::controls::field_display::FieldUpdate<'_>>,
+    ) -> Result<()> {
         self.failed = true;
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
         self.layout.layout.right_to_left = surface.right_to_left;
@@ -565,7 +581,7 @@ impl<'doc> Page<'doc> {
             ..crate::display::Stage::at(surface.now)
         };
         if let Some(state) = &mut self.interaction {
-            self.layout.focus_outline(&self.session, state.controls.focus, &mut state.view)?;
+            self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field)?;
         }
         if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display) {
             self.display.append_field_labels(&self.layout, &self.session)?;

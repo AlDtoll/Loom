@@ -1,4 +1,8 @@
-use super::page::PageLayout;
+use super::{page::PageLayout, tree::Kind as Element};
+use crate::controls::{
+    field::TextEdit,
+    field_display::{ActiveField, Blink, FieldUpdate},
+};
 use crate::{
     controls::{focus::Ring, page::ControlPage, widgets::Kind},
     display::{Command, Scene, Shell, Step, Stroke},
@@ -6,11 +10,17 @@ use crate::{
     values::Result,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FocusOutline {
-    instance: u32,
-    element: u32,
-    ring: Ring,
+#[derive(PartialEq)]
+pub(crate) enum FocusOutline {
+    Ring {
+        instance: u32,
+        element: u32,
+        ring: Ring,
+    },
+    Field {
+        instance: u32,
+        active: Box<ActiveField>,
+    },
 }
 
 impl PageLayout {
@@ -20,6 +30,24 @@ impl PageLayout {
         focus: Option<u32>,
         controls: &mut ControlPage,
     ) -> Result<()> {
+        self.focus_outline_at(session, focus, controls, 0., None)
+    }
+
+    pub fn active_field(&self, index: u32) -> Option<&ActiveField> {
+        match self.outline.as_ref()? {
+            FocusOutline::Field { instance, active } if *instance == index => Some(active),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn focus_outline_at(
+        &mut self,
+        session: &Session<'_>,
+        focus: Option<u32>,
+        controls: &mut ControlPage,
+        time: f64,
+        update: Option<FieldUpdate<'_>>,
+    ) -> Result<()> {
         let mut next = None;
         if let Some(instance) = focus
             && let Some(element) = self.element(instance as usize)
@@ -28,28 +56,105 @@ impl PageLayout {
             if let Some(scene) = controls.scene()
                 && let Some(target) = scene.targets.get(instance as usize)
                 && !target.control.disabled
-                && target.control.kind != Kind::Field
-                && let Some(ring) = scene.ring(instance, self.paint(element).radius, |id| {
-                    scene.focus_frame(id)
-                })
             {
-                next = Some(FocusOutline {
-                    instance,
-                    element,
-                    ring,
-                });
+                if target.control.kind == Kind::Field {
+                    return self.focus_field(session, instance, time, update);
+                }
+                if let Some(ring) = scene.ring(instance, self.paint(element).radius, |id| {
+                    scene.focus_frame(id)
+                }) {
+                    next = Some(FocusOutline::Ring {
+                        instance,
+                        element,
+                        ring,
+                    });
+                }
             }
         }
         self.set_outline(next);
         Ok(())
     }
 
+    fn focus_field(
+        &mut self,
+        session: &Session<'_>,
+        instance: u32,
+        time: f64,
+        update: Option<FieldUpdate<'_>>,
+    ) -> Result<()> {
+        let node = &session.instances()[instance as usize];
+        let props = node
+            .properties
+            .slice(session.properties())
+            .ok_or(crate::values::Error::InvalidReference)?;
+        let values = session.values();
+        if !matches!(
+            Element::from_code(node.kind),
+            Some(Element::TextField | Element::SearchField | Element::TokenField)
+        ) || props.iter().any(|p| {
+            p.action.is_none()
+                && matches!(p.key, 63 | 241 | 244)
+                && values.truth(p.value).unwrap_or(true)
+        }) {
+            self.set_outline(None);
+            return Ok(());
+        }
+        let text = self.content(session, instance)?.0;
+        let identity = node.identity;
+        let old = match self.outline.as_ref() {
+            Some(FocusOutline::Field { active, .. }) if active.identity == identity => Some(active),
+            _ => None,
+        };
+        let update = update.filter(|u| u.identity == identity);
+        let key_window = update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window);
+        let source = update.filter(|u| u.edit.committed_text() == text);
+        if source.is_none()
+            && self.active_field(instance).is_some_and(|f| {
+                f.identity == identity
+                    && f.edit.committed_text() == text
+                    && f.key_window == key_window
+            })
+        {
+            return Ok(());
+        }
+        let edit = if let Some(source) = source {
+            source.edit.for_display()
+        } else if let Some(previous) = old.filter(|f| f.edit.committed_text() == text) {
+            previous.edit.for_display()
+        } else {
+            let multiline = props
+                .iter()
+                .any(|p| p.key == 27 && values.integer(p.value).unwrap_or(1) > 1);
+            TextEdit::new(&text, 0, multiline)
+        };
+        let mut blink = Blink::new(time);
+        if let Some(old) = old.filter(|old| old.edit == edit && old.key_window == key_window) {
+            blink = old.blink;
+        }
+        self.set_outline(Some(FocusOutline::Field {
+            instance,
+            active: Box::new(ActiveField {
+                identity,
+                edit,
+                key_window,
+                blink,
+            }),
+        }));
+        Ok(())
+    }
+
     pub(crate) fn draw_outline(&self, scene: &mut Scene) {
-        let Some(FocusOutline {
+        if let Some(FocusOutline::Field { active, .. }) = &self.outline
+            && let Some(now) = self.movers.time
+            && let Some(delay) = active.wake(now)
+        {
+            scene.wake = Some(scene.wake.map_or(delay, |wake| wake.min(delay)));
+        }
+        let Some(&FocusOutline::Ring {
             instance,
             element,
             ring,
-        }) = self.outline
+        }) = self.outline.as_ref()
         else {
             return;
         };

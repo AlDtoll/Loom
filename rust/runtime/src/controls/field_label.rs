@@ -293,6 +293,7 @@ impl FieldLabel {
             Value::String(id) => values.string(id),
             _ => Ok(""),
         };
+        let active = layout.active_field(layer.instance);
         let bound = if host_field {
             String::new()
         } else if secure {
@@ -307,7 +308,11 @@ impl FieldLabel {
                 _ => return Ok(None),
             }
         } else {
-            layout.content(session, layer.instance)?.0
+            if let Some(active) = active {
+                active.edit.text().to_owned()
+            } else {
+                layout.content(session, layer.instance)?.0
+            }
         };
         let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
         let affixes = plain && !host_field && !secure;
@@ -324,7 +329,7 @@ impl FieldLabel {
             label
         };
         if label.is_empty() {
-            if !search {
+            if !search && active.is_none() {
                 return Ok(None);
             }
             label.push('\u{200b}');
