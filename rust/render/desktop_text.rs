@@ -249,7 +249,8 @@ pub(super) fn spans<'a>(
         }
         let hidden = face.color & 255 == 0;
         if !ink.is_empty() || link {
-            if ink.is_empty() {
+            let own = !ink.is_empty();
+            if !own {
                 if let Value::Record(id) = prop(67) {
                     let values = request.values;
                     let (keys, fields) = values.record(id).map_err(|_| Error::Index)?;
@@ -265,7 +266,7 @@ pub(super) fn spans<'a>(
             }
             let color = theme.ink(ink, true);
             face.color = loom_render::runtime::packed(
-                theme.color(color, if link { "accent" } else { "text" }),
+                theme.color(color, if own { "text" } else { "accent" }),
                 1.,
             );
             if hidden {
