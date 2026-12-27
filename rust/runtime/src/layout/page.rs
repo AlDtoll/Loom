@@ -1154,7 +1154,11 @@ impl PageLayout {
                 let steady = session.environment_revision() <= known.revision;
                 let changed = session.follow_facts(id, &mut known.facts, covering.filter(|_| steady))?;
                 known.revision = revision;
-                if changed || !edit.is_none_or(Edit::is_nothing) {
+                let keeps_rows = in_place
+                    && !changed
+                    && known.facts.heights.is_empty()
+                    && self.structural_animation == 0.0;
+                if (changed || !edit.is_none_or(Edit::is_nothing)) && !keeps_rows {
                     self.versions += 1;
                     self.relearned = true;
                     (known.in_place, known.version) = (in_place, self.versions);
@@ -1255,6 +1259,7 @@ impl PageLayout {
         } else {
             self.layout.tree.begin_unbounded_marks();
         }
+        let reused_in_fresh = news.is_some_and(|n| n.reused_in_fresh);
         let joined = match news {
             Some(news) => {
                 self.follow(session, news)?;
@@ -1290,7 +1295,7 @@ impl PageLayout {
         if joined {
             let fresh = std::mem::take(&mut self.scratch.joined_fresh);
             let lists = std::mem::take(&mut self.scratch.joined_lists);
-            let join_result = self.join(session, &fresh, &lists);
+            let join_result = self.join(session, &fresh, &lists, reused_in_fresh);
             let target_result = if join_result.is_ok() {
                 self.release();
                 self.follow_targets(session, &fresh)
@@ -1343,6 +1348,10 @@ impl PageLayout {
 
     pub(super) fn reserve_dirty(&mut self, additional: usize) {
         self.dirty.elements.reserve(additional);
+    }
+
+    pub(super) fn mark_dirty_instances(&mut self, indices: &[u32]) {
+        self.dirty.some.extend_from_slice(indices);
     }
 
     pub(super) fn create_at(&mut self, instance: &Instance, index: u32) -> u32 {
