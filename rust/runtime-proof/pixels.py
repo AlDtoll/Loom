@@ -182,13 +182,14 @@ def page(row, swift, rust, timeout, corpus):
             raise ValueError("invalid expected frame count")
     except (OSError, ValueError, KeyError) as exc:
         return dict(result, error=str(exc))
-    directory = corpus / "projection" / bundle.name
+    corpus = Path(row.get("corpus", corpus))
+    directory = Path(row.get("projection", corpus / "projection" / bundle.name))
     profile = corpus / "telegram/profile"
     env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
     env["LOOM_PROOF_SLOT_AUDIT"] = "1"
     if profile.parent in Path(row["page"]).parents or "/Devkit/desktop/fixtures/" in row["page"]:
         env["LOOM_PROOF_PROFILE"] = str(profile)
-        env["LOOM_PROOF_STRINGS"] = str(directory.parent / "strings")
+        env["LOOM_PROOF_STRINGS"] = str(corpus / "projection/strings")
     if (directory / "clusters").is_file():
         env["LOOM_PROOF_CLUSTERS"] = str(directory / "clusters")
     assets = Path(__file__).resolve().parents[4] / "Resources/tgs"

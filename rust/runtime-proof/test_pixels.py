@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from first_causes import cause, visible, write_causes
+from pixel_content import sample_state
 from pixels import capture, compare, projected_ink, select_pages
 
 
@@ -29,6 +30,13 @@ class PixelComparison(unittest.TestCase):
             diff = compare(io.BytesIO(stream), io.BytesIO(changed), 2, scale, [])
             self.assertEqual((diff["step"], diff["x"], diff["y"]), (1, width - 1, height - 1))
             self.assertEqual((diff["swiftRGBA"], diff["rustRGBA"]), ([0, 1, 2, 3], [0, 1, 2, 4]))
+
+    def test_content_scenario_uses_empty_inputs_and_respects_nonvisual_roots(self):
+        states = 'state label = ""\nstate size = [0, 0]\nstate width = 42\nstate visible = false\n'
+        for root in ("", "Spacer()", "Group {}", "VStack {}"):
+            self.assertEqual(sample_state(states + root), {})
+        self.assertEqual(sample_state(states + "Text(label)"),
+                         {"label": "Loom", "size": [160, 44], "visible": True})
 
     def test_second_host_checks_ink_and_requires_both_recorders(self):
         with tempfile.TemporaryDirectory() as folder:
