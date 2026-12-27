@@ -48,6 +48,34 @@ impl Arena {
             young,
         }
     }
+
+    pub(crate) fn compact(&mut self, reserve: ArenaMark) -> Sweep<'_> {
+        let mut fresh = Self {
+            app: self.app,
+            forms: self.forms.clone(),
+            ..Default::default()
+        };
+        fresh.reserve_for(self, reserve);
+        let old = std::mem::replace(self, fresh);
+        let young = Young {
+            text: old.text,
+            ends: old.ends,
+            items: old.items,
+            keys: old.keys,
+            records: old.records,
+            spans: old.spans,
+        };
+        Sweep {
+            strings: vec![UNKNOWN; young.ends.len()],
+            records: vec![UNKNOWN; young.records.len()],
+            spans: vec![UNKNOWN; young.spans.count()],
+            lists: HashMap::new(),
+            shapes: HashMap::new(),
+            arena: self,
+            mark: ArenaMark::default(),
+            young,
+        }
+    }
 }
 
 impl Sweep<'_> {

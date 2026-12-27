@@ -1165,7 +1165,7 @@ impl Values<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct ArenaMark {
     ends: usize,
     items: usize,
