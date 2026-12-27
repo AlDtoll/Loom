@@ -299,7 +299,7 @@ impl NativePage {
                 hosted_pictures: &self.slots,
                 ..Default::default()
             },
-        ))
+        ).with_scene_generation(self.scenes.generation()))
     }
 
     fn prepare_resources(
@@ -494,11 +494,13 @@ impl DesktopPage {
         loom_bridge::with_page_snapshot(handle, |snapshot| {
             let stamp = (surface, Revision::from(&snapshot));
             if self.last == Some(stamp)
+                && !self.root.scenes.refining()
                 && self.children.iter().enumerate().all(|(i, (_, id, page))| {
                     self.active_children & (1 << i) == 0
-                        || loom_bridge::with_page_snapshot(*id, |s| {
-                            page.resources.text.revision() == Some((&s).into())
-                        }) == Some(true)
+                        || (!page.scenes.refining()
+                            && loom_bridge::with_page_snapshot(*id, |s| {
+                                page.resources.text.revision() == Some((&s).into())
+                            }) == Some(true))
                 })
             {
                 self.pending = self.presenter.scene.clone();
@@ -554,6 +556,7 @@ impl DesktopPage {
                             ..Default::default()
                         },
                     )
+                    .with_scene_generation(self.root.scenes.generation())
                     .track_children(&mut self.revisions, &stamps)?;
                 self.presenter
                     .update(surface, scene.revision(), scene.frame())?;
@@ -689,7 +692,7 @@ fn borrow_children(
                 hosted_pictures: &page.slots,
                 ..Default::default()
             },
-        );
+        ).with_scene_generation(page.scenes.generation());
         let mut frames = Vec::with_capacity(previous.len() + 1);
         frames.extend_from_slice(previous);
         frames.push((scene.frame(), scene.revision()));

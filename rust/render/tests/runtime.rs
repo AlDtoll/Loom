@@ -1996,3 +1996,56 @@ ZStack {{
     assert!(clipped(r#"radius: 12, forceBlur: true"#));
     assert!(clipped(r#"radius: 12, clip: true"#));
 }
+
+#[test]
+fn progressive_3d_refinement_survives_root_offset_and_sibling_shifts() {
+    use loom_render::{
+        bindings::{PageScene, Prepared},
+        scene_pictures::ScenePictures,
+    };
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state shift = 0
+state prefix = false
+ZStack {
+    if prefix { Text("before") }
+    Scene3D(camera: .ortho(size: 2, position: [0, 0, 5]), paused: true) {
+        Mesh(.box).size([4, 4, 0.2]).material(.shader("stripe"))
+    }.frame(width: 96, height: 96).offset(x: shift)
+}.frame(width: 120, height: 120)
+shader stripe """
+LOOM_MATERIAL(stripe) {
+    float v = 0.0;
+    for (int i = 0; i < 128; i++) {
+        float t = surface.local.x * float(i + 1) * 19.0 + surface.local.y * 7.0;
+        v += (sin(t) + cos(t) + sin(t * 2.0) + cos(t * 2.0) + sin(t * 3.0) + cos(t * 3.0) + sin(t * 4.0) + cos(t * 4.0)) * 0.0004;
+    }
+    return half4(half3(0.5 + v, 0.2, 0.8), 1.0);
+}
+"""
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 120., height: 120. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let mut pictures = ScenePictures::default();
+    let snap = page.snapshot().unwrap();
+    let base_rev = PageScene::new(&snap, Prepared::default()).revision();
+    let next_rev = PageScene::new(&snap, Prepared::default()).with_scene_generation(1).revision();
+    assert_ne!(base_rev.resources, next_rev.resources);
+    assert!(pictures.prepare(&snap, 1.).unwrap());
+    assert!(pictures.refining());
+    let first = pictures.images()[0].pixels.clone();
+    let snap = page.step(&[Event::Set(SlotId(0), Input::Int(12)), Event::Set(SlotId(1), Input::Bool(true))], &[], surface, &mut Room).unwrap();
+    assert!(pictures.prepare(&snap, 1.).unwrap());
+    let mut steps = 1;
+    while pictures.refining() {
+        assert!(pictures.prepare(&snap, 1.).unwrap());
+        steps += 1;
+        assert!(steps <= 64);
+    }
+    assert_ne!(pictures.images()[0].pixels, first);
+}

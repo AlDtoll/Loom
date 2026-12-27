@@ -14,9 +14,18 @@ pub(super) struct DesktopScenes {
     frames: ScenePictures,
     textures: Vec<DecodedPicture>,
     uploaded: bool,
+    generation: u64,
 }
 
 impl DesktopScenes {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn refining(&self) -> bool {
+        self.frames.refining()
+    }
+
     pub fn prepare(
         &mut self,
         capture: bool,
@@ -60,6 +69,7 @@ impl DesktopScenes {
         }
         self.textures.truncate(images.len());
         self.uploaded = true;
+        self.generation = self.generation.wrapping_add(1);
         Ok(())
     }
 }

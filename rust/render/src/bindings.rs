@@ -341,6 +341,10 @@ impl<'a> PageScene<'a> {
         self.revision = clock.apply(self.revision, children)?;
         Ok(self)
     }
+    pub fn with_scene_generation(mut self, generation: u64) -> Self {
+        self.revision.resources = self.revision.resources.wrapping_add(generation);
+        self
+    }
     pub fn frame(&self) -> crate::runtime::RuntimeFrame<'_> {
         crate::runtime::RuntimeFrame {
             display: self.display,

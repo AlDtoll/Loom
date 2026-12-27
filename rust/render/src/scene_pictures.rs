@@ -86,22 +86,39 @@ impl SceneInputs {
 
     fn capture(&mut self, snapshot: &Snapshot<'_, '_>, root: usize) -> Option<()> {
         self.0.clear();
+        self.push(&[snapshot.layout.theme.dark as u8])?;
         let session = snapshot.session;
         for (index, instance) in session.instances().iter().enumerate().skip(root) {
             if index != root && instance.parent.is_none_or(|p| (p as usize) < root) {
                 break;
             }
             self.push(&instance.identity.0.to_le_bytes())?;
-            self.push(&instance.parent.unwrap_or(u32::MAX).to_le_bytes())?;
+            let parent = if index == root {
+                u32::MAX
+            } else {
+                instance
+                    .parent
+                    .map_or(u32::MAX, |p| (p as usize).saturating_sub(root) as u32)
+            };
+            self.push(&parent.to_le_bytes())?;
             self.push(&[instance.kind])?;
             let props = instance.properties.slice(session.properties())?;
-            self.push(&props.len().to_le_bytes())?;
-            for prop in props {
-                if prop.key == loom_runtime::layout::style::key::PANEL3D {
-                    return None;
+            if index == root {
+                let value = props
+                    .iter()
+                    .rev()
+                    .find(|p| p.key == loom_runtime::layout::style::key::SCENE3D && p.action.is_none())
+                    .map_or(Value::Null, |p| p.value);
+                self.value(session.values(), value, 64)?;
+            } else {
+                self.push(&props.len().to_le_bytes())?;
+                for prop in props {
+                    if prop.key == loom_runtime::layout::style::key::PANEL3D {
+                        return None;
+                    }
+                    self.push(&prop.key.to_le_bytes())?;
+                    self.value(session.values(), prop.value, 64)?;
                 }
-                self.push(&prop.key.to_le_bytes())?;
-                self.value(session.values(), prop.value, 64)?;
             }
         }
         Some(())
@@ -170,6 +187,10 @@ fn dimensions(frame: Frame, scale: f64) -> Option<[usize; 2]> {
 impl ScenePictures {
     pub fn images(&self) -> &[SceneImage] {
         &self.images
+    }
+
+    pub fn refining(&self) -> bool {
+        self.retained.iter().any(|r| r.raster.refining())
     }
 
     pub fn prepare(&mut self, snapshot: &Snapshot<'_, '_>, scale: f64) -> Result<bool, Error> {
