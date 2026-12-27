@@ -892,3 +892,81 @@ fn scene_clock_drives_bodies_and_retires_their_old_handles() {
     session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
     assert_eq!(point(&session, 0.), Some([0., 2., 0., 1.]));
 }
+
+#[test]
+fn suspension_uses_the_chassis_pose_and_releases_removed_wheels() {
+    use loom_scene_3d::GameAnswer;
+    let document = compile(
+        r#"state car = "car"
+        state throttle = 1
+        state turn = 1
+        state visible = true
+        Scene3D(gravity: [0, 0, 0]) {
+            Mesh(.plane).size([16, 1, 16]).body3d(.static)
+            Mesh(.box).size([1, 0.2, 2]).position([0, 1, 0]).body3d(.vehicle, travel: 0.3).id("car")
+            if visible {
+                Mesh(.cylinder).size([0.6, 0.1, 0.6]).position([0.6, 0.8, -0.5]).body3d(.wheel, vehicle: "car")
+            }
+        }.frame(width: 96, height: 96)"#,
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let advance = |scene: &mut DocumentScene, session: &Session<'_>, dt| {
+        let frame = scene
+            .frame_session(session, 1, root, dt, [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        frame.picture.instances.get(2).map(|w| w.transform[3][1])
+    };
+    assert_eq!(advance(&mut scene, &session, 0.), Some(0.8));
+    assert!(scene.world_action(session.values(), "g3d.drive", &session.state()[..3]));
+    assert_eq!(advance(&mut scene, &session, 1. / 30.), Some(0.5));
+    assert!(matches!(
+        scene.world_query(session.values(), "g3d.vehicle", &session.state()[..1]),
+        Some(GameAnswer::Vehicle { wheels: 1, contacts: 0, steer, .. }) if steer == 5.73
+    ));
+    session.step(&[Event::Set(SlotId(3), Input::Bool(false))]).unwrap();
+    assert_eq!(advance(&mut scene, &session, 0.), None);
+    assert!(matches!(
+        scene.world_query(session.values(), "g3d.vehicle", &session.state()[..1]),
+        Some(GameAnswer::Vehicle { wheels: 0, .. })
+    ));
+}
+
+#[test]
+fn joint_waits_for_its_named_body_and_releases_it_on_removal() {
+    let document = compile(
+        r#"state pinned = true
+        Scene3D(gravity: [0, -10, 0]) {
+            Mesh(.box).position([0, 1, 0]).body3d(.dynamic).joint3d(to: "pin", kind: .hinge, at: [0, 0.5, 0], axis: [1,0,0], lower: -30, upper: 45)
+            if pinned {
+                Mesh(.box).position([0, 2, 0]).body3d(.static).id("pin")
+            }
+        }.frame(width: 96, height: 96)"#,
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let mut height = |session: &Session<'_>| {
+        let frame = scene
+            .frame_session(session, 1, root, 1. / 30., [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        frame.picture.instances[0].transform[3][1]
+    };
+    for _ in 0..10 {
+        assert!((height(&session) - 1.).abs() < 0.01);
+    }
+    session.step(&[Event::Set(SlotId(0), Input::Bool(false))]).unwrap();
+    for _ in 0..5 {
+        height(&session);
+    }
+    assert!(height(&session) < 0.9);
+}

@@ -1,3 +1,5 @@
+pub(crate) mod constraints;
+pub(crate) mod vehicle;
 use super::*;
 use loom_game::FixedClock;
 use loom_physics::{
@@ -9,6 +11,7 @@ use loom_physics::{
     world_types::{BodyDef, BodyType, ShapeDef, WorldDef},
 };
 use std::collections::HashMap;
+use vehicle::{Suspension, Vehicle, WheelSpec};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Form {
@@ -20,6 +23,7 @@ pub(crate) enum Form {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Spec {
+    pub suspension: Option<Suspension>,
     pub body: BodyDef,
     pub shape: ShapeDef,
     pub form: Form,
@@ -33,11 +37,16 @@ struct Live {
     handle: i32,
     spec: Spec,
     driven: bool,
+    base: Transform,
 }
 
 #[derive(Default)]
 pub(crate) struct Bodies {
     pub specs: HashMap<u64, Spec>,
+    pub constraints: constraints::Constraints,
+    pub wheels: HashMap<u64, WheelSpec>,
+    vehicles: std::collections::BTreeMap<i32, Vehicle>,
+    old_wheels: Vec<Id>,
     pub gravity: V,
     world: Option<Box<World>>,
     live: Vec<Live>,
@@ -147,7 +156,17 @@ impl Scene {
                 d.queue(i);
             }
         }
+        for v in std::mem::take(&mut d.bodies.vehicles).into_values() {
+            for id in v.ids() {
+                if d.driven.remove(&id).is_some()
+                    && let Some(i) = d.resolve(id)
+                {
+                    d.queue(i);
+                }
+            }
+        }
         d.physics_awake = false;
+        d.bodies.constraints.reset();
         d.bodies.handles.clear();
         d.bodies.world = None;
         d.bodies.clock = None;
@@ -170,6 +189,14 @@ impl Bodies {
         let Some(&handle) = self.handles.get(&key) else {
             return false;
         };
+        if name == "g3d.drive" {
+            let Some(vehicle) = self.vehicles.get_mut(&handle) else {
+                return false;
+            };
+            vehicle.drive(v);
+            world.wake(handle);
+            return true;
+        }
         let v = V3::from_array(v);
         match name {
             "g3d.push" => world.set_linear_velocity(handle, world.linear_velocity(handle) + v),
@@ -262,12 +289,15 @@ impl Bodies {
                 world.wake(item.handle);
             }
         }
+        self.old_wheels
+            .extend(self.vehicles.values().flat_map(Vehicle::ids));
         self.live.retain(|item| {
             if self.specs.get(&item.key) == Some(&item.spec)
                 && t.resolve(item.id).is_some_and(|i| t.placed[i].shown)
             {
                 return true;
             }
+            self.vehicles.remove(&item.handle);
             self.handles.remove(&item.key);
             world.destroy_body(item.handle);
             if t.driven.remove(&item.id).is_some()
@@ -277,6 +307,7 @@ impl Bodies {
             }
             false
         });
+        self.constraints.prune(world, &self.handles);
         if self.live.len() < self.specs.len() {
             for i in 0..t.keys.len() {
                 let Some(key) = t.keys[i] else { continue };
@@ -308,7 +339,14 @@ impl Bodies {
                     BodyType::Static => false,
                 };
                 self.handles.insert(key, handle);
+                if let Some(spec) = spec.suspension
+                    && self.vehicles.len() < 8
+                {
+                    self.vehicles
+                        .insert(handle, Vehicle::new(key, handle, spec));
+                }
                 self.live.push(Live {
+                    base: world.transform(handle),
                     id: t.id(i),
                     key,
                     handle,
@@ -317,9 +355,28 @@ impl Bodies {
                 });
             }
         }
+        self.constraints.connect(world, &self.handles, &self.live);
+        if !self.vehicles.is_empty() {
+            for item in &self.live {
+                if let Some(v) = self.vehicles.get_mut(&item.handle) {
+                    v.attach(t, &self.wheels, world.def.limits, item.base);
+                }
+            }
+        }
+        for id in self.old_wheels.drain(..) {
+            if !self.vehicles.values().any(|v| v.ids().any(|i| i == id))
+                && t.driven.remove(&id).is_some()
+                && let Some(i) = t.resolve(id)
+            {
+                t.queue(i)
+            }
+        }
         let clock = self.clock.get_or_insert_with(|| FixedClock::new(60, 4));
         let due = clock.advance(f64::from(dt));
         for _ in 0..due {
+            for vehicle in self.vehicles.values_mut() {
+                vehicle.step(world, clock.dt() as f32)
+            }
             world.step(clock.dt() as f32, 4);
         }
         t.physics_awake = false;
@@ -330,6 +387,11 @@ impl Bodies {
             let awake = world.is_awake(item.handle);
             let xf =
                 world.interpolated_transform(item.handle, if awake { clock.alpha() } else { 1. });
+            if dt > 0.
+                && let Some(v) = self.vehicles.get(&item.handle)
+            {
+                v.draw(t, xf);
+            }
             let transform = matrix(xf, item.spec.pose.scale);
             t.physics_awake |= awake;
             if t.driven.insert(item.id, transform) != Some(transform) {

@@ -53,6 +53,7 @@ impl LibraryHost for World {
             "g3d.time"
                 | "g3d.position"
                 | "g3d.body"
+                | "g3d.vehicle"
                 | "g3d.velocity"
                 | "g3d.hit"
                 | "g3d.pick"
@@ -65,6 +66,17 @@ impl LibraryHost for World {
         }
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
         match world.document.world_query(call.values(), name, args) {
+            Some(GameAnswer::Vehicle {
+                speed,
+                wheels,
+                contacts,
+                steer,
+            }) => call.answer(Input::Record(&[
+                ("speed", Input::Double(speed)),
+                ("wheels", Input::Int(wheels as i64)),
+                ("contacts", Input::Int(contacts as i64)),
+                ("steer", Input::Double(steer)),
+            ])),
             Some(GameAnswer::Body(b)) => {
                 let number = |n| Input::Double(f64::from(n));
                 call.answer(Input::Record(&[

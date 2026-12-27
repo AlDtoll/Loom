@@ -514,6 +514,19 @@ impl DocumentScene {
             self.release_mesh(element.key);
         }
         self.driver.deformables.track(element.key, r, props, item.node.size);
+        let links = r.constraints(self.trust);
+        let specs = &mut self.driver.scene.bodies().constraints.specs;
+        if links.is_empty() {
+            specs.remove(&element.key);
+        } else {
+            specs.insert(element.key, links);
+        }
+        let wheels = &mut self.driver.scene.bodies().wheels;
+        if let Some(spec) = r.wheel() {
+            wheels.insert(element.key,spec);
+        } else {
+            wheels.remove(&element.key);
+        }
         if let Some(spec) = r.rigid(item.node, self.trust) {
             self.driver.scene.bodies().specs.insert(element.key, spec);
         } else {
@@ -978,6 +991,9 @@ impl DocumentScene {
                     changes.push(Command::Forget(e.key))
                 }
             }
+            let bodies = self.driver.scene.bodies();
+            bodies.constraints.specs.retain(|k, _| next.contains_key(k));
+            bodies.wheels.retain(|k, _| next.contains_key(k));
             self.driver.scene.bodies().specs.retain(|k, _| next.contains_key(k));
             self.driver.deformables.retain(&next);
             self.driver.materials.retain(|k, _| next.contains_key(k));
@@ -994,6 +1010,7 @@ impl DocumentScene {
             }
             std::mem::swap(&mut self.scope, &mut self.next);
         }
+        self.resolve_body_targets();
         if full || config_changed {
             let key = if follow {
                 self.scope
