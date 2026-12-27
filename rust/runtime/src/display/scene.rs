@@ -710,7 +710,7 @@ impl PageLayout {
                 fx.motions.as_ref().is_some_and(|m| m.duration > 0. || m.color.is_some() || m.keyframes.is_some())
             })
             || self.watched.contains_key(&e)
-            || self.entrances.affects_reach(e)
+            || self.entrances.affects_reach(e) || self.entrances.pose(e).is_some()
             || matches!(kind, Kind::Scroll | Kind::HScroll | Kind::Button)
     }
 
@@ -930,6 +930,19 @@ impl Traversal<'_> {
         self.compose_effects(e, scope, grid, into);
     }
 
+    fn move_inside(&mut self, e: u32, stage: Option<Stage>, wake: &mut Option<f64>) {
+        for at in 0..self.layout.tree.children(e).len() {
+            let child = self.layout.tree.children(e)[at];
+            let node = self.layout.tree.n(child);
+            let (kind, frame) = (node.kind, node.frame);
+            if !kind.transparent() {
+                let layer = self.layer(child, frame);
+                self.moved(child, kind, layer, stage, wake);
+            }
+            self.move_inside(child, stage, wake);
+        }
+    }
+
     fn compose_effects(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
         let node = self.layout.tree.n(e);
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
@@ -945,6 +958,7 @@ impl Traversal<'_> {
                 Arc::make_mut(effects).follow(shown);
             }
         }
+        let unseen = paint.opacity <= UNSEEN;
         let entrance = self.entrances.pose(e);
         if let Some(p) = entrance {
             paint.opacity *= p.opacity;
@@ -972,6 +986,9 @@ impl Traversal<'_> {
         );
         let effects = effects.as_deref();
         if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
+            if !unseen && entrance.is_some() && self.movers.lending {
+                self.move_inside(e, scope.stage, &mut into.wake);
+            }
             return;
         }
         let above = into.open.len();

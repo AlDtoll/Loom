@@ -194,6 +194,9 @@ impl Moving {
             blur_radius,
         }
     }
+    pub fn travels(&self) -> bool {
+        self.scale.is_some() || self.blur.is_some() || !self.shifts.is_empty() || self.held != Point::default()
+    }
     pub fn moves(&self, time: f64) -> bool {
         if let Some((at, c)) = self.exit {
             return !over(time - at, c);

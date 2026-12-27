@@ -102,6 +102,20 @@ impl Entrances {
 }
 
 impl PageLayout {
+    fn entrance_silenced(&self, e: u32) -> bool {
+        let mut at = self.layout.tree.n(e).parent;
+        while at != NIL {
+            if self.entrances.styles.get(&at).is_some_and(|style| style.as_ref() == "none") {
+                return true;
+            }
+            if self.owns_layer(at) {
+                return false;
+            }
+            at = self.layout.tree.n(at).parent;
+        }
+        false
+    }
+
     pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
 
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
@@ -120,7 +134,7 @@ impl PageLayout {
         let Some(stage) = stage else { return };
         self.entrances.time = stage.time;
         self.entrances.active.retain(|_, moving| moving.moves(stage.time));
-        for (e, text) in self.entrances.pending.drain() {
+        for (e, text) in std::mem::take(&mut self.entrances.pending) {
             let tree = &self.layout.tree;
             let node = tree.n(e);
             if node.kind.transparent() || text.is_empty() && duration <= 0. {
@@ -140,7 +154,7 @@ impl PageLayout {
                 }
                 id = parent;
             }
-            if !shown {
+            if !shown || text.is_empty() && self.entrance_silenced(e) {
                 continue;
             }
             let f = node.frame;
@@ -160,7 +174,7 @@ impl PageLayout {
             }
         }
         self.entrances.realized.clear();
-        for &e in self.entrances.active.keys() {
+        for (&e, _) in self.entrances.active.iter().filter(|(_, moving)| moving.travels()) {
             let mut at = e;
             while at != NIL && self.entrances.paths.insert(at) {
                 at = self.layout.tree.n(at).parent;

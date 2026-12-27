@@ -281,6 +281,31 @@ fn new_layers<'a>(data: &'a [u8]) -> (Session<'a>, PageLayout, Scene) {
 }
 
 #[test]
+fn a_new_layer_fades_in_with_its_update() {
+    let data = bytes(include_str!("fixtures/new-layers.txt"));
+    let (mut session, mut page, mut scene) = new_layers(&data);
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+    let mut elements = BTreeMap::new();
+    visit(&page, &session, page.root(), &mut elements);
+    page.scene_at(Stage::at(1.1), VIEWPORT, Grid::default(), &mut scene);
+    assert!(scene.commands.iter().all(|command| command.element != elements["plain"]));
+    let mut opacity = |time, name| {
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut scene);
+        scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Opacity(value), .. } if command.element == elements[name] => Some(value),
+            _ => None,
+        })
+    };
+    let midway = opacity(1.3, "plain").unwrap();
+    assert!(midway > 0.5 && midway < 0.9, "{midway}");
+    for name in ["still", "bare", "card"] {
+        assert_eq!(opacity(1.3, name), None, "{name}");
+    }
+    assert_eq!(opacity(1.6, "plain"), None);
+}
+
+#[test]
 fn a_one_sided_element_is_drawn_only_from_its_front() {
     let data = bytes(include_str!("fixtures/new-layers.txt"));
     let (mut session, mut page, mut scene) = new_layers(&data);

@@ -928,7 +928,7 @@ impl PageLayout {
             let edit = session.row_edit(id)?;
             let facts = session.row_facts(id)?;
             if let Some(edit) = edit
-                && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty())
+                && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty() || session.animation_ms() > 0)
                 && self.entrances.observes()
             {
                 self.entrances.edited(id, edit.start..edit.new_end);
@@ -1052,6 +1052,22 @@ impl PageLayout {
         self.relearned = false;
         self.revision = session.revision();
         Ok(())
+    }
+
+    fn layered(kind: Kind, paint: &Paint, effects: bool, still: bool, dynamic: bool) -> bool {
+        match kind {
+            Kind::Spacer => false,
+            Kind::VStack | Kind::HStack | Kind::ZStack | Kind::List | Kind::HList
+            | Kind::Grid | Kind::Wrap | Kind::Fits => !paint.background.is_none()
+                || paint.opacity < 1.0 || paint.clips || paint.border > 0. || paint.depth != 0.
+                || effects || !still || dynamic,
+            _ => !kind.transparent(),
+        }
+    }
+
+    pub(crate) fn owns_layer(&self, e: u32) -> bool {
+        Self::layered(self.layout.tree.n(e).kind, &self.paints[e as usize], self.effects.get(&e).is_some(),
+            !self.poses.contains_key(&e), self.dynamic_layer(e))
     }
 
     pub(crate) fn dynamic_layer(&self, element: u32) -> bool {
@@ -1271,9 +1287,9 @@ impl PageLayout {
             {
                 self.entrances.row(e, list.identity, index as usize);
             }
-            let animated_media = self.layout.tree.n(e).kind == Kind::Media
-                && (self.movers.updates.records || self.structural_animation > 0.0);
-            self.entrances.inserted(e, transition, animated_media);
+            let implicit = Self::layered(kind, &next.paint, next.effects.is_some(), next.pose_still, next.dynamic_layer);
+            let animated = implicit && (self.movers.updates.records || self.structural_animation > 0.0 || self.entrances.update_duration > 0.);
+            self.entrances.inserted(e, transition, animated);
         }
         if self.movers.updates.records {
             let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
