@@ -292,6 +292,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             layer.edgeAntialiasingMask = s->flags & 4 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerTopEdge | kCALayerBottomEdge;
             layer.backgroundColor = s->flags & 2 ? color : NULL;
+            layer.borderWidth = s->args[0];
+            layer.borderColor = s->args[0] > 0 ? [NSColor colorWithSRGBRed:s->args[1] green:s->args[2] blue:s->args[3] alpha:s->args[4]].CGColor : NULL;
             layer.masksToBounds = YES;
             if (s->radii[0]==s->radii[1] && s->radii[0]==s->radii[2] && s->radii[0]==s->radii[3]) {
                 layer.mask = nil;

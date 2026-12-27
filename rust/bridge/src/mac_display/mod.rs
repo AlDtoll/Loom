@@ -329,6 +329,7 @@ impl Presenter {
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
         let mut clip_fill = None;
+        let mut clip_borders = std::collections::HashSet::new();
         let mut toggle_shadow = None;
         let page = PagePaint::new(s.session);
         let glass: HashMap<usize, usize> = scene
@@ -342,7 +343,7 @@ impl Presenter {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
-            if i < painted {
+            if i < painted || clip_borders.remove(&i) {
                 continue;
             }
             let mut panel = None;
@@ -600,6 +601,17 @@ impl Presenter {
                             if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
                                 style.flags |= 2 | u32::from(hard) << 2;
                                 style.color = color;
+                                let edge = stop as usize;
+                                if shell.radii.iter().all(|&r| r == shell.radii[0])
+                                    && let Some(next) = scene.commands.get(edge)
+                                    && next.instance == cmd.instance
+                                    && let Step::Border { shell: panel, stroke } = next.step
+                                    && panel == shell && stroke.dash.count == 0 && stroke.trim.is_none()
+                                {
+                                    style.args[0] = metrics.stroke(stroke.width);
+                                    style.args[1..5].copy_from_slice(&stroke.color);
+                                    clip_borders.insert(edge);
+                                }
                             }
                         }
                         Effect::Composite(_) => {
