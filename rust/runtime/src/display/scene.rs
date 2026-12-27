@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod linear_tests;
 mod body;
 pub(super) mod game_art;
 pub(crate) mod sprite;
