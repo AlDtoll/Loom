@@ -22,6 +22,12 @@ impl Style {
     fn rect(&mut self, r: Frame) {
         self.frame = [r.x, r.y, r.width, r.height];
     }
+    fn control(&mut self, frame: Frame, kind: u8) {
+        self.kind = 13;
+        self.rect(frame);
+        self.flags = u32::from(kind);
+    }
+
     fn moving_mask(&mut self, bounds: Frame, operand: &MaskOperand) -> Option<()> {
         self.kind = 33;
         self.rect(bounds);
@@ -230,7 +236,9 @@ impl Presenter {
             return None;
         }
         let mut outside_shimmers = std::collections::HashSet::new();
+        let mut gradient_tracks = std::collections::HashSet::new();
         if !scene.missing.is_empty() {
+            const KEYFRAMES: u16 = 72;
             const GRADIENT: u16 = 75;
             const MASK: u16 = 79;
             const PARTICLES: u16 = 82;
@@ -243,6 +251,21 @@ impl Presenter {
                         if s.session.instances().get(cmd.instance as usize)?.kind == Kind::Rect as u8 =>
                     {
                         Some((cmd.element, GRADIENT))
+                    }
+                    Step::Shade { .. } => {
+                        let item = s.session.instances().get(cmd.instance as usize)?;
+                        if item.kind != Kind::Rect as u8 {
+                            return None;
+                        }
+                        let props = item.properties.slice(s.session.properties())?;
+                        let prop = props.iter().rev().find(|p| p.action.is_none() && p.key == KEYFRAMES)?;
+                        let Value::Record(record) = prop.value else { return None };
+                        let values = s.session.values();
+                        let (keys, fields) = values.record(record).ok()?;
+                        keys.iter().zip(fields).any(|(&key, field)| {
+                            matches!(values.string(key), Ok("gradientColors" | "gradientStops"))
+                                && matches!(field, Value::List(range) if range.count >= 2)
+                        }).then_some((cmd.element, KEYFRAMES))
                     }
                     Step::Control { kind: Kind::Particles, .. } => Some((cmd.element, PARTICLES)),
                     Step::Shader { .. } => Some((cmd.element, SHADER)),
@@ -260,6 +283,8 @@ impl Presenter {
                 }
                 if key == GRADIENT {
                     outside_shimmers.insert(element);
+                } else if key == KEYFRAMES {
+                    gradient_tracks.insert(element);
                 }
             }
         }
@@ -310,9 +335,7 @@ impl Presenter {
             let mut end = None;
             match cmd.step {
                 Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
-                    style.kind = 13;
-                    style.rect(shell.frame);
-                    style.flags = Kind::Rect as u32;
+                    style.control(shell.frame, item.kind);
                     node.resource = s.resources;
                 }
                 Step::Shade { .. } if outside_shimmers.contains(&cmd.element) => continue,
@@ -333,6 +356,10 @@ impl Presenter {
                         node.operands.extend(filter.darken);
                         node.operands.extend(filter.tint);
                     }
+                }
+                Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
+                    style.control(shell.frame, item.kind);
+                    node.resource = s.resources;
                 }
                 Step::Shade { shell, gradient } => {
                     use loom_runtime::display::{GradientShape, Shape};
@@ -787,11 +814,11 @@ impl Presenter {
                         };
                         node.name = page.media_slot(&layer).ok()??.source.into_owned();
                         style.kind = 11;
+                        style.rect(frame);
+                        style.flags = kind as u32;
                     } else {
-                        style.kind = 13;
+                        style.control(frame, kind as u8);
                     }
-                    style.rect(frame);
-                    style.flags = kind as u32;
                     node.resource = s.resources;
                 }
                 Step::Path { frame, fill: None, stroke: Some(_), .. }
@@ -803,9 +830,7 @@ impl Presenter {
                     }) {
                         continue;
                     }
-                    style.kind = 13;
-                    style.rect(frame);
-                    style.flags = u32::from(item.kind);
+                    style.control(frame, item.kind);
                     node.resource = s.resources;
                 }
                 Step::Path {
