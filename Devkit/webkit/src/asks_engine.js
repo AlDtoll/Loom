@@ -7,6 +7,6 @@
         const address = event.composedPath().find(part => part.href)?.href;
         tell(address?.baseVal ?? address);
     }, true);
-    for (const kind of ['submit', 'formdata']) window.addEventListener(kind, event => tell(event.submitter?.formAction ?? action.call(event.target)), true);
+    for (const kind of ['submit', 'formdata']) window.addEventListener(kind, event => tell((event.submitter?.formAction ?? action.call(event.target)).split(/[?#]/)[0]), true);
     window.addEventListener(NAME, event => tell(event.detail), true);
 })();

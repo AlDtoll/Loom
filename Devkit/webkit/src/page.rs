@@ -66,6 +66,10 @@ const WEB: [&str; 7] = ["about", "blob", "data", "file", "http", "https", "javas
 
 const TOUCH: Duration = Duration::from_secs(10);
 
+const MOST_WANTED: usize = 256;
+
+const LONGEST_WANTED: usize = 1 << 16;
+
 const CLIPBOARD: &str = "WebKitClipboardPermissionRequest";
 
 fn on_wayland() -> bool {
@@ -284,8 +288,12 @@ impl Page {
                 with(&|page| {
                     if address.is_empty() {
                         page.clicked.set(true);
-                    } else {
-                        page.wanted.borrow_mut().insert(address.to_string());
+                    } else if address.len() <= LONGEST_WANTED {
+                        let mut wanted = page.wanted.borrow_mut();
+                        if wanted.len() == MOST_WANTED {
+                            wanted.clear();
+                        }
+                        wanted.insert(address.to_string());
                     }
                 });
             }
@@ -624,7 +632,7 @@ impl Page {
     fn is_wanted(&self, url: &str, action: &mut NavigationAction) -> bool {
         let (is_form, wanted) = (action.navigation_type() == NavigationType::FormSubmitted, self.wanted.borrow());
         wanted.contains(url)
-            || is_form && wanted.iter().any(|address| address.split('?').next() == url.split('?').next())
+            || is_form && url.split(['?', '#']).next().is_some_and(|action| wanted.contains(action))
             || action.is_redirect() && self.starting.get()
             || self.clicked.get() && action.is_user_gesture()
     }
