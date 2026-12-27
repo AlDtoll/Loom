@@ -123,6 +123,9 @@ impl Track {
         }
     }
     pub fn feed(&mut self, value: Value) {
+        self.feed_components::<3>(value)
+    }
+    fn feed_components<const N: usize>(&mut self, value: Value) {
         let step = self.count;
         self.count = self.count.saturating_add(1);
         if self.constant && value == self.first {
@@ -134,7 +137,7 @@ impl Track {
         let prev = step - 1;
         let tolerance = self.first.tolerance();
         let mut fits = true;
-        for j in 0..3 {
+        for j in 0..N {
             let origin = self.origin.components[j];
             if prev > self.anchor {
                 let span = (prev - self.anchor) as f64;
@@ -188,8 +191,7 @@ impl Scene<'_> {
                 put(Part::Surface, Transform, translation(h.offset))
             }
         }
-        for i in 0..self.layout.buttons.len() {
-            let g = self.layout.button_frame(motion, i, h.distance);
+        for (i, g) in self.layout.button_frames(motion, h.distance).enumerate() {
             put(Part::Slot(i), Position, point(g.slot.mid_x(), g.slot.mid_y()));
             put(Part::Slot(i), Bounds, size(g.slot));
             put(Part::Slot(i), Opacity, number(g.opacity));
@@ -210,13 +212,17 @@ impl Scene<'_> {
         let mut playing = playing.to_vec();
         let mut changes = Vec::new();
         let mut steps = 0;
+        let mut springs = crate::swipe::Steps::new(1. / FRAME_RATE);
         while !motion.is_at_rest() && steps < horizon.min(HORIZON) {
-            motion.advance(1. / FRAME_RATE);
+            motion.advance_in(&mut springs);
             steps += 1;
             let mut targets = tracks.iter_mut();
             self.emit(&motion, |_, _, v| {
                 if let Some(track) = targets.next() {
-                    track.feed(v)
+                    match v.kind {
+                        Kind::Point | Kind::Size => track.feed_components::<2>(v),
+                        Kind::Number | Kind::Scale | Kind::Translation => track.feed_components::<1>(v),
+                    }
                 }
             });
             for &i in icons {
