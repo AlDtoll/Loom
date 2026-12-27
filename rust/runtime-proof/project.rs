@@ -742,9 +742,10 @@ impl Report {
             if *n <= 0 || *n as usize > expected - self.index {
                 return Err("invalid script length".into());
             }
+            let window = |points: f64| if capture.is_some() { (points * scale).round() / scale } else { points };
             let size = Size {
-                width: *w,
-                height: *h,
+                width: window(*w),
+                height: window(*h),
             };
             let mut answers = BTreeMap::new();
             let mut host = Host { scrolls_pages: capture.is_some(), ..Host::default() };
