@@ -391,22 +391,38 @@ impl Reference {
     }
 }
 
-#[derive(Default)]
-struct MediaReplies<'a>(std::sync::Mutex<std::collections::VecDeque<Input<'a>>>);
+struct PureReplies<'a> {
+    reader: &'a Reader<'a>,
+    scripts: std::sync::Mutex<BTreeMap<&'a str, std::collections::VecDeque<(usize, Input<'a>)>>>,
+    clock: std::sync::atomic::AtomicU64,
+}
 
-impl loom_runtime::host::PureHost for MediaReplies<'_> {
-    fn reply(
-        &self,
-        name: &str,
-        _: loom_runtime::values::Values<'_>,
-        args: &[Value],
-    ) -> loom_runtime::values::Result<Option<Input<'_>>> {
+impl PureReplies<'_> {
+    fn set_time(&self, seconds: f64) {
+        self.clock.store(seconds.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl loom_runtime::host::PureHost for PureReplies<'_> {
+    fn reply(&self, name: &str, values: loom_runtime::values::Values<'_>, args: &[Value])
+        -> loom_runtime::values::Result<Option<Input<'_>>>
+    {
+        use loom_runtime::values::Error;
+        let mut scripts = self.scripts.lock().map_err(|_| Error::PageFault)?;
+        if let Some(script) = scripts.get_mut(name) {
+            let (arguments, answer) = script.pop_front().ok_or(Error::InvalidReference)?;
+            let Item::List(ids) = &self.reader.nodes[arguments].item else { return Err(Error::InvalidReference) };
+            if ids.len() != args.len() {
+                return Err(Error::InvalidReference);
+            }
+            for (&id, &value) in ids.iter().zip(args) {
+                compare_value(self.reader, id, values, value).map_err(|_| Error::InvalidReference)?;
+            }
+            return Ok(Some(answer));
+        }
         if name == "time.media" && args.is_empty() {
-            return Ok(self
-                .0
-                .lock()
-                .map_err(|_| loom_runtime::values::Error::PageFault)?
-                .pop_front());
+            let time = self.clock.load(std::sync::atomic::Ordering::Relaxed);
+            return Ok(Some(Input::Double(f64::from_bits(time))));
         }
         Ok(None)
     }
@@ -583,21 +599,23 @@ impl<'a> Host<'a> {
         Ok(())
     }
 
-    fn advance(&mut self, session: &mut Session<'_>, reader: &Reader<'a>, end: f64) -> Result<()> {
+    fn advance(&mut self, session: &mut Session<'_>, reader: &Reader<'a>, end: f64, pure: &PureReplies<'_>) -> Result<()> {
         for _ in 0..10_000 {
-            let Some((due, _)) = self.pending.first() else {
+            let next_reply = self.pending.first().map(|entry| entry.0);
+            let timer = session.next_deadline().filter(|&seconds| seconds <= end / 1000.0
+                && next_reply.is_none_or(|due| seconds <= due / 1000.0));
+            if let Some(seconds) = timer {
+                self.now = seconds * 1000.0;
+                pure.set_time(seconds);
+                session.step(&[Event::Clock(seconds)]).map_err(|e| format!("clock: {e:?}"))?;
+            } else if next_reply.is_none_or(|due| due > end) {
                 self.now = end;
+                pure.set_time(end / 1000.0);
                 return Ok(());
-            };
-            if *due > end {
-                self.now = end;
-                return Ok(());
-            }
-            if *due > self.now {
-                self.now = *due;
-                session
-                    .step(&[Event::Clock(*due / 1000.0)])
-                    .map_err(|e| format!("clock: {e:?}"))?;
+            } else if let Some(due) = next_reply.filter(|&due| due > self.now) {
+                self.now = due;
+                pure.set_time(due / 1000.0);
+                session.step(&[Event::Clock(due / 1000.0)]).map_err(|e| format!("clock: {e:?}"))?;
             } else {
                 let (_, event) = self.pending.remove(0);
                 session
@@ -682,7 +700,7 @@ impl Report {
             let mut answers = BTreeMap::new();
             let mut host = Host::default();
             let mut sources = Sources::default();
-            let mut media = MediaReplies::default();
+            let mut pure = PureReplies { reader: &reader, scripts: Default::default(), clock: Default::default() };
             for &id in calls {
                 let Input::List(
                     [
@@ -719,13 +737,13 @@ impl Report {
                         raw: tail.first().copied().unwrap_or(Input::Null),
                     });
                 }
-                if *name == "time.media" && args.is_empty() {
-                    media
-                        .0
-                        .get_mut()
-                        .map_err(|_| "media clock unavailable")?
-                        .push_back(*value);
-                } else if kind == Kind::Pure {
+                let policy = tail.first();
+                if kind == Kind::Pure && (matches!(policy, Some(Input::Text("sequence"))) ||
+                    (*name == "time.media" && matches!(policy, None | Some(Input::Null)))) {
+                    let Item::List(call) = &nodes[id].item else { unreachable!() };
+                    pure.scripts.get_mut().map_err(|_| "pure host unavailable")?.entry(*name)
+                        .or_default().push_back((call[2], *value));
+                } else if kind == Kind::Pure && !matches!(policy, Some(Input::Text("clock"))) {
                     replies.push(Reply {
                         arguments: args,
                         value: *value,
@@ -754,7 +772,7 @@ impl Report {
             page.row_keep = Some(4.0);
             page.theme = Theme::standard(*dark);
             let mut session = None;
-            let mut environment = Some(facts.environment(strings)?.with_pure_host(&media).with_source_host(&sources));
+            let mut environment = Some(facts.environment(strings)?.with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
             for at in 0..*n {
                 let command = packet(stream)?;
@@ -776,7 +794,7 @@ impl Report {
                                 let Item::Scalar(Input::Double(end)) = input.nodes[id].item else {
                                     return Err("invalid time".into());
                                 };
-                                host.advance(s, &reader, end * 1000.0)?;
+                                host.advance(s, &reader, end * 1000.0, &pure)?;
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
                             _ => {}
@@ -806,14 +824,14 @@ impl Report {
                                     host.collect(s, &reader)?;
                                 }
                             }
-                            host.advance(s, &reader, host.now)?;
+                            host.advance(s, &reader, host.now, &pure)?;
                             for pass in 0..16 {
                                 let prior = s.effects().len();
                                 s.show(&mut page, &mut page_layout::Cells, size)
                                     .map_err(|e| format!("layout: {e:?}"))?;
                                 host.collect_from(s, &reader, prior)?;
                                 if host.pending.first().is_some_and(|(due, _)| *due <= host.now) {
-                                    host.advance(s, &reader, host.now)?;
+                                    host.advance(s, &reader, host.now, &pure)?;
                                 } else if pass > 0 || at > 0 {
                                     break;
                                 }

@@ -299,8 +299,12 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                    !Set(fields.keys).isDisjoint(with: ["value", "publish", "reply", "replies"]) {
                     reply = fields["value"]
                 }
-                return .list([.string(name), .string(kind), .list(args), .bool(reply != nil), reply ?? .null,
-                              kind == "pure" ? .null : answer ?? .null])
+                let response: Value
+                if kind != "pure" { response = answer ?? .null }
+                else if case let .record(spec)? = scenario.libraries[name], spec["sequence"] != nil { response = .string("sequence") }
+                else if name == "time.media" { response = .string(scenario.libraries[name] == nil ? "clock" : "fixed") }
+                else { response = .null }
+                return .list([.string(name), .string(kind), .list(args), .bool(reply != nil), reply ?? .null, response])
             }
             var header = Data()
             var fields: [Value] = [.int(1 + script.steps.count), .double(size.width), .double(size.height),
