@@ -539,6 +539,22 @@ impl Presenter {
                     style.color = color;
                     style.args[..3].copy_from_slice(&[offset[0], offset[1], radius]);
                 }
+                Step::Shader { shell, shader }
+                | Step::Group { effect: Effect::Shader { shell, shader }, .. } => {
+                    let program = scene.shaders.get(shader as usize)?;
+                    style.kind = if let Step::Group { end: stop, .. } = cmd.step {
+                        end = Some(stop as usize);
+                        41
+                    } else {
+                        29
+                    };
+                    style.shell(shell);
+                    style.args[5] = scale;
+                    node.resource = s.resources;
+                    node.name = program.name.to_string();
+                    node.operands.push(f64::from(program.seconds));
+                    node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
+                }
                 Step::Group { effect, end: stop } => {
                     end = Some(stop as usize);
                     match effect {
@@ -668,10 +684,7 @@ impl Presenter {
                                 node.operands.extend(stage);
                             }
                         }
-                        Effect::Shader { .. } => {
-                            self.reason = format!("Unsupported shader at element {}", cmd.element);
-                            return None;
-                        }
+                        Effect::Shader { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             node.name = match mode {
@@ -881,16 +894,6 @@ impl Presenter {
                             node.path.push([5., dash, 0., 0., 0., 0., 0.]);
                         }
                     }
-                }
-                Step::Shader { shell, shader } => {
-                    let program = scene.shaders.get(shader as usize)?;
-                    style.kind = 29;
-                    style.shell(shell);
-                    style.args[5] = scale;
-                    node.resource = s.resources;
-                    node.name = program.name.to_string();
-                    node.operands.push(f64::from(program.seconds));
-                    node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
                 }
                 Step::Pattern { .. } => {
                     self.reason = format!("Unsupported wallpaper pattern at element {}", cmd.element);

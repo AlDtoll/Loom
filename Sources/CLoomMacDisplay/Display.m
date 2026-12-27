@@ -78,6 +78,7 @@ static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
     }
 }
 
+static const uint32_t shaderGroup = 41;
 static NSUInteger frameDepth;
 static BOOL beganFrame;
 
@@ -87,6 +88,8 @@ static BOOL beganFrame;
     CALayer *_root;
     NSMutableDictionary<NSNumber *,CALayer *> *_layers;
     NSMutableDictionary<NSNumber *,CALayer *> *_prepared;
+    NSMutableDictionary<NSNumber *,CALayer *> *_preparedSources;
+    NSMutableDictionary<NSNumber *,CALayer *> *_inputs;
     NSString *_fallbackReason;
     NSMutableSet<NSString *> *_missingPictures;
 }
@@ -144,9 +147,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     switch (event) {
         case 0: {
             BOOL mask = s->kind == 18;
-            if (!mask && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
+            if (!mask && s->kind != shaderGroup && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-            CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
+            CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind == shaderGroup ? LoomMacResourceShader : s->kind,identity,instance,name,frame) : nil;
             if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
                 content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
             }
@@ -166,6 +169,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (length) return missingPicture(display,key,name,NO);
                 content = CALayer.layer;
             }
+            if (content && s->kind == shaderGroup) {
+                CALayer *source = display.shaderSource ? display.shaderSource(content) : nil;
+                if (!source || source == content) {
+                    display->_fallbackReason = [NSString stringWithFormat:@"Missing shader input for %@",name];
+                    return false;
+                }
+                if (!display->_preparedSources) display->_preparedSources = NSMutableDictionary.dictionary;
+                display->_preparedSources[key] = source;
+            }
             if (content) display->_prepared[key] = content;
             if (!content && s->kind != LoomMacResourceText) {
                 display->_fallbackReason = [NSString stringWithFormat:@"Missing Mac resource %u for instance %u (%@)",s->kind,instance,name];
@@ -184,6 +196,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             NSMutableArray *order = [NSMutableArray arrayWithCapacity:count];
             for (size_t i=0;i<count;i++) [order addObject:display->_layers[@(children[i])]];
             CALayer *parent = identifier ? display->_layers[key] : display->_root;
+            if (s->kind == shaderGroup) parent = display->_inputs[key];
             if (s->kind == 19) {
                 NSUInteger split = (NSUInteger)s->args[0];
                 parent.sublayers = [order subarrayWithRange:NSMakeRange(0,split)];
@@ -193,9 +206,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             return true;
         }
-        case 4: [display->_layers[key] removeFromSuperlayer]; [display->_layers removeObjectForKey:key]; return true;
-        case 5: if (!frameDepth) { [CATransaction commit]; beganFrame = NO; } [display->_prepared removeAllObjects]; return true;
-        case 6: [display->_prepared removeAllObjects]; return true;
+        case 4: [display->_inputs removeObjectForKey:key]; [display->_layers[key] removeFromSuperlayer]; [display->_layers removeObjectForKey:key]; return true;
+        case 5: if (!frameDepth) { [CATransaction commit]; beganFrame = NO; } [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
+        case 6: [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
         case 7:
             display->_fallbackReason = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             return true;
@@ -551,6 +564,16 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 text.wrapped = !s->args[2];
                 if (s->args[2]) text.truncationMode = kCATruncationEnd;
                 content = text;
+            }
+            if (s->kind == shaderGroup) {
+                if (!display->_inputs) display->_inputs = NSMutableDictionary.dictionary;
+                CALayer *input = display->_inputs[key] ?: CALayer.layer;
+                input.anchorPoint = CGPointZero;
+                input.bounds = frame;
+                input.position = CGPointZero;
+                CALayer *source = display->_preparedSources[key];
+                if (input.superlayer != source) [source addSublayer:input];
+                display->_inputs[key] = input;
             }
             content.frame = bounds;
             layer.sublayers = @[content];
