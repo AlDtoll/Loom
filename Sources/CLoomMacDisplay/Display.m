@@ -108,6 +108,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     CALayer *layer = display->_layers[key];
     if (!layer) {
         layer = (s->kind == 1 || s->kind == 2) ? CAShapeLayer.layer : CALayer.layer;
+        if (s->kind >= 15 && s->kind <= 17) layer = CAGradientLayer.layer;
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
@@ -148,6 +149,40 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 mask.path = path; CGPathRelease(path);
                 layer.cornerRadius = 0;
                 layer.mask = mask;
+            }
+            break;
+        }
+        case 15: case 16: case 17: {
+            CAGradientLayer *gradient = (CAGradientLayer *)layer;
+            const double (*stops)[5] = (const double (*)[5])bytes;
+            size_t total = length / sizeof(*stops);
+            NSMutableArray *colors = [NSMutableArray arrayWithCapacity:total];
+            NSMutableArray *locations = [NSMutableArray arrayWithCapacity:total];
+            for (size_t i = 0; i < total; ++i) {
+                const double *v = stops[i];
+                [colors addObject:(__bridge id)[NSColor colorWithSRGBRed:v[1] green:v[2] blue:v[3] alpha:v[4]].CGColor];
+                [locations addObject:@(v[0])];
+            }
+            gradient.colors = colors;
+            gradient.locations = locations;
+            gradient.startPoint = CGPointMake(s->args[0],s->args[1]);
+            gradient.endPoint = CGPointMake(s->args[2],s->args[3]);
+            if (s->kind == 16) gradient.type = kCAGradientLayerRadial;
+            if (s->kind == 17) {
+                if (@available(macOS 10.14, *)) gradient.type = kCAGradientLayerConic;
+            }
+            if (s->radii[0] == s->radii[1] && s->radii[0] == s->radii[2] && s->radii[0] == s->radii[3]) {
+                gradient.mask = nil;
+                gradient.cornerRadius = s->radii[0];
+                gradient.masksToBounds = s->radii[0] > 0;
+            } else {
+                CAShapeLayer *mask = CAShapeLayer.layer;
+                CGPathRef path = shape(bounds,s->radii,0);
+                mask.frame = bounds;
+                mask.path = path;
+                CGPathRelease(path);
+                gradient.cornerRadius = 0;
+                gradient.mask = mask;
             }
             break;
         }

@@ -449,6 +449,10 @@ impl PageLayout {
         Some(shown)
     }
 
+    pub fn gradient_paint(&self, element: u32) -> Option<(&Shades, &super::Theme)> {
+        Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
+    }
+
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();

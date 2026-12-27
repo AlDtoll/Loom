@@ -36,6 +36,7 @@ struct Node {
     identity: u64,
     instance: u32,
     children: Vec<u64>,
+    stops: Vec<[f64; 5]>,
 }
 
 type Key = (u64, u32, u32);
@@ -61,6 +62,7 @@ type Sink =
     extern "C" fn(usize, u32, u64, u64, u32, &Style, *const u8, usize, *const u64, usize) -> bool;
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
+    let gradient = event == 2 && !node.stops.is_empty();
     sink(
         context,
         event,
@@ -68,8 +70,16 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         node.identity,
         node.instance,
         &node.style,
-        node.name.as_ptr(),
-        node.name.len(),
+        if gradient {
+            node.stops.as_ptr().cast()
+        } else {
+            node.name.as_ptr()
+        },
+        if gradient {
+            node.stops.len() * size_of::<[f64; 5]>()
+        } else {
+            node.name.len()
+        },
         node.children.as_ptr(),
         node.children.len(),
     )
@@ -116,6 +126,30 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
+                Step::Shade { shell, .. } => {
+                    use loom_runtime::display::Shape;
+                    let (gradient, theme) = s.layout.gradient_paint(cmd.element)?;
+                    let (kind, start, end) = match gradient.shape {
+                        Shape::Axial { start, end } => (15, start, end),
+                        Shape::Radial { start, end } => (16, start, end),
+                        Shape::Conic { center, angle } => (
+                            17,
+                            center,
+                            [center[0] + angle.cos() / 2., center[1] + angle.sin() / 2.],
+                        ),
+                    };
+                    style.kind = kind;
+                    style.shell(shell);
+                    style.args[..4].copy_from_slice(&[start[0], start[1], end[0], end[1]]);
+                    node.stops = gradient
+                        .stops
+                        .iter()
+                        .map(|&(location, ink)| {
+                            let [r, g, b, a] = theme.color(ink, "clear");
+                            [location, r, g, b, a]
+                        })
+                        .collect();
+                }
                 Step::Fill { shell, color } => {
                     style.kind = 1;
                     style.shell(shell);
@@ -184,12 +218,17 @@ impl Presenter {
                             }
                         }
                         Effect::Project { .. } | Effect::Replicate { .. } => {
-                            let kind = if matches!(effect, Effect::Project { .. }) { "projective transform" } else { "replica group" };
+                            let kind = if matches!(effect, Effect::Project { .. }) {
+                                "projective transform"
+                            } else {
+                                "replica group"
+                            };
                             self.reason = format!("Unsupported {kind} at element {}", cmd.element);
                             return None;
                         }
                         Effect::AlphaFilter(_) => {
-                            self.reason = format!("Unsupported alpha filter at element {}", cmd.element);
+                            self.reason =
+                                format!("Unsupported alpha filter at element {}", cmd.element);
                             return None;
                         }
                         Effect::Mix(mode) => {
@@ -343,7 +382,6 @@ impl Presenter {
                 step => {
                     let kind = match step {
                         Step::Path { .. } => "path",
-                        Step::Shade { .. } => "gradient",
                         Step::Backdrop { .. } => "backdrop",
                         _ => "drawing command",
                     };
@@ -422,6 +460,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         if *id != 0
             && before.is_none_or(|o| {
                 o.style != n.style
+                    || o.stops != n.stops
                     || o.name != n.name
                     || o.resource != n.resource
                     || o.instance != n.instance

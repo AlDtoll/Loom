@@ -23,7 +23,7 @@ mod theme;
 mod timing;
 
 pub use affine::Affine;
-pub use effects::{Cap, Join, MaskKind, Mixing};
+pub use effects::{Shape, Shades, Cap, Join, MaskKind, Mixing};
 pub(crate) use effects::Effects;
 pub use motion::{Shown, ShownShadow, Stage, Tone, Turn};
 pub(crate) use motion::Movers;
