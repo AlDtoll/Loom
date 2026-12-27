@@ -21,3 +21,5 @@ pub mod sampling;
 pub mod stroke;
 pub mod text;
 pub mod vector;
+
+pub mod picture;

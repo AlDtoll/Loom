@@ -142,14 +142,42 @@ pub struct DecodedPicture {
 }
 
 impl DecodedPicture {
-    pub fn rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Self, Error> {
-        let picture = Self {
+    fn create() -> Self {
+        Self {
             handle: media::loom_image_create(),
             session: media::loom_image_session(),
             owner: PhantomData,
-        };
+        }
+    }
+
+    pub fn rgba(width: u32, height: u32, pixels: &[u8]) -> Result<Self, Error> {
+        let picture = Self::create();
         picture.replace(width, height, pixels)?;
         Ok(picture)
+    }
+
+    pub fn from_bitmap(bitmap: &loom_render::picture::PictureBitmap) -> Result<Self, Error> {
+        let picture = Self::create();
+        picture.replace_bitmap(bitmap)?;
+        Ok(picture)
+    }
+
+    pub fn replace_bitmap(
+        &self,
+        bitmap: &loom_render::picture::PictureBitmap,
+    ) -> Result<(), Error> {
+        let handle = self.handle()?;
+        let [w, h] = bitmap.size();
+        let dimension = |n| u32::try_from(n).map_err(|_| Error::Limit);
+        media::loom_image_push_rows(
+            handle,
+            dimension(w)?,
+            dimension(h)?,
+            dimension(bitmap.stride())?,
+            Some(bitmap.bgra().into()),
+        )
+        .then_some(())
+        .ok_or(Error::Resource)
     }
 
     pub fn replace(&self, width: u32, height: u32, pixels: &[u8]) -> Result<(), Error> {
