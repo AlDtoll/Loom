@@ -217,6 +217,7 @@ impl Presenter {
         let mut groups = vec![(scene.commands.len(), 0usize)];
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
+        let mut clip_fill = None;
         let page = PagePaint::new(s.session);
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
@@ -360,6 +361,13 @@ impl Presenter {
                             style.kind = 28;
                         }
                     }
+                    if style.kind == 1 && scene.commands.get(i + 1).is_some_and(|next| {
+                        next.instance == cmd.instance
+                            && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
+                    }) {
+                        clip_fill = Some((i + 1, color));
+                        continue;
+                    }
                     style.shell(shell);
                     style.color = color;
                 }
@@ -393,6 +401,10 @@ impl Presenter {
                         Effect::Clip(shell) => {
                             style.kind = 4;
                             style.shell(shell);
+                            if let Some((_, color)) = clip_fill.take().filter(|(index, _)| *index == i) {
+                                style.flags |= 2;
+                                style.color = color;
+                            }
                         }
                         Effect::Opacity(a) => {
                             style.kind = 5;
