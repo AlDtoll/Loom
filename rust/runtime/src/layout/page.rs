@@ -9,7 +9,7 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{EffectTable, Effects, Paint, Pose, Theme};
+use crate::display::{EffectTable, Effects, MotionLimits, Movers, Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const TEXT: u16 = 0;
 const VALUE: u16 = 30;
 const ID: u16 = 48;
+const VERTICAL: u16 = 188;
 const LINE_LIMIT: u16 = 27;
 const IMAGE: u16 = 29;
 const ELASTIC: u16 = 225;
@@ -135,6 +136,8 @@ pub struct PageLayout {
     pub(crate) paints: Vec<Paint>,
     pub(crate) reaches: Vec<[f32; 4]>,
     pub(crate) effects: EffectTable,
+    pub(crate) movers: Movers,
+    pub(crate) limits: MotionLimits,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
     pub(super) root: u32,
@@ -177,6 +180,8 @@ impl Default for PageLayout {
             paints: Vec::new(),
             reaches: Vec::new(),
             effects: EffectTable::default(),
+            movers: Movers::default(),
+            limits: MotionLimits::TRUSTED,
             poses: Map::default(),
             pictures: 0,
             root: NIL,
@@ -240,6 +245,7 @@ fn describe(
     theme: &mut Theme,
     kind: Kind,
     props: &[EvaluatedProperty],
+    limits: &MotionLimits,
 ) -> Result<Described> {
     let values = session.values();
     let mut paint = Paint::default();
@@ -253,9 +259,11 @@ fn describe(
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
     let mut has_effects = false;
+    let mut is_vertical = false;
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
         has_effects |= Effects::has(prop.key);
+        is_vertical |= prop.key == VERTICAL && v.truthy();
         if Pose::has(prop.key) {
             pose.apply(prop.key, v);
         } else {
@@ -298,6 +306,7 @@ fn describe(
             }
         }
     }
+    pose.flips |= matches!(kind, Kind::Toggle | Kind::StepSlider) || kind == Kind::Slider && !is_vertical;
     if kind == Kind::Svg {
         let picture = session.document().vectors().get(paint.vector as usize);
         style.leaf = picture.map_or_else(Size::default, |p| Size {
@@ -314,7 +323,7 @@ fn describe(
         legend = Some(Legend::default());
     }
     let effects = if has_effects {
-        Effects::read(values, theme, kind, props)?
+        Effects::read(values, theme, kind, props, limits)?
     } else {
         None
     };
@@ -717,6 +726,7 @@ impl PageLayout {
     }
 
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
+        self.limits = MotionLimits::of(session.trust());
         self.note(session);
         if self.revision == session.revision() {
             return Ok(());
@@ -810,6 +820,7 @@ impl PageLayout {
             self.keys.remove(&e);
             self.poses.remove(&e);
             self.effects.remove(&e);
+            self.movers.forget(e);
             self.layout.legends.remove(&e);
             self.layout.tree.remove(e);
         }
@@ -849,7 +860,7 @@ impl PageLayout {
             .ok_or(Error::InvalidReference)?;
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
-        let next = describe(session, &mut self.theme, kind, props)?;
+        let next = describe(session, &mut self.theme, kind, props, &self.limits)?;
         let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
         let still = next.pose.is_still();
         let old = if still { self.poses.remove(&e) } else { self.poses.insert(e, next.pose) };

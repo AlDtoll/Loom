@@ -1,14 +1,22 @@
+use super::keyframes::Keyframes;
+use super::motion::{Motions, Shown};
 use super::theme::{Ink, Theme};
+use super::timing::{self, MotionLimits};
 use crate::layout::page::input;
 use crate::layout::style::{Input, or};
 use crate::layout::tree::Kind;
 use crate::model::Value;
 use crate::session::EvaluatedProperty;
 use crate::values::{Result, Values};
+use loom_motion::Curve;
+use std::sync::Arc;
 
 pub(crate) mod key {
     pub const CORNER_RADIUS: u16 = 19;
     pub const SHADOW: u16 = 23;
+    pub const ANIMATION: u16 = 43;
+    pub const KEYFRAMES: u16 = 72;
+    pub const MATCHED_GEOMETRY: u16 = 73;
     pub const GRADIENT: u16 = 75;
     pub const SHADOW_STYLE: u16 = 76;
     pub const BLUR: u16 = 77;
@@ -25,11 +33,16 @@ pub(crate) mod key {
     pub const LINE_CAP: u16 = 90;
     pub const LINE_JOIN: u16 = 91;
     pub const FILL_RULE: u16 = 92;
+    pub const SPEED: u16 = 93;
+    pub const TIME_OFFSET: u16 = 94;
+    pub const BEGIN_TIME: u16 = 95;
+    pub const SCRUB: u16 = 96;
     pub const MASK_CONTENT: u16 = 97;
     pub const CORNERS: u16 = 109;
     pub const BORDER_SIDES: u16 = 110;
     pub const CONTENT_MODE: u16 = 126;
     pub const SHADER: u16 = 135;
+    pub const COLOR_ANIMATION: u16 = 148;
     pub const PREVENTS_CAPTURE: u16 = 164;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
 }
@@ -55,7 +68,6 @@ const MODES: [&str; 19] = [
     "subtract",
     "divide",
 ];
-const MOST_BLUR: f64 = 200.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shadow {
@@ -147,6 +159,7 @@ pub struct Effects {
     pub guarded: bool,
     pub missing: u16,
     pub plain_shadow: f64,
+    pub motions: Option<Motions>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -422,17 +435,32 @@ impl Effects {
         matches!(
             key,
             key::SHADOW
+                | key::ANIMATION
+                | key::KEYFRAMES..=key::MATCHED_GEOMETRY
                 | key::GRADIENT..=key::PATH_DATA
                 | key::PARTICLES
-                | key::TRANSFORM..=key::FILL_RULE
-                | key::MASK_CONTENT
+                | key::TRANSFORM..=key::MASK_CONTENT
                 | key::CORNERS
                 | key::BORDER_SIDES
                 | key::CONTENT_MODE
                 | key::SHADER
+                | key::COLOR_ANIMATION
                 | key::PREVENTS_CAPTURE
                 | key::ALPHA_MORPHOLOGY
         )
+    }
+
+    pub(crate) fn follow(&mut self, shown: &Shown) {
+        self.blur = shown.blur.unwrap_or(self.blur);
+        self.shadow = shown.shadow.map(|shadow| Shadow {
+            ink: shadow.ink,
+            radius: shadow.radius,
+            opacity: shown.shadow_opacity.unwrap_or(shadow.opacity),
+            offset: shadow.offset,
+            follows_content: shadow.follows_content,
+        });
+        self.line.trim = shown.trim.or(self.line.trim);
+        self.line.phase = shown.phase.unwrap_or(self.line.phase);
     }
 
     pub(crate) fn read(
@@ -440,20 +468,50 @@ impl Effects {
         theme: &mut Theme,
         kind: Kind,
         props: &[EvaluatedProperty],
+        limits: &MotionLimits,
     ) -> Result<Option<Self>> {
         let mut found = Self::default();
         let (mut plain, mut radius) = (0.0, 0.0);
         let mut bends = None;
+        let mut scrub = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
             let value = input(values, prop.value)?;
             if prop.key == key::CORNER_RADIUS {
                 radius = or(value.finite(), 0.0);
+            }
+            if matches!(prop.key, key::ANIMATION | key::COLOR_ANIMATION | key::KEYFRAMES | key::MATCHED_GEOMETRY) {
+                found.motions.get_or_insert_default();
             }
             if !Self::has(prop.key) || value == Input::Null {
                 continue;
             }
             let fields = Fields { values, record: prop.value };
             match prop.key {
+                key::ANIMATION => {
+                    let (duration, curve) = timing::curve(values, prop.value);
+                    let motions = found.motions.get_or_insert_default();
+                    (motions.duration, motions.curve) = (duration, curve.map(|curve| limits.curve(curve)));
+                }
+                key::COLOR_ANIMATION => {
+                    let (duration, curve) = timing::curve(values, prop.value);
+                    let plain = Curve::named("default", duration, 0.0);
+                    let color = (duration > 0.0).then(|| limits.curve(curve.unwrap_or(plain)));
+                    found.motions.get_or_insert_default().color = color;
+                }
+                key::KEYFRAMES => {
+                    let read = Keyframes::read(values, theme, prop.value, limits);
+                    if read.as_ref().is_some_and(|read| read.is_partial) {
+                        found.missing = key::KEYFRAMES;
+                    }
+                    found.motions.get_or_insert_default().keyframes = read.map(Arc::new);
+                }
+                key::SCRUB => scrub = Some(match prop.value {
+                    Value::Record(_) => match fields.input("by")? {
+                        Input::Null => fields.length("value")?.unwrap_or(0.0),
+                        by => coordinate(by).unwrap_or(0.0),
+                    },
+                    _ => coordinate(value).unwrap_or(0.0),
+                }),
                 key::SHADOW => plain = or(value.finite(), 0.0),
                 key::SHADOW_STYLE => found.shadow = shadow(&fields, theme)?,
                 key::GRADIENT => {
@@ -465,7 +523,7 @@ impl Effects {
                         found.gradient = gradient(&fields, theme)?;
                     }
                 }
-                key::BLUR => found.blur = or(value.finite(), 0.0).clamp(0.0, MOST_BLUR),
+                key::BLUR => found.blur = or(value.finite(), 0.0).clamp(0.0, limits.blur),
                 key::MASK => {
                     found.mask = mask(&fields)?;
                     let named = fields.input("value")?;
@@ -512,6 +570,10 @@ impl Effects {
                 | key::PARTICLES
                 | key::TRANSFORM
                 | key::SHADER
+                | key::MATCHED_GEOMETRY
+                | key::SPEED
+                | key::TIME_OFFSET
+                | key::BEGIN_TIME
                 | key::ALPHA_MORPHOLOGY => found.missing = prop.key,
                 _ => {}
             }
@@ -528,6 +590,9 @@ impl Effects {
                 offset: [0.0, plain / 3.0],
                 follows_content: false,
             });
+        }
+        if let Some(motions) = &mut found.motions {
+            motions.scrub = scrub;
         }
         if let Some(shadow) = &mut found.shadow {
             shadow.follows_content |= found.path;

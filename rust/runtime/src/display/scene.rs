@@ -1,12 +1,13 @@
 use super::affine::Affine;
-use super::effects::{Cap, Effects, Join, MaskKind, Mixing, Shades, Shape};
+use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
+use super::motion::{FRAME, Shown, ShownShadow, Stage, Tone, Turn};
 use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, crossing, empty};
 use super::paint::Paint;
 use super::theme::{Ink, Rgba};
 use crate::layout::box_model::Size;
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
-use crate::layout::tree::{Kind, NIL};
+use crate::layout::tree::{Kind, NIL, bit};
 use crate::model::{Frame, TableRange};
 use std::sync::Arc;
 
@@ -82,11 +83,14 @@ pub struct Scene {
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
+    pub wake: Option<f64>,
+    due: f64,
+    drawn: f64,
     order: Vec<u32>,
     open: Vec<u32>,
     depth: usize,
     overflow: bool,
-    shown: Option<([u64; 5], Size, Grid)>,
+    shown: Option<([u64; 5], Size, Grid, Option<[bool; 2]>)>,
 }
 
 impl Scene {
@@ -103,6 +107,7 @@ impl Scene {
         self.order.clear();
         self.open.clear();
         (self.guarded, self.overflow, self.depth) = (false, false, 0);
+        (self.wake, self.due) = (None, f64::INFINITY);
     }
 }
 
@@ -112,6 +117,7 @@ struct Scope {
     ink: Ink,
     chosen: Option<u32>,
     origin: [f64; 2],
+    stage: Option<Stage>,
 }
 
 struct Pen<'a> {
@@ -245,38 +251,147 @@ fn intervals(pattern: &[f64]) -> Option<Vec<f64>> {
 
 impl PageLayout {
     pub fn scene(&mut self, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        let shown = Some((self.stamp(), viewport, grid));
-        if into.shown == shown {
+        self.stage_scene(None, viewport, grid, into)
+    }
+
+    pub fn scene_at(&mut self, stage: Stage, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
+        self.stage_scene(Some(stage), viewport, grid, into)
+    }
+
+    fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
+        let rules = stage.map(|stage| [stage.reduces_motion, stage.is_tracking]);
+        let shown = Some((self.stamp(), viewport, grid, rules));
+        let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
+        if into.shown == shown && (now < into.due || now == into.drawn) {
+            into.wake = into.wake.map(|wake| wake + into.drawn - now);
+            into.drawn = now;
             return false;
         }
         into.clear();
+        if stage.is_some() {
+            self.begin_motion([viewport.width, viewport.height]);
+        }
         into.shown = shown;
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), [0.0; 4]);
-            let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2] };
+            let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
         }
+        into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });
+        into.drawn = now;
         true
     }
 
     pub(crate) fn posed(&self, e: u32, frame: Frame) -> Option<Affine> {
-        let mut pose = *self.poses.get(&e)?;
-        let is_mirrored = self.layout.tree.n(e).has(crate::layout::tree::bit::RTL);
-        if pose.flips && is_mirrored {
-            pose.scale[1] = -pose.scale[1];
-        }
-        if self.layout.tree.n(e).has(crate::layout::tree::bit::MIRRORED) {
-            pose.offset[0] = -pose.offset[0];
-        }
+        let turn = self.turn(e);
+        (turn != Turn::STILL).then(|| self.turned(e, turn, frame))
+    }
+
+    fn turn(&self, e: u32) -> Turn {
+        let Some(pose) = self.poses.get(&e) else { return Turn::STILL };
+        let node = self.layout.tree.n(e);
+        let [all, across, down] = pose.scale;
+        let across = if pose.flips && node.has(bit::RTL) { -across } else { across };
+        let [x, y] = pose.offset;
+        let offset = [if node.has(bit::MIRRORED) { -x } else { x }, y];
+        Turn { scale: [all * across, all * down], angle: pose.rotation, offset }
+    }
+
+    fn turned(&self, e: u32, turn: Turn, frame: Frame) -> Affine {
+        let is_mirrored = self.layout.tree.n(e).has(bit::RTL);
         let anchor = self.effects.get(&e).and_then(|effects| effects.anchor);
         let [x, y] = anchor.map_or([0.5; 2], |anchor| anchor.unit(is_mirrored));
         let center = [frame.x + frame.width * x, frame.y + frame.height * y];
-        let [all, across, down] = pose.scale;
-        let turned = Affine::moved(-center[0], -center[1]).then(Affine::turned(pose.rotation.to_radians()));
-        let scaled = turned.then(Affine::scaled(all * across, all * down));
-        Some(scaled.then(Affine::moved(center[0] + pose.offset[0], center[1] + pose.offset[1])))
+        let turned = Affine::moved(-center[0], -center[1]).then(Affine::turned(turn.angle.to_radians()));
+        let scaled = turned.then(Affine::scaled(turn.scale[0], turn.scale[1]));
+        scaled.then(Affine::moved(center[0] + turn.offset[0], center[1] + turn.offset[1]))
+    }
+
+    fn fill_ink(&self, kind: Kind, paint: &Paint) -> (Ink, Option<Rgba>) {
+        let theme = &self.theme;
+        let shown = |ink: Ink| (ink, ink.shown().map(|ink| theme.rgba(ink)));
+        match kind {
+            Kind::Circle | Kind::Rect => shown(paint.background.or(paint.foreground)),
+            Kind::TextField => (paint.background, Some(theme.color(paint.background, "surface"))),
+            Kind::SearchField => {
+                (paint.background, Some(theme.color_or(paint.background, "searchField", "surface")))
+            }
+            Kind::Divider
+            | Kind::Slider
+            | Kind::Progress
+            | Kind::Toggle
+            | Kind::Segments
+            | Kind::StepSlider
+            | Kind::RadialProgress => (Ink::NONE, None),
+            _ => shown(paint.background),
+        }
+    }
+
+    fn swaps_sides(&self, e: u32) -> bool {
+        !self.poses.get(&e).is_some_and(|pose| pose.flips) && self.layout.tree.n(e).has(bit::RTL)
+    }
+
+    fn corners(&self, e: u32, effects: &Effects) -> Option<Corners> {
+        let mut corners = effects.corners?;
+        if self.swaps_sides(e) {
+            let [top_leading, top_trailing, bottom_trailing, bottom_leading] = corners.radii;
+            corners.radii = [top_trailing, top_leading, bottom_leading, bottom_trailing];
+        }
+        Some(corners)
+    }
+
+    fn model(&self, e: u32, kind: Kind, paint: &Paint, effects: &Effects, frame: Frame) -> Shown {
+        let half = frame.width.min(frame.height).max(0.0) / 2.0;
+        let (ink, color) = self.fill_ink(kind, paint);
+        let edge = (paint.border > 0.0).then(|| self.theme.color(paint.border_ink, "separator"));
+        let shadow = effects.shadow.map(|shadow| ShownShadow {
+            ink: shadow.ink,
+            opacity: f64::from(shadow.opacity as f32),
+            radius: shadow.radius,
+            offset: shadow.offset,
+            follows_content: shadow.follows_content,
+        });
+        Shown {
+            frame,
+            opacity: paint.opacity,
+            turn: self.turn(e),
+            radii: match self.corners(e, effects) {
+                Some(corners) => corners.fitted(frame.width, frame.height),
+                None => [paint.radius.clamp(0.0, half); 4],
+            },
+            fill: Tone { ink, color },
+            border: paint.border,
+            edge: Tone { ink: paint.border_ink, color: edge },
+            shadow,
+            blur: None,
+            trim: None,
+            line_width: None,
+            phase: None,
+            shadow_opacity: None,
+        }
+    }
+
+    pub fn shown(&mut self, e: u32, stage: &Stage) -> (Shown, bool) {
+        let node = self.layout.tree.n(e);
+        let (kind, frame) = (node.kind, node.frame);
+        let effects = self.effects.get(&e).cloned().unwrap_or_default();
+        let model = self.model(e, kind, &self.paints[e as usize], &effects, frame);
+        let moving = self.moving(e, kind, &model, stage);
+        moving.map_or((model, false), |(shown, wake)| (shown, wake.is_some()))
+    }
+
+    fn moved(&mut self, e: u32, kind: Kind, own: Frame, stage: Option<Stage>, wake: &mut Option<f64>) -> Option<Shown> {
+        let effects = self.effects.get(&e).filter(|effects| effects.motions.is_some())?.clone();
+        let is_scrubbed = effects.motions.as_ref().is_some_and(|motions| motions.scrub.is_some());
+        let stage = stage.or(is_scrubbed.then(|| Stage::at(0.0)))?;
+        let model = self.model(e, kind, &self.paints[e as usize], &effects, own);
+        let (shown, again) = self.moving(e, kind, &model, &stage)?;
+        if let Some(again) = again {
+            *wake = Some(wake.map_or(again, |wake: f64| wake.min(again)));
+        }
+        Some(shown)
     }
 
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
@@ -285,7 +400,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.; 2] };
+            let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None };
             Traversal::Displayed(self).compose(self.root(), scope, grid, into);
         }
         into.is_complete() && display.is_complete()
@@ -317,6 +432,13 @@ impl Traversal<'_> {
         }
     }
 
+    fn moved(&mut self, e: u32, kind: Kind, own: Frame, stage: Option<Stage>, wake: &mut Option<f64>) -> Option<Shown> {
+        match self {
+            Self::Layout(page) => page.moved(e, kind, own, stage, wake),
+            Self::Displayed(page) => page.movers.shown(e),
+        }
+    }
+
     fn compose(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
         let node = self.layout.tree.n(e);
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
@@ -331,23 +453,40 @@ impl Traversal<'_> {
         if !self.reaches_into(e, clip, scope.origin) {
             return;
         }
+        let transparent = kind.transparent();
+        let mut paint = self.paints[e as usize];
+        let mut effects = self.effects.get(&e).cloned();
+        let shown = if transparent { None } else { self.moved(e, kind, own, scope.stage, &mut into.wake) };
+        if let (Some(shown), Some(effects)) = (&shown, &mut effects) {
+            (paint.opacity, paint.border) = (shown.opacity, shown.border);
+            Arc::make_mut(effects).follow(shown);
+        }
+        let own = shown.map_or(own, |shown| shown.frame);
         let [x, y] = scope.origin;
         let frame = Frame { x: own.x + x, y: own.y + y, ..own };
-        let paint = self.paints[e as usize];
-        let transparent = kind.transparent();
-        let effects = self.effects.get(&e).cloned();
         let effects = effects.as_deref();
         if !transparent && paint.opacity <= UNSEEN {
             return;
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
-        if !transparent && let Some(pose) = self.posed(e, frame) {
-            let Some(back) = pose.inverse() else { return };
-            clip = back.bounds(clip);
+        let first = pen.into.commands.len();
+        let mut is_flat = false;
+        let turn = shown.map(|shown| shown.turn).filter(|&turn| turn != Turn::STILL);
+        let pose = match shown {
+            Some(_) => turn.map(|turn| self.turned(e, turn, frame)),
+            None if transparent => None,
+            None => self.posed(e, frame),
+        };
+        if let Some(pose) = pose {
+            match pose.inverse() {
+                Some(back) => clip = back.bounds(clip),
+                None if scope.stage.is_some() || matches!(self, Self::Displayed(_)) => is_flat = true,
+                None => return,
+            }
             pen.open(Effect::Transform(pose));
         }
-        let shell = self.shell(kind, &paint, effects, frame);
+        let shell = self.shell(e, kind, &paint, effects, shown.map(|shown| shown.radii), frame);
         let mut stencil = None;
         if !transparent {
             stencil = self.open_effects(e, &paint, effects, shell, &mut pen);
@@ -362,9 +501,13 @@ impl Traversal<'_> {
         };
         let seen = !transparent && !empty(wide) && !empty(crossing(wide, clip));
         if seen {
-            self.surface(kind, &paint, effects, shell, &mut pen);
+            self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
             if let Some(effects) = effects {
                 pen.into.guarded |= effects.guarded;
+                let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
+                if bends && kind == Kind::Svg {
+                    pen.into.missing.push((e, key::KEYFRAMES));
+                }
                 if effects.missing != 0 {
                     pen.into.missing.push((e, effects.missing));
                 }
@@ -395,6 +538,7 @@ impl Traversal<'_> {
                     _ => None,
                 },
                 origin: if transparent { scope.origin } else { [frame.x - offset.x, frame.y - offset.y] },
+                stage: scope.stage,
             };
             pen.into.depth += 1;
             self.show_children(e, inner, grid, pen.into);
@@ -405,9 +549,12 @@ impl Traversal<'_> {
         }
         pen.close(body);
         if seen {
-            self.edge(kind, &paint, effects, shell, &mut pen);
+            self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
         }
         pen.close(above);
+        if is_flat {
+            pen.into.commands.truncate(first);
+        }
     }
 
     fn show_children(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
@@ -447,11 +594,12 @@ impl PageLayout {
         clips && self.effects.get(&e).is_none_or(|effects| !effects.path && effects.plain_shadow == 0.0)
     }
 
-    fn shell(&self, kind: Kind, paint: &Paint, effects: Option<&Effects>, frame: Frame) -> Shell {
+    fn shell(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, moved: Option<[f64; 4]>, frame: Frame) -> Shell {
         let half = frame.width.min(frame.height).max(0.0) / 2.0;
-        let corners = effects.and_then(|effects| effects.corners);
+        let corners = effects.and_then(|effects| self.corners(e, effects));
         let radii = match corners {
             _ if kind == Kind::Circle => [half; 4],
+            _ if moved.is_some() => moved.unwrap_or_default().map(|radius| radius.min(half)),
             Some(corners) => corners.fitted(frame.width, frame.height),
             None if rounds(kind) => [paint.radius.clamp(0.0, half); 4],
             None => [0.0; 4],
@@ -506,6 +654,7 @@ impl PageLayout {
         paint: &Paint,
         effects: Option<&Effects>,
         shell: Shell,
+        moved: Option<Option<Rgba>>,
         pen: &mut Pen<'_>,
     ) {
         let theme = &self.theme;
@@ -518,7 +667,6 @@ impl PageLayout {
                 pen.put(Step::Shadow { shell, offset, radius, color });
             }
         }
-        let shown = |ink: Ink| ink.shown().map(|ink| theme.rgba(ink));
         if let Some(effects) = effects.filter(|effects| effects.path) {
             let color = theme.color(paint.border_ink, "separator");
             let stroke = (paint.border > 0.0).then(|| {
@@ -528,7 +676,10 @@ impl PageLayout {
             pen.put(Step::Path {
                 frame: shell.frame,
                 fits: !effects.original_size,
-                fill: shown(paint.background.or(paint.foreground)),
+                fill: match (moved, paint.background.or(paint.foreground).shown()) {
+                    (Some(Some(color)), _) => Some(color),
+                    (_, ink) => ink.map(|ink| theme.rgba(ink)),
+                },
                 even_odd: effects.even_odd,
                 stroke,
             });
@@ -543,19 +694,7 @@ impl PageLayout {
             pen.into.gradients.push(found);
             return pen.put(Step::Shade { shell, gradient });
         }
-        let color = match kind {
-            Kind::Circle | Kind::Rect => shown(paint.background.or(paint.foreground)),
-            Kind::TextField => Some(theme.color(paint.background, "surface")),
-            Kind::SearchField => Some(theme.color_or(paint.background, "searchField", "surface")),
-            Kind::Divider
-            | Kind::Slider
-            | Kind::Progress
-            | Kind::Toggle
-            | Kind::Segments
-            | Kind::StepSlider
-            | Kind::RadialProgress => None,
-            _ => shown(paint.background),
-        };
+        let color = moved.unwrap_or_else(|| self.fill_ink(kind, paint).1);
         if let Some(color) = color.filter(|color| color[3] > 0.0) {
             pen.put(Step::Fill { shell, color });
         }
@@ -600,9 +739,10 @@ impl PageLayout {
         SceneGradient { shape, stops: TableRange { start: first as u32, count } }
     }
 
-    fn edge(&self, kind: Kind, paint: &Paint, effects: Option<&Effects>, shell: Shell, pen: &mut Pen<'_>) {
-        let color = self.theme.color(paint.border_ink, "separator");
+    fn edge(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, shell: Shell, moved: Option<Option<Rgba>>, pen: &mut Pen<'_>) {
+        let color = moved.flatten().unwrap_or_else(|| self.theme.color(paint.border_ink, "separator"));
         if let Some([top, trailing, bottom, leading]) = effects.and_then(|effects| effects.sides) {
+            let (trailing, leading) = if self.swaps_sides(e) { (leading, trailing) } else { (trailing, leading) };
             let Frame { x, y, width, height } = shell.frame;
             let (top, leading) = (top.min(height), leading.min(width));
             let (bottom, trailing) = (bottom.min(height - top), trailing.min(width - leading));
