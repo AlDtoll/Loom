@@ -1106,6 +1106,9 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider) {
+            return slider.draw(super::list::inset(frame, self.insets(e)), grid, paint, &self.theme, pen);
+        }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(op) => pen.put(Step::Content(op)),
             None => pen.put(Step::Control { kind, frame }),
