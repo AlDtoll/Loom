@@ -1,3 +1,5 @@
+mod image_fade;
+pub(crate) use image_fade::ImageFades;
 mod text_morph;
 pub use text_morph::{TextMorph, GlyphPose};
 pub(crate) use text_morph::TextMorphs;

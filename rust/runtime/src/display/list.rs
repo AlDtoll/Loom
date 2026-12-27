@@ -464,7 +464,7 @@ impl PageLayout {
         if flights {
             into.shown = None;
         }
-        let flat = self.write_display(viewport, grid, into, true) | self.text_morphs.tick(stage);
+        let flat = self.write_display(viewport, grid, into, true) | self.text_morphs.tick(stage) | self.image_fades.tick(stage);
         self.matching.end();
         let transformed_container = self.poses.keys().any(|&e| {
             let node = self.layout.tree.n(e);

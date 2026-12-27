@@ -189,6 +189,7 @@ pub struct PageLayout {
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
+    pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
@@ -249,6 +250,7 @@ impl Default for PageLayout {
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
+            image_fades: Default::default(),
             text_morphs: Default::default(),
             entrances: Default::default(),
             pinned: Vec::new(),
@@ -1038,6 +1040,7 @@ impl PageLayout {
                 self.row_flights.retain(|row| row.element() != e);
             }
             self.matching.forget(e);
+            self.image_fades.forget(e);
             self.text_morphs.forget(e);
             self.entrances.forget(e);
             if !self.layout.legends.is_empty() {
@@ -1086,6 +1089,9 @@ impl PageLayout {
         let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         self.matching.name(e, id);
         self.entrances.style(e, transition);
+        if kind == Kind::Image {
+            self.image_fades.update(e, session.values(), last(props, &[127]), last(props, &[IMAGE]))?;
+        }
         if kind == Kind::Text {
             if matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph") {
                 let (text, _) = content(session.values(), kind, props)?;
