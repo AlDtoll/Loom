@@ -36,14 +36,18 @@ fn plain(encoded: &str) -> String {
         .unwrap_or_else(|| encoded.to_owned())
 }
 
-fn packet(stream: &mut impl Read) -> Result<Vec<u8>> {
+fn packet_size(stream: &mut impl Read) -> Result<usize> {
     let mut length = [0; 4];
     stream.read_exact(&mut length).map_err(|e| e.to_string())?;
     let size = u32::from_le_bytes(length) as usize;
     if size > 256 << 20 {
         return Err("packet too large".into());
     }
-    let mut bytes = vec![0; size];
+    Ok(size)
+}
+
+fn packet(stream: &mut impl Read) -> Result<Vec<u8>> {
+    let mut bytes = vec![0; packet_size(stream)?];
     stream.read_exact(&mut bytes).map_err(|e| e.to_string())?;
     Ok(bytes)
 }

@@ -1,5 +1,5 @@
 use super::super::{Reader, Result, inputs, slots, with_state};
-use super::{Resources, packet, page_layout::Cells, scrollable};
+use super::{Resources, packet_size, page_layout::Cells, scrollable};
 use loom_runtime::{
     access::AccessHost,
     binary::DecodeProfile,
@@ -21,13 +21,27 @@ fn error(e: impl std::fmt::Debug) -> String {
     format!("{e:?}")
 }
 
-fn command(stream: &mut File) -> Result<Vec<u8>> {
-    let bytes = packet(stream)?;
-    let mut length = [0; 4];
-    stream.read_exact(&mut length).map_err(error)?;
-    stream
-        .seek_relative(u32::from_le_bytes(length) as i64)
-        .map_err(error)?;
+fn command(stream: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
+    let size = packet_size(stream)?;
+    let mut bytes = vec![0; size.min(4096)];
+    stream.read_exact(&mut bytes).map_err(error)?;
+    if bytes.len() < size {
+        let mut prefix = Reader {
+            bytes: &bytes,
+            nodes: Vec::new(),
+        };
+        if prefix.parse(0).and_then(|_| prefix.parse(0)).is_ok() {
+            stream
+                .seek_relative((size - bytes.len()) as i64)
+                .map_err(error)?;
+        } else {
+            let read = bytes.len();
+            bytes.resize(size, 0);
+            stream.read_exact(&mut bytes[read..]).map_err(error)?;
+        }
+    }
+    let projection = packet_size(stream)?;
+    stream.seek_relative(projection as i64).map_err(error)?;
     Ok(bytes)
 }
 
@@ -158,4 +172,25 @@ pub(super) fn run(bytes: &[u8], header: &[u8], facts: &Resources) -> Result<()> 
         })?;
     }
     Ok(())
+}
+
+#[test]
+fn command_skips_expected_state_but_reads_a_large_argument_in_full() {
+    let mut script = Vec::new();
+    for len in [2u32, 8192] {
+        script.extend((10 + len + 16384).to_le_bytes());
+        script.extend([5, 0, 0, 0, 0, 5]);
+        script.extend(len.to_le_bytes());
+        script.extend(std::iter::repeat_n(b'a', len as usize));
+        script.extend([0; 16384]);
+        script.extend(1u32.to_le_bytes());
+        script.push(0);
+    }
+    let mut stream = io::Cursor::new(script);
+    let small = command(&mut stream).unwrap();
+    assert!(small.len() < 16384);
+    assert_eq!(&small[10..12], b"aa");
+    let large = command(&mut stream).unwrap();
+    assert_eq!(&large[10..8202], &[b'a'; 8192]);
+    assert_eq!(stream.position(), stream.get_ref().len() as u64);
 }
