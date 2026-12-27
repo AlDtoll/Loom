@@ -16,6 +16,7 @@ use std::sync::Arc;
 const SVG: u16 = 112;
 const TEXT_MORPH: u16 = 149;
 const POINTER_COLOR: u16 = 250;
+const FLIPS: u16 = 258;
 const DYN_PAINT: u8 = 1 << 0;
 const DYN_POSE: u8 = 1 << 1;
 const DYN_CONTENT: u8 = 1 << 2;
@@ -412,6 +413,10 @@ fn build_template(
                     dyn_indices.truncate(dyn_start);
                     return Ok(None);
                 }
+                if prop.key == FLIPS && matches!(kind, Kind::Toggle | Kind::StepSlider | Kind::Slider) {
+                    dyn_indices.truncate(dyn_start);
+                    return Ok(None);
+                }
                 if kind == Kind::Slider && matches!(prop.key, VERTICAL | LINE_WIDTH | LINEAR) {
                     dyn_indices.truncate(dyn_start);
                     return Ok(None);
@@ -780,6 +785,52 @@ mod tests {
                 assert_eq!(seen_pose & ob, 0, "duplicate pose bit for key {key}");
                 seen_pose |= ob;
             }
+        }
+    }
+
+    #[test]
+    fn a_computed_flip_never_takes_the_own_flip_of_a_control() {
+        use crate::binary::DecodeProfile;
+        use crate::document::decode;
+        use crate::layout::page::describe;
+        use crate::model::{Node, NodeTable, Property, SlotId, TableRange, Trust};
+
+        let hex = include_str!("../../tests/fixtures/nested-lists.txt").trim_end();
+        let data: Vec<u8> = (0..hex.len() / 2)
+            .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
+            .collect();
+        let mut flipped = Vec::new();
+        for kind in (0..=u8::MAX).filter_map(Kind::from_code) {
+            let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+            (doc.handlers, doc.sources, doc.root) = (Vec::new(), Vec::new(), NodeId(0));
+            doc.tree = NodeTable {
+                nodes: vec![Node {
+                    kind: kind as u8,
+                    locals: 0,
+                    properties: TableRange { start: 0, count: 1 },
+                    children: TableRange { start: 0, count: 0 },
+                }],
+                children: Vec::new(),
+                properties: vec![Property { key: FLIPS, value: PropertyValue::Binding(SlotId(0)) }],
+            };
+            let Ok(session) = Session::open(doc, Trust::App) else { continue };
+            let mut props = session.instances()[0].properties.slice(session.properties()).unwrap().to_vec();
+            assert_eq!((props.len(), props[0].key), (1, FLIPS));
+            props[0].value = Value::Bool(false);
+            let (mut theme, mut inks) = (Theme::standard(false), Vec::new());
+            let limits = &MotionLimits::TRUSTED;
+            let slow = describe(0, &session, &mut theme, &mut inks, kind, &props, limits).unwrap();
+            let (mut tree, mut templates) = (Tree::default(), NodeTemplates::default());
+            let fast = templates
+                .describe_fast(&session, &mut theme, &mut inks, &mut tree, NodeId(0), kind, &props, limits)
+                .unwrap();
+            assert!(fast.is_none_or(|fast| fast.pose == slow.pose), "{kind:?}");
+            if slow.pose.flips {
+                flipped.push(kind);
+            }
+        }
+        for kind in [Kind::Toggle, Kind::StepSlider, Kind::Slider] {
+            assert!(flipped.contains(&kind), "{kind:?}");
         }
     }
 
