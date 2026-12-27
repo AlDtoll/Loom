@@ -147,7 +147,7 @@ fn import(bytes: &[u8], count: usize) -> Result<FormatBatch> {
 
 impl Process {
     fn query(&mut self, request: &[u8], count: usize) -> Result<FormatBatch> {
-        let io_error = |_| Error::InvalidReference;
+        let io_error = |_| Error::Unsupported("query: the locale host stopped, build it again from this checkout");
         self.input.write_all(request).map_err(io_error)?;
         let mut size = [0; 4];
         self.output.read_exact(&mut size).map_err(io_error)?;
@@ -201,6 +201,15 @@ impl FactHost for LocaleHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_host_that_stops_without_an_answer_is_named() {
+        let host = LocaleHost { program: "/usr/bin/true".into(), process: Mutex::new(None) };
+        let mut process = host.start().unwrap();
+        let _ = process.child.wait();
+        assert!(matches!(process.query(b"[[106]]\n", 1), Err(Error::Unsupported(reason)) if reason.contains("locale host")));
+    }
 
     #[test]
     fn batch_counts_and_scalar_rows_are_checked() {
