@@ -479,7 +479,8 @@ impl Presenter {
         let mut first_child = HashMap::new();
         let mut clip_fill = None;
         let mut clip_borders = std::collections::HashSet::new();
-        let mut toggle_shadow = None;
+        let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
+        let mut toggle_track: Option<(u32, f64, f64)> = None;
         let mut shimmer_done = std::collections::HashSet::new();
         let mut native_controls = std::collections::HashSet::new();
         let page = PagePaint::new(s.session);
@@ -899,15 +900,64 @@ impl Presenter {
                     ];
                     node.pixels = Some(image.clone());
                 }
-                Step::Fill { shell, color } if item.kind == Kind::Toggle as u8
+                Step::Fill { mut shell, mut color } if item.kind == Kind::Toggle as u8
                     && shell.radii.iter().all(|&radius| radius == shell.radii[0]) =>
                 {
+                    let values = s.session.values();
+                    let on = props
+                        .iter()
+                        .rev()
+                        .find(|p| p.action.is_none() && matches!(p.key, 30 | 37))
+                        .is_some_and(|p| match p.value {
+                            Value::Bool(b) => b,
+                            v => values.double(v).is_some_and(|n| !n.is_nan() && n != 0.),
+                        });
+                    let disabled = values.truth(prop_value(58)).unwrap_or(false);
+                    if let Some((_, mut shadow)) = toggle_shadow.take().filter(|(index, _)| *index == i) {
+                        if let Some((_, track_x, unit)) = toggle_track.take().filter(|(inst, ..)| *inst == cmd.instance) {
+                            shell.frame.x = track_x + (2. + 14. * f64::from(on)) * unit;
+                        }
+                        if color[3] > 0. {
+                            shadow[3] = (shadow[3] / color[3]).min(1.);
+                        }
+                        style.args = shadow;
+                    } else if scene.commands.get(i + 1).is_some_and(|next| {
+                        next.instance == cmd.instance && matches!(next.step, Step::Shadow { .. })
+                    }) {
+                        toggle_track = Some((cmd.instance, shell.frame.x, shell.frame.width / 44.));
+                        let theme = &s.layout.theme;
+                        let resolve = |key: u16, fallback: &str| {
+                            match prop_value(key) {
+                                Value::String(id) => values
+                                    .string(id)
+                                    .ok()
+                                    .filter(|name| !name.is_empty())
+                                    .and_then(|name| theme.resolve_color(name)),
+                                _ => None,
+                            }
+                            .unwrap_or_else(|| theme.token(fallback))
+                        };
+                        color = if disabled {
+                            resolve(155, "disabledTrack")
+                        } else if on {
+                            let c = resolve(50, "accent");
+                            let high = c[0].max(c[1]).max(c[2]);
+                            let low = c[0].min(c[1]).min(c[2]);
+                            if 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.8
+                                && high > 0.
+                                && (high - low) / high < 0.1
+                            {
+                                [138. / 255., 138. / 255., 138. / 255., c[3]]
+                            } else {
+                                c
+                            }
+                        } else {
+                            resolve(154, "track")
+                        };
+                    }
                     style.kind = 30;
                     style.shell(shell);
                     style.color = color;
-                    if let Some((_, shadow)) = toggle_shadow.take().filter(|(index, _)| *index == i) {
-                        style.args = shadow;
-                    }
                 }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
