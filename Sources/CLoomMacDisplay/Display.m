@@ -17,6 +17,14 @@ typedef struct { size_t width, height; double center[4]; uint32_t sliced; } Bitm
 extern BitmapInfo loom_ca_bitmap_info(uint64_t,uint64_t,uint32_t,size_t,size_t) __attribute__((weak_import));
 extern bool loom_picture_read(uint64_t,uint8_t *,size_t) __attribute__((weak_import));
 
+static CGColorRef srgb(const double *v) {
+    static CGColorSpaceRef space;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); });
+    const CGFloat parts[4] = {v[0], v[1], v[2], v[3]};
+    return (CGColorRef)CFAutorelease(CGColorCreate(space, parts));
+}
+
 static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -369,7 +377,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
-    CGColorRef color = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:s->color[3]].CGColor;
+    CGColorRef color = srgb(s->color);
     switch (s->kind) {
         case 28: case 31: {
             layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
@@ -450,7 +458,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             layer.backgroundColor = s->flags & 2 ? color : NULL;
             layer.borderWidth = s->args[0];
-            layer.borderColor = s->args[0] > 0 ? [NSColor colorWithSRGBRed:s->args[1] green:s->args[2] blue:s->args[3] alpha:s->args[4]].CGColor : NULL;
+            layer.borderColor = s->args[0] > 0 ? srgb(s->args + 1) : NULL;
             double radius = 0;
             CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
             if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
@@ -476,7 +484,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             NSMutableArray *locations = [NSMutableArray arrayWithCapacity:total];
             for (size_t i = 0; i < total; ++i) {
                 const double *v = stops[i];
-                [colors addObject:(__bridge id)[NSColor colorWithSRGBRed:v[1] green:v[2] blue:v[3] alpha:v[4]].CGColor];
+                [colors addObject:(__bridge id)srgb(v + 1)];
                 [locations addObject:@(v[0])];
             }
             if (s->args[4] > 1 && total == 2) {
@@ -605,7 +613,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (v[3] <= 0) continue;
                 CALayer *surface = CALayer.layer;
                 surface.frame = bounds;
-                surface.backgroundColor = [NSColor colorWithSRGBRed:v[0] green:v[1] blue:v[2] alpha:v[3]].CGColor;
+                surface.backgroundColor = srgb(v);
                 if (i == 1) surface.compositingFilter = @"darkenBlendMode";
                 [surfaces addObject:surface];
             }
@@ -696,7 +704,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CGPathRelease(path);
             shape.fillRule = s->flags & 2 ? kCAFillRuleEvenOdd : kCAFillRuleNonZero;
             shape.fillColor = s->flags & 4 ? color : NULL;
-            shape.strokeColor = s->flags & 8 ? [NSColor colorWithSRGBRed:s->radii[0] green:s->radii[1] blue:s->radii[2] alpha:s->radii[3]].CGColor : NULL;
+            shape.strokeColor = s->flags & 8 ? srgb(s->radii) : NULL;
             shape.lineWidth = s->args[0];
             shape.strokeStart = s->args[1];
             shape.strokeEnd = s->args[2];
@@ -716,8 +724,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CGFloat bandLen = s->args[0], duration = s->args[1];
             CGFloat areaW = s->args[2], areaH = s->args[3];
             CGFloat ox = s->args[4], oy = v[0], scale = MAX(1.0, s->args[5]);
-            CGColorRef shine = [NSColor colorWithSRGBRed:v[1] green:v[2] blue:v[3] alpha:v[4]].CGColor;
-            CGColorRef fill = [NSColor colorWithSRGBRed:v[5] green:v[6] blue:v[7] alpha:v[8]].CGColor;
+            CGColorRef shine = srgb(v + 1);
+            CGColorRef fill = srgb(v + 5);
             layer.backgroundColor = color;
             double radius = 0;
             CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
