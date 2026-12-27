@@ -55,6 +55,7 @@ pub(crate) mod key {
     pub const BODY: u16 = 153;
     pub const JOINT: u16 = 159;
     pub const PREVENTS_CAPTURE: u16 = 164;
+    pub const GAME: u16 = 219;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
 }
 
@@ -174,6 +175,7 @@ pub struct Effects {
     pub(crate) loading_chart: Option<bool>,
     pub(super) radial: Option<super::radial::Meter>,
     pub(super) checkmark: Option<bool>,
+    pub(super) game_art: Option<Arc<super::scene::game_art::GameArt>>,
     pub(super) physics: Option<Box<physics::Config>>,
     pub(super) body: Option<Box<physics::Body>>,
     pub(super) spring: Option<Box<physics::Spring>>,
@@ -698,6 +700,7 @@ impl Effects {
                 | key::CONTENT_MODE
                 | key::SHADER
                 | key::COLOR_ANIMATION
+                | key::GAME
                 | key::PHYSICS | key::BODY | key::JOINT
                 | key::PREVENTS_CAPTURE
                 | key::ALPHA_MORPHOLOGY
@@ -874,6 +877,7 @@ impl Effects {
                 key::ANCHOR if !matches!(kind, Kind::Scroll | Kind::HScroll) => {
                     found.anchor = Some(anchor(&fields, value)?);
                 }
+                key::GAME => found.game_art = super::scene::game_art::GameArt::read(&fields).map(Arc::new),
                 key::PHYSICS => found.physics = Some(Box::new(physics::Config::read(&fields)?)),
                 key::BODY if matches!(prop.value, Value::Record(_)) => {
                     found.body = Some(Box::new(physics::Body::read(&fields, kind == Kind::Circle)?));

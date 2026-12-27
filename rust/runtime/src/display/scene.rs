@@ -1,4 +1,5 @@
 mod body;
+pub(super) mod game_art;
 pub(super) mod physics;
 use super::mask::MaskOperand;
 use super::affine::Affine;
@@ -845,16 +846,16 @@ impl Traversal<'_> {
         }
         let clips = self.clips_children(e, kind);
         let body = pen.into.open.len();
-        let shows = seen && !is_plain(kind) && !empty(frame);
+        let shows = seen && (!is_plain(kind) || effects.is_some_and(|fx| fx.game_art.is_some())) && !empty(frame);
         if shows && clips_itself(kind) {
-            self.put_content(e, kind, &paint, content, ink, grid, &mut pen);
+            self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
         if clips && !(leaf && is_plain(kind)) {
             let clip_shell = effects.and_then(|fx| fx.glass).filter(|g| g.clip).map_or(shell, |g| g.shell(shell));
             pen.open(Effect::Clip(clip_shell));
         }
         if shows && !clips_itself(kind) {
-            self.put_content(e, kind, &paint, content, ink, grid, &mut pen);
+            self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
         let mut next = if clips { crossing(clip, frame) } else { clip };
         let mut mask_scope = scope;
@@ -1253,6 +1254,7 @@ impl PageLayout {
         frame: Frame,
         ink: Ink,
         grid: Grid,
+        clip: Frame,
         pen: &mut Pen<'_>,
     ) {
         if kind == Kind::Chart
@@ -1261,6 +1263,9 @@ impl PageLayout {
         {
             let time = self.movers.loops().filter(|_| animated);
             return super::chart_loading::draw(frame, legend, &self.chart_widths, self.theme.dark, time, pen);
+        }
+        if let Some(art) = self.effects.get(&e).and_then(|fx| fx.game_art.as_deref()) {
+            return art.draw(frame,clip,grid,pen);
         }
         if kind == Kind::RadialProgress && let Some(meter) = self.effects.get(&e).and_then(|fx| fx.radial) {
             let now = self.movers.loops();

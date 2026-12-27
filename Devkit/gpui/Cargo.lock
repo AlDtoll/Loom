@@ -3407,10 +3407,19 @@ dependencies = [
  "loom-motion",
  "loom-physics-2d",
  "loom-regex",
+ "loom-scene-2d",
  "loom-strings",
  "loom-text-tools",
  "loom-vectors",
  "loom-wire-bytes",
+]
+
+[[package]]
+name = "loom-scene-2d"
+version = "0.1.0"
+dependencies = [
+ "loom-game",
+ "loom-strings",
 ]
 
 [[package]]
