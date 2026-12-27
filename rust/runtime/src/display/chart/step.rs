@@ -141,8 +141,19 @@ impl ChartSource<'_> {
         Ok(Some((format!("‹ {label}"), self.glass()?)))
     }
 
+    pub fn mitered_stroke(&self) -> bool {
+        self.kind == ChartKind::Step
+    }
+
     pub fn step_chart(&self, bounds: Frame, scale: f64, dark: bool) -> Result<Option<StepChart>> {
-        if self.kind != ChartKind::Step || bounds.width <= 32. {
+        if self.kind != ChartKind::Step {
+            return Ok(None);
+        }
+        self.stroke_chart(bounds, scale, dark)
+    }
+
+    pub fn stroke_chart(&self, bounds: Frame, scale: f64, dark: bool) -> Result<Option<StepChart>> {
+        if !matches!(self.kind, ChartKind::Step | ChartKind::Line) || bounds.width <= 32. {
             return Ok(None);
         }
         let data = self.data(1 << 20)?;
@@ -305,8 +316,15 @@ impl ChartSource<'_> {
     }
 
     pub fn step_preview(&self, area: Frame, scale: f64, dark: bool) -> Result<Option<StepPreview>> {
+        if self.kind != ChartKind::Step {
+            return Ok(None);
+        }
+        self.stroke_preview(area, scale, dark)
+    }
+
+    pub fn stroke_preview(&self, area: Frame, scale: f64, dark: bool) -> Result<Option<StepPreview>> {
         use loom_charts::{PlotInput, PlotLayout, Size, Span, y_range};
-        if self.kind != ChartKind::Step || area.width <= 1. || area.height <= 1. {
+        if !matches!(self.kind, ChartKind::Step | ChartKind::Line) || area.width <= 1. || area.height <= 1. {
             return Ok(None);
         }
         let data = self.data(1 << 20)?;

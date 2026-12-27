@@ -39,7 +39,7 @@ impl StepFills {
         let theme = &snapshot.layout.theme;
         let dark = theme.dark;
         let Some(preview) = source
-            .step_preview(area, snapshot.layout.layout.scale.max(1.), dark)
+            .stroke_preview(area, snapshot.layout.layout.scale.max(1.), dark)
             .map_err(|_| Error::Index)?
         else {
             return Ok(None);
@@ -48,7 +48,13 @@ impl StepFills {
         let colors = Self::chart_colors(snapshot, &preview.colors);
         for (index, points) in preview.strokes {
             if let Some(&color) = colors.get(index) {
-                drawing.chart_line(area, points.iter().map(|p| (p.x, p.y)), color)?;
+                drawing.chart_line(
+                    area,
+                    points.iter().map(|p| (p.x, p.y)),
+                    color,
+                    source.mitered_stroke(),
+                    true,
+                )?;
             }
         }
         let glass = preview.glass;
@@ -142,6 +148,8 @@ impl StepFills {
         area: Frame,
         points: impl ExactSizeIterator<Item = (f64, f64)>,
         color: u32,
+        mitered: bool,
+        preview: bool,
     ) -> Result<(), Error> {
         if points.len() < 2 {
             return Ok(());
@@ -164,10 +172,10 @@ impl StepFills {
             color,
             gradient: None,
             style: PathStyle::Stroke {
-                width: 2.,
+                width: if preview && !mitered { 1. } else { 2. },
                 miter: 10.,
-                cap: 0,
-                join: 0,
+                cap: u32::from(!mitered),
+                join: u32::from(!mitered),
                 dash: TableRange::default(),
             },
         });
@@ -200,7 +208,7 @@ impl StepFills {
         let theme = &snapshot.layout.theme;
         let scale = snapshot.layout.layout.scale.max(1.);
         let Some(chart) = source
-            .step_chart(frame, scale, theme.dark)
+            .stroke_chart(frame, scale, theme.dark)
             .map_err(|_| Error::Index)?
         else {
             return Ok(None);
@@ -216,7 +224,13 @@ impl StepFills {
         }
         for (index, points) in chart.strokes {
             if let Some(&color) = colors.get(index) {
-                drawing.chart_line(area, points.iter().map(|p| (p.x, p.y)), color)?;
+                drawing.chart_line(
+                    area,
+                    points.iter().map(|p| (p.x, p.y)),
+                    color,
+                    source.mitered_stroke(),
+                    false,
+                )?;
             }
         }
         drawing.chart_clip(Layer::Clip(Frame {
@@ -225,7 +239,7 @@ impl StepFills {
             width: area.width + 32.,
             height: area.height + 2.,
         }));
-        let (grid, baseline) = if !chart.dual_axis {
+        let (grid, baseline) = if source.mitered_stroke() && !chart.dual_axis {
             let bar = if theme.dark { 0xbacce173 } else { 0x25252933 };
             (bar, bar)
         } else if theme.dark {

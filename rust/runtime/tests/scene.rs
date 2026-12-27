@@ -766,3 +766,22 @@ fn drawn_outlines_keep_their_places_and_never_shape_glass() {
         }
     }
 }
+
+#[test]
+fn line_chart_and_preview_share_the_series_and_use_rounded_strokes() {
+    use loom_runtime::model::Frame;
+    let bytes = hex_bytes(include_str!("fixtures/chart-series.txt"));
+    let page = Page::open(&bytes);
+    let mut source =
+        page.scene.commands.iter().find_map(|c| c.chart(&page.session, &page.layout).unwrap()).unwrap();
+    source.kind = loom_charts::ChartKind::Line;
+    let bounds = Frame { x: 12., y: 10., width: 300., height: 200. };
+    let chart = source.stroke_chart(bounds, 2., false).unwrap().unwrap();
+    let preview = source.stroke_preview(bounds, 2., false).unwrap().unwrap();
+    assert_eq!(chart.colors, preview.colors);
+    assert!(!chart.strokes.is_empty());
+    assert!(!preview.strokes.is_empty());
+    assert!(!source.mitered_stroke());
+    source.kind = loom_charts::ChartKind::Step;
+    assert!(source.mitered_stroke());
+}
