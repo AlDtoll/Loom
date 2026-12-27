@@ -997,7 +997,9 @@ impl Effects {
                         Some(Value::String(i)) => loom_terrain_particles::rules::seed(values.string(i)?.as_bytes()),
                         _ => loom_terrain_particles::rules::seed(&[]),
                     };
-                    found.emitter = super::sparks::Emitter::read(&fields, seed, theme, limits)?.map(Arc::new);
+                    let image = props.iter().rev().find(|p| kind == Kind::Particles && p.key == 29 && p.action.is_none());
+                    let image = image.map(|p| input(values, p.value)).transpose()?;
+                    found.emitter = super::sparks::Emitter::read(&fields, image.as_ref().and_then(|image| image.text()), seed, theme, limits)?.map(Arc::new);
                     if found.emitter.is_none() { found.missing = prop.key; }
                 }
                 key::TRANSFORM

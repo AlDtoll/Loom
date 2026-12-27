@@ -26,6 +26,7 @@ pub struct PageImages {
     inline: Option<Vec<ImageRequest<'static>>>,
     assets: Vec<Option<ImageAsset>>,
     pub(crate) masks: std::collections::BTreeMap<u32, ImageAsset>,
+    pub(crate) arts: Vec<Option<ImageAsset>>,
     pub(crate) segment_icons: std::collections::BTreeMap<(u32, usize, usize), ImageAsset>,
 }
 
@@ -91,7 +92,32 @@ impl PageImages {
         let mut used = 0;
         self.segment_icons.clear();
         self.masks.clear();
+        self.arts.clear();
         if let Some(scene) = snapshot.display.drawing() {
+            total += scene.arts.len();
+            if total > MAX_COMMANDS {
+                return Err(Error::Limit);
+            }
+            for name in &scene.arts {
+                let color = |token| crate::runtime::packed(snapshot.layout.theme.token(token), 1.);
+                let mut request = ImageRequest {
+                    identity: Default::default(),
+                    name: name.as_ref().into(),
+                    shape: Default::default(),
+                    placement: crate::placement::Placement::Fit,
+                    sampling: Default::default(),
+                    mode: "fit".into(),
+                    tint_rgba: None,
+                    current_rgba: color("text"),
+                    accent_rgba: color("accent"),
+                    tint: loom_runtime::model::Value::Null,
+                    symbol: loom_runtime::model::Value::Null,
+                    grayscale: false,
+                    inline_emoji: false,
+                    original_colors: false,
+                };
+                self.arts.push(resolve(&mut request, None)?);
+            }
             for command in &scene.commands {
                 use loom_runtime::display::{Effect, MaskOperand, Step};
                 if let Step::Group { effect: Effect::Mask { bounds, operand, .. }, .. } = command.step

@@ -86,6 +86,7 @@ pub enum Step {
     Pixels { shell: Shell, picture: u32, frame: Frame },
     Pattern { shell: Shell, pattern: u32, frame: Frame },
     Content(Op),
+    Spark { art: Option<u32>, spot: [f64; 2], scale: f64, side: f64, tint: Option<Rgba>, color: Rgba },
     Control { kind: Kind, frame: Frame },
     Group { effect: Effect, end: u32 },
 }
@@ -121,6 +122,7 @@ pub struct Scene {
     pub stops: Vec<(f64, Rgba)>,
     pub pixels: Vec<Arc<Pixels>>,
     pub patterns: Vec<Pattern>,
+    pub arts: Vec<Arc<str>>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
     spinners: Map<InstanceId, super::spinner::Spinner>,
@@ -232,6 +234,7 @@ impl Scene {
         self.stops.clear();
         self.pixels.clear();
         self.patterns.clear();
+        self.arts.clear();
         self.shaders.clear();
         self.dashes.clear();
         self.missing.clear();
@@ -1111,22 +1114,39 @@ impl Traversal<'_> {
                     let now = scope.stage.map_or(0., |stage| stage.time);
                     let runs = scope.stage.is_some_and(|stage| stage.active);
                     let id = self.identity(e);
-                    let age = if let Some(state) = pen.into.emissions.get_mut(&id) {
-                        state.advance(emitter, now, runs)
-                    } else {
-                        pen.into.emissions.insert(id, super::sparks::Emission::new(emitter.clone(), now, runs));
-                        0.
-                    };
+                    let mut emission = pen.into.emissions.remove(&id).unwrap_or_else(|| super::sparks::Emission::new(emitter.clone(), now, runs));
+                    emission.advance(emitter, now, runs);
+                    let now = emission.now;
+                    let flow = &mut emission.flow;
+                    flow.update(emitter, [frame.width, frame.height], now);
                     let base = self.theme.color(paint.foreground, "white");
-                    let active = emitter.emit(frame, base, age, |shell, color| {
+                    let is_plain = emitter.is_plain();
+                    let arts = pen.into.arts.len() as u32;
+                    let wake = flow.emit(base, now, |spark| {
                         if pen.into.commands.len() >= MAX_LAYERS {
                             pen.into.overflow = true;
                             return false;
                         }
-                        pen.put(Step::Fill { shell, color });
+                        let [x, y] = [frame.x + spark.spot[0], frame.y + spark.spot[1]];
+                        if is_plain {
+                            let size = spark.side * spark.scale;
+                            let radius = size / 2.;
+                            let dot = Frame { x: frame.x + (spark.spot[0] - radius), y: frame.y + (spark.spot[1] - radius), width: size, height: size };
+                            pen.put(Step::Fill { shell: Shell { frame: dot, radii: [radius; 4], smooth: false }, color: spark.color });
+                        } else {
+                            let art = emitter.art(spark.cell).map(|name| {
+                                pen.into.arts[arts as usize..].iter().position(|known| known == name).unwrap_or_else(|| {
+                                    pen.into.arts.push(name.clone());
+                                    pen.into.arts.len() - 1 - arts as usize
+                                }) as u32 + arts
+                            });
+                            let tint = emitter.is_tinted(spark.cell, base).then_some(spark.color);
+                            pen.put(Step::Spark { art, spot: [x, y], scale: spark.scale, side: spark.side, tint, color: spark.color });
+                        }
                         true
                     });
-                    if runs && active && self.movers.loops().is_some() { pen.again(FRAME); }
+                    pen.into.emissions.insert(id, emission);
+                    if let Some(wake) = wake && runs && self.movers.loops().is_some() { pen.again(wake); }
                 }
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
                 if bends && kind == Kind::Svg {
@@ -1211,7 +1231,7 @@ impl Traversal<'_> {
             self.leave(outer);
             mask_scope = Scope {clip, ..inner};
         }
-        if seen && is_plain(kind) && effects.is_some_and(|fx| fx.missing == key::PARTICLES) {
+        if seen && is_plain(kind) && effects.is_some_and(|fx| fx.missing == key::PARTICLES || fx.emitter.as_ref().is_some_and(|emitter| !emitter.is_plain())) {
             pen.put(Step::Control { kind: Kind::Particles, frame });
         }
         pen.close(body);

@@ -55,6 +55,9 @@ impl Prepared<'_> {
 }
 
 impl Bindings for Prepared<'_> {
+    fn particle_art(&self, art: u32) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.arts.get(art as usize)?.as_ref()
+    }
     fn mask_image(&self, operand: u32) -> Option<&crate::page_images::ImageAsset> {
         self.image_rows?.0.masks.get(&operand)
     }

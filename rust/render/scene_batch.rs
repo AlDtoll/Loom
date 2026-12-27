@@ -733,6 +733,10 @@ impl Painter<'_> {
                     | Op::Picture { frame, .. }
                     | Op::Vector { frame, .. },
                 ) => frame,
+                Step::Spark { spot: [x, y], scale, side, .. } => {
+                    let size = scale * side;
+                    Frame { x: x - size / 2., y: y - size / 2., width: size, height: size }
+                }
                 Step::Group { .. } => continue,
             };
             let area = Edges::frame(frame);
@@ -1458,6 +1462,7 @@ impl Painter<'_> {
             }
             Step::Shader { shell, shader } => self.document_fill(batch, canvas, command.instance, shell, shader),
             Step::Pattern { .. } => Ok(()),
+            Step::Spark { art, spot, scale, side, tint, color } => self.spark(batch, canvas, art, spot, scale, side, tint, color),
         }
     }
 
@@ -1508,6 +1513,46 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let exact = (canvas.t != Affine::IDENTITY).then_some(canvas.t);
         runtime_batch::draw(batch, self.frame, layer, ops, canvas.alpha, exact)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spark(
+        &mut self,
+        batch: &mut Batch<'_>,
+        canvas: Canvas,
+        art: Option<u32>,
+        [x, y]: [f64; 2],
+        scale: f64,
+        side: f64,
+        tint: Option<Rgba>,
+        color: Rgba,
+    ) -> Result<(), Error> {
+        let centered = |width: f64, height: f64| Frame { x: x - width / 2., y: y - height / 2., width, height };
+        let Some(art) = art else {
+            let frame = centered(side * scale, side * scale);
+            return fill(batch, canvas, BoxShape { frame, radii: [(frame.width / 2.) as f32; 4], ..Default::default() }, color);
+        };
+        let asset = self.frame.resources.particle_art(art).ok_or(Error::Resource)?;
+        let frame = centered(asset.size.width * scale, asset.size.height * scale);
+        let picture = Picture {
+            handle: asset.handle,
+            time: asset.time,
+            shape: BoxShape { frame, ..Default::default() },
+            image: frame,
+            tint: tint.map(|[r, g, b, _]| packed([r, g, b, 1.], 1.)).or(asset.tint),
+            opacity: 1.,
+            grows: asset.grows,
+        };
+        list(
+            batch,
+            canvas,
+            DisplayList {
+                commands: &[Draw::Picture(0)],
+                pictures: &[picture],
+                ..Default::default()
+            },
+            canvas.alpha * color[3],
+        )
     }
 
     fn shade(

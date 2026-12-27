@@ -465,6 +465,7 @@ impl Presenter {
             let mut gradient_clip = None;
             let mut end = None;
             match cmd.step {
+                Step::Spark { .. } => continue,
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(panel?.frame);
