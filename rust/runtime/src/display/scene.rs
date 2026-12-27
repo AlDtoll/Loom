@@ -2594,6 +2594,10 @@ impl PageLayout {
             }
             Some(op) => pen.put(Step::Content(op)),
             None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
+            None if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
+                let own = self.layout.tree.n(e).frame;
+                pen.put(Step::Control { kind, frame: Frame { width: own.width, height: own.height, ..frame } });
+            }
             None => pen.put(Step::Control { kind, frame }),
         }
     }
