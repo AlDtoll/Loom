@@ -999,6 +999,22 @@ impl Presenter {
                             } else if drawn_corners {
                                 style.radii = [0.; 4];
                                 style.flags = 0;
+                            } else if native_radius(placed).is_some() {
+                                if box_edges()?.0 {
+                                    style.flags |= 4;
+                                }
+                                if item.kind != Kind::SearchField as u8
+                                    && let Some(next) = scene.commands.get(stop as usize)
+                                    && next.instance == cmd.instance
+                                    && let Step::Border { shell: panel, stroke } = next.step
+                                    && panel == shell
+                                    && stroke.dash.count == 0
+                                    && stroke.trim.is_none()
+                                {
+                                    style.args[0] = metrics.stroke(stroke.width);
+                                    style.args[1..5].copy_from_slice(&stroke.color);
+                                    clip_borders.insert(stop as usize);
+                                }
                             }
                             if path_corners {
                                 style.flags |= 8;
