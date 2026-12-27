@@ -787,7 +787,7 @@ impl Report {
             page.row_keep = Some(4.0);
             page.theme = Theme::standard(*dark);
             let mut session = None;
-            let mut environment = Some(facts.environment(strings)?.with_pure_host(&pure).with_source_host(&sources));
+            let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
             for at in 0..*n {
                 let command = packet(stream)?;
@@ -856,7 +856,7 @@ impl Report {
                             }
                             if capture.is_some() {
                                 let moment = loom_runtime::layout::flights::Moment {
-                                    now: host.now,
+                                    now: host.now / 1000.0,
                                     reduces_motion: false,
                                 };
                                 pager_turns = page.move_scrolls(s, &mut page_layout::Cells, size, moment)
