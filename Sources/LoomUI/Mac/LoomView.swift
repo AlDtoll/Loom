@@ -640,7 +640,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         switch change.step(sameIdentity: next.identity == old.identity, force: request.force, rebuilds: request.rebuilds) {
         case .recolor:
             themeStats.recolored += 1
-            if recolor() || !resizedImages.isEmpty { update(force: true) }
+            if recolor() || !resizedImages.isEmpty { update(force: true) } else {
+                #if DEBUG
+                syncRustPage()
+                #endif
+            }
         case .redraw:
             themeStats.full += 1
             forgetWarmRanges()
