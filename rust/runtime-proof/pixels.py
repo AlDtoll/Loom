@@ -234,6 +234,8 @@ def page(row, swift, rust, timeout, corpus, store=None):
     projection_hosts = directory / "hosts"
     try:
         desktop_ink = projection_hosts.is_file() and b"text.ink\x05\x04\0\0\0pure" in projection_hosts.read_bytes()
+        document = bundle / "page.loomb"
+        view_size = document.is_file() and any(key in document.read_bytes() for key in (b"widthState", b"heightState"))
     except OSError as exc:
         return dict(result, error=str(exc))
 
@@ -276,6 +278,15 @@ def page(row, swift, rust, timeout, corpus, store=None):
                 return dict(status="unavailable", error=f"drawing-hosts: {exc}")
         else:
             original = compare_hosts(scale, sizes, environment, projection_hosts, source)
+        if original["status"] == "different" and view_size and not desktop_ink:
+            del sizes[start:]
+            try:
+                with tempfile.TemporaryDirectory() as folder:
+                    hosts = Path(folder) / "hosts"
+                    drawing_replies(scale, environment, hosts, "drawing-hosts")
+                    return compare_hosts(scale, sizes, environment, hosts, source)
+            except (OSError, EOFError, ValueError) as exc:
+                return dict(status="unavailable", error=f"drawing-hosts: {exc}")
         if original["status"] != "unavailable":
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]

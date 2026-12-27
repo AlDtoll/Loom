@@ -114,6 +114,41 @@ class PixelComparison(unittest.TestCase):
                 self.assertIn("MissingReply(3)", result[scale]["projectionError"])
                 self.assertIn("MissingReply(9)", result[scale]["error"])
 
+    def test_view_size_mismatch_retries_with_drawing_replies(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            (bundle / "page.loomb").write_bytes(b"widthState")
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            recordings = []
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[1] == "drawing-hosts":
+                    recordings.append(command[2])
+                    command[3].write_bytes(b"measured")
+                    yield io.BytesIO()
+                    return
+                scale = int(command[-1])
+                stale = command[0] == "rust" and command[2] == bundle / "hosts"
+                data = bytearray()
+                for step in range(2):
+                    pixels = (bytes([0, 0, 0, 255] * 2) if stale else bytes([1, 2, 3, 255, 5, 6, 7, 255])) * scale ** 2
+                    data.extend(frame(step, scale, 2 * scale, scale, pixels))
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+            self.assertEqual(recordings, [bundle, bundle])
+            self.assertEqual(result["status"], "equal")
+            self.assertEqual(result["1"]["nonuniformFrames"], 2)
+            self.assertEqual(result["2"]["nonuniformFrames"], 2)
+
     def test_arguments_recorded_while_drawing_still_require_every_call_and_pixel(self):
         self.check_scene_arguments("g3d.gravity")
 
