@@ -495,3 +495,19 @@ fn testPlatformerActionsKeepTheirTargetsAfterRemovingAndAddingControllers() {
     assert_eq!(velocity(&runners, 1), Some(-30.));
     assert_eq!(velocity(&runners, 2), Some(42.));
 }
+
+#[test]
+fn controller_clips_respect_the_end_of_a_non_looping_animation() {
+    let mut wave = SpriteClip::new("wave", &[0, 1], 10.);
+    wave.repeats = false;
+    let fall = SpriteClip::new("fall", &[2], 1.);
+    let sheet = SpriteSheet::new("hero", [8, 8], 3, vec![wave, fall]);
+    let mut animator = game::SpriteAnimator::new(0);
+    assert!(!follow_body_clip(&mut animator, &sheet, Some(1)));
+    animator.advance(0.25, &sheet, |_, _| {}, |_| {});
+    assert!(animator.finished());
+    assert!(!follow_body_clip(&mut animator, &sheet, Some(usize::MAX)));
+    assert!(follow_body_clip(&mut animator, &sheet, Some(1)));
+    assert_eq!(animator.frame(&sheet), 2);
+    assert!(!follow_body_clip(&mut animator, &sheet, Some(1)));
+}

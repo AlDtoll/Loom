@@ -142,6 +142,17 @@ impl Simulation {
 }
 
 impl Simulations {
+    pub(in crate::display::scene) fn sprite_motion(
+        &self,
+        id: InstanceId,
+    ) -> Option<(f64, &'static str, bool)> {
+        self.worlds.values().find_map(|sim| {
+            let body = sim.members.get(&id)?.id;
+            let state = &sim.controllers.get(body)?.state;
+            Some((sim.clock.time(), state.mode.name(), state.facing < 0.))
+        })
+    }
+
     pub(in crate::display::scene) fn controller(
         &self,
         world: InstanceId,
