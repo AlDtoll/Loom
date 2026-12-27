@@ -1,6 +1,7 @@
 mod placed;
 pub use placed::{Coverage, PlacedLayer, Placement, Quad, Target};
 mod build;
+mod fast;
 mod math;
 mod pack;
 use crate::*;
@@ -68,6 +69,7 @@ struct Frame {
 pub struct Machine<const N: usize = 8> {
     kind: Kind,
     code: Arc<[Op]>,
+    fast: Option<Arc<[fast::Fast]>>,
     prepare: Arc<[Op]>,
     frames: Arc<[Frame]>,
     registers: Vec<Lanes<N>>,
@@ -174,17 +176,25 @@ impl<const N: usize> Machine<N> {
         }
     }
     fn execute(&mut self, mask: u32, sampler: &mut Sampler<'_>) {
-        let active = mask & (u32::MAX >> (32 - N));
+        let full = u32::MAX >> (32 - N);
+        let active = mask & full;
         if active == 0 {
             return;
         }
-        let body = self.entry().body.clone();
         if self.dirty || self.prepared_mask != active {
             let mut flow = Flow::new(active);
             run(&self.prepare, &self.code, 0..self.prepare.len(), &self.frames, &mut self.registers, &mut flow, sampler);
             self.dirty = false;
             self.prepared_mask = active;
         }
+        if active == full {
+            if let Some(ref fast) = self.fast {
+                let entry_end = self.entry().body.end;
+                fast::run_fast(fast, &self.code, entry_end, &self.frames, &mut self.registers, sampler);
+                return;
+            }
+        }
+        let body = self.entry().body.clone();
         let mut flow = Flow::new(active);
         run(&self.code, &self.code, body, &self.frames, &mut self.registers, &mut flow, sampler);
     }

@@ -104,9 +104,11 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
     let mut flow = Flow { active: u32::MAX, ..Flow::default() };
     run(&prepare, &b.code, 0..settled, &b.frames, &mut registers, &mut flow, &mut |_, _, _| [0.; 4]);
     prepare.drain(..settled);
+    let fast = b.frames.last().and_then(|entry| fast::compile(&b.code, entry, registers.len()));
     Ok(Machine {
         kind: p.kind,
         code: b.code.into(),
+        fast,
         prepare: prepare.into(),
         frames: b.frames.into(),
         registers,

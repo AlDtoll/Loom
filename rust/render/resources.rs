@@ -151,6 +151,10 @@ impl ShapedText {
 }
 
 impl TextPiece {
+    pub(super) fn rows(&self) -> impl Iterator<Item = u32> {
+        (0..self.passes).map(|index| text::loom_text_pass(self.handle, index).line)
+    }
+
     pub(super) fn first_line(&self) -> Option<u32> {
         (self.passes > 0).then(|| text::loom_text_pass(self.handle, 0).line)
     }

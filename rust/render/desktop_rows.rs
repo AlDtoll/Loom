@@ -556,6 +556,15 @@ pub(super) fn shape(
     let mut widths = Vec::new();
     let room = if search.is_some() { f64::INFINITY } else { request.inner.width };
     let measured = laid.measured(&mut widths, room)?;
+    if request.properties.iter().any(|p| p.key == 265 && p.action.is_none()) {
+        let (origin, mut bands) = (measured.origin(request), Vec::new());
+        measured.bands(origin, request.alignment, request.natural, &mut bands)?;
+        output.place_body(loom_render::page_text::TextBody {
+            top: origin[1],
+            height: measured.answer(true).size.height,
+            rows: bands.iter().map(|band| band.origin).collect(),
+        });
+    }
     let Laid {
         block,
         rows,

@@ -1250,6 +1250,21 @@ impl Traversal<'_> {
         }
     }
 
+    fn move_panels(&mut self, e: u32, scope: &Scope<'_>, depth: usize, wake: &mut Option<f64>) {
+        if depth >= MAX_DEPTH || self.layout.tree.style(e).has(flag::HIDDEN) {
+            return;
+        }
+        for at in 0..self.layout.tree.children(e).len() {
+            let child = self.layout.tree.children(e)[at];
+            let node = self.layout.tree.n(child);
+            let (kind, own) = (node.kind, node.frame);
+            if !kind.transparent() {
+                self.moved(child, kind, self.layer(child, own), scope, wake);
+            }
+            self.move_panels(child, scope, depth + 1, wake);
+        }
+    }
+
     fn move_culled(&mut self, e: u32, scope: &Scope<'_>, depth: usize) {
         if depth >= MAX_DEPTH || self.layout.tree.style(e).has(flag::HIDDEN) {
             return;
@@ -1541,6 +1556,11 @@ impl Traversal<'_> {
         let mut stencil = None;
         if !transparent {
             stencil = self.open_effects(e, &paint, effects, shell, entrance, &mut pen);
+            let reach = effects.and_then(|fx| fx.shader.as_ref()).map_or(0., |shader| shader.reach([frame.width, frame.height]));
+            let read = crossing(frame, widened_clip(clip, reach));
+            if reach > 0. && !empty(read) {
+                clip = read;
+            }
         }
         if let Some(outline) = softened.and_then(|soft| soft.outline) {
             let operand = pen.into.masks.len() as u32;
@@ -1671,6 +1691,9 @@ impl Traversal<'_> {
             if scrolls {
                 self.leave(outer);
             }
+        }
+        if kind == Kind::Scene3D && shows && scope.stage.is_some() && !self.effects.is_empty() {
+            self.move_panels(e, scope, pen.into.depth + 1, &mut pen.into.wake);
         }
         if kind != Kind::Scene3D && !leaf && !empty(next) {
             let copies = effects.and_then(|e| e.replicas).filter(|r| r.count > 1);

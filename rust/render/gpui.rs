@@ -77,6 +77,8 @@ pub struct Presenter {
     swaps: swap_groups::Groups,
     #[cfg(feature = "capture")]
     retried_media: Vec<loom_render::runtime::DisplayLayer>,
+    #[cfg(feature = "capture")]
+    swapped_media: Vec<String>,
     stage: Stage,
     scene: Option<Scene>,
     blocks: std::rc::Rc<text::batch::Retained>,
@@ -158,6 +160,7 @@ impl Presenter {
         #[cfg(feature = "capture")]
         {
             self.retried_media = batch.retried_media;
+            self.swapped_media = batch.swapped_media;
         }
         let (sources, swapped) = (batch.sources, batch.swapped);
         let committed = compiled.map(|()| {
@@ -297,6 +300,12 @@ struct Batch<'a> {
     retrying: bool,
     #[cfg(feature = "capture")]
     retried_media: Vec<loom_render::runtime::DisplayLayer>,
+    #[cfg(feature = "capture")]
+    swap_depth: usize,
+    #[cfg(feature = "capture")]
+    swap_media: Vec<String>,
+    #[cfg(feature = "capture")]
+    swapped_media: Vec<String>,
     runtime: Option<RuntimeFrame<'a>>,
     list: DisplayList<'a>,
     effects: bool,
@@ -321,6 +330,12 @@ impl<'a> Batch<'a> {
             marks: Default::default(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),
+            #[cfg(feature = "capture")]
+            swap_depth: 0,
+            #[cfg(feature = "capture")]
+            swap_media: Vec::new(),
+            #[cfg(feature = "capture")]
+            swapped_media: Vec::new(),
             runtime: None,
             list,
             effects,

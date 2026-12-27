@@ -80,7 +80,10 @@ impl Exits {
         if self.previous.len() >= MAX_EXITS || frame.source.len() > 4096 || frame.mode.len() > 128 {
             return Err(Error::Limit);
         }
-        self.previous.push((departure, frame));
+        let shown_by_its_group = departure.element != departure.owner && frame.picture.is_some();
+        if !shown_by_its_group {
+            self.previous.push((departure, frame));
+        }
         Ok(())
     }
 
