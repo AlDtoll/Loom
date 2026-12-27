@@ -7,6 +7,136 @@ use crate::{
 use loom_runtime::display::ChartSource;
 
 impl StepFills {
+    fn chart_colors(snapshot: &Snapshot<'_, '_>, colors: &[String]) -> Vec<u32> {
+        let theme = &snapshot.layout.theme;
+        let fallback = [
+            0x3497edff, 0xf34c44ff, 0x4bd964ff, 0xfac737ff, 0xaf52deff, 0xff9500ff, 0x30b0c7ff,
+            0xff2d55ff,
+        ];
+        colors
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                theme
+                    .resolve_color(s)
+                    .map_or(fallback[i % 8], |color| packed(color, 1.))
+            })
+            .collect()
+    }
+
+    pub fn step_preview(
+        source: &ChartSource<'_>,
+        snapshot: &Snapshot<'_, '_>,
+        frame: Frame,
+    ) -> Result<Option<Self>, Error> {
+        use crate::list::{BoxShape, Shadow};
+        let area = Frame {
+            x: frame.x + 16.,
+            y: frame.y + 1.,
+            width: frame.width - 32.,
+            height: frame.height - 2.,
+        };
+        let theme = &snapshot.layout.theme;
+        let dark = theme.dark;
+        let Some(preview) = source
+            .step_preview(area, snapshot.layout.layout.scale.max(1.), dark)
+            .map_err(|_| Error::Index)?
+        else {
+            return Ok(None);
+        };
+        let mut drawing = Self::default();
+        let colors = Self::chart_colors(snapshot, &preview.colors);
+        for (index, points) in preview.strokes {
+            if let Some(&color) = colors.get(index) {
+                drawing.chart_line(area, points.iter().map(|p| (p.x, p.y)), color)?;
+            }
+        }
+        let glass = preview.glass;
+        let radius: f32 = if glass { 9. } else { 6. };
+        let fitted = |width: f64| radius.min((width.min(area.height).max(0.) * 0.5) as f32);
+        let lo = area.width * preview.lower;
+        let hi = area.width * preview.upper;
+        let mut tint = theme.token("track");
+        tint[3] = if glass { 0.64 } else { 0.4 };
+        let tint = packed(tint, 1.);
+        drawing.rect(
+            Frame {
+                width: lo + 10.,
+                ..area
+            },
+            tint,
+            fitted(lo + 10.),
+        );
+        drawing.rect(
+            Frame {
+                x: area.x + hi - 10.,
+                width: area.width - hi + 10.,
+                ..area
+            },
+            tint,
+            fitted(area.width - hi + 10.),
+        );
+        drawing.chart_clip(Layer::RoundedClip(BoxShape {
+            frame: area,
+            radii: [radius; 4],
+            smooth: false,
+        }));
+        let selection = Frame {
+            x: area.x + lo,
+            width: (hi - lo).max(0.),
+            ..area
+        };
+        drawing.rect(selection, 0, fitted(selection.width));
+        if let Some(border) = drawing.quads.last_mut() {
+            border.border = 1.5;
+            border.border_color = if dark { 0x354659ff } else { 0xcad4deff };
+        }
+        let (width, height, round) = if glass {
+            (8., (area.height - 8.).max(0.), 4.)
+        } else {
+            (2., 16., 1.)
+        };
+        let y = area.y + ((area.height - height) * 0.5).floor();
+        for x in [selection.x + 4., selection.x + selection.width - 4. - width] {
+            let handle = Frame {
+                x,
+                y,
+                width,
+                height,
+            };
+            if glass {
+                drawing
+                    .commands
+                    .push(Command::Shadow(drawing.shadows.len() as u32));
+                drawing.shadows.push(Shadow {
+                    shape: BoxShape {
+                        frame: handle,
+                        radii: [round; 4],
+                        smooth: false,
+                    },
+                    offset: [0., 0.5],
+                    blur: 1.5,
+                    spread: 0.,
+                    inset: false,
+                    color: packed([0., 0., 0., if dark { 0.35 } else { 0.18 }], 1.),
+                });
+            }
+            let color = if !glass {
+                0xffffffff
+            } else if dark {
+                0x00000057
+            } else {
+                0xfffffff0
+            };
+            drawing.rect(handle, color, round);
+            if glass && let Some(rim) = drawing.quads.last_mut() {
+                rim.border = 0.5;
+                rim.border_color = if dark { 0xffffff33 } else { 0x0000001a };
+            }
+        }
+        Ok(Some(drawing))
+    }
+
     fn chart_line(
         &mut self,
         area: Frame,
@@ -78,20 +208,7 @@ impl StepFills {
         let mut drawing = Self::default();
         let area = chart.plot;
         let secondary = packed(theme.token("secondary"), 1.);
-        let fallback = [
-            0x3497edff, 0xf34c44ff, 0x4bd964ff, 0xfac737ff, 0xaf52deff, 0xff9500ff, 0x30b0c7ff,
-            0xff2d55ff,
-        ];
-        let colors: Vec<_> = chart
-            .colors
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                theme
-                    .resolve_color(s)
-                    .map_or(fallback[i % 8], |color| packed(color, 1.))
-            })
-            .collect();
+        let colors = Self::chart_colors(snapshot, &chart.colors);
         if chart.strokes.len() + chart.vertical.len() * 2 + chart.horizontal.len() + 2
             > MAX_COMMANDS
         {

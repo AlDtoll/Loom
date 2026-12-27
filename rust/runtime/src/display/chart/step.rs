@@ -159,17 +159,7 @@ impl ChartSource<'_> {
                 )
             };
         }
-        let mut colors = Vec::new();
-        for index in 0..self.series.len() {
-            if let Some(style) = self.series_style(index)? {
-                let color = if dark && style.dark_color != Value::Null {
-                    style.dark_color
-                } else {
-                    style.color
-                };
-                colors.push(text(self.values, color)?.unwrap_or("").to_owned());
-            }
-        }
+        let colors = self.series_colors(dark)?;
         let mut strokes = Vec::new();
         let mut plot = Frame::default();
         ChartPlot::default()
@@ -255,6 +245,86 @@ impl ChartSource<'_> {
             dual_axis: selection.dual_axis,
             horizontal,
             vertical,
+        }))
+    }
+}
+
+pub struct StepPreview {
+    pub colors: Vec<String>,
+    pub strokes: Vec<(usize, Vec<loom_charts::Point>)>,
+    pub lower: f64,
+    pub upper: f64,
+    pub glass: bool,
+}
+
+impl ChartSource<'_> {
+    fn series_colors(&self, dark: bool) -> Result<Vec<String>> {
+        let mut colors = Vec::new();
+        for index in 0..self.series.len() {
+            if let Some(style) = self.series_style(index)? {
+                let color = if dark && style.dark_color != Value::Null {
+                    style.dark_color
+                } else {
+                    style.color
+                };
+                colors.push(text(self.values, color)?.unwrap_or("").to_owned());
+            }
+        }
+
+        Ok(colors)
+    }
+
+    pub fn step_preview(&self, area: Frame, scale: f64, dark: bool) -> Result<Option<StepPreview>> {
+        use loom_charts::{PlotInput, PlotLayout, Size, Span, VisualStyle, y_range};
+        if self.kind != ChartKind::Step || area.width <= 1. || area.height <= 1. {
+            return Ok(None);
+        }
+        let data = self.data(1 << 20)?;
+        let selection = self.selection(&data)?;
+        if selection.stage != ChartStage::Plot || data.is_empty() {
+            return Ok(None);
+        }
+        let colors = self.series_colors(dark)?;
+        let weights: Vec<_> = selection.visible.iter().map(|&v| f64::from(v)).collect();
+        let (left, right) = y_range(
+            &data,
+            self.kind,
+            &selection.visible,
+            Some(&weights),
+            0..data.len(),
+            selection.dual_axis,
+        )
+        .map_err(|_| Error::InvalidReference)?;
+        let mut strokes = Vec::new();
+        let input = PlotInput {
+            data: &data,
+            kind: self.kind,
+            size: Size {
+                width: area.width,
+                height: area.height,
+            },
+            scale,
+            range: Span::new(0., 1.),
+            left,
+            right,
+            weights: &weights,
+            hovered: None,
+            preview: true,
+        };
+        PlotLayout::default()
+            .paths(&input, |path| {
+                if let Shape::Line { points, .. } = path.shape {
+                    strokes.push((path.series, points.to_vec()));
+                }
+            })
+            .map_err(|_| Error::InvalidReference)?;
+        let glass = VisualStyle::parse(self.option("style")?.unwrap_or("")).is_glass();
+        Ok(Some(StepPreview {
+            colors,
+            strokes,
+            lower: selection.range.lower,
+            upper: selection.range.upper,
+            glass,
         }))
     }
 }

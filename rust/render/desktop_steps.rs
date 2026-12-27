@@ -109,7 +109,7 @@ pub(super) fn prepare(
             continue;
         }
         let loom_render::drawing::Step::Control {
-            kind: loom_render::Kind::Chart,
+            kind: kind @ (loom_render::Kind::Chart | loom_render::Kind::ChartPreview),
             frame,
         } = command.step
         else {
@@ -124,6 +124,12 @@ pub(super) fn prepare(
         else {
             continue;
         };
+        if kind == loom_render::Kind::ChartPreview {
+            if let Some(preview) = StepFills::step_preview(&source, snapshot, frame)? {
+                steps.push((command.instance, preview));
+            }
+            continue;
+        }
         if let Some(message) = source.error_message().map_err(|_| Error::Index)? {
             let label = line(message, 13., 400., Some((frame.width - 34.).max(1.)), false)?;
             steps.push((

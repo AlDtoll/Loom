@@ -23,6 +23,7 @@ pub struct StepFills {
     text: Vec<TextLine>,
     layers: Vec<crate::list::Layer>,
     paths: Vec<crate::list::Path>,
+    shadows: Vec<crate::list::Shadow>,
     verbs: Vec<u8>,
     coordinates: Vec<f32>,
 }
@@ -42,6 +43,7 @@ impl StepFills {
             text: &self.text,
             layers: &self.layers,
             paths: &self.paths,
+            shadows: &self.shadows,
             verbs: &self.verbs,
             coordinates: &self.coordinates,
             ..Default::default()
