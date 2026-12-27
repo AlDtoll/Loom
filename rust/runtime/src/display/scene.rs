@@ -1616,7 +1616,7 @@ impl Traversal<'_> {
                 pen.into.focused_field_seen = true;
             }
             if !bare {
-                self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
+                self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), shown.map(|shown| shown.edge.color), &mut pen);
             }
             if let Some(effects) = effects {
                 pen.into.guarded |= effects.guarded;
@@ -2233,6 +2233,7 @@ impl PageLayout {
         Some((group, kind))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn surface(
         &self,
         kind: Kind,
@@ -2240,6 +2241,7 @@ impl PageLayout {
         effects: Option<&Effects>,
         shell: Shell,
         moved: Option<Option<Rgba>>,
+        edge: Option<Option<Rgba>>,
         pen: &mut Pen<'_>,
     ) {
         let Some(effects) = effects else {
@@ -2261,7 +2263,7 @@ impl PageLayout {
             }
         }
         if let Some(path) = &effects.path {
-            let color = self.color(paint.border_ink, Named::Separator);
+            let color = edge.flatten().unwrap_or_else(|| self.color(paint.border_ink, Named::Separator));
             let stroke = (paint.border > 0.0).then(|| {
                 let dash = stored(&mut pen.into.dashes, &effects.line.dash);
                 stroke(effects, paint.border, color, dash)
@@ -2592,6 +2594,10 @@ impl PageLayout {
             }
             Some(op) => pen.put(Step::Content(op)),
             None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
+            None if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
+                let own = self.layout.tree.n(e).frame;
+                pen.put(Step::Control { kind, frame: Frame { width: own.width, height: own.height, ..frame } });
+            }
             None => pen.put(Step::Control { kind, frame }),
         }
     }

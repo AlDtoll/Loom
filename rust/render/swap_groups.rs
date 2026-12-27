@@ -274,14 +274,13 @@ impl Picture {
         &self,
         batch: &mut Batch<'_>,
         origin: [f64; 2],
-        bounds: super::Frame,
         shift: [f64; 2],
         alpha: f64,
     ) -> Result<(), Error> {
         let Some(image) = self
             .frozen
             .as_ref()
-            .filter(|_| bounds.width > 0. && bounds.height > 0.)
+            .filter(|_| self.bounds.width > 0. && self.bounds.height > 0.)
         else {
             return self.replay(batch, origin, shift, alpha);
         };
@@ -292,10 +291,10 @@ impl Picture {
         }
         super::media::loom_snapshot_paint(
             image.handle()?,
-            (bounds.x + shift[0]) as f32,
-            (bounds.y + shift[1]) as f32,
-            bounds.width as f32,
-            bounds.height as f32,
+            (origin[0] - self.origin[0] + self.bounds.x + shift[0]) as f32,
+            (origin[1] - self.origin[1] + self.bounds.y + shift[1]) as f32,
+            self.bounds.width as f32,
+            self.bounds.height as f32,
             alpha as f32,
         );
         Ok(())
@@ -478,7 +477,7 @@ pub(super) fn draw<'a>(
             old.freeze(batch)?;
         }
         if progress <= 0. {
-            return old.paint(batch, origin, bounds, [0.; 2], 1.);
+            return old.paint(batch, origin, [0.; 2], 1.);
         }
         if let Some(card) = card {
             let frame = card.frame;
@@ -516,7 +515,7 @@ pub(super) fn draw<'a>(
         }
         let poses = motion.movement.poses(progress, swap.size);
         if motion.movement == SwapMove::Fade && layer::loom_fade_begin() {
-            old.paint(batch, origin, bounds, [0.; 2], 1.)?;
+            old.paint(batch, origin, [0.; 2], 1.)?;
             if layer::loom_fade_begin() {
                 body(batch, [0.; 2], 1., 1.)?;
                 if layer::loom_cross_end(progress as f32) {
@@ -533,7 +532,7 @@ pub(super) fn draw<'a>(
                 if side == 1 {
                     body(batch, offset, alpha, 1.)
                 } else {
-                    old.paint(batch, origin, bounds, turn(offset), alpha)
+                    old.paint(batch, origin, turn(offset), alpha)
                 }
             })?;
         }
@@ -785,5 +784,63 @@ mod tests {
         draw(&mut third, &running, std::iter::empty(), [0., 0.], bounds, |v| v, None, |_, _, _, _| Ok(())).unwrap();
         assert!(third.swapped_media.is_empty());
         let _ = super::super::super::end();
+    }
+
+    #[test]
+    fn a_frozen_swap_keeps_its_original_bounds_when_the_container_resizes() {
+        let _guard = super::super::media::tests::exclusive();
+        let mut groups = Groups::default();
+        let old_bounds = super::super::Frame { x: 0., y: 0., width: 40., height: 30. };
+        let new_bounds = super::super::Frame { x: 0., y: 0., width: 30., height: 50. };
+        let base_swap = Swap {
+            range: Default::default(),
+            id: 11,
+            turn: 1,
+            base: [0., 0.],
+            size: [40., 30.],
+            motion: None,
+            snapshot: Some((old_bounds, false)),
+            live: false,
+        };
+        let quad = || Item {
+            clip: Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(20.)) },
+            shape: Shape::Quad(
+                Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(20.)) },
+                Default::default(),
+                Fill::Solid(gpui::white()),
+                Default::default(),
+                gpui::white(),
+            ),
+            curve: Default::default(),
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(60.), px(60.)) }, 1.);
+        let mut batch = Batch::new(Default::default(), false);
+        batch.former = Some(&groups);
+        draw(&mut batch, &base_swap, std::iter::empty(), [0., 0.], old_bounds, |v| v, None, |_, _, _, _| {
+            super::super::super::stage(|s| s.frame.items.push(quad()));
+            Ok(())
+        }).unwrap();
+        let first = super::super::super::end();
+        groups.commit(first.frame.clone(), batch.swapped);
+
+        let resized = Swap {
+            turn: 2,
+            size: [30., 50.],
+            motion: Some(loom_render::drawing::SwapMotion {
+                movement: SwapMove::Fade,
+                progress: 0.,
+            }),
+            snapshot: Some((new_bounds, false)),
+            ..base_swap
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(60.), px(60.)) }, 1.);
+        let mut second = Batch::new(Default::default(), false);
+        second.former = Some(&groups);
+        draw(&mut second, &resized, std::iter::empty(), [0., 0.], new_bounds, |v| v, None, |_, _, _, _| Ok(())).unwrap();
+        let painted = super::super::super::end();
+        let frame = painted.frame.as_ref().unwrap();
+        let Shape::Quad(drawn, ..) = frame.items[0].shape else { panic!("expected frozen quad") };
+        assert_eq!(f32::from(drawn.size.width), 40.);
+        assert_eq!(f32::from(drawn.size.height), 20.);
     }
 }
