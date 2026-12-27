@@ -22,7 +22,7 @@ enum LoomSoftwarePasses {
 
     static func rgbaBytes(_ bitmap: Bitmap) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: bitmap.pixels.count)
-        loom_pixels_bytes(bitmap.pixels, bitmap.pixels.count, &bytes, bytes.count)
+        report(loom_pixels_bytes(bitmap.pixels, bitmap.pixels.count, &bytes, bytes.count))
         return bytes
     }
 
@@ -38,7 +38,7 @@ enum LoomSoftwarePasses {
         let look = LoomPixelBlur(radius: radius, radius_y: radiusY, left: rect.x, top: rect.y, right: rect.z, bottom: rect.w,
                                  width: Double(size.width), height: Double(size.height), scale: Double(scale),
                                  has_rect: within != nil, extends_edges: extendsEdges, linear_light: linearLight)
-        loom_pixels_blur(&bitmap.pixels, bitmap.pixels.count, bitmap.width, bitmap.height, look)
+        report(loom_pixels_blur(&bitmap.pixels, bitmap.pixels.count, bitmap.width, bitmap.height, look))
     }
 
     static func kernel(sigma: Float) -> [Float] {
@@ -53,6 +53,16 @@ enum LoomSoftwarePasses {
     }
 
     static func convolve(_ bitmap: inout Bitmap, horizontal: Bool, kernel: [Float], extendsEdges: Bool) {
-        loom_pixels_convolve(&bitmap.pixels, bitmap.pixels.count, bitmap.width, bitmap.height, horizontal, kernel, kernel.count, extendsEdges)
+        report(loom_pixels_convolve(&bitmap.pixels, bitmap.pixels.count, bitmap.width, bitmap.height, horizontal, kernel, kernel.count, extendsEdges))
     }
+
+    static func report(_ state: UInt32) {
+        #if DEBUG
+        if state != LOOM_BRIDGE_DONE { failure }
+        #endif
+    }
+
+    #if DEBUG
+    private static let failure: Void = NSLog("Loom: rust/pixels refused a blur, the picture stays as it was")
+    #endif
 }
