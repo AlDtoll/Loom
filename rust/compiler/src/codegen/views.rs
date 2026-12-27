@@ -829,7 +829,7 @@ impl Codegen<'_> {
                 ArgValue::Action(_) => None,
             };
             let Some(Value::Bool(b)) = value else {
-                return Err(error("exclusive: must be a constant Bool", Some(loc)));
+                return Err(error("exclusive: must be a constant Bool", plain[idx].loc.or(Some(loc))));
             };
             button_exclusive = b;
             plain.to_mut().remove(idx);

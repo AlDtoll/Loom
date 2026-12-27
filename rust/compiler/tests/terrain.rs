@@ -54,3 +54,23 @@ fn flight_sources_and_mouse_look_compile() {
     };
     compile("state x = 0\nRect().flightSource(id: \"tile\").onLook { x = locked ? dx : dy }", &options).unwrap();
 }
+
+#[test]
+fn rig_chains_keep_their_order_and_respect_the_model_limit() {
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::App,
+        libraries: &libraries,
+        prelude: None,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let chain = r#".springBones(["a", "b"], damping: 0.25)"#;
+    let page = |count| format!("Scene3D {{ Model(\"rig.glb\"){} }}", chain.repeat(count));
+    assert!(compile(&page(8), &options).is_ok());
+    assert_eq!(compile(&page(10), &options).err().unwrap().message, "at most 8 .springBones chains per model, got 10");
+    let missing = compile("Scene3D { Model(\"rig.glb\").lookAt(joints: [\"head\"]) }", &options).err().unwrap();
+    assert_eq!(missing.to_string(), r#"1:28: .lookAt(target: [x, y, z] or "id") needs a target"#);
+}
