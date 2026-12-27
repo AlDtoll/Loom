@@ -121,6 +121,12 @@ fn symbol(values: Values<'_>, props: &[EvaluatedProperty]) -> Option<(f64, Optio
 }
 
 impl TextHost for DesktopMeasurer {
+    fn segment_width(&mut self, label: &str, size: f32) -> Option<f64> {
+        let face = resources::Face { family: ".SystemUIFont", size, weight: 500., flags: 0, color: 255 };
+        let clusters = self.paragraphs.clusters(label, face, 0., true).ok()?;
+        Some(clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil())
+    }
+
     fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
         let face = resources::Face {
             family: ".SystemUIFont",

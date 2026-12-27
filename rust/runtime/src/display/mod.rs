@@ -30,6 +30,8 @@ pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
 mod slider;
+mod segments;
+pub use segments::SegmentTitles;
 mod toggle;
 mod infinite;
 mod spinner;

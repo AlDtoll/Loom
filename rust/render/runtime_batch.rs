@@ -7,11 +7,11 @@ use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectang
 
 pub(super) fn submit(
     frame: RuntimeFrame<'_>,
-    effects: bool,
+    batch: &mut Batch<'_>,
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
     if let Some(scene) = frame.display.drawing() {
-        return super::scene_batch::submit(frame, scene, effects);
+        return super::scene_batch::page(batch, frame, scene, Affine::IDENTITY, 1.);
     }
     let display = frame.display;
     if let Some(clip) = solid_clip {
@@ -26,9 +26,8 @@ pub(super) fn submit(
         );
         return Ok(());
     }
-    let mut batch = Batch::new(DisplayList::default(), effects);
     layers(
-        &mut batch,
+        batch,
         frame,
         super::TableRange {
             start: 0,

@@ -1,3 +1,5 @@
+#[path = "segment_titles.rs"]
+mod segment_titles;
 use super::super as host;
 use super::{
     Batch, BoxShape, Command as Draw, DisplayList, Error, Frame, Gradient, GradientPicture, Path,
@@ -91,11 +93,6 @@ struct Trace {
     verbs: Vec<u8>,
     points: Vec<f32>,
     bounds: Frame,
-}
-
-pub(super) fn submit(frame: RuntimeFrame<'_>, scene: &Scene, effects: bool) -> Result<(), Error> {
-    let mut batch = Batch::new(DisplayList::default(), effects);
-    page(&mut batch, frame, scene, Affine::IDENTITY, 1.)
 }
 
 pub(super) fn page(
@@ -1116,6 +1113,7 @@ impl Painter<'_> {
                         1.,
                     );
                 }
+                if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
                 match self.fields.get(command.instance) {
                     Some(label) if matches!(kind, Kind::TextField | Kind::SearchField) => {
                         self.content(batch, command.element, command.instance, &[label], canvas)
