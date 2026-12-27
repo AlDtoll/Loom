@@ -274,7 +274,7 @@ pub(super) struct Laid<'a> {
     marks: Vec<loom_render::inline::Mark>,
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
-    quote: Option<super::desktop_quotes::Quote<'a>>,
+    quote: Option<super::desktop_quotes::Layout>,
     height: f64,
     descent: f64,
 }
@@ -285,13 +285,17 @@ impl Laid<'_> {
         widths: &'a mut Vec<loom_render::text::MeasuredLine>,
         width: f64,
     ) -> Result<resources::Measured<'a>, Error> {
-        self.block.layout(
+        let mut measured = self.block.layout(
             widths,
             width,
             self.grid,
             loom_render::text::FirstLineIndent::new(0., width, false),
             false,
-        )
+        )?;
+        if let Some(quote) = &self.quote {
+            measured.size = quote.size;
+        }
+        Ok(measured)
     }
 }
 
@@ -369,7 +373,10 @@ pub(super) fn lay<'a>(
     }
     let mut limit = 0;
     let mut cut = Cut::End;
-    let fixed = request.font.line_height.map(|height| height.points(f64::from(font.size)));
+    let fixed = request
+        .font
+        .line_height
+        .map(|height| height.points(f64::from(font.size)));
     for p in request.properties.iter().filter(|p| p.action.is_none()) {
         let n = request
             .values
@@ -435,6 +442,10 @@ pub(super) fn lay<'a>(
         &spans,
         &rows,
     )?;
+    let line_height = fixed.unwrap_or(height);
+    let quote = quote
+        .map(|q| q.layout(&block, font, line_height, grid.advance() - line_height))
+        .transpose()?;
     Ok(Laid {
         block,
         rows,
@@ -479,16 +490,7 @@ pub(super) fn shape(
         ..
     } = &laid;
     let mut bands = if let Some(quote) = quote {
-        let line_height = fixed.unwrap_or(*height);
-        quote.place(
-            request,
-            block,
-            super::face(request)?,
-            line_height,
-            laid.grid.advance() - line_height,
-            output,
-            headers,
-        )?
+        quote.place(request, block, output)?
     } else {
         Vec::new()
     };
@@ -527,7 +529,10 @@ pub(super) fn shape(
         }
     }
     if let Some(search) = search {
-        let assets = loom_render::page_images::PageImages::resolve_inline(search.requests(request), resolve)?;
+        let assets = loom_render::page_images::PageImages::resolve_inline(
+            search.requests(request),
+            resolve,
+        )?;
         let size = measured.answer(true).size;
         let origin = search.paint([size.width, size.height], scale, &assets, output)?;
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
@@ -537,6 +542,9 @@ pub(super) fn shape(
         measured.paint_at(origin, request.alignment, request.natural, output)?;
     } else if quote.is_none() {
         measured.paint(request, output)?;
+    }
+    if let Some(header) = laid.quote.and_then(|quote| quote.header) {
+        headers.push(header);
     }
     Ok(laid.block)
 }
