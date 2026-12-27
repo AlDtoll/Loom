@@ -40,6 +40,7 @@ impl Ext for Bounds {
     }
 }
 
+#[inline(always)]
 pub(crate) fn magnitude(v: f32) -> f32 {
     if APPLE {
         v.abs()
@@ -50,30 +51,30 @@ pub(crate) fn magnitude(v: f32) -> f32 {
     }
 }
 
+#[inline(always)]
 pub(crate) fn low(a: Vec3, b: Vec3) -> Vec3 {
-    std::array::from_fn(|i| {
-        if APPLE {
-            a[i].min(b[i])
-        } else {
-            lower(a[i], b[i])
-        }
-    })
+    if APPLE {
+        [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])]
+    } else {
+        [lower(a[0], b[0]), lower(a[1], b[1]), lower(a[2], b[2])]
+    }
 }
 
+#[inline(always)]
 pub(crate) fn high(a: Vec3, b: Vec3) -> Vec3 {
-    std::array::from_fn(|i| {
-        if APPLE {
-            a[i].max(b[i])
-        } else {
-            higher(a[i], b[i])
-        }
-    })
+    if APPLE {
+        [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]
+    } else {
+        [higher(a[0], b[0]), higher(a[1], b[1]), higher(a[2], b[2])]
+    }
 }
 
+#[inline(always)]
 pub(crate) fn lower(a: f32, b: f32) -> f32 {
     if b < a { b } else { a }
 }
 
+#[inline(always)]
 pub(crate) fn higher(a: f32, b: f32) -> f32 {
     if b >= a { b } else { a }
 }
