@@ -2064,6 +2064,38 @@ fn compiled(source: &str) -> Vec<u8> {
 }
 
 #[test]
+fn a_page_with_matched_views_asks_for_the_pictures_of_a_view_that_enters_unseen() {
+    use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
+    for (matched, expected) in [(".matchedGeometry(\"mark\")", &["inside", "alone"][..]), ("", &[])] {
+        let source = format!(r##"
+state shown = false
+VStack(spacing: 0) {{
+    Rect().fill("#ff0000").frame(width: 10, height: 10){matched}
+    if shown {{
+        ZStack {{ Media("inside").frame(width: 10, height: 10) }}.transition("fade/0.4")
+        Media("alone").frame(width: 10, height: 10).transition("fade/0.4")
+    }}
+}}.frame(width: 64, height: 64)
+"##);
+        let bytes = compiled(&source);
+        let mut surface = Surface { viewport: Size { width: 64., height: 64. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        for (now, events, expected) in [
+            (1., &[][..], &[][..]),
+            (2., &[Event::Set(SlotId(0), Input::Bool(true))], expected),
+            (2.2, &[], &["inside", "alone"]),
+        ] {
+            surface.now = now;
+            let shown = page.step(events, &[], surface, &mut Room).unwrap();
+            let places = loom_render::page_paint::PagePaint::new(shown.session).presented_media_places(shown.layout, shown.display).unwrap();
+            let names: Vec<_> = places.iter().map(|place| place.slot.source.to_string()).collect();
+            assert_eq!(names, expected, "{matched} at {now}");
+            assert!(places.iter().all(|place| (place.opacity == 0.) == (now == 2.)));
+        }
+    }
+}
+
+#[test]
 fn pager_follows_the_finger_of_a_host_that_scrolls_by_itself() {
     use loom_runtime::{layout::tree::Kind, page::{Page, Scroll, Surface}};
     let source = r#"
@@ -2640,6 +2672,43 @@ ZStack(alignment: .bottom) {
     }).expect("arriving matched fill");
     assert!((frame.height - 105.).abs() < 1e-6, "got {frame:?}");
     assert!((frame.y - 95.).abs() < 1e-6, "got {frame:?}");
+}
+
+#[test]
+fn a_view_that_leaves_shrinks_around_the_center_where_it_is_shown() {
+    use loom_runtime::{page::{Page, Surface}, session::{Event, Input}};
+    for (look, center) in [
+        ("", [50., 40.]),
+        (".offset(x: 6, y: -4)", [56., 36.]),
+        (".anchor(x: 0, y: 0).scale(0.5)", [45., 35.]),
+        (".keyframes(scale: [0, 1], duration: 1)", [50., 40.]),
+        (".offset(x: 6, y: -4).keyframes(scale: [0, 1], duration: 1)", [56., 36.]),
+    ] {
+        let source = format!(r##"
+meta structuralAnimation = 0
+state shown = true
+ZStack(alignment: .topLeading) {{
+    ZStack(alignment: .topLeading) {{
+        if shown {{
+            Rect().fill("#ff0000").frame(width: 20, height: 20){look}.transition("|shrink@0.5/1/linear")
+        }}
+    }}.frame(width: 40, height: 40).margin(leading: 40, top: 30)
+}}.frame(width: 100, height: 100)
+"##);
+        let bytes = compiled(&source);
+        let mut surface = Surface { viewport: Size { width: 100., height: 100. }, now: 1., ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        surface.now = 1.5;
+        page.step(&[], &[], surface, &mut Room).unwrap();
+        page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+        surface.now = 1.75;
+        let shown = page.step(&[], &[], surface, &mut Room).unwrap();
+        let [sample] = &shown.display.drawing().unwrap().exits.samples[..] else { panic!("{look}") };
+        let frame = sample.frame;
+        assert!(sample.pose.scale < 1., "{look}");
+        assert_eq!([frame.x + frame.width / 2., frame.y + frame.height / 2.], center, "{look}");
+        assert_eq!(sample.zoom, look.contains("keyframes").then_some((1.5, center)), "{look}");
+    }
 }
 
 #[test]
