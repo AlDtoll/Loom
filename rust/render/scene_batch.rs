@@ -716,6 +716,16 @@ impl Painter<'_> {
                     }
                 }
                 clipped(batch, canvas, shape(shell), |batch| {
+                    let mut canvas = canvas;
+                    if let Some(layout) = self.layout
+                        && layout.layout.tree.nodes.get(command.element as usize)
+                            .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll))
+                    {
+                        let offset = layout.layout.tree.offset(command.element);
+                        let scale = stage(|s| f64::from(s.scale));
+                        let [x, y] = loom_render::clip::scroll_shift(canvas.t, [offset.x, offset.y], scale);
+                        canvas.t = moved(x, y).then(canvas.t);
+                    }
                     super::exit_groups::clipped(batch, self.scene, command.element, body, |batch, range| self.walk(batch, range, canvas))
                 })?;
             }

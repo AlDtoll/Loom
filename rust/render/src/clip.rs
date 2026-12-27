@@ -295,3 +295,24 @@ impl BoxShape {
         shape
     }
 }
+
+pub fn scroll_shift(t: crate::geometry::Affine, offset: [f64; 2], backing: f64) -> [f64; 2] {
+    let delta = |value: f64, zoom: f64| {
+        let pixels = zoom * backing;
+        if t.straight() && pixels > 0. && (value * pixels).is_finite() {
+            value - (value * pixels).round() / pixels
+        } else {
+            0.
+        }
+    };
+    [delta(offset[0], t.a), delta(offset[1], t.d)]
+}
+
+#[test]
+fn scroll_displacement_snaps_after_zoom_without_rounding_the_parent() {
+    use crate::geometry::Affine;
+    let zoom = Affine { a: 1.125, d: 0.75, tx: 0.25, ..Affine::IDENTITY };
+    assert_eq!(scroll_shift(zoom, [4., -2.], 1.), [4. - 5. / 1.125, -2. + 2. / 0.75]);
+    assert_eq!(scroll_shift(zoom, [4., -2.], 2.), [0., 0.]);
+    assert_eq!(scroll_shift(Affine { b: 1., ..zoom }, [4., -2.], 1.), [0., 0.]);
+}
