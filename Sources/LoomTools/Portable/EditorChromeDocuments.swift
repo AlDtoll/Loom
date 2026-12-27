@@ -650,7 +650,7 @@ enum EditorChromeDocuments {
     VStack(spacing: 0, alignment: .leading) {
         HStack(spacing: 8) {
             Image("magnifyingglass").frame(width: 16, height: 16).color(.secondary)
-            TextField(placeholder, text: $query).font(size: 14).color(.text).background(.clear).fillWidth().grow(1)
+            TextField(placeholder, text: $query).font(size: 14).color(.text).background("#00000000").fillWidth().grow(1)
                 .onChange { emit("query", newValue) }.onTap { emit("confirm") }.accessibilityLabel(placeholder).id("palette.search")
             Text("ESC").font(size: 9.5, weight: .semibold).monospaced().color(.muted)
         }.padding(h: 14).frame(height: 44).fillWidth()
@@ -662,7 +662,7 @@ enum EditorChromeDocuments {
                 Text(emptyTitle).font(size: 13, weight: .semibold).color(.text)
                 Text(emptyHint).font(size: 11.5).color(.secondary)
                 Spacer()
-            }.fillWidth().fillHeight()
+            }.fillWidth().fillHeight().background(.background)
         } else {
             ScrollView {
                 VStack(spacing: 2, alignment: .leading) {
@@ -692,7 +692,7 @@ enum EditorChromeDocuments {
                             .id("pal.\(idx)")
                     }
                 }.padding(6).fillWidth()
-            }.fillWidth().fillHeight()
+            }.fillWidth().fillHeight().background(.background)
         }
     }.fillWidth().fillHeight().background(.clear)
     """#

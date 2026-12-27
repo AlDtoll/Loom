@@ -2634,6 +2634,7 @@ final class EditorPalettePanel: NSObject {
         effect.layer?.borderColor = NSColor.loomSeparator.withAlphaComponent(0.75).cgColor
 
         listHost.loomView.routesShortcutKeys = true
+        listHost.loomView.backgroundToken = "clear"
         listHost.onEmit = { [weak self] name, args in self?.receive(name, args) }
         listHost.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(listHost)
