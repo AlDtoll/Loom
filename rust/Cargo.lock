@@ -184,6 +184,7 @@ dependencies = [
  "loom-raster-3d",
  "loom-runtime",
  "loom-terrain-particles",
+ "loom-wire-bytes",
 ]
 
 [[package]]

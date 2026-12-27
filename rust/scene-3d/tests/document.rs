@@ -478,3 +478,37 @@ fn testTapsNameTheNodeOrTheGround() {
     assert_eq!(scene.pointer_hit([35., 50.], true).unwrap().0, "left");
     assert_eq!(scene.pointer_hit([65., 50.], true).unwrap().0, "");
 }
+
+#[test]
+fn scene_uploads_packed_and_dynamic_meshes_and_rejects_invalid_indices() {
+    let document = compile(
+        r#"
+state x = 1
+Scene3D(shadows: false) {
+    Mesh(geometry: ["positions": [0,0,0, 1,0,0, 0,1,0]])
+    Mesh(geometry: ["positions": [0,0,0, x,0,0, 0,1,0], "indices": [0,1,2]])
+    Mesh(geometry: ["positions": [0,0,0, x,0,0, 0,1,0], "indices": [0,1,3]])
+}.frame(width: 64, height: 64)
+"#,
+    );
+    assert!(document.windows(11).any(|s| s == b"loom.mesh1:"));
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(frame.picture.instances.len(), 2);
+    for instance in &frame.picture.instances {
+        assert_eq!(instance.mesh.indices(), &[0, 1, 2]);
+        assert_eq!(instance.mesh.vertices()[0].normal, [0., 0., 1.]);
+    }
+}

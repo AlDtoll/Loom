@@ -1,3 +1,4 @@
+mod geometry;
 mod navigation;
 use super::*;
 use loom_runtime::layout::style::key;
@@ -239,7 +240,7 @@ struct CachedVoxel {
 pub struct DocumentScene {
     grid_sources: navigation::GridSources,
     voxel_cache: std::collections::VecDeque<CachedVoxel>,
-    voxel_slots: HashMap<u64, u32>,
+    mesh_slots: HashMap<u64, u32>,
     free_meshes: Vec<u32>,
     next_mesh: u32,
     model_names: HashMap<String, u32>,
@@ -305,7 +306,7 @@ impl DocumentScene {
         Self {
             grid_sources: Default::default(),
             voxel_cache: Default::default(),
-            voxel_slots: Default::default(),
+            mesh_slots: Default::default(),
             free_meshes: Vec::new(),
             next_mesh: 4,
             model_names: HashMap::new(),
@@ -372,8 +373,8 @@ impl DocumentScene {
         self.geometry[index] = Some(b);
         Ok((index as u32, b))
     }
-    fn release_voxel(&mut self, key: u64) {
-        if let Some(slot) = self.voxel_slots.remove(&key) {
+    fn release_mesh(&mut self, key: u64) {
+        if let Some(slot) = self.mesh_slots.remove(&key) {
             self.driver.mesh(slot, None);
             self.free_meshes.push(slot);
         }
@@ -429,8 +430,13 @@ impl DocumentScene {
             });
             self.voxel_cache.len() - 1
         };
+        let slot = self.mesh_slot(key)?;
         let asset = self.voxel_cache.get(index)?;
-        let slot = if let Some(&slot) = self.voxel_slots.get(&key) {
+        self.driver.mesh(slot, Some(&asset.mesh));
+        Some((slot, asset.bounds))
+    }
+    fn mesh_slot(&mut self, key: u64) -> Option<u32> {
+        let slot = if let Some(&slot) = self.mesh_slots.get(&key) {
             slot
         } else {
             let n = if let Some(n) = self.free_meshes.pop() {
@@ -440,11 +446,20 @@ impl DocumentScene {
                 self.next_mesh = n.checked_add(1)?;
                 n
             };
-            self.voxel_slots.insert(key, n);
+            self.mesh_slots.insert(key, n);
             n
         };
-        self.driver.mesh(slot, Some(&asset.mesh));
-        Some((slot, asset.bounds))
+        Some(slot)
+    }
+    fn upload(&mut self, key: u64, data: Mesh) -> Option<(u32, Bounds)> {
+        let bounds = Bounds {
+            lo: data.lo,
+            hi: data.hi,
+        };
+        let mesh = generated_mesh(data, self.trust).ok()?;
+        let slot = self.mesh_slot(key)?;
+        self.driver.mesh(slot, Some(&mesh));
+        Some((slot, bounds))
     }
     fn read(
         &mut self,
@@ -474,8 +489,10 @@ impl DocumentScene {
             light: None,
         };
         let color = r.color(r.get("color"), u32::MAX);
-        if r.text("kind") != Some("voxels") {
-            self.release_voxel(element.key);
+        let custom = r.text("kind") == Some("mesh")
+            && !matches!(r.get("geometry"), None | Some(Value::Null));
+        if !custom && r.text("kind") != Some("voxels") {
+            self.release_mesh(element.key);
         }
         match r.text("kind").unwrap_or("group") {
             "group" | "navgrid" => (),
@@ -511,19 +528,19 @@ impl DocumentScene {
                     );
                 }
             }
-            kind @ ("voxels" | "mesh")
-                if r.get("geometry").unwrap_or(Value::Null) == Value::Null =>
-            {
+            kind @ ("voxels" | "mesh") => {
                 let geometry = if kind == "voxels" {
                     self.voxel(
                         element.key,
                         Record::new(r.values, r.get("model").unwrap_or(Value::Null)),
                     )
+                } else if custom {
+                    geometry::custom(r).and_then(|data| self.upload(element.key, data))
                 } else {
                     Some(self.primitive(r.text("shape").unwrap_or("box"))?)
                 };
                 let Some((mesh, b)) = geometry else {
-                    self.release_voxel(element.key);
+                    self.release_mesh(element.key);
                     return Ok(item);
                 };
                 item.node.shape = Some(b);
@@ -899,13 +916,13 @@ impl DocumentScene {
                 }
             }
             let expired: Vec<u64> = self
-                .voxel_slots
+                .mesh_slots
                 .keys()
                 .copied()
                 .filter(|k| !next.contains_key(k))
                 .collect();
             for key in expired {
-                self.release_voxel(key);
+                self.release_mesh(key);
             }
             std::mem::swap(&mut self.scope, &mut self.next);
         }
