@@ -1,7 +1,7 @@
 use super::{Input, Item, Reader, Result, Session, instance};
 use loom_runtime::controls::{
     actions::{Actions, Tap},
-    batch::{Controls, Input as KeyInput, TimedInput},
+    batch::{Change, Controls, Input as KeyInput, TimedInput},
     widgets::Kind,
 };
 use loom_runtime::{controls::page::ControlPage, identity::InstanceId, layout::page::PageLayout};
@@ -29,6 +29,27 @@ impl KeyboardOutline {
                 {
                     let i = instance(session, input.text(first)?)?;
                     self.focused = session.instances().get(i as usize).map(|n| n.identity);
+                    self.controls
+                        .sync(session, page)
+                        .map_err(|e| format!("focus scene: {e:?}"))?;
+                    if let Some(scene) = self.controls.scene() {
+                        session
+                            .project(|s| {
+                                Actions::default()
+                                    .dispatch(
+                                        s,
+                                        &scene.targets,
+                                        &[Change::Focus(Some(i))],
+                                        |_, _, _| Tap {
+                                            local: Default::default(),
+                                            window: Default::default(),
+                                            modifiers: 0,
+                                        },
+                                    )
+                                    .map(|_| ())
+                            })
+                            .map_err(|e| format!("field focus: {e:?}"))?;
+                    }
                 }
             }
             "observe" => {
@@ -105,7 +126,7 @@ impl KeyboardOutline {
         if focus.is_none() {
             self.focused = None;
         }
-        page.focus_outline(session, focus, &mut self.controls)
+        page.focus_outline_in_window(session, focus, &mut self.controls, false)
             .map_err(|e| format!("focus outline: {e:?}"))
     }
 }

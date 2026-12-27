@@ -581,7 +581,7 @@ impl<'doc> Page<'doc> {
             ..crate::display::Stage::at(surface.now)
         };
         if let Some(state) = &mut self.interaction {
-            self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field)?;
+            self.layout.focus_outline_at(&self.session, state.controls.focus, &mut state.view, surface.now, field, None)?;
         }
         if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display) {
             self.display.append_field_labels(&self.layout, &self.session)?;

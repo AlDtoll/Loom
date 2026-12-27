@@ -30,7 +30,17 @@ impl PageLayout {
         focus: Option<u32>,
         controls: &mut ControlPage,
     ) -> Result<()> {
-        self.focus_outline_at(session, focus, controls, 0., None)
+        self.focus_outline_at(session, focus, controls, 0., None, None)
+    }
+
+    pub fn focus_outline_in_window(
+        &mut self,
+        session: &Session<'_>,
+        focus: Option<u32>,
+        controls: &mut ControlPage,
+        key_window: bool,
+    ) -> Result<()> {
+        self.focus_outline_at(session, focus, controls, 0., None, Some(key_window))
     }
 
     pub fn field_time(&self) -> Option<f64> {
@@ -51,6 +61,7 @@ impl PageLayout {
         controls: &mut ControlPage,
         time: f64,
         update: Option<FieldUpdate<'_>>,
+        window: Option<bool>,
     ) -> Result<()> {
         let mut next = None;
         if let Some(instance) = focus
@@ -62,7 +73,7 @@ impl PageLayout {
                 && !target.control.disabled
             {
                 if target.control.kind == Kind::Field {
-                    return self.focus_field(session, instance, time, update);
+                    return self.focus_field(session, instance, time, update, window);
                 }
                 if let Some(ring) = scene.ring(instance, self.paint(element).radius, |id| {
                     scene.focus_frame(id)
@@ -85,6 +96,7 @@ impl PageLayout {
         instance: u32,
         time: f64,
         update: Option<FieldUpdate<'_>>,
+        window: Option<bool>,
     ) -> Result<()> {
         let node = &session.instances()[instance as usize];
         let props = node
@@ -110,7 +122,7 @@ impl PageLayout {
             _ => None,
         };
         let update = update.filter(|u| u.identity == identity);
-        let key_window = update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window);
+        let key_window = window.unwrap_or_else(|| update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window));
         let source = update.filter(|u| u.edit.committed_text() == text);
         let edit = if let Some(source) = source {
             source.edit.for_display()
