@@ -3251,6 +3251,7 @@ dependencies = [
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-vectors",
 ]
 
 [[package]]
