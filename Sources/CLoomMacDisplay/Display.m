@@ -191,7 +191,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || (s->kind >= 25 && s->kind <= 27);
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 33 || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
@@ -457,6 +457,36 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             shape.lineDashPattern = dash;
             shape.lineCap = @[kCALineCapButt,kCALineCapRound,kCALineCapSquare][(s->flags >> 4) & 3];
             shape.lineJoin = @[kCALineJoinMiter,kCALineJoinRound,kCALineJoinBevel][(s->flags >> 6) & 3];
+            break;
+        }
+        case 33: {
+            CAGradientLayer *mask = (CAGradientLayer *)layer.mask ?: CAGradientLayer.layer;
+            mask.startPoint = CGPointMake(0, 0.5);
+            mask.endPoint = CGPointMake(1, 0.5);
+            mask.colors = @[(__bridge id)[NSColor colorWithWhite:0 alpha:s->color[0]].CGColor,
+                            (__bridge id)[NSColor colorWithWhite:0 alpha:s->color[1]].CGColor,
+                            (__bridge id)[NSColor colorWithWhite:0 alpha:s->color[2]].CGColor];
+            mask.locations = @[@(s->radii[0]), @(s->radii[1]), @(s->radii[2])];
+            CABasicAnimation *motion;
+            if (s->flags == 2) {
+                mask.frame = bounds;
+                motion = [CABasicAnimation animationWithKeyPath:@"locations"];
+                motion.fromValue = @[@(s->args[0]), @(s->args[1]), @(s->args[2])];
+                motion.toValue = @[@(s->args[3]), @(s->args[4]), @(s->args[5])];
+            } else {
+                mask.bounds = CGRectMake(0,0,s->args[2],s->args[3]);
+                mask.position = CGPointMake(s->args[0],s->args[1]);
+                motion = [CABasicAnimation animationWithKeyPath:@"position.x"];
+                motion.additive = YES;
+                motion.fromValue = @0;
+                motion.toValue = @(s->args[4]);
+            }
+            motion.duration = s->radii[3];
+            motion.timingFunction = [CAMediaTimingFunction functionWithName:s->flags ? kCAMediaTimingFunctionEaseInEaseOut : kCAMediaTimingFunctionEaseOut];
+            motion.repeatCount = INFINITY;
+            motion.removedOnCompletion = NO;
+            [mask addAnimation:motion forKey:@"sweep"];
+            layer.mask = mask;
             break;
         }
         case 19: {

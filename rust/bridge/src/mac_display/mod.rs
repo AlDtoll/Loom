@@ -1,7 +1,7 @@
 mod border;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{AlphaFilter, Effect, Mixing, Op, Scene, Shell, Step};
+use loom_runtime::display::{AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Scene, Shell, Step};
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
@@ -22,6 +22,33 @@ impl Style {
     fn rect(&mut self, r: Frame) {
         self.frame = [r.x, r.y, r.width, r.height];
     }
+    fn moving_mask(&mut self, bounds: Frame, operand: &MaskOperand) -> Option<()> {
+        self.kind = 33;
+        self.rect(bounds);
+        match operand {
+            MaskOperand::Sweep { thinking, band, alpha, period } => {
+                let default = if *thinking { bounds.width.max(80.) } else { 80. };
+                let band = band.unwrap_or(default).max(1.);
+                let travel = bounds.width + band;
+                let width = bounds.width + 2. * travel;
+                let dip = if width > 0. { band / 2. / width } else { 0. };
+                self.color = [1., alpha.clamp(0., 1.), 1., 1.];
+                self.radii = [0.5 - dip, 0.5, 0.5 + dip, period.clamp(0.05, 60.)];
+                self.args = [bounds.x - band / 2., bounds.y + bounds.height / 2.,
+                             width, bounds.height, travel, 0.];
+                self.flags = u32::from(*thinking);
+            }
+            MaskOperand::Shimmer => {
+                self.color = [0.35, 1., 0.35, 1.];
+                self.radii = [0., 0.15, 0.3, 1.6];
+                self.args = [-0.6, -0.3, 0., 1., 1.3, 1.6];
+                self.flags = 2;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
     fn shell(&mut self, s: Shell) {
         self.rect(s.frame);
         self.radii = s.radii;
@@ -203,6 +230,7 @@ impl Presenter {
             return None;
         }
         if !scene.missing.is_empty() {
+            const MASK: u16 = 79;
             const PARTICLES: u16 = 82;
             const SHADER: u16 = 135;
             let native: std::collections::HashSet<_> = scene
@@ -211,6 +239,10 @@ impl Presenter {
                 .filter_map(|cmd| match cmd.step {
                     Step::Control { kind: Kind::Particles, .. } => Some((cmd.element, PARTICLES)),
                     Step::Shader { .. } => Some((cmd.element, SHADER)),
+                    Step::Group {
+                        effect: Effect::Mask { kind: MaskKind::Sweep | MaskKind::Shimmer, .. },
+                        ..
+                    } => Some((cmd.element, MASK)),
                     _ => None,
                 })
                 .collect();
@@ -483,7 +515,9 @@ impl Presenter {
                             operand,
                             stencil,
                         } => {
-                            if kind == loom_runtime::display::MaskKind::Content {
+                            if matches!(kind, MaskKind::Sweep | MaskKind::Shimmer) {
+                                style.moving_mask(bounds, scene.masks.get(operand as usize)?)?;
+                            } else if kind == MaskKind::Content {
                                 style.kind = 19;
                                 style.rect(bounds);
                                 stencil_starts.insert(tree.nodes.len(), stencil as usize);
@@ -938,4 +972,33 @@ fn mac_path_clears_malformed_geometry_but_keeps_the_byte_limit() {
     assert_eq!(mac_path(&path).map(|rows| rows.len()), Some(2));
     path.push(' ');
     assert_eq!(mac_path(&path), None);
+}
+
+#[test]
+fn mac_moving_mask_geometry_and_limits() {
+    let bounds = Frame { x: 7., y: 13., width: 120., height: 30. };
+    let mut style = Style::default();
+    let pending = MaskOperand::Sweep {
+        thinking: false, band: None, alpha: 0.3, period: 1.,
+    };
+    assert_eq!(style.moving_mask(bounds, &pending), Some(()));
+    assert_eq!(style.args, [-33., 28., 520., 30., 200., 0.]);
+    assert_eq!(style.radii, [0.5 - 40. / 520., 0.5, 0.5 + 40. / 520., 1.]);
+    let thinking = MaskOperand::Sweep {
+        thinking: true, band: None, alpha: 2., period: -1.,
+    };
+    assert_eq!(style.moving_mask(bounds, &thinking), Some(()));
+    assert_eq!(style.args, [-53., 28., 600., 30., 240., 0.]);
+    assert_eq!(style.color[1], 1.);
+    assert_eq!(style.radii[3], 0.05);
+    let narrow = MaskOperand::Sweep {
+        thinking: true, band: Some(0.5), alpha: -1., period: 61.,
+    };
+    assert_eq!(style.moving_mask(bounds, &narrow), Some(()));
+    assert_eq!(style.args, [6.5, 28., 362., 30., 121., 0.]);
+    assert_eq!(style.color[1], 0.);
+    assert_eq!(style.radii[3], 60.);
+    assert_eq!(style.moving_mask(bounds, &MaskOperand::Shimmer), Some(()));
+    assert_eq!(style.radii, [0., 0.15, 0.3, 1.6]);
+    assert_eq!(style.args, [-0.6, -0.3, 0., 1., 1.3, 1.6]);
 }
