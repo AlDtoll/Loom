@@ -254,7 +254,8 @@ impl PageLayout {
             let node = self.layout.tree.n(layer.element);
             let paint = &self.paints[layer.element as usize];
             matches!(node.kind, Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
-                || (node.kids.count != 0 && paint.radius > 0. && self.clips_children(layer.element, node.kind))
+                || (node.kids.count != 0 && (paint.opacity != 1.
+                    || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))
         }) {
             return flat || drawing.is_some();
         }
