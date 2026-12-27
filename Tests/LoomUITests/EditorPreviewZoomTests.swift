@@ -12,6 +12,7 @@ final class EditorPreviewZoomTests: XCTestCase {
         for zoom: CGFloat in [1.0, 0.5, 1.15, 2.0] {
             fixture.canvas.stage.zoom = zoom
             fixture.canvas.layoutSubtreeIfNeeded()
+            XCTAssertNil(fixture.view.superview?.layer?.mask, "the clip belongs outside the zoomed space")
             fixture.view.runtime.set("presses", .int(0))
             fixture.view.updateNow()
             let frame = try rightButtonFrame(in: fixture.view)

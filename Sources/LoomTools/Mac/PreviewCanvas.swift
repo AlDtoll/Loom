@@ -177,6 +177,7 @@ final class PreviewCanvas: NSView {
             if oldValue.picking, !stage.picking { onHover?(nil) }
         }
     }
+    private let slot = FlippedStageView()
     private let zoomHost = FlippedStageView()
     private var eventMonitor: Any?
 
@@ -194,7 +195,8 @@ final class PreviewCanvas: NSView {
         super.init(frame: frameRect)
         zoomHost.wantsLayer = true
         host.loomView.acceptsFocus = false
-        host.loomView.media = { [zoomHost] _, _ in LoomHostedControl(zoomHost) }
+        slot.addSubview(zoomHost)
+        host.loomView.media = { [slot] _, _ in LoomHostedControl(slot) }
         host.onEmit = { [weak self] name, args in self?.receive(name, args) }
         addSubview(host)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .mouseMoved, .leftMouseDown]) { [weak self] event in
@@ -220,6 +222,7 @@ final class PreviewCanvas: NSView {
         host.frame = bounds
         for (name, value) in stage.values(dark: effectiveAppearance.loomIsDark) { host.set(name, value) }
         host.flush()
+        zoomHost.frame = slot.bounds
         zoomHost.bounds = stage.layout.bodyBounds
         preview?.frame = stage.layout.preview
     }
