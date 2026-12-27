@@ -453,10 +453,10 @@ impl Movers {
         self.motions.get(&e).filter(|m| m.paint == self.paint)?.path.as_ref()?.shown.as_ref()
     }
 
-    pub(super) fn opacity_track(&self, e: u32) -> Option<Playing> {
+    pub(super) fn channel_track(&self, e: u32, channel: Channel) -> Option<Playing> {
         let motion = self.motions.get(&e).filter(|motion| motion.paint == self.paint)?;
         let playing = motion.playing.as_ref()?;
-        playing.has(|c| c == Channel::Opacity).then(|| playing.clone())
+        playing.has(|c| c == channel).then(|| playing.clone())
     }
 
     pub fn shown(&self, e: u32) -> Option<Shown> {

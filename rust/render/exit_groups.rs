@@ -175,11 +175,20 @@ impl Groups {
                 if blur {
                     soft::loom_blur_begin();
                 }
+                let zoom = sample.zoom.filter(|(factor, _)| {
+                    *factor != 1.
+                        && items.iter().all(|i| {
+                            matches!(i.shape, Shape::Quad(..) | Shape::Text(..) | Shape::Image(_))
+                        })
+                });
                 let replay = |opacity: f64| {
                     stage(|s| {
                         let mut fades = source.fades.iter().peekable();
                         for (index, item) in source.items.clone().zip(items) {
                             let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
+                            if let Some((factor, center)) = zoom {
+                                rescale(&mut shape, factor, center);
+                            }
                             while fades.peek().is_some_and(|(span, _)| span.end <= index) {
                                 fades.next();
                             }
@@ -242,6 +251,35 @@ impl Groups {
             }
         }
         Ok(())
+    }
+}
+
+fn rescale(shape: &mut Shape, factor: f64, [cx, cy]: [f64; 2]) {
+    use gpui::{Bounds, Pixels, px};
+    let place = |value: f32, anchor: f64| (anchor + (f64::from(value) - anchor) * factor) as f32;
+    let scaled = |bounds: &mut Bounds<Pixels>| {
+        bounds.origin.x = px(place(bounds.origin.x.into(), cx));
+        bounds.origin.y = px(place(bounds.origin.y.into(), cy));
+        bounds.size.width *= factor as f32;
+        bounds.size.height *= factor as f32;
+    };
+    match shape {
+        Shape::Quad(bounds, radii, _, edges, _) => {
+            scaled(bounds);
+            *radii *= factor as f32;
+            *edges *= factor as f32;
+        }
+        Shape::Image(image) => {
+            scaled(&mut image.bounds);
+            scaled(&mut image.image);
+            image.radii *= factor as f32;
+        }
+        Shape::Text(_, _, x, baseline, scale, _, _, _) => {
+            *x = place(*x, cx);
+            *baseline = place(*baseline, cy);
+            *scale *= factor as f32;
+        }
+        _ => {}
     }
 }
 

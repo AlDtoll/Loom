@@ -1,5 +1,8 @@
 use super::{Departure, FRAME, Grid, InstanceId, Kind, NIL, PageLayout, Size, Stage};
-use crate::display::ExitOpacity;
+use crate::display::{
+    ExitOpacity,
+    keyframes::{Channel, ExitScale},
+};
 use crate::{
     display::{Command, Effect, Step},
     model::Frame,
@@ -14,6 +17,7 @@ type Host = Option<(u32, u64)>;
 
 pub struct Source {
     pub scope: usize,
+    scale: Option<ExitScale>,
     host: Host,
     parent: Host,
     pub fades: Vec<(Range<usize>, ExitOpacity)>,
@@ -27,6 +31,7 @@ pub struct Source {
 
 #[derive(Clone, Copy)]
 pub struct Sample {
+    pub zoom: Option<(f64, [f64; 2])>,
     pub host: Option<u32>,
     pub time: f64,
     pub id: u64,
@@ -39,7 +44,7 @@ pub struct Sample {
 pub struct ExitGroups {
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
-    active: Vec<HostedExit<(u32, Frame, bool, Host, Host)>>,
+    active: Vec<HostedExit<(u32, Frame, bool, Host, Option<ExitScale>, Host)>>,
     screen: Option<(InstanceId, Size, Grid)>,
     time: f64,
 }
@@ -47,6 +52,38 @@ pub struct ExitGroups {
 impl PageLayout {
     pub(crate) fn has_exit_styles(&self) -> bool {
         !self.entrances.styles.is_empty()
+    }
+
+    fn exit_scale(&self, command: &Command, element: u32, time: f64) -> Option<ExitScale> {
+        let Step::Group {
+            effect: Effect::Transform(t),
+            ..
+        } = command.step
+        else {
+            return None;
+        };
+        if command.element != element
+            || t.a <= 0.
+            || t.a != t.d
+            || t.b != 0.
+            || t.c != 0.
+            || self
+                .effects
+                .get(&element)?
+                .motions
+                .as_ref()?
+                .scrub
+                .is_some()
+        {
+            return None;
+        }
+        let track = self.movers.channel_track(element, Channel::Scale)?;
+        let frame = self.layout.tree.n(element).frame;
+        let center = [
+            t.tx + t.a * (frame.x + frame.width / 2.),
+            t.ty + t.d * (frame.y + frame.height / 2.),
+        ];
+        ExitScale::capture(track, time, center)
     }
 
     fn exit_fade(&self, commands: &[Command], time: f64) -> Option<ExitOpacity> {
@@ -66,7 +103,7 @@ impl PageLayout {
         {
             return None;
         }
-        let track = self.movers.opacity_track(leaf.element)?;
+        let track = self.movers.channel_track(leaf.element, Channel::Opacity)?;
         ExitOpacity::capture(track, time)
     }
 
@@ -132,6 +169,7 @@ impl ExitGroups {
                 source.frame,
                 source.departure.sinks,
                 source.host,
+                source.scale,
                 source.parent,
             );
             if let Some(exit) = HostedExit::start(source.departure, data, now) {
@@ -141,21 +179,25 @@ impl ExitGroups {
         self.active.retain_mut(|exit| {
             let id = exit.id();
             let mut gone = true;
-            exit.sample(now, |&(element, frame, sinks, host, owner), pose| {
-                gone = !page.present(element, id)
-                    && owner.is_none_or(|(parent, key)| page.present(parent, key))
-                    && host.is_none_or(|(parent, key)| page.present(parent, key));
-                if gone && pose.opacity > 0. && pose.scale > 0. {
-                    self.samples.push(Sample {
-                        host: host.map(|(e, _)| e),
-                        time: now,
-                        id,
-                        frame,
-                        pose,
-                        sinks,
-                    });
-                }
-            }) && gone
+            exit.sample(
+                now,
+                |&(element, frame, sinks, host, ref zoom, owner), pose| {
+                    gone = !page.present(element, id)
+                        && owner.is_none_or(|(parent, key)| page.present(parent, key))
+                        && host.is_none_or(|(parent, key)| page.present(parent, key));
+                    if gone && pose.opacity > 0. && pose.scale > 0. {
+                        self.samples.push(Sample {
+                            host: host.map(|(e, _)| e),
+                            zoom: zoom.as_ref().and_then(|scale| scale.sample(now)),
+                            time: now,
+                            id,
+                            frame,
+                            pose,
+                            sinks,
+                        });
+                    }
+                },
+            ) && gone
         });
         if !self.active.is_empty() {
             *wake = Some(wake.map_or(FRAME, |t| t.min(FRAME)));
@@ -216,9 +258,14 @@ impl ExitGroups {
                 };
                 if let Some(departure) = page.departure(i, i, 0.) {
                     self.sources.push(Source {
+                        scale: page.exit_scale(command, element, now),
                         scope: first,
                         host,
-                        parent: page.layout.tree.host(element).map(|e| (e, page.identity(e).0)),
+                        parent: page
+                            .layout
+                            .tree
+                            .host(element)
+                            .map(|e| (e, page.identity(e).0)),
                         fades: fade.into_iter().collect(),
                         id: departure.element.0,
                         start,
