@@ -8,9 +8,7 @@ pub struct RoundedRect {
 }
 
 pub fn is_fractional(layout: &crate::runtime::PageLayout, element: u32) -> bool {
-    let tree = &layout.layout.tree;
-    tree.nodes.get(element as usize).is_some()
-        && tree.style(element).has(loom_runtime::layout::style::flag::FRACTIONAL)
+    layout.is_fractional(element)
 }
 
 pub fn fractional_layer(layout: &crate::runtime::PageLayout, element: u32, bounds: Frame, scale: f64) -> bool {

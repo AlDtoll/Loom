@@ -824,6 +824,12 @@ impl PageLayout {
         base
     }
 
+    pub fn is_fractional(&self, element: u32) -> bool {
+        self.layout.tree.nodes.get(element as usize).is_some_and(|node| {
+            self.layout.tree.style(element).has(flag::FRACTIONAL) && self.needs_layer(element, node.kind, node.frame)
+        })
+    }
+
     pub fn element_needs_layer(&self, element: u32) -> bool {
         self.layout.tree.nodes.get(element as usize).is_some_and(|node| self.needs_layer(element, node.kind, node.frame))
     }
@@ -891,7 +897,7 @@ impl PageLayout {
     pub fn fractional_origin(&self, element: u32, origin: [f64; 2]) -> Option<[f64; 2]> {
         let tree = &self.layout.tree;
         let node = tree.nodes.get(element as usize)?;
-        if !tree.style(element).has(flag::FRACTIONAL) {
+        if !self.is_fractional(element) {
             return None;
         }
         let mut base = [origin[0] - node.frame.x, origin[1] - node.frame.y];
@@ -1068,7 +1074,7 @@ impl Traversal<'_> {
         let paint = &self.paints[e as usize];
         if matches!(self, Self::Layout(_))
             && !scope.shifted
-            && !self.layout.tree.style(e).has(flag::FRACTIONAL)
+            && !self.is_fractional(e)
             && (kind.transparent() || matches!(kind, Kind::HStack | Kind::VStack | Kind::ZStack | Kind::Spacer)
                 || leaf && matches!(kind, Kind::Text | Kind::Image))
             && !paint.clips && !paint.insets && paint.opacity == 1. && paint.border == 0.
@@ -1266,7 +1272,7 @@ impl Traversal<'_> {
         let pose = self.row_flight(e).map(|r| Affine::moved(r.offset(),0.)).map_or(pose,|shift|Some(pose.map_or(shift,|t|t.then(shift))));
         let mut t = scope.t;
         let scale = grid.backing.max(1.);
-        let is_fractional = !transparent && self.layout.tree.style(e).has(flag::FRACTIONAL);
+        let is_fractional = !transparent && self.is_fractional(e);
         if is_fractional && !scope.shifted && is_even_affine(t)
             && let Some([bx, by]) = self.fractional_origin(e, [frame.x, frame.y])
         {

@@ -1904,6 +1904,22 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn only_an_element_with_a_layer_keeps_a_place_between_pixels() {
+    use loom_runtime::page::{Page, Surface};
+    for (paint, expected) in [("", false), (".background(\"#00ff00\")", true), (".opacity(0.5)", true)] {
+        let source = format!(
+            "ZStack(alignment: .topLeading) {{\n    ZStack {{ Circle().frame(width: 3, height: 3) }}.margin(leading: 5.3){paint}.pixelSnap(false)\n}}.frame(width: 40, height: 40)\n"
+        );
+        let bytes = compiled(&source);
+        let surface = Surface { viewport: Size { width: 40., height: 40. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let layout = page.snapshot().unwrap().layout;
+        let found = (0..layout.layout.tree.nodes.len() as u32).any(|e| loom_render::clip::is_fractional(layout, e));
+        assert_eq!(found, expected, "{paint}");
+    }
+}
+
+#[test]
 fn shadow_opacity_uses_single_precision_like_swift() {
     use loom_render::runtime::packed;
     use loom_runtime::{
