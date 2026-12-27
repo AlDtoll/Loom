@@ -718,6 +718,16 @@ fn anchor(fields: &Fields<'_>, value: Input<'_>) -> Result<Anchor> {
     Ok(Anchor::Edge { across, down })
 }
 
+fn has_text(values: Values<'_>, props: &[EvaluatedProperty]) -> bool {
+    const TEXTS: [u16; 4] = [0, 37, 67, 244];
+    const SPANS: u16 = 125;
+    props.iter().filter(|p| p.action.is_none()).any(|p| match p.value {
+        Value::Null => false,
+        Value::String(id) if TEXTS.contains(&p.key) => values.string(id).is_ok_and(|text| !text.is_empty()),
+        _ => TEXTS.contains(&p.key) || p.key == SPANS,
+    })
+}
+
 impl Effects {
     pub(super) fn paints_self(&self) -> bool {
         self.pie.is_some()
@@ -920,11 +930,16 @@ impl Effects {
                     found.motions.get_or_insert_default().color = color;
                 }
                 key::KEYFRAMES => {
-                    let read = Keyframes::read(values, theme, prop.value, limits);
-                    if read.as_ref().is_some_and(|read| read.is_partial) {
+                    let mut read = Keyframes::read(values, theme, prop.value, limits);
+                    if kind != Kind::Text && let Some(read) = &mut read {
+                        read.drop_letters();
+                    }
+                    if read.as_ref().is_some_and(|read| read.is_partial || read.drives_control) {
                         found.missing = key::KEYFRAMES;
                     }
-                    found.motions.get_or_insert_default().keyframes = read.map(Arc::new);
+                    let motions = found.motions.get_or_insert_default();
+                    motions.has_own_text = kind == Kind::Text && has_text(values, props);
+                    motions.keyframes = read.map(Arc::new);
                 }
                 key::SCRUB => scrub = Some(match prop.value {
                     Value::Record(_) => match fields.input("by")? {

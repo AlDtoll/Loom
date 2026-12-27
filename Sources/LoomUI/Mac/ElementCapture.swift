@@ -91,7 +91,10 @@ struct LoomCapturedProperties {
         let layer: CALayer
         switch kind {
         case .plain: layer = LoomShaderSource()
-        case .shape: layer = LoomCapturedShape()
+        case .shape:
+            let shape = LoomCapturedShape()
+            shape.fillColor = nil
+            layer = shape
         case .gradient: layer = LoomCapturedGradient()
         }
         snapshot.apply(

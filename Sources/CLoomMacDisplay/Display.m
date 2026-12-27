@@ -9,6 +9,7 @@ typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerSt
 extern Answer loom_ca_open(void) __attribute__((weak_import));
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_ca_slide(uint64_t,uint64_t,uint32_t,double,double,uintptr_t,Sink) __attribute__((weak_import));
+extern bool loom_ca_route(uint64_t,uint64_t,uint32_t,uint32_t,uint32_t) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
 typedef struct { double scale, x, y; } Placement;
@@ -247,19 +248,23 @@ static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
 
 static const uint32_t shaderGroup = 41;
 static const uint32_t wallpaperPattern = 42;
+static const uint32_t rowPinned = 43;
 static NSUInteger frameDepth;
 static BOOL beganFrame;
 
 @implementation LoomMacDisplay {
     uint64_t _handle, _presentingPage;
     BOOL _enabled;
-    CALayer *_root, *_content;
+    CALayer *_root;
+    CALayer *_lowerRoot;
+    CALayer *_upperRoot;
     NSMutableDictionary<NSNumber *,CALayer *> *_layers;
     NSMutableDictionary<NSNumber *,CALayer *> *_prepared;
     NSMutableDictionary<NSNumber *,CALayer *> *_preparedSources;
     NSMutableDictionary<NSNumber *,CALayer *> *_inputs;
     NSString *_fallbackReason;
     NSMutableSet<NSString *> *_missingPictures;
+    NSMapTable<NSNumber *,CALayer *> *_pinned;
 }
 
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates {
@@ -278,11 +283,12 @@ static BOOL beganFrame;
 - (instancetype)initWithRoot:(CALayer *)root {
     if ((self = [super init])) {
         NSDictionary *env = NSProcessInfo.processInfo.environment;
-        _enabled = [env[@"TG_RUST_UI"] isEqual:@"1"] && [env[@"TG_ISOLATED_PROFILE"] length];
+        _enabled = [env[@"TG_RUST_UI"] isEqual:@"1"];
         _root = root;
-        _content = CALayer.layer;
-        _content.anchorPoint = CGPointZero;
-        [_root addSublayer:_content];
+        _lowerRoot = CALayer.layer;
+        _lowerRoot.anchorPoint = CGPointZero;
+        _upperRoot = CALayer.layer;
+        _upperRoot.anchorPoint = CGPointZero;
         _layers = [NSMutableDictionary new];
         _prepared = [NSMutableDictionary new];
         _missingPictures = [NSMutableSet new];
@@ -295,6 +301,37 @@ static BOOL beganFrame;
 }
 
 - (NSString *)fallbackReason { return _fallbackReason; }
+- (CALayer *)lowerRoot { return _lowerRoot; }
+- (CALayer *)upperRoot { return _upperRoot; }
+
+- (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground {
+    NSNumber *key = @(UINT64_MAX-2-2*(uint64_t)index-(isForeground ? 1 : 0));
+    CALayer *layer = _layers[key];
+    if (!layer) {
+        layer = CALayer.layer;
+        layer.anchorPoint = CGPointZero;
+        layer.actions = _root.actions;
+        _layers[key] = layer;
+    }
+    return layer;
+}
+
+- (CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal {
+    return [_pinned objectForKey:@((uint64_t)node << 32 | ordinal)];
+}
+
+- (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal {
+    if (!loom_ca_open || !loom_ca_route) return;
+    if (!_handle) _handle = loom_ca_open().id;
+    loom_ca_route(_handle,page,(uint32_t)index,node,ordinal);
+}
+
+static NSArray<CALayer *> *wallpaperTiles(CALayer *layer, BOOL tiles) {
+    NSIndexSet *found = [layer.sublayers indexesOfObjectsPassingTest:^BOOL(CALayer *part, NSUInteger i, BOOL *stop) {
+        return [part.name isEqual:@"tile"] == tiles;
+    }];
+    return found.count ? [layer.sublayers objectsAtIndexes:found] : @[];
+}
 
 static bool missingPicture(LoomMacDisplay *display, NSNumber *key, NSString *name, BOOL mask) {
     NSString *reason = [NSString stringWithFormat:@"Missing %@ %@", mask ? @"picture mask" : @"picture", name];
@@ -308,6 +345,30 @@ static bool missingPicture(LoomMacDisplay *display, NSNumber *key, NSString *nam
     }
     display->_prepared[key] = CALayer.layer;
     return true;
+}
+
+static CALayer *rootLayer(LoomMacDisplay *display, uint64_t identifier) {
+    if (identifier <= UINT64_MAX-130 && identifier) return nil;
+    if (!identifier) return display->_root;
+    if (identifier == UINT64_MAX) return display->_lowerRoot;
+    if (identifier == UINT64_MAX-1) return display->_upperRoot;
+    uint64_t place = UINT64_MAX-2-identifier;
+    return [display rootOfRoute:(NSUInteger)place/2 isForeground:place%2];
+}
+
+static CALayer *contentLayer(CALayer *root) {
+    CALayer *content = [root valueForKey:@"loomContent"];
+    if (!content) {
+        content = CALayer.layer;
+        content.anchorPoint = CGPointZero;
+        [root setValue:content forKey:@"loomContent"];
+        [root addSublayer:content];
+    }
+    return content;
+}
+
+static BOOL isHostedField(LoomMacDisplay *display, const LayerStyle *s) {
+    return ((s->flags & 4) && display.providesSearchFields) || ((s->flags & 128) && display.providesTextFields);
 }
 
 static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64_t identity, uint32_t instance,
@@ -384,7 +445,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 3: {
             NSMutableArray *order = [NSMutableArray arrayWithCapacity:count];
             for (size_t i=0;i<count;i++) [order addObject:display->_layers[@(children[i])]];
-            CALayer *parent = identifier ? display->_layers[key] : display->_content;
+            CALayer *root = rootLayer(display,identifier);
+            CALayer *parent = root ? contentLayer(root) : display->_layers[key];
+            if (s->kind == wallpaperPattern) [order addObjectsFromArray:wallpaperTiles(parent,YES)];
             if (s->kind == shaderGroup) parent = display->_inputs[key];
             if (s->kind == 19) {
                 NSUInteger split = (NSUInteger)s->args[0];
@@ -395,7 +458,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             return true;
         }
-        case 9: display->_content.bounds = CGRectMake(s->inner[0],s->inner[1],0,0); return true;
+        case 9: contentLayer(rootLayer(display,identifier)).bounds = CGRectMake(s->inner[0],s->inner[1],0,0); return true;
         case 4: [display->_inputs removeObjectForKey:key]; [display->_layers[key] removeFromSuperlayer]; [display->_layers removeObjectForKey:key]; return true;
         case 5: if (!frameDepth) { [CATransaction commit]; beganFrame = NO; } [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
         case 6: [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
@@ -404,7 +467,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
     }
     CALayer *layer = display->_layers[key];
-    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 33 || (s->kind >= 25 && s->kind <= 27);
+    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 33 || s->kind == wallpaperPattern || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? CGPointMake(s->frame[0] + s->inner[0],s->frame[1] + s->inner[1]) : CGPointZero,frame.size};
     if (event == 8) {
         layer.position = frame.origin;
@@ -422,6 +485,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     layer.position = frame.origin;
     CGColorRef color = srgb(s->color);
     switch (s->kind) {
+        case rowPinned:
+            if (!display->_pinned) display->_pinned = [NSMapTable strongToWeakObjectsMapTable];
+            [display->_pinned setObject:layer forKey:@((uint64_t)s->args[0] << 32 | (uint64_t)s->args[1])];
+            break;
         case 28: case 31: {
             layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
             layer.opacity = (s->flags & 64) ? (float)s->args[s->kind == 31 ? 1 : 0] : 1.0f;
@@ -436,11 +503,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.masksToBounds = NO;
             }
             if (s->kind == 31) {
-                BOOL hosted = (s->flags & 4) && display.providesSearchFields;
+                BOOL hosted = isHostedField(display, s);
                 layer.borderColor = hosted ? NULL : color;
                 layer.borderWidth = hosted ? 0 : s->args[0];
             } else {
-                layer.backgroundColor = (s->flags & 4) && display.providesSearchFields ? nil : color;
+                layer.backgroundColor = isHostedField(display, s) ? nil : color;
             }
             double radius = 0;
             CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
@@ -453,7 +520,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CGPathRef path = shape(bounds,s->radii,s->kind == 2 ? s->args[0]/2 : 0);
             ink.path = path; CGPathRelease(path);
             ink.fillColor = s->kind == 1 ? color : NULL;
-            ink.strokeColor = s->kind == 2 && !((s->flags & 4) && display.providesSearchFields) ? color : NULL;
+            ink.strokeColor = s->kind == 2 && !isHostedField(display, s) ? color : NULL;
             ink.lineWidth = s->args[0];
             break;
         }
@@ -502,8 +569,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.contentsGravity = kCAGravityResize;
                 layer.contentsRect = CGRectMake(0, 0, 1, 1);
             }
-            layer.backgroundColor = s->flags & 2 ? color : NULL;
-            layer.borderWidth = s->args[0];
+            layer.backgroundColor = (s->flags & 2) && !((s->flags & 128) && display.providesTextFields) ? color : NULL;
+            layer.borderWidth = (s->flags & 128) && display.providesTextFields ? 0 : s->args[0];
             layer.borderColor = s->args[0] > 0 ? srgb(s->args + 1) : NULL;
             double radius = 0;
             CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
@@ -671,12 +738,13 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (!layer.mask) layer.masksToBounds = YES;
             CALayer *image = display->_prepared[key];
             NSUInteger count = length / (4 * sizeof(double));
-            NSMutableArray<CALayer *> *tiles = [NSMutableArray arrayWithCapacity:count];
+            NSMutableArray<CALayer *> *tiles = [NSMutableArray arrayWithArray:wallpaperTiles(layer,NO)];
             for (NSUInteger i = 0; i < count; i++) {
                 double rect[4];
                 memcpy(rect,bytes + i * sizeof(rect),sizeof(rect));
                 CALayer *tile = i == 0 ? image : CALayer.layer;
-                tile.frame = CGRectMake(rect[0],rect[1],rect[2],rect[3]);
+                tile.name = @"tile";
+                tile.frame = CGRectMake(bounds.origin.x + rect[0],bounds.origin.y + rect[1],rect[2],rect[3]);
                 tile.contents = image.contents;
                 tile.opacity = (float)s->args[0];
                 tile.compositingFilter = s->args[1] ? @"softLightBlendMode" : nil;
@@ -976,7 +1044,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale {
     _fallbackReason = nil;
 #if DEBUG
-    if (!_enabled) _fallbackReason = @"Rust UI requires an isolated Debug profile";
+    if (!_enabled) _fallbackReason = @"Rust UI is switched off";
     else if (!NSThread.isMainThread) _fallbackReason = @"Core Animation requires the main thread";
     else if (!loom_ca_open || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
     else {

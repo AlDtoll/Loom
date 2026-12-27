@@ -329,9 +329,9 @@ impl Part {
     }
 }
 
-const RECENT_BLOCKS: usize = 128;
-const RECENT_BREAKS: usize = 256;
-const RECENT_CLUSTERS: usize = 256;
+const RECENT_BLOCKS: usize = 512;
+const RECENT_BREAKS: usize = 512;
+const RECENT_CLUSTERS: usize = 512;
 const MAX_CACHED_TEXT: usize = 4096;
 
 #[derive(Clone, PartialEq, Eq)]

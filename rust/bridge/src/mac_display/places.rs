@@ -19,7 +19,7 @@ fn moved(a: &Style, b: &Style) -> Point {
 
 impl Style {
     fn is_group(&self) -> bool {
-        matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 25..=27 | 33)
+        matches!(self.kind, 3..=8 | 14 | 18 | 19 | 21 | 25..=27 | 33 | 42)
     }
 
     pub(super) fn slides_inside(&self) -> bool {

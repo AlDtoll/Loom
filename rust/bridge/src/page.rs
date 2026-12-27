@@ -119,9 +119,16 @@ struct Hosted {
     bytes: usize,
     texts: HashMap<Vec<u8>, TextAnswer>,
     pictures: HashMap<Vec<u8>, Size>,
+    controls: HashMap<Vec<u8>, Option<Size>>,
 }
 
 impl Hosted {
+    fn media_time(&self) -> Option<f64> {
+        let mut request = host::named("time.media")?;
+        request.extend(0u32.to_le_bytes());
+        packet(&self.asker.ask(host::FUNCTION, request)?, number)
+    }
+
     fn sizes<const N: usize>(&self, kind: u32, request: Vec<u8>) -> Option<[f64; N]> {
         let answer = self.asker.ask(kind, request)?;
         packet(&answer, |value| {
@@ -138,6 +145,7 @@ impl Hosted {
         if self.bytes > 16 << 20 {
             self.texts.clear();
             self.pictures.clear();
+            self.controls.clear();
             self.bytes = size + 96;
         }
     }
@@ -159,6 +167,19 @@ impl Hosted {
         Some(answer)
     }
 
+    fn title(&mut self, title: &str, size: f32) -> Option<f64> {
+        let mut request = f64::INFINITY.to_le_bytes().to_vec();
+        request.extend(1i64.to_le_bytes());
+        request.extend(host::title(title, size)?);
+        if let Some(known) = self.texts.get(&request) {
+            return Some(known.size.width);
+        }
+        let [width, height] = self.sizes(host::TEXT, request.clone())?;
+        self.charge(request.len());
+        self.texts.insert(request, TextAnswer { size: Size { width, height }, reusable: true });
+        Some(width)
+    }
+
     fn picture(&mut self, instance: u32, session: &Session<'_>) -> Option<Size> {
         let request = host::element(session, instance)?;
         if let Some(known) = self.pictures.get(&request) {
@@ -169,6 +190,31 @@ impl Hosted {
         self.charge(request.len());
         self.pictures.insert(request, size);
         Some(size)
+    }
+
+    fn control(&mut self, instance: u32, width: f64, session: &Session<'_>) -> Option<Size> {
+        let mut request = width.to_le_bytes().to_vec();
+        request.extend(host::element(session, instance)?);
+        if let Some(known) = self.controls.get(&request) {
+            return *known;
+        }
+        let size = self.sizes(host::CONTROL, request.clone()).map(|[width, height]| Size { width, height });
+        self.charge(request.len());
+        self.controls.insert(request, size);
+        size
+    }
+
+    fn media(&self, instance: u32, offered: Size, session: &Session<'_>) -> Option<Size> {
+        let instances = session.instances();
+        let node = instances.get(instance as usize)?.node;
+        let before = instances[..instance as usize].iter().filter(|other| other.node == node).count();
+        let mut request = offered.width.to_le_bytes().to_vec();
+        request.extend(offered.height.to_le_bytes());
+        request.extend(node.0.to_le_bytes());
+        request.extend(u32::try_from(before).ok()?.to_le_bytes());
+        request.extend(host::element(session, instance)?);
+        let [width, height] = self.sizes(host::MEDIA, request)?;
+        Some(Size { width, height })
     }
 }
 
@@ -292,6 +338,14 @@ impl Measurements {
 }
 
 impl TextHost for Measurements {
+    fn media_time(&mut self) -> Option<f64> {
+        self.hosted.as_ref()?.media_time()
+    }
+
+    fn segment_width(&mut self, title: &str, size: f32) -> Option<f64> {
+        self.hosted.as_mut()?.title(title, size)
+    }
+
     fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
         self.measure(item, width, None)
     }
@@ -309,6 +363,14 @@ impl TextHost for Measurements {
             return answer;
         }
         self.styled_text(item, width, session.values(), props)
+    }
+
+    fn page_media(&mut self, instance: u32, offered: Size, session: &Session<'_>) -> Option<Size> {
+        self.hosted.as_ref()?.media(instance, offered, session)
+    }
+
+    fn page_control(&mut self, instance: u32, width: f64, session: &Session<'_>) -> Option<Size> {
+        self.hosted.as_mut()?.control(instance, width, session)
     }
 
     fn page_image(&mut self, item: loom_runtime::layout::page::ImageItem<'_>, session: &Session<'_>) -> Size {
@@ -569,6 +631,7 @@ pub(crate) fn open_hosted(
                         bytes: 0,
                         texts: HashMap::new(),
                         pictures: HashMap::new(),
+                        controls: HashMap::new(),
                     }),
                     ..Default::default()
                 };
@@ -613,7 +676,7 @@ pub(crate) fn open_hosted(
 
 pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {
     bytes(|| {
-        with_page_snapshot(id, |snapshot| host::element(snapshot.session, instance)).flatten()
+        with_page_snapshot(id, |snapshot| host::shown_element(&snapshot, instance)).flatten()
     })
 }
 
@@ -623,6 +686,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
+        let slides = live.page.slide_targets();
         let snapshot = live.page.snapshot().ok()?;
         let mut w = frame::Writer(vec![snapshot.moves_on.into()]);
         w.floats(&[snapshot.session.next_deadline().unwrap_or(f64::INFINITY)])?;
@@ -649,7 +713,8 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             let offset = snapshot.layout.layout.tree.offset(e);
             w.u32(at)?;
             w.u32(instance.node.0)?;
-            w.floats(&[offset.x, offset.y])?;
+            let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
+            w.floats(&[x, offset.y])?;
             if let Some((node, row, place)) = snapshot.layout.first_whole_row(e) {
                 w.u32(u32::MAX)?;
                 w.u32(node)?;
@@ -1021,6 +1086,7 @@ fn perform(
             hosted.bytes = 0;
             hosted.texts.clear();
             hosted.pictures.clear();
+            hosted.controls.clear();
         }
         hosted.asker
     });
@@ -1051,7 +1117,7 @@ fn perform(
 }
 
 #[cfg(test)]
-mod motion_tests {
+pub(crate) mod motion_tests {
     use super::*;
 
     fn packet(shown: Option<bool>, scroll: Option<u32>) -> Vec<u8> {
@@ -1113,7 +1179,7 @@ mod motion_tests {
         expected
     }
 
-    fn page(hex: &str) -> u64 {
+    pub(crate) fn page(hex: &str) -> u64 {
         let doc: Vec<_> = (0..hex.len()).step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
         let answer = open(Some(&doc), 2, Some(&packet(None, None)));

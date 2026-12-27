@@ -98,8 +98,19 @@ impl Record<'_> {
         })
     }
 
-    pub(super) fn rigid(self, node: Node, trust: Trust, filters: (u32, u32)) -> Option<Spec> {
+    pub(super) fn mesh_form(self) -> Option<Form> {
         if self.text("kind") != Some("mesh") {
+            return None;
+        }
+        match self.text("shape") {
+            Some("sphere") => Some(Form::Sphere),
+            Some("cylinder") => Some(Form::Cylinder),
+            _ => None,
+        }
+    }
+
+    pub(super) fn rigid(self, node: Node, trust: Trust, filters: (u32, u32)) -> Option<Spec> {
+        if !matches!(self.text("kind"), None | Some("group" | "mesh" | "voxels" | "model")) {
             return None;
         }
         let r = Record::new(self.values, self.get("body")?);
@@ -110,12 +121,14 @@ impl Record<'_> {
             "dynamic" | "custom" | "breakable" | "vehicle" => BodyType::Dynamic,
             _ => return None,
         };
-        let form = match r.text("shape").or_else(|| self.text("shape")) {
+        let parse_form = |name: Option<&str>| match name {
             Some("sphere") => Form::Sphere,
             Some("capsule") => Form::Capsule,
             Some("cylinder") => Form::Cylinder,
             _ => Form::Box,
         };
+        let explicit_form = r.text("shape").map(|name| parse_form(Some(name)));
+        let form = explicit_form.unwrap_or_else(|| parse_form(self.text("shape")));
         let mut body = BodyDef::new(body_type, V3::ZERO, Quat::IDENTITY);
         body.linear_velocity =
             V3::from_array(r.vector("velocity", [0.; 3]).map(|v| v.clamp(-400., 400.)));
@@ -167,6 +180,7 @@ impl Record<'_> {
             body,
             shape,
             form,
+            explicit_form,
             pose: node.pose,
             size: node.size,
         })
