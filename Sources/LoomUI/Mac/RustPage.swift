@@ -441,11 +441,20 @@ final class LoomRustPage {
         view.belowView?.content.opacity = 1
         stopFrames?()
         stopFrames = nil
-        for old in drawn.values where old.renderer.glassFactory != nil {
-            guard let empty = Element.detachedGlass([LoomElementRow(kind: .zstack, properties: [])]) else { continue }
-            old.renderer.render(empty, removed: [old.element], animation: 0, rootFrame: .zero)
-        }
+        drawn.values.forEach(clear)
         drawn.removeAll()
+    }
+
+    private func clear(_ old: Drawn) {
+        guard old.renderer.glassFactory != nil, let empty = Element.detachedGlass([LoomElementRow(kind: .zstack, properties: [])]) else { return }
+        old.renderer.render(empty, removed: [old.element], animation: 0, rootFrame: .zero)
+    }
+
+    private func forgetRemoved() {
+        for (id, old) in drawn where old.layer.superlayer == nil {
+            clear(old)
+            drawn[id] = nil
+        }
     }
 
     func sync(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
