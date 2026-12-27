@@ -82,21 +82,7 @@ impl Input<'_> {
                     return Err(limit);
                 }
                 if items.len() >= 256 && matches!(items[0], Input::Record(_)) {
-                    let mut fields = 0usize;
-                    let mut rows = 0;
-                    for item in items {
-                        if let Input::Record(record) = item {
-                            fields = fields.checked_add(record.len()).ok_or(limit.clone())?;
-                            rows += 1;
-                        }
-                    }
-                    if fields
-                        .checked_add(items.len())
-                        .is_none_or(|n| n > *left / 16)
-                    {
-                        return Err(limit);
-                    }
-                    arena.reserve_rows(rows, fields)?;
+                    arena.reserve_rows(items, *left, depth)?;
                 }
                 arena.import_items(None, items.len(), |a, i| {
                     items[i].import(constants, a, left, depth + 1)

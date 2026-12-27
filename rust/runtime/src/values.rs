@@ -113,16 +113,53 @@ impl Arena {
         Ok(Value::String(id))
     }
 
-    pub(crate) fn reserve_rows(&mut self, count: usize, fields: usize) -> Result<()> {
-        let items = fields
-            .checked_add(count)
-            .ok_or(Error::Limit("input value"))?;
-        if items > (self.limit() - self.bytes) / size_of::<Value>() {
-            return Err(Error::Limit("value arena"));
+    pub(crate) fn reserve_rows(
+        &mut self,
+        rows: &[crate::session::Input<'_>],
+        left: usize,
+        depth: usize,
+    ) -> Result<()> {
+        use crate::session::Input;
+
+        fn count(
+            value: Input<'_>,
+            remaining: &mut usize,
+            records: &mut usize,
+            depth: usize,
+        ) -> Result<()> {
+            if depth > VALUE_DEPTH || *remaining == 0 {
+                return Err(Error::Limit("input value"));
+            }
+            *remaining -= 1;
+            match value {
+                Input::List(items) => {
+                    for &item in items {
+                        count(item, remaining, records, depth + 1)?;
+                    }
+                }
+                Input::Record(fields) => {
+                    *records += 1;
+                    for &(_, item) in fields {
+                        count(item, remaining, records, depth + 1)?;
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
         }
+
         if self.items.is_empty() {
-            self.items.reserve_exact(items);
-            self.records.reserve_exact(count);
+            let limit = left / 16;
+            let mut remaining = limit;
+            let mut records = 0;
+            for &row in rows {
+                count(row, &mut remaining, &mut records, depth + 1)?;
+            }
+            let items = limit - remaining;
+            let room = (self.limit() - self.bytes) / size_of::<Value>();
+            let records = (records + records / 8).min(room / 2);
+            self.items.reserve_exact((items + items / 8).min(room - records));
+            self.records.reserve_exact(records);
         }
         Ok(())
     }
@@ -800,6 +837,22 @@ mod tests {
         *seed ^= *seed >> 7;
         *seed ^= *seed << 17;
         (*seed % below as u64) as usize
+    }
+
+    #[test]
+    fn nested_row_storage_has_space_for_frame_values_without_doubling() {
+        let mut arena = Arena::default();
+        let samples = [Input::Double(0.5); 60];
+        let fields = [("peaks", Input::List(&samples)), ("id", Input::Int(1))];
+        let rows = vec![Input::Record(&fields); 1024];
+        Input::List(&rows)
+            .value(&Constants::default(), &mut arena)
+            .unwrap();
+        let allocated = arena.items.capacity();
+        assert_eq!(arena.items.len(), 63 * rows.len());
+        assert!(allocated < 72 * rows.len());
+        arena.list(&[Value::Null; 256]).unwrap();
+        assert_eq!(arena.items.capacity(), allocated);
     }
 
     #[test]
