@@ -397,7 +397,6 @@ fn clips_itself(kind: Kind) -> bool {
         Kind::Image
             | Kind::Media
             | Kind::ColorPicker
-            | Kind::Scene3D
             | Kind::TextField
             | Kind::SearchField
             | Kind::TokenField
