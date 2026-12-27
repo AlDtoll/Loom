@@ -196,7 +196,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 25;
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || (s->kind >= 25 && s->kind <= 27);
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
@@ -276,6 +276,43 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (@available(macOS 10.14, *)) gradient.type = kCAGradientLayerConic;
             }
             clipSurface(layer,bounds,s);
+            break;
+        }
+        case 26: {
+            const double (*stages)[6] = (const double (*)[6])bytes;
+            NSMutableArray *filters = [NSMutableArray array];
+            CIVector *zero = [CIVector vectorWithX:0 Y:0 Z:0 W:0];
+            for (size_t i = 0; i < length / sizeof(*stages); ++i) {
+                const double *v = stages[i];
+                CIFilter *filter;
+                switch ((int)v[0]) {
+                    case 1:
+                        filter = [CIFilter filterWithName:v[1] < 0 ? @"CIMorphologyMinimum" : @"CIMorphologyMaximum"];
+                        [filter setValue:@(fabs(v[1])) forKey:kCIInputRadiusKey];
+                        break;
+                    case 2:
+                        filter = [CIFilter filterWithName:@"CIGaussianBlur"];
+                        [filter setValue:@(v[1]) forKey:kCIInputRadiusKey];
+                        break;
+                    case 3:
+                        filter = [CIFilter filterWithName:@"CIColorMatrix"];
+                        [filter setValue:zero forKey:@"inputRVector"];
+                        [filter setValue:zero forKey:@"inputGVector"];
+                        [filter setValue:zero forKey:@"inputBVector"];
+                        [filter setValue:[CIVector vectorWithX:0 Y:0 Z:0 W:v[1]] forKey:@"inputAVector"];
+                        [filter setValue:[CIVector vectorWithX:v[3] Y:v[4] Z:v[5] W:v[2]] forKey:@"inputBiasVector"];
+                        break;
+                    case 4: filter = [CIFilter filterWithName:@"CIColorClamp"]; break;
+                    default: return false;
+                }
+                if (filter) [filters addObject:filter];
+            }
+            layer.filters = filters;
+            break;
+        }
+        case 27: {
+            NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+            layer.compositingFilter = s->flags ? (id)[CIFilter filterWithName:name] : name;
             break;
         }
         case 24: {

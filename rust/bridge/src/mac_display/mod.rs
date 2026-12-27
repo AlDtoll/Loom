@@ -1,7 +1,7 @@
 mod border;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
-use loom_runtime::display::{Effect, Op, Scene, Shell, Step};
+use loom_runtime::display::{AlphaFilter, Effect, Mixing, Op, Scene, Shell, Step};
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
 use std::{collections::HashMap, sync::Mutex};
@@ -466,19 +466,52 @@ impl Presenter {
                                 copies.opacity_step,
                             ];
                         }
-                        Effect::AlphaFilter(_) => {
-                            self.reason =
-                                format!("Unsupported alpha filter at element {}", cmd.element);
-                            return None;
+                        Effect::AlphaFilter(index) => {
+                            style.kind = 26;
+                            for filter in scene.filters.get(index as usize)?.filters() {
+                                let stage = match filter {
+                                    AlphaFilter::Morphology(radius) => [1., radius, 0., 0., 0., 0.],
+                                    AlphaFilter::Blur(radius) => [2., radius, 0., 0., 0., 0.],
+                                    AlphaFilter::Matrix { gain, bias, rgb: [r, g, b] } => {
+                                        [3., gain, bias, r, g, b]
+                                    }
+                                    AlphaFilter::Clamp => [4., 0., 0., 0., 0., 0.],
+                                };
+                                node.operands.extend(stage);
+                            }
                         }
                         Effect::Shader { .. } => {
                             self.reason = format!("Unsupported shader at element {}", cmd.element);
                             return None;
                         }
                         Effect::Mix(mode) => {
-                            self.reason =
-                                format!("Unsupported {mode:?} blend at element {}", cmd.element);
-                            return None;
+                            style.kind = 27;
+                            node.name = match mode {
+                                Mixing::DestinationOut => "destinationOut".into(),
+                                Mixing::Copy => "copy".into(),
+                                Mixing::SourceOut => {
+                                    style.flags = 1;
+                                    "CISourceOutCompositing".into()
+                                }
+                                Mixing::Mode { linear, .. } => {
+                                    let props = item.properties.slice(s.session.properties())?;
+                                    let blend = props
+                                        .iter()
+                                        .rev()
+                                        .find(|p| p.key == 86 && p.action.is_none())?;
+                                    let Value::String(id) = blend.value else {
+                                        return None;
+                                    };
+                                    let name = s.session.values().string(id).ok()?;
+                                    if linear {
+                                        style.flags = 1;
+                                        let (first, rest) = name.split_at_checked(1)?;
+                                        format!("CI{}{rest}BlendMode", first.to_ascii_uppercase())
+                                    } else {
+                                        name.into()
+                                    }
+                                }
+                            };
                         }
                     }
                 }
