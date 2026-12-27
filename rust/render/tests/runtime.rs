@@ -1935,3 +1935,36 @@ ZStack {
     assert_eq!(effect_alpha, Some(229));
     assert_eq!(box_alpha, Some(46));
 }
+
+#[test]
+fn emitter_sprites_are_loaded_for_3d_scenes_and_paint_particles() {
+    use loom_render::scene_pictures::{PanelTexture, ScenePictures};
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), paused: true) {
+    Emitter3D(image: "resource:particles.png", frames: [1, 1], rate: 2, life: 3, velocity: 0, size: 0.5, warmUp: 0.6)
+}.frame(width: 96, height: 96)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 96., height: 96. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let mut pictures = ScenePictures::default();
+    let mut asked = Vec::new();
+    pictures
+        .prepare_with_sprites(
+            &snap,
+            1.,
+            true,
+            |_, _| Ok(None),
+            |name| {
+                asked.push(name.to_owned());
+                PanelTexture::sprite(2, 2, vec![255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]).ok()
+            },
+        )
+        .unwrap();
+    assert_eq!(asked, ["resource:particles.png"]);
+    let image = pictures.images().first().expect("scene image");
+    let center = (image.height / 2 * image.width + image.width / 2) * 4;
+    assert!(image.pixels[center] > 200 && image.pixels[center + 3] > 200);
+}

@@ -227,6 +227,28 @@ impl NamedPictures {
         })
     }
 
+    pub(crate) fn sprite(&mut self, name: &str) -> Option<(usize, usize, Vec<u8>)> {
+        let mut image = HostPicture::default();
+        if let Some(resolve) = RESOLVE.get() {
+            let named = char_p::Box::try_from(name.to_owned()).ok()?;
+            let mode = char_p::Box::try_from(String::new()).ok()?;
+            image = resolve(named.as_ref().into(), mode.as_ref().into(), 0., 0., 1., 0);
+            if image.ticket != 0 {
+                self.owned.push(still::DerivedImage {
+                    id: image.id,
+                    ticket: image.ticket,
+                });
+            }
+        }
+        if image.id == 0 && !name.starts_with('\x1f') && let Some(dark) = self.proof_appearance {
+            image = self.proof(name, dark);
+        }
+        if image.id == 0 {
+            return None;
+        }
+        still::image_rgba(image.id)
+    }
+
     fn proof(&mut self, name: &str, dark: bool) -> HostPicture {
         *self.catalog.entry((dark, name.to_owned())).or_insert_with(|| {
             let picture = proof_pictures::picture(name, dark).unwrap_or_default();

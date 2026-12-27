@@ -342,6 +342,13 @@ impl DocumentScene {
             emitters: vec![],
         }
     }
+    pub fn emitter_images(&self) -> impl Iterator<Item = &str> {
+        self.emitters
+            .iter()
+            .map(|(_, spec)| spec.image.as_str())
+            .filter(|name| !name.is_empty())
+    }
+
     pub fn model_resource(
         &mut self,
         name: &str,

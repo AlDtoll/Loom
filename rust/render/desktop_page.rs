@@ -410,7 +410,13 @@ impl NativePage {
         }
         let mut panel_resource = None;
         self.scenes
-            .prepare(strict, snapshot, &mut self.resources.scene_pictures, &mut panel_resource)
+            .prepare(
+                strict,
+                snapshot,
+                &mut self.pictures,
+                &mut self.resources.scene_pictures,
+                &mut panel_resource,
+            )
             .map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));

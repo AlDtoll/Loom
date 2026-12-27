@@ -142,6 +142,8 @@ struct Retained {
     world: Arc<World>,
     raster: Renderer,
     ascii: Option<Box<ascii::Pass>>,
+    sprites: Vec<String>,
+    dark: bool,
 }
 
 #[derive(Default)]
@@ -183,7 +185,18 @@ impl ScenePictures {
         snapshot: &Snapshot<'_, '_>,
         scale: f64,
         capture: bool,
+        panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
+    ) -> Result<bool, Error> {
+        self.prepare_with_sprites(snapshot, scale, capture, panel, |_| None)
+    }
+
+    pub fn prepare_with_sprites(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        scale: f64,
+        capture: bool,
         mut panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
+        mut sprite: impl FnMut(&str) -> Option<PanelTexture>,
     ) -> Result<bool, Error> {
         let stamp = (Revision::from(snapshot), scale.to_bits());
         if self.revision == Some(stamp) && !self.retained.iter().any(|r| r.raster.refining()) {
@@ -266,6 +279,8 @@ impl ScenePictures {
                         identity,
                         raster: Renderer::default(),
                         ascii: None,
+                        sprites: Vec::new(),
+                        dark: snapshot.layout.theme.dark,
                         world: Arc::new(World(Mutex::new(Live {
                             document: DocumentScene::new(trust),
                             clock: SceneClock { last: now, interval: 0. },
@@ -293,36 +308,72 @@ impl ScenePictures {
                 world.document.driver.glyphs_available = self.glyph_mask.is_some();
                 world.document.driver.raster_size = Some([width, height]);
                 world.size = size;
-                let drawn = world
-                    .document
-                    .frame(
-                        snapshot,
-                        cmd.instance as usize,
-                        elapsed,
-                        size,
-                        &mut NoPhysics,
-                        &mut Rest,
-                    )
-                    .map_err(|_| Error::Resource)?;
-                let drawn = if drawn.panels.iter().any(|v| v.pixels.is_some()) {
-                    let mut pictures = Vec::new();
-                    for view in drawn.panels.iter().filter(|v| v.pixels.is_some()) {
-                        pictures.push((view.id, panel(view.element, view.scale)?));
+                let panels: Vec<_> = {
+                    let drawn = world
+                        .document
+                        .frame(
+                            snapshot,
+                            cmd.instance as usize,
+                            elapsed,
+                            size,
+                            &mut NoPhysics,
+                            &mut Rest,
+                        )
+                        .map_err(|_| Error::Resource)?;
+                    drawn
+                        .panels
+                        .iter()
+                        .filter(|v| v.pixels.is_some())
+                        .map(|v| (v.id, v.element, v.scale))
+                        .collect()
+                };
+                if state.dark != snapshot.layout.theme.dark {
+                    for old in state.sprites.drain(..) {
+                        world.document.driver.texture(&old, None);
+                    }
+                    state.dark = snapshot.layout.theme.dark;
+                }
+                let mut wanted: Vec<String> = Vec::new();
+                for name in world.document.emitter_images() {
+                    if !wanted.iter().any(|existing| existing == name) {
+                        wanted.push(name.to_owned());
+                    }
+                }
+                state.sprites.retain(|old| {
+                    let keep = wanted.iter().any(|name| name == old);
+                    if !keep {
+                        world.document.driver.texture(old, None);
+                    }
+                    keep
+                });
+                for name in wanted {
+                    if !state.sprites.iter().any(|loaded| loaded == &name)
+                        && let Some(tex) = sprite(&name)
+                    {
+                        world.document.driver.texture(&name, Some(&tex));
+                        state.sprites.push(name);
+                    }
+                }
+                if !panels.is_empty() {
+                    let mut pictures = Vec::with_capacity(panels.len());
+                    for (id, element, scale) in panels {
+                        pictures.push((id, panel(element, scale)?));
                     }
                     for (id, picture) in &pictures {
                         world.document.driver.panel_pictures(&[(*id, picture.as_ref())]);
                     }
-                    world.document.frame(
+                }
+                let drawn = world
+                    .document
+                    .frame(
                         snapshot,
                         cmd.instance as usize,
                         0.,
                         size,
                         &mut NoPhysics,
                         &mut Rest,
-                    ).map_err(|_| Error::Resource)?
-                } else {
-                    drawn
-                };
+                    )
+                    .map_err(|_| Error::Resource)?;
                 let start = std::time::Instant::now();
                 let lively = drawn.lively;
                 let refine = refine && (elapsed == 0. || !lively) && !drawn.picture.view.ascii;

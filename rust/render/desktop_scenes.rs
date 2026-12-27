@@ -21,6 +21,7 @@ impl DesktopScenes {
         &mut self,
         capture: bool,
         snapshot: &Snapshot<'_, '_>,
+        pictures: &mut super::resources::NamedPictures,
         handles: &mut Vec<(u32, u32)>,
         missing: &mut Option<String>,
     ) -> Result<(), Error> {
@@ -28,9 +29,19 @@ impl DesktopScenes {
         self.frames.glyph_mask = Some(glyph_mask);
         let updated =
             self.frames
-                .prepare_panels(snapshot, scale, capture, |instance, backing| {
-                    texture(snapshot, instance, backing, capture, missing).map(Some)
-                })?;
+                .prepare_with_sprites(
+                    snapshot,
+                    scale,
+                    capture,
+                    |instance, backing| {
+                        texture(snapshot, instance, backing, capture, missing).map(Some)
+                    },
+                    |name| {
+                        pictures
+                            .sprite(name)
+                            .and_then(|(w, h, rgba)| PanelTexture::sprite(w, h, rgba).ok())
+                    },
+                )?;
         if !updated && self.uploaded {
             return Ok(());
         }
