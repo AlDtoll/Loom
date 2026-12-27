@@ -138,6 +138,32 @@ impl<'a> PagePaint<'a> {
         })
     }
 
+    pub fn visible_media_slot(
+        &self,
+        layout: &PageLayout,
+        layer: &DisplayLayer,
+    ) -> Result<Option<MediaSlot<'a>>, Error> {
+        let Some(slot) = self.media_slot(layer)? else {
+            return Ok(None);
+        };
+        let nodes = &layout.layout.tree.nodes;
+        let mut element = layer.element;
+        for _ in 0..nodes.len() {
+            let parent = nodes.get(element as usize).ok_or(Error::Index)?.parent;
+            if parent == loom_runtime::layout::tree::NIL {
+                return Ok(Some(slot));
+            }
+            if parent as usize >= nodes.len() {
+                return Err(Error::Index);
+            }
+            if layout.paint(parent).opacity <= 0. {
+                return Ok(None);
+            }
+            element = parent;
+        }
+        Err(Error::Index)
+    }
+
     pub fn media_slot(&self, layer: &DisplayLayer) -> Result<Option<MediaSlot<'a>>, Error> {
         let instance = self
             .instances

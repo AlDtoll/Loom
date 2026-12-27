@@ -102,7 +102,7 @@ impl NativePage {
         let scale = snapshot.layout.layout.scale;
         for layer in snapshot.display.layers.iter().filter(|l| l.opacity > 0.) {
             let Some(slot) = paint
-                .media_slot(layer)
+                .visible_media_slot(snapshot.layout, layer)
                 .map_err(|e| format!("hosted slot: {e:?}"))?
             else {
                 continue;
@@ -398,7 +398,7 @@ impl DesktopPage {
             let mut slots = Vec::new();
             let mut active = 0_u64;
             for layer in snapshot.display.layers.iter().filter(|l| l.opacity > 0.) {
-                if let Some(slot) = paint.media_slot(layer)? {
+                if let Some(slot) = paint.visible_media_slot(snapshot.layout, layer)? {
                     if let Some(index) = self.children.iter().position(|c| c.0 == slot.source) {
                         slots.push((layer.instance, index));
                         active |= 1 << index;
@@ -562,7 +562,7 @@ fn borrow_children(
             .iter()
             .filter(|layer| layer.opacity > 0.)
         {
-            if let Some(slot) = paint.media_slot(layer)?
+            if let Some(slot) = paint.visible_media_slot(snapshot.layout, layer)?
                 && !slot.source.is_empty()
                 && page
                     .slots
