@@ -4,6 +4,7 @@ pub(crate) use text_morph::TextMorphs;
 mod fill_blur;
 pub use fill_blur::FillBlur;
 pub(crate) mod pointer_color;
+mod voice_blob;
 mod radial;
 mod checkmark;
 mod morphology;

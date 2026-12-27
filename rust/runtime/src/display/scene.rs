@@ -122,6 +122,8 @@ pub struct Scene {
     rings: Map<InstanceId, super::infinite::Motion>,
     pub(super) strips: Map<InstanceId, super::segments::Strip>,
     pub(super) pies: Map<InstanceId, super::pie::Motion>,
+    voices: Map<InstanceId, Box<super::voice_blob::Motion>>,
+    voice_serial: u64,
     meters: Map<InstanceId, super::radial::Motion>,
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
@@ -501,6 +503,7 @@ impl PageLayout {
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
         into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
         into.pies.retain(|_, p| std::mem::take(&mut p.drawn));
+        into.voices.retain(|_, voice| std::mem::take(&mut voice.drawn));
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
@@ -1412,6 +1415,14 @@ impl PageLayout {
         }
         if let Some(art) = self.effects.get(&e).and_then(|fx| fx.game_art.as_deref()) {
             return art.draw(frame,clip,grid,pen);
+        }
+        if kind == Kind::VoiceBlob && let Some(voice) = self.effects.get(&e).and_then(|fx| fx.voice.as_deref()) {
+            let model = pen.into.voices.entry(self.identity(e)).or_insert_with(|| {
+                pen.into.voice_serial = pen.into.voice_serial.wrapping_add(1);
+                Box::new(super::voice_blob::Motion::new(pen.into.voice_serial))
+            });
+            let sample = model.sample(*voice, frame, self.movers.time.unwrap_or_default(), self.movers.is_calm);
+            return sample.draw(frame, self.theme.color(paint.foreground.or(paint.tint), "accent"), pen);
         }
         if kind == Kind::RadialProgress && let Some(meter) = self.effects.get(&e).and_then(|fx| fx.radial) {
             let now = self.movers.loops();
