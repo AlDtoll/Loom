@@ -41,11 +41,13 @@ impl Grid {
         Ok(())
     }
 
+    #[inline(always)]
     fn index(self, coordinate: f32, axis: usize) -> usize {
         self.cell_coordinate(coordinate, axis)
             .clamp(0.0, (HEIGHT_SIDE - 1) as f32) as usize
     }
 
+    #[inline(always)]
     fn cell_coordinate(self, coordinate: f32, axis: usize) -> f32 {
         ((coordinate - self.origin[axis]) / self.cell).floor()
     }
@@ -56,6 +58,7 @@ impl Grid {
         (first <= last).then_some(first as usize..=last as usize)
     }
 
+    #[inline(always)]
     fn height(self, samples: &[f32; HEIGHT_COUNT], x: f32, z: f32) -> f32 {
         samples[self.index(z, 1) * HEIGHT_SIDE + self.index(x, 0)]
     }
@@ -374,6 +377,7 @@ impl Glyphs {
         }
     }
 
+    #[inline(always)]
     fn code(self, share: f32) -> u8 {
         let count = self.count.max(1);
         let index = ((share * count as f32) as u32).min(count - 1);
@@ -741,9 +745,7 @@ impl<'a> Batch<'a> {
         self.validate_range(&range)?;
         for (system, indices) in self.jobs(range) {
             let flight = Flight::new(self, system);
-            for index in indices {
-                flight.for_each_card(index, &mut emit);
-            }
+            flight.run_range(indices, &mut emit);
         }
         Ok(())
     }
@@ -875,7 +877,7 @@ impl<'a> Flight<'a> {
     fn spawn(&self, hash: u32, life: f32, age: f32) -> Particle {
         let s = self.system;
         let share = [random(hash, 4), random(hash, 5), random(hash, 6)];
-        let mut start = add(s.centre, multiply(sub(share, [0.5; 3]), s.area));
+        let mut start = add(s.centre, multiply(sub(share, [0.5, 0.5, 0.5]), s.area));
         if s.span > 0.0 {
             start[0] = share[0] * s.span;
             start[2] = share[2] * s.span;
@@ -897,6 +899,744 @@ impl<'a> Flight<'a> {
             start,
             velocity,
             phase: random(hash, 10) * PHASE_TURN,
+        }
+    }
+
+    fn run_range(&self, indices: Range<usize>, emit: &mut impl FnMut(Card)) {
+        const TILE: usize = 64;
+        let s = self.system;
+        let splash_life = if s.splash_count > 0 && self.heights.is_some() {
+            s.splash_life
+        } else {
+            0.0
+        };
+        let mut live_hash = [0u32; TILE];
+        let mut live_life = [0.0f32; TILE];
+        let mut live_age = [0.0f32; TILE];
+        let mut live = 0usize;
+        let use_wraps = self.wraps != 0.0 || self.clock < 0.0;
+        let mut idx = indices.start;
+        let end = indices.end;
+        while idx + 4 <= end {
+            let h = hash4(
+                [idx as u32, (idx + 1) as u32, (idx + 2) as u32, (idx + 3) as u32],
+                s.seed,
+            );
+            let life = mix4(s.life, random4(h, 1));
+            let c_raw = mix4(s.cycle, random4(h, 2));
+            let cycle = [
+                life[0].max(c_raw[0]),
+                life[1].max(c_raw[1]),
+                life[2].max(c_raw[2]),
+                life[3].max(c_raw[3]),
+            ];
+            let r3 = random4(h, 3);
+            let turns = if use_wraps {
+                let wf = fract4([
+                    CLOCK_WRAP as f32 / cycle[0],
+                    CLOCK_WRAP as f32 / cycle[1],
+                    CLOCK_WRAP as f32 / cycle[2],
+                    CLOCK_WRAP as f32 / cycle[3],
+                ]);
+                [
+                    self.wraps * wf[0] + self.clock / cycle[0] + r3[0],
+                    self.wraps * wf[1] + self.clock / cycle[1] + r3[1],
+                    self.wraps * wf[2] + self.clock / cycle[2] + r3[2],
+                    self.wraps * wf[3] + self.clock / cycle[3] + r3[3],
+                ]
+            } else {
+                [
+                    self.clock / cycle[0] + r3[0],
+                    self.clock / cycle[1] + r3[1],
+                    self.clock / cycle[2] + r3[2],
+                    self.clock / cycle[3] + r3[3],
+                ]
+            };
+            let ft = fract4(turns);
+            let age = [
+                ft[0] * cycle[0],
+                ft[1] * cycle[1],
+                ft[2] * cycle[2],
+                ft[3] * cycle[3],
+            ];
+            for lane in 0..4 {
+                if age[lane] - life[lane] <= splash_life {
+                    live_hash[live] = h[lane];
+                    live_life[live] = life[lane];
+                    live_age[live] = age[lane];
+                    live += 1;
+                }
+            }
+            if live > TILE - 4 {
+                let flush_n = live & !3;
+                self.flush_live(&live_hash[..flush_n], &live_life[..flush_n], &live_age[..flush_n], emit);
+                let rem = live - flush_n;
+                for k in 0..rem {
+                    live_hash[k] = live_hash[flush_n + k];
+                    live_life[k] = live_life[flush_n + k];
+                    live_age[k] = live_age[flush_n + k];
+                }
+                live = rem;
+            }
+            idx += 4;
+        }
+        while idx < end {
+            let (h, life, age) = self.timing(idx);
+            if age - life <= splash_life {
+                live_hash[live] = h;
+                live_life[live] = life;
+                live_age[live] = age;
+                live += 1;
+                if live == TILE {
+                    self.flush_live(&live_hash, &live_life, &live_age, emit);
+                    live = 0;
+                }
+            }
+            idx += 1;
+        }
+        if live > 0 {
+            self.flush_live(&live_hash[..live], &live_life[..live], &live_age[..live], emit);
+        }
+    }
+
+    fn flush_live(
+        &self,
+        hashes: &[u32],
+        lives: &[f32],
+        ages: &[f32],
+        emit: &mut impl FnMut(Card),
+    ) {
+        if self.heights.is_none() {
+            self.flush_no_collide(hashes, lives, ages, emit);
+        } else {
+            self.flush_collide(hashes, lives, ages, emit);
+        }
+    }
+
+    #[inline(never)]
+    fn flush_no_collide(
+        &self,
+        hashes: &[u32],
+        lives: &[f32],
+        ages: &[f32],
+        emit: &mut impl FnMut(Card),
+    ) {
+        let s = self.system;
+        let has_span = s.span > 0.0;
+        let has_wander = s.wander > 0.0;
+        let streaks = s.stretch > 0.0;
+        let has_spin = s.spin[0] != 0.0 || s.spin[1] != 0.0;
+        let n = hashes.len();
+        let mut i = 0;
+        while i + 4 <= n {
+            let h = [hashes[i], hashes[i + 1], hashes[i + 2], hashes[i + 3]];
+            let life = [lives[i], lives[i + 1], lives[i + 2], lives[i + 3]];
+            let age = [ages[i], ages[i + 1], ages[i + 2], ages[i + 3]];
+            let r4 = random4(h, 4);
+            let r5 = random4(h, 5);
+            let r6 = random4(h, 6);
+            let (sx, sy, sz) = if has_span {
+                (
+                    mul4_s(r4, s.span),
+                    add4_s(mul4_s(sub4_s(r5, 0.5), s.area[1]), s.centre[1]),
+                    mul4_s(r6, s.span),
+                )
+            } else {
+                (
+                    add4_s(mul4_s(sub4_s(r4, 0.5), s.area[0]), s.centre[0]),
+                    add4_s(mul4_s(sub4_s(r5, 0.5), s.area[1]), s.centre[1]),
+                    add4_s(mul4_s(sub4_s(r6, 0.5), s.area[2]), s.centre[2]),
+                )
+            };
+            let r7 = random4(h, 7);
+            let r8 = random4(h, 8);
+            let r9 = random4(h, 9);
+            let vx = add4_s(add4_s(mul4_s(r7, s.velocity_range[0]), s.velocity_low[0]), s.wind[0]);
+            let vy = add4_s(add4_s(mul4_s(r8, s.velocity_range[1]), s.velocity_low[1]), s.wind[1]);
+            let vz = add4_s(add4_s(mul4_s(r9, s.velocity_range[2]), s.velocity_low[2]), s.wind[2]);
+            let r10 = random4(h, 10);
+            let (mut px, mut py, mut pz, pvx, pvy, pvz) = if let Some(settled) = self.settled {
+                let decay = [
+                    (-s.drag * age[0]).exp(),
+                    (-s.drag * age[1]).exp(),
+                    (-s.drag * age[2]).exp(),
+                    (-s.drag * age[3]).exp(),
+                ];
+                let rf = [
+                    (1.0 - decay[0]) / s.drag,
+                    (1.0 - decay[1]) / s.drag,
+                    (1.0 - decay[2]) / s.drag,
+                    (1.0 - decay[3]) / s.drag,
+                ];
+                let rx = sub4_s(vx, settled[0]);
+                let ry = sub4_s(vy, settled[1]);
+                let rz = sub4_s(vz, settled[2]);
+                let px = add4(add4(sx, mul4_s(age, settled[0])), mul4(rx, rf));
+                let py = add4(add4(sy, mul4_s(age, settled[1])), mul4(ry, rf));
+                let pz = add4(add4(sz, mul4_s(age, settled[2])), mul4(rz, rf));
+                if streaks {
+                    (
+                        px,
+                        py,
+                        pz,
+                        add4_s(mul4(rx, decay), settled[0]),
+                        add4_s(mul4(ry, decay), settled[1]),
+                        add4_s(mul4(rz, decay), settled[2]),
+                    )
+                } else {
+                    (px, py, pz, [0.0; 4], [0.0; 4], [0.0; 4])
+                }
+            } else {
+                let rf = mul4_s(mul4(age, age), 0.5);
+                let px = add4(add4(sx, mul4(vx, age)), mul4_s(rf, s.gravity[0]));
+                let py = add4(add4(sy, mul4(vy, age)), mul4_s(rf, s.gravity[1]));
+                let pz = add4(add4(sz, mul4(vz, age)), mul4_s(rf, s.gravity[2]));
+                if streaks {
+                    (
+                        px,
+                        py,
+                        pz,
+                        add4(vx, mul4_s(age, s.gravity[0])),
+                        add4(vy, mul4_s(age, s.gravity[1])),
+                        add4(vz, mul4_s(age, s.gravity[2])),
+                    )
+                } else {
+                    (px, py, pz, [0.0; 4], [0.0; 4], [0.0; 4])
+                }
+            };
+            if has_wander {
+                let phase = mul4_s(r10, PHASE_TURN);
+                let wy = [
+                    ((age[0] * 1.3 + phase[0] * 1.9).sin() * 0.6) * s.wander,
+                    ((age[1] * 1.3 + phase[1] * 1.9).sin() * 0.6) * s.wander,
+                    ((age[2] * 1.3 + phase[2] * 1.9).sin() * 0.6) * s.wander,
+                    ((age[3] * 1.3 + phase[3] * 1.9).sin() * 0.6) * s.wander,
+                ];
+                let wx = [
+                    (age[0] * 1.7 + phase[0]).sin() * s.wander,
+                    (age[1] * 1.7 + phase[1]).sin() * s.wander,
+                    (age[2] * 1.7 + phase[2]).sin() * s.wander,
+                    (age[3] * 1.7 + phase[3]).sin() * s.wander,
+                ];
+                let wz = [
+                    (age[0] * 1.1 + phase[0] * 2.7).sin() * s.wander,
+                    (age[1] * 1.1 + phase[1] * 2.7).sin() * s.wander,
+                    (age[2] * 1.1 + phase[2] * 2.7).sin() * s.wander,
+                    (age[3] * 1.1 + phase[3] * 2.7).sin() * s.wander,
+                ];
+                px = add4(px, wx);
+                py = add4(py, wy);
+                pz = add4(pz, wz);
+            }
+            if has_span {
+                px = wrap4(px, s.centre[0], s.span);
+                pz = wrap4(pz, s.centre[2], s.span);
+            }
+            let frac = [
+                (age[0] / life[0]).clamp(0.0, 1.0),
+                (age[1] / life[1]).clamp(0.0, 1.0),
+                (age[2] / life[2]).clamp(0.0, 1.0),
+                (age[3] / life[3]).clamp(0.0, 1.0),
+            ];
+            let size = mix4(s.size, frac);
+            let cr = add4_s(mul4_s(frac, s.color_end[0] - s.color_start[0]), s.color_start[0]);
+            let cg = add4_s(mul4_s(frac, s.color_end[1] - s.color_start[1]), s.color_start[1]);
+            let cb = add4_s(mul4_s(frac, s.color_end[2] - s.color_start[2]), s.color_start[2]);
+            let tcx = sub4_from(self.frame.eye[0], px);
+            let tcy = sub4_from(self.frame.eye[1], py);
+            let tcz = sub4_from(self.frame.eye[2], pz);
+            let dist = len4(tcx, tcy, tcz);
+            let far = mul4_s(
+                [
+                    ((dist[0] - 3.0) / 25.0).clamp(0.0, 1.0),
+                    ((dist[1] - 3.0) / 25.0).clamp(0.0, 1.0),
+                    ((dist[2] - 3.0) / 25.0).clamp(0.0, 1.0),
+                    ((dist[3] - 3.0) / 25.0).clamp(0.0, 1.0),
+                ],
+                s.far_fade,
+            );
+            let fade = sub4_from(1.0, mul4_s(far, 0.65));
+            let fcr = mul4(cr, fade);
+            let fcg = mul4(cg, fade);
+            let fcb = mul4(cb, fade);
+            if streaks {
+                let speed = len4(pvx, pvy, pvz);
+                if speed[0] > 1e-3 && speed[1] > 1e-3 && speed[2] > 1e-3 && speed[3] > 1e-3 {
+                    let ax = div4(pvx, speed);
+                    let ay = div4(pvy, speed);
+                    let az = div4(pvz, speed);
+                    let dclamp = [
+                        dist[0].max(1e-4),
+                        dist[1].max(1e-4),
+                        dist[2].max(1e-4),
+                        dist[3].max(1e-4),
+                    ];
+                    let dx = div4(tcx, dclamp);
+                    let dy = div4(tcy, dclamp);
+                    let dz = div4(tcz, dclamp);
+                    let (sidex, sidey, sidez) = cross4(ax, ay, az, dx, dy, dz);
+                    let side_len = len4(sidex, sidey, sidez);
+                    if side_len[0] > 1e-3
+                        && side_len[1] > 1e-3
+                        && side_len[2] > 1e-3
+                        && side_len[3] > 1e-3
+                    {
+                        let rx = div4(sidex, side_len);
+                        let ry = div4(sidey, side_len);
+                        let rz = div4(sidez, side_len);
+                        let along = add4(
+                            size,
+                            mul4(mul4_s(speed, s.stretch), sub4_from(1.0, mul4_s(far, 0.6))),
+                        );
+                        let acx = mul4(rx, size);
+                        let acy = mul4(ry, size);
+                        let acz = mul4(rz, size);
+                        let alx = mul4(ax, along);
+                        let aly = mul4(ay, along);
+                        let alz = mul4(az, along);
+                        for k in 0..4 {
+                            emit(Card {
+                                centre: [px[k], py[k], pz[k]],
+                                across: [acx[k], acy[k], acz[k]],
+                                along: [alx[k], aly[k], alz[k]],
+                                color: [fcr[k], fcg[k], fcb[k]],
+                                code: s.glyphs.code(r10[k]),
+                                is_narrow: along[k] > size[k] * 2.5,
+                                is_lit: s.lit,
+                            });
+                        }
+                        i += 4;
+                        continue;
+                    }
+                }
+                for k in 0..4 {
+                    emit(self.card_fast(
+                        [px[k], py[k], pz[k]],
+                        [tcx[k], tcy[k], tcz[k]],
+                        dist[k],
+                        far[k],
+                        size[k],
+                        [fcr[k], fcg[k], fcb[k]],
+                        s.glyphs.code(r10[k]),
+                        [pvx[k], pvy[k], pvz[k]],
+                        if has_spin { mix(s.spin, r7[k]) * age[k] } else { 0.0 },
+                    ));
+                }
+            } else if !has_spin {
+                let acx = mul4_s(size, self.frame.right[0]);
+                let acy = mul4_s(size, self.frame.right[1]);
+                let acz = mul4_s(size, self.frame.right[2]);
+                let alx = mul4_s(size, self.frame.up[0]);
+                let aly = mul4_s(size, self.frame.up[1]);
+                let alz = mul4_s(size, self.frame.up[2]);
+                for k in 0..4 {
+                    emit(Card {
+                        centre: [px[k], py[k], pz[k]],
+                        across: [acx[k], acy[k], acz[k]],
+                        along: [alx[k], aly[k], alz[k]],
+                        color: [fcr[k], fcg[k], fcb[k]],
+                        code: s.glyphs.code(r10[k]),
+                        is_narrow: false,
+                        is_lit: s.lit,
+                    });
+                }
+            } else {
+                for k in 0..4 {
+                    emit(self.card_fast(
+                        [px[k], py[k], pz[k]],
+                        [tcx[k], tcy[k], tcz[k]],
+                        dist[k],
+                        far[k],
+                        size[k],
+                        [fcr[k], fcg[k], fcb[k]],
+                        s.glyphs.code(r10[k]),
+                        [0.0, 0.0, 0.0],
+                        mix(s.spin, r7[k]) * age[k],
+                    ));
+                }
+            }
+            i += 4;
+        }
+        while i < n {
+            let particle = self.spawn(hashes[i], lives[i], ages[i]);
+            if let Some(card) = self.flying(&particle, None) {
+                emit(card);
+            }
+            i += 1;
+        }
+    }
+
+    #[inline(never)]
+    fn flush_collide(
+        &self,
+        hashes: &[u32],
+        lives: &[f32],
+        ages: &[f32],
+        emit: &mut impl FnMut(Card),
+    ) {
+        let Some((grid, heights)) = self.heights else {
+            return;
+        };
+        let s = self.system;
+        let has_span = s.span > 0.0;
+        let has_wander = s.wander > 0.0;
+        let has_spin = s.spin[0] != 0.0 || s.spin[1] != 0.0;
+        let splash_life = if s.splash_count > 0 { s.splash_life } else { 0.0 };
+        let bounce_life = if s.bounce > 0.0 { HOP_SECONDS } else { 0.0 };
+        let visible = splash_life.max(bounce_life);
+        let n = hashes.len();
+        let mut i = 0;
+        while i + 4 <= n {
+            let h = [hashes[i], hashes[i + 1], hashes[i + 2], hashes[i + 3]];
+            let life = [lives[i], lives[i + 1], lives[i + 2], lives[i + 3]];
+            let age = [ages[i], ages[i + 1], ages[i + 2], ages[i + 3]];
+            let r4 = random4(h, 4);
+            let r5 = random4(h, 5);
+            let r6 = random4(h, 6);
+            let (sx, sy, sz) = if has_span {
+                (
+                    mul4_s(r4, s.span),
+                    add4_s(mul4_s(sub4_s(r5, 0.5), s.area[1]), s.centre[1]),
+                    mul4_s(r6, s.span),
+                )
+            } else {
+                (
+                    add4_s(mul4_s(sub4_s(r4, 0.5), s.area[0]), s.centre[0]),
+                    add4_s(mul4_s(sub4_s(r5, 0.5), s.area[1]), s.centre[1]),
+                    add4_s(mul4_s(sub4_s(r6, 0.5), s.area[2]), s.centre[2]),
+                )
+            };
+            let r7 = random4(h, 7);
+            let r8 = random4(h, 8);
+            let r9 = random4(h, 9);
+            let vx = add4_s(add4_s(mul4_s(r7, s.velocity_range[0]), s.velocity_low[0]), s.wind[0]);
+            let vy = add4_s(add4_s(mul4_s(r8, s.velocity_range[1]), s.velocity_low[1]), s.wind[1]);
+            let vz = add4_s(add4_s(mul4_s(r9, s.velocity_range[2]), s.velocity_low[2]), s.wind[2]);
+            let r10 = random4(h, 10);
+            let phase = mul4_s(r10, PHASE_TURN);
+            for k in 0..4 {
+                let particle = Particle {
+                    hash: h[k],
+                    life: life[k],
+                    age: age[k],
+                    start: [sx[k], sy[k], sz[k]],
+                    velocity: [vx[k], vy[k], vz[k]],
+                    phase: phase[k],
+                };
+                self.emit_colliding_particle(
+                    &particle,
+                    r5[k],
+                    r7[k],
+                    r10[k],
+                    grid,
+                    heights,
+                    visible,
+                    has_wander,
+                    has_spin,
+                    emit,
+                );
+            }
+            i += 4;
+        }
+        while i < n {
+            let h = hashes[i];
+            let r5 = random(h, 5);
+            let r7 = random(h, 7);
+            let r10 = random(h, 10);
+            let share = [random(h, 4), r5, random(h, 6)];
+            let mut start = add(s.centre, multiply(sub(share, [0.5, 0.5, 0.5]), s.area));
+            if has_span {
+                start[0] = share[0] * s.span;
+                start[2] = share[2] * s.span;
+            }
+            let velocity = add(
+                add(
+                    s.velocity_low,
+                    multiply(s.velocity_range, [r7, random(h, 8), random(h, 9)]),
+                ),
+                s.wind,
+            );
+            let particle = Particle {
+                hash: h,
+                life: lives[i],
+                age: ages[i],
+                start,
+                velocity,
+                phase: r10 * PHASE_TURN,
+            };
+            self.emit_colliding_particle(
+                &particle,
+                r5,
+                r7,
+                r10,
+                grid,
+                heights,
+                visible,
+                has_wander,
+                has_spin,
+                emit,
+            );
+            i += 1;
+        }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn emit_colliding_particle(
+        &self,
+        particle: &Particle,
+        r5: f32,
+        r7: f32,
+        r10: f32,
+        grid: Grid,
+        heights: HeightSamples<'a>,
+        visible: f32,
+        has_wander: bool,
+        has_spin: bool,
+        emit: &mut impl FnMut(Card),
+    ) {
+        let s = self.system;
+        let (linear, response) = if let Some(settled) = self.settled {
+            (settled, sub(particle.velocity, settled))
+        } else {
+            (particle.velocity, s.gravity)
+        };
+        let landing = self.landing_precomputed(particle, linear, response, grid, heights, Some(visible), has_wander);
+        let mut cached_landing_pos: Option<Vec3> = None;
+        if particle.age <= particle.life {
+            let (mut shown, mut hop, mut streaks, mut hit_landed) =
+                (particle.age, 0.0, s.stretch > 0.0, false);
+            let mut emit_fly = true;
+            if let Some(land) = landing {
+                if particle.age > land {
+                    let since = particle.age - land;
+                    if s.bounce <= 0.0 || since > HOP_SECONDS {
+                        emit_fly = false;
+                    } else {
+                        shown = land;
+                        hop = s.bounce * 0.5 * (HOP_HALF_TURN * since / HOP_SECONDS).sin();
+                        streaks = false;
+                        hit_landed = true;
+                    }
+                }
+            }
+            if emit_fly {
+                let (mut place, vel) = self.pos_vel_precomputed(
+                    particle, linear, response, shown, streaks, has_wander,
+                );
+                if hit_landed {
+                    cached_landing_pos = Some(place);
+                }
+                place[1] += hop;
+                let fraction = (particle.age / particle.life).clamp(0.0, 1.0);
+                let spin = if !streaks && has_spin {
+                    mix(s.spin, r7) * particle.age
+                } else {
+                    0.0
+                };
+                emit(self.card(
+                    place,
+                    mix(s.size, fraction),
+                    add(
+                        s.color_start,
+                        scale(sub(s.color_end, s.color_start), fraction),
+                    ),
+                    s.glyphs.code(r10),
+                    vel,
+                    if streaks && has_spin {
+                        mix(s.spin, r7) * particle.age
+                    } else {
+                        spin
+                    },
+                ));
+            }
+        }
+        if let Some(land) = landing {
+            let since = particle.age - land;
+            if s.splash_count > 0 && (0.0..=s.splash_life).contains(&since) {
+                let [x, _, z] = match cached_landing_pos {
+                    Some(pos) => pos,
+                    None => self.pos_vel_precomputed(
+                        particle, linear, response, land, false, has_wander,
+                    ).0,
+                };
+                let spread = since / s.splash_life;
+                let reach = if s.splash_count > 1 {
+                    spread * 0.12
+                } else {
+                    0.0
+                };
+                let height = grid.height(heights.samples, x, z) + 0.02 + spread * 0.04;
+                let size = s.splash_size * (0.6 + 0.6 * spread);
+                let color = scale(s.color_start, 1.0 - spread * 0.6);
+                for piece in 0..s.splash_count {
+                    let place = if reach != 0.0 {
+                        let angle = (piece as f32 + r5) * 2.094;
+                        [x + angle.cos() * reach, height, z + angle.sin() * reach]
+                    } else {
+                        [x, height, z]
+                    };
+                    emit(self.card(
+                        place,
+                        size,
+                        color,
+                        s.splash_glyphs
+                            .code(random(particle.hash, 20 + piece as u32)),
+                        [0.0, 0.0, 0.0],
+                        0.0,
+                    ));
+                }
+            }
+        }
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn landing_precomputed(
+        &self,
+        particle: &Particle,
+        linear: Vec3,
+        response: Vec3,
+        grid: Grid,
+        heights: HeightSamples<'a>,
+        visible_after: Option<f32>,
+        has_wander: bool,
+    ) -> Option<f32> {
+        let s = self.system;
+        let has_drag = self.settled.is_some();
+        let has_span = s.span > 0.0;
+        let below_ground = |age: f32| {
+            let rf = if has_drag {
+                (1.0 - (-s.drag * age).exp()) / s.drag
+            } else {
+                0.5 * age * age
+            };
+            let mut y = (particle.start[1] + linear[1] * age) + response[1] * rf;
+            if has_wander {
+                y += ((age * 1.3 + particle.phase * 1.9).sin() * 0.6) * s.wander;
+            }
+            if y < heights.min {
+                return true;
+            }
+            if y < heights.max {
+                let mut x = (particle.start[0] + linear[0] * age) + response[0] * rf;
+                let mut z = (particle.start[2] + linear[2] * age) + response[2] * rf;
+                if has_wander {
+                    x += (age * 1.7 + particle.phase).sin() * s.wander;
+                    z += (age * 1.1 + particle.phase * 2.7).sin() * s.wander;
+                }
+                if has_span {
+                    x = wrap(x, s.centre[0], s.span);
+                    z = wrap(z, s.centre[2], s.span);
+                }
+                return y < grid.height(heights.samples, x, z);
+            }
+            false
+        };
+        if !below_ground(particle.life) {
+            return None;
+        }
+        let (mut low, mut high) = (0.0, particle.life);
+        for _ in 0..BISECTIONS {
+            if visible_after
+                .is_some_and(|seconds| particle.age <= low || particle.age - high > seconds)
+            {
+                break;
+            }
+            let middle = (low + high) * 0.5;
+            if below_ground(middle) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        Some(high)
+    }
+
+    #[inline(always)]
+    fn pos_vel_precomputed(
+        &self,
+        particle: &Particle,
+        linear: Vec3,
+        response: Vec3,
+        age: f32,
+        want_vel: bool,
+        has_wander: bool,
+    ) -> (Vec3, Vec3) {
+        let s = self.system;
+        let (rf, vel) = if let Some(settled) = self.settled {
+            let decay = (-s.drag * age).exp();
+            let rf = (1.0 - decay) / s.drag;
+            let vel = if want_vel {
+                add(settled, scale(response, decay))
+            } else {
+                [0.0, 0.0, 0.0]
+            };
+            (rf, vel)
+        } else {
+            let rf = 0.5 * age * age;
+            let vel = if want_vel {
+                add(particle.velocity, scale(s.gravity, age))
+            } else {
+                [0.0, 0.0, 0.0]
+            };
+            (rf, vel)
+        };
+        let mut x = (particle.start[0] + linear[0] * age) + response[0] * rf;
+        let mut y = (particle.start[1] + linear[1] * age) + response[1] * rf;
+        let mut z = (particle.start[2] + linear[2] * age) + response[2] * rf;
+        if has_wander {
+            y += ((age * 1.3 + particle.phase * 1.9).sin() * 0.6) * s.wander;
+            x += (age * 1.7 + particle.phase).sin() * s.wander;
+            z += (age * 1.1 + particle.phase * 2.7).sin() * s.wander;
+        }
+        if s.span > 0.0 {
+            x = wrap(x, s.centre[0], s.span);
+            z = wrap(z, s.centre[2], s.span);
+        }
+        ([x, y, z], vel)
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn card_fast(
+        &self,
+        place: Vec3,
+        to_camera: Vec3,
+        distance: f32,
+        far: f32,
+        size: f32,
+        faded_color: Vec3,
+        code: u8,
+        velocity: Vec3,
+        spin: f32,
+    ) -> Card {
+        let speed = length(velocity);
+        let (mut right, mut up, mut along) = (self.frame.right, self.frame.up, size);
+        if speed > 1e-3 {
+            let axis = divide(velocity, speed);
+            let side = cross(axis, divide(to_camera, distance.max(1e-4)));
+            let side_length = length(side);
+            if side_length > 1e-3 {
+                right = divide(side, side_length);
+                up = axis;
+                along = size + speed * self.system.stretch * (1.0 - 0.6 * far);
+            }
+        } else if spin != 0.0 {
+            let (sine, cosine) = spin.sin_cos();
+            (right, up) = (
+                add(scale(right, cosine), scale(up, sine)),
+                sub(scale(up, cosine), scale(right, sine)),
+            );
+        }
+        Card {
+            centre: place,
+            across: scale(right, size),
+            along: scale(up, along),
+            color: faded_color,
+            code,
+            is_narrow: along > size * 2.5,
+            is_lit: self.system.lit,
         }
     }
 
@@ -995,31 +1735,6 @@ impl<'a> Flight<'a> {
         Some(high)
     }
 
-    fn for_each_card(&self, index: usize, emit: &mut impl FnMut(Card)) {
-        let (hash, life, age) = self.timing(index);
-        let s = self.system;
-        let splash_life = if s.splash_count > 0 && self.heights.is_some() {
-            s.splash_life
-        } else {
-            0.0
-        };
-        if age - life > splash_life {
-            return;
-        }
-        let particle = self.spawn(hash, life, age);
-        let bounce_life = if s.bounce > 0.0 { HOP_SECONDS } else { 0.0 };
-        let landing = self.landing(&particle, Some(splash_life.max(bounce_life)));
-        if let Some(card) = self.flying(&particle, landing) {
-            emit(card);
-        }
-        if let Some(landing) = landing {
-            let since = age - landing;
-            if s.splash_count > 0 && (0.0..=s.splash_life).contains(&since) {
-                self.for_each_splash(&particle, landing, since, emit);
-            }
-        }
-    }
-
     fn flying(&self, particle: &Particle, landing: Option<f32>) -> Option<Card> {
         let s = self.system;
         if particle.age > particle.life {
@@ -1055,6 +1770,7 @@ impl<'a> Flight<'a> {
         ))
     }
 
+    #[cfg(test)]
     fn for_each_splash(
         &self,
         particle: &Particle,
@@ -1086,13 +1802,14 @@ impl<'a> Flight<'a> {
                     color,
                     s.splash_glyphs
                         .code(random(particle.hash, 20 + piece as u32)),
-                    [0.0; 3],
+                    [0.0, 0.0, 0.0],
                     0.0,
                 ),
             );
         }
     }
 
+    #[inline(always)]
     fn card(
         &self,
         place: Vec3,
@@ -1135,6 +1852,163 @@ impl<'a> Flight<'a> {
     }
 }
 
+#[inline(always)]
+fn hash4(indices: [u32; 4], seed: u32) -> [u32; 4] {
+    let s = seed.wrapping_mul(0xd816_3841);
+    let mut h = [
+        indices[0].wrapping_mul(0x8da6_b343).wrapping_add(s),
+        indices[1].wrapping_mul(0x8da6_b343).wrapping_add(s),
+        indices[2].wrapping_mul(0x8da6_b343).wrapping_add(s),
+        indices[3].wrapping_mul(0x8da6_b343).wrapping_add(s),
+    ];
+    for x in &mut h {
+        *x ^= *x >> 15;
+        *x = x.wrapping_mul(0x2c1b_3c6d);
+        *x ^= *x >> 12;
+        *x = x.wrapping_mul(0x297a_2d39);
+        *x ^= *x >> 15;
+    }
+    h
+}
+
+#[inline(always)]
+fn random4(hashes: [u32; 4], salt: u32) -> [f32; 4] {
+    let mask = salt.wrapping_mul(0x9e37_79b9);
+    let mut w = [
+        hashes[0] ^ mask,
+        hashes[1] ^ mask,
+        hashes[2] ^ mask,
+        hashes[3] ^ mask,
+    ];
+    for x in &mut w {
+        *x ^= *x >> 16;
+        *x = x.wrapping_mul(0x7feb_352d);
+        *x ^= *x >> 15;
+        *x = x.wrapping_mul(0x846c_a68b);
+        *x ^= *x >> 16;
+    }
+    [
+        (w[0] & 0xff_ffff) as f32 / 16_777_216.0,
+        (w[1] & 0xff_ffff) as f32 / 16_777_216.0,
+        (w[2] & 0xff_ffff) as f32 / 16_777_216.0,
+        (w[3] & 0xff_ffff) as f32 / 16_777_216.0,
+    ]
+}
+
+#[inline(always)]
+fn fract4(v: [f32; 4]) -> [f32; 4] {
+    [
+        (v[0] - v[0].floor()).min(MAX_FRACTION),
+        (v[1] - v[1].floor()).min(MAX_FRACTION),
+        (v[2] - v[2].floor()).min(MAX_FRACTION),
+        (v[3] - v[3].floor()).min(MAX_FRACTION),
+    ]
+}
+
+#[inline(always)]
+fn mix4([low, high]: [f32; 2], t: [f32; 4]) -> [f32; 4] {
+    let d = high - low;
+    [
+        low + d * t[0],
+        low + d * t[1],
+        low + d * t[2],
+        low + d * t[3],
+    ]
+}
+
+#[inline(always)]
+fn wrap4(p: [f32; 4], centre: f32, span: f32) -> [f32; 4] {
+    let f = fract4([
+        (p[0] - centre) / span + 0.5,
+        (p[1] - centre) / span + 0.5,
+        (p[2] - centre) / span + 0.5,
+        (p[3] - centre) / span + 0.5,
+    ]);
+    [
+        centre + (f[0] - 0.5) * span,
+        centre + (f[1] - 0.5) * span,
+        centre + (f[2] - 0.5) * span,
+        centre + (f[3] - 0.5) * span,
+    ]
+}
+
+#[inline(always)]
+fn add4(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
+}
+
+#[inline(always)]
+fn add4_s(a: [f32; 4], s: f32) -> [f32; 4] {
+    [s + a[0], s + a[1], s + a[2], s + a[3]]
+}
+
+#[inline(always)]
+fn sub4_s(a: [f32; 4], s: f32) -> [f32; 4] {
+    [a[0] - s, a[1] - s, a[2] - s, a[3] - s]
+}
+
+#[inline(always)]
+fn sub4_from(s: f32, a: [f32; 4]) -> [f32; 4] {
+    [s - a[0], s - a[1], s - a[2], s - a[3]]
+}
+
+#[inline(always)]
+fn mul4(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0] * b[0], a[1] * b[1], a[2] * b[2], a[3] * b[3]]
+}
+
+#[inline(always)]
+fn mul4_s(a: [f32; 4], s: f32) -> [f32; 4] {
+    [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
+}
+
+#[inline(always)]
+fn div4(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0] / b[0], a[1] / b[1], a[2] / b[2], a[3] / b[3]]
+}
+
+#[inline(always)]
+fn len4(x: [f32; 4], y: [f32; 4], z: [f32; 4]) -> [f32; 4] {
+    [
+        ((x[0] * x[0] + y[0] * y[0]) + z[0] * z[0]).sqrt(),
+        ((x[1] * x[1] + y[1] * y[1]) + z[1] * z[1]).sqrt(),
+        ((x[2] * x[2] + y[2] * y[2]) + z[2] * z[2]).sqrt(),
+        ((x[3] * x[3] + y[3] * y[3]) + z[3] * z[3]).sqrt(),
+    ]
+}
+
+#[inline(always)]
+fn cross4(
+    ax: [f32; 4],
+    ay: [f32; 4],
+    az: [f32; 4],
+    bx: [f32; 4],
+    by: [f32; 4],
+    bz: [f32; 4],
+) -> ([f32; 4], [f32; 4], [f32; 4]) {
+    use crate::rig_math::fused;
+    (
+        [
+            fused(ay[0], bz[0], -(az[0] * by[0])),
+            fused(ay[1], bz[1], -(az[1] * by[1])),
+            fused(ay[2], bz[2], -(az[2] * by[2])),
+            fused(ay[3], bz[3], -(az[3] * by[3])),
+        ],
+        [
+            fused(az[0], bx[0], -(ax[0] * bz[0])),
+            fused(az[1], bx[1], -(ax[1] * bz[1])),
+            fused(az[2], bx[2], -(ax[2] * bz[2])),
+            fused(az[3], bx[3], -(ax[3] * bz[3])),
+        ],
+        [
+            fused(ax[0], by[0], -(ay[0] * bx[0])),
+            fused(ax[1], by[1], -(ay[1] * bx[1])),
+            fused(ax[2], by[2], -(ay[2] * bx[2])),
+            fused(ax[3], by[3], -(ay[3] * bx[3])),
+        ],
+    )
+}
+
 pub fn hash(index: usize, seed: u32) -> u32 {
     let mut hash = (index as u32)
         .wrapping_mul(0x8da6_b343)
@@ -1156,14 +2030,17 @@ pub fn random(hash: u32, salt: u32) -> f32 {
     (word & 0xff_ffff) as f32 / 16_777_216.0
 }
 
+#[inline(always)]
 fn fract(value: f32) -> f32 {
     (value - value.floor()).min(MAX_FRACTION)
 }
 
+#[inline(always)]
 fn wrap(position: f32, centre: f32, span: f32) -> f32 {
     centre + (fract((position - centre) / span + 0.5) - 0.5) * span
 }
 
+#[inline(always)]
 fn mix([low, high]: [f32; 2], fraction: f32) -> f32 {
     low + (high - low) * fraction
 }
