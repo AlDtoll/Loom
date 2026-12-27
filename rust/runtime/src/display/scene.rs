@@ -896,6 +896,9 @@ impl Traversal<'_> {
             self.leave(outer);
             mask_scope = Scope {clip, ..inner};
         }
+        if seen && is_plain(kind) && effects.is_some_and(|fx| fx.missing == key::PARTICLES) {
+            pen.put(Step::Control { kind: Kind::Particles, frame });
+        }
         pen.close(body);
         if seen && !bare {
             self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
