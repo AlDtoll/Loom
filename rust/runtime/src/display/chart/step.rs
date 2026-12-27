@@ -8,6 +8,7 @@ use loom_charts::{
 
 pub struct StepChart {
     pub title: String,
+    pub zoom: Option<(String, bool)>,
     pub plot: Frame,
     pub colors: Vec<String>,
     pub strokes: Vec<(usize, Vec<loom_charts::Point>)>,
@@ -105,18 +106,39 @@ fn number(value: f64, digits: usize, grouped: bool) -> String {
 }
 
 impl ChartSource<'_> {
-    fn option(&self, key: &str) -> Result<Option<&str>> {
+    fn option_value(&self, key: &str) -> Result<Option<Value>> {
         let mut base = self.options;
         for _ in 0..crate::values::VALUE_DEPTH {
             if !matches!(base, Value::Record(_)) {
                 break;
             }
             if let Some(value) = named(self.values, base, key)? {
-                return text(self.values, value);
+                return Ok(Some(value));
             }
             base = named(self.values, base, "_base")?.unwrap_or(Value::Null);
         }
         Ok(None)
+    }
+
+    fn option(&self, key: &str) -> Result<Option<&str>> {
+        text(self.values, self.option_value(key)?.unwrap_or(Value::Null))
+    }
+
+    fn glass(&self) -> Result<bool> {
+        Ok(loom_charts::VisualStyle::parse(self.option("style")?.unwrap_or("")).is_glass())
+    }
+
+    fn zoom_label(&self) -> Result<Option<(String, bool)>> {
+        let zoomed = self.option_value("zoomed")?.unwrap_or(Value::Null);
+        if !self.values.truth(zoomed)? {
+            return Ok(None);
+        }
+        let strings = self.option_value("strings")?.unwrap_or(Value::Null);
+        let label = named(self.values, strings, "zoomOut")?.unwrap_or(Value::Null);
+        let label = text(self.values, label)?
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Zoom Out");
+        Ok(Some((format!("‹ {label}"), self.glass()?)))
     }
 
     pub fn step_chart(&self, bounds: Frame, scale: f64, dark: bool) -> Result<Option<StepChart>> {
@@ -134,6 +156,9 @@ impl ChartSource<'_> {
             data.step_interval(),
         );
         let mut title = self.option("title")?.unwrap_or("").to_owned();
+        if !selection.header {
+            title.clear();
+        }
         if title.is_empty()
             && selection.header
             && let Some(range) = range_title(
@@ -239,6 +264,11 @@ impl ChartSource<'_> {
         }
         Ok(Some(StepChart {
             title,
+            zoom: if selection.header {
+                self.zoom_label()?
+            } else {
+                None
+            },
             plot,
             colors,
             strokes,
@@ -275,7 +305,7 @@ impl ChartSource<'_> {
     }
 
     pub fn step_preview(&self, area: Frame, scale: f64, dark: bool) -> Result<Option<StepPreview>> {
-        use loom_charts::{PlotInput, PlotLayout, Size, Span, VisualStyle, y_range};
+        use loom_charts::{PlotInput, PlotLayout, Size, Span, y_range};
         if self.kind != ChartKind::Step || area.width <= 1. || area.height <= 1. {
             return Ok(None);
         }
@@ -318,7 +348,7 @@ impl ChartSource<'_> {
                 }
             })
             .map_err(|_| Error::InvalidReference)?;
-        let glass = VisualStyle::parse(self.option("style")?.unwrap_or("")).is_glass();
+        let glass = self.glass()?;
         Ok(Some(StepPreview {
             colors,
             strokes,

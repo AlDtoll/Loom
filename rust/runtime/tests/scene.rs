@@ -701,3 +701,17 @@ fn step_preview_uses_the_full_axis_and_preserves_the_selection() {
     assert_eq!(path.first().unwrap().x, 0.);
     assert_eq!(path.last().unwrap().x, area.width);
 }
+
+#[test]
+fn zoomed_step_chart_resolves_its_header_from_the_layered_options() {
+    use loom_runtime::model::Frame;
+    let bytes = hex_bytes(include_str!("fixtures/chart-zoom.txt"));
+    let page = Page::open(&bytes);
+    let source =
+        page.scene.commands.iter().find_map(|c| c.chart(&page.session, &page.layout).unwrap()).unwrap();
+    let bounds = Frame { x: 0., y: 0., width: 412., height: 250. };
+    let chart = source.step_chart(bounds, 2., false).unwrap().unwrap();
+    assert_eq!(chart.zoom, Some(("‹ Go back".into(), true)));
+    assert!(!chart.title.is_empty());
+    assert!(chart.dual_axis);
+}

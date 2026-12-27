@@ -209,7 +209,7 @@ impl StepFills {
         let area = chart.plot;
         let secondary = packed(theme.token("secondary"), 1.);
         let colors = Self::chart_colors(snapshot, &chart.colors);
-        if chart.strokes.len() + chart.vertical.len() * 2 + chart.horizontal.len() + 2
+        if chart.strokes.len() + chart.vertical.len() * 2 + chart.horizontal.len() + 5
             > MAX_COMMANDS
         {
             return Err(Error::Limit);
@@ -277,6 +277,31 @@ impl StepFills {
                     .floor()
                 - 0.5;
             drawing.label(label, x, y, packed(theme.token("text"), 1.));
+        }
+        if let Some((value, glass)) = chart.zoom {
+            let label = line(&value, 12., 600.)?;
+            let button = Frame {
+                x: frame.x + 12.,
+                y: frame.y + 7.,
+                width: (label.width + 2.).ceil() + 20.,
+                height: 26.,
+            };
+            if glass {
+                let (fill, rim) = if theme.dark {
+                    (0xffffff1f, 0xffffff29)
+                } else {
+                    (0x0000000f, 0x00000014)
+                };
+                drawing.rect(button, fill, 13.);
+                if let Some(quad) = drawing.quads.last_mut() {
+                    quad.border = 1.;
+                    quad.border_color = rim;
+                }
+            }
+            let tint = packed(theme.token(if glass { "text" } else { "accent" }), 1.);
+            let height = (label.height + (label.height * 0.12).floor() + 2.).ceil();
+            let y = button.y + ((button.height - height) * 0.5).floor() + 0.5;
+            drawing.label(label, button.x + 10.5, y, tint);
         }
         Ok(Some(drawing))
     }
