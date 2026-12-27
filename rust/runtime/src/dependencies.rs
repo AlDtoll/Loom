@@ -40,6 +40,22 @@ impl Dependencies {
         self.consumers.len()
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.consumers.clear();
+        self.rebuild.clear();
+        self.by_slot.iter_mut().for_each(Vec::clear);
+    }
+
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.consumers.capacity() * size_of::<Consumer>()
+            + self.by_slot.capacity() * size_of::<Vec<usize>>()
+            + self
+                .by_slot
+                .iter()
+                .map(|c| c.capacity() * size_of::<usize>())
+                .sum::<usize>()
+    }
+
     pub(crate) fn truncate(&mut self, count: usize) {
         self.consumers.truncate(count);
         for consumers in &mut self.by_slot {

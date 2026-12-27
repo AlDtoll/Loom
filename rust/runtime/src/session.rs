@@ -287,6 +287,75 @@ struct FrameState {
     stack: Vec<Value>,
 }
 
+#[derive(Default)]
+struct Tables {
+    dependencies: crate::dependencies::Dependencies,
+    instances: WindowTable<Instance>,
+    properties: WindowTable<EvaluatedProperty>,
+    locals: WindowTable<Value>,
+    watches: Vec<changes::Watch>,
+    slots: Vec<Value>,
+    reads: Vec<SlotId>,
+    stack: Vec<Value>,
+}
+
+impl Tables {
+    const KEPT_BYTES: usize = 1 << 20;
+
+    fn of(frame: FrameState) -> Self {
+        let FrameState {
+            mut dependencies,
+            mut instances,
+            mut properties,
+            mut locals,
+            mut watches,
+            mut slots,
+            mut reads,
+            mut stack,
+            ..
+        } = frame;
+        let bytes = dependencies.capacity_bytes()
+            + instances.capacity_bytes()
+            + properties.capacity_bytes()
+            + locals.capacity_bytes();
+        if bytes > Self::KEPT_BYTES {
+            return Self::default();
+        }
+        dependencies.clear();
+        instances.clear();
+        properties.clear();
+        locals.clear();
+        watches.clear();
+        slots.clear();
+        reads.clear();
+        stack.clear();
+        Self {
+            dependencies,
+            instances,
+            properties,
+            locals,
+            watches,
+            slots,
+            reads,
+            stack,
+        }
+    }
+
+    fn frame(self) -> FrameState {
+        FrameState {
+            dependencies: self.dependencies,
+            instances: self.instances,
+            properties: self.properties,
+            locals: self.locals,
+            watches: self.watches,
+            slots: self.slots,
+            reads: self.reads,
+            stack: self.stack,
+            ..Default::default()
+        }
+    }
+}
+
 pub struct Session<'a> {
     published_size: Option<crate::layout::box_model::Size>,
     has_appearance: bool,
@@ -302,6 +371,7 @@ pub struct Session<'a> {
     source_floor: u64,
     trust: Trust,
     frame: FrameState,
+    spare: Tables,
     revision: u64,
     next_identity: u64,
 }
@@ -1088,6 +1158,7 @@ impl<'a> Session<'a> {
             document,
             trust,
             frame,
+            spare: Tables::default(),
             revision: 1,
         })
     }
@@ -1514,13 +1585,13 @@ impl<'a> Session<'a> {
             let ids = Identities::resume(self.next_identity, self.instances(), self.values())?;
             let mut next = if reuse {
                 let mut next = FrameState {
-                    slots: self.frame.slots.clone(),
                     list_nodes: self.frame.list_nodes.clone(),
                     views: self.frame.views.clone(),
                     timers: self.frame.timers.clone(),
                     pending: self.frame.pending.clone(),
-                    ..Default::default()
+                    ..std::mem::take(&mut self.spare).frame()
                 };
+                next.slots.extend_from_slice(&self.frame.slots);
                 if self.projecting {
                     next.animation_ms = self.frame.animation_ms;
                     next.effects.clone_from(&self.frame.effects);
@@ -1564,7 +1635,7 @@ impl<'a> Session<'a> {
                 next.arena.forget_moves();
             }
             let previous = if self.projecting { self.frame.effects.len() } else { 0 };
-            self.frame = next;
+            self.spare = Tables::of(std::mem::replace(&mut self.frame, next));
             self.revision = revision;
             for effect in self.frame.effects.iter().skip(previous) {
                 if let Effect::Action { function, args } = effect

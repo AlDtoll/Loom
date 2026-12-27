@@ -43,6 +43,10 @@ impl<T: Copy> WindowTable<T> {
         self.start = 0;
     }
 
+    pub(super) fn capacity_bytes(&self) -> usize {
+        self.storage.capacity() * size_of::<T>()
+    }
+
     pub(super) fn truncate(&mut self, len: usize) {
         self.storage.truncate(self.start + len);
     }
