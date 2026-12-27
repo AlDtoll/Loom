@@ -79,3 +79,19 @@ fn a_list_asks_for_more_once_near_its_end_and_again_after_rows_arrive() {
     assert!(list.asks(&[Event::Handler("finish", &[])], 2000.).is_empty());
     assert!(list.asks(&[], 0.).is_empty());
 }
+
+#[test]
+fn a_page_shows_the_place_it_scrolls_itself_to_in_the_same_frame() {
+    let hex = include_str!("fixtures/bound-scroll.txt").trim();
+    let digits = (0..hex.len()).step_by(2);
+    let data: Vec<u8> = digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let surface = Surface { viewport: Size { width: 320., height: 300. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut Host).unwrap();
+    let shown = page.step(&[Event::Handler("jump", &[])], &[], surface, &mut Host).unwrap();
+    let find = |kind| {
+        let elements = (0..shown.session.instances().len()).filter_map(|i| shown.layout.element(i));
+        elements.into_iter().find(|&e| shown.layout.layout.n(e).kind == kind).unwrap()
+    };
+    assert_eq!(shown.layout.layout.offset(find(Kind::Scroll)).y, 120.);
+    assert_eq!(shown.layout.layout.n(find(Kind::Rect)).frame.height, 121.);
+}

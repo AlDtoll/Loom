@@ -719,18 +719,28 @@ impl PageLayout {
         self.rested = None;
         self.keep_targets();
         self.begin_update(session);
+        self.show_published(session, host, viewport)?;
+        self.announce_update(session);
+        if self.rest(session, viewport) == before {
+            self.rested = Some(before);
+        } else {
+            self.passes += 1;
+        }
+        Ok(())
+    }
+
+    pub(super) fn show_published<H: TextHost>(
+        &mut self,
+        session: &mut Session<'_>,
+        host: &mut H,
+        viewport: Size,
+    ) -> Result<()> {
         self.show_rows(session, host, viewport)?;
         for _ in 0..PUBLISHING_ROUNDS {
             if self.targets.is_empty() || !self.publish(session)? {
                 break;
             }
             self.show_rows(session, host, viewport)?;
-        }
-        self.announce_update(session);
-        if self.rest(session, viewport) == before {
-            self.rested = Some(before);
-        } else {
-            self.passes += 1;
         }
         Ok(())
     }
