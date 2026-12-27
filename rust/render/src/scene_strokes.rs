@@ -103,7 +103,8 @@ mod tests {
                 step,
             });
         }
-        let drawing = SceneDrawing::new(&scene, frame, &(), &crate::runtime::Display::default()).unwrap();
+        let drawing =
+            SceneDrawing::new(&scene, frame, &(), &crate::runtime::Display::default()).unwrap();
         let list = drawing.list();
         assert!(matches!(
             list.commands,
@@ -153,4 +154,92 @@ fn partial_path_retains_complete_verbs_and_enforces_the_source_limit() {
         Err(Error::Limit)
     ));
     assert_eq!(paths.paths.len(), 1);
+}
+
+#[derive(Default)]
+pub(super) struct PathAnchors {
+    transforms: Vec<(u32, u32, loom_runtime::display::Affine)>,
+}
+
+impl PathAnchors {
+    pub(super) fn place(
+        &mut self,
+        at: usize,
+        command: &loom_runtime::display::Command,
+        layout: Option<&crate::runtime::PageLayout>,
+        display: &crate::runtime::Display,
+    ) -> loom_runtime::display::Step {
+        use crate::geometry::Edges;
+        use loom_runtime::display::{Effect, Step};
+        use loom_runtime::layout::style::flag;
+
+        while self
+            .transforms
+            .last()
+            .is_some_and(|(end, _, _)| *end as usize <= at)
+        {
+            self.transforms.pop();
+        }
+        let mut step = command.step;
+        match &mut step {
+            Step::Group {
+                effect: Effect::Transform(t),
+                end,
+            } => {
+                self.transforms.push((*end, command.element, *t));
+            }
+            Step::Path { frame, .. } if !self.transforms.is_empty() => {
+                let Some((layout, (_, grid))) = layout.zip(display.surface()) else {
+                    return step;
+                };
+                let tree = &layout.layout.tree;
+                let Some(node) = tree.nodes.get(command.element as usize) else {
+                    return step;
+                };
+                if !grid.backing.is_finite()
+                    || grid.backing <= 0.
+                    || !tree.style(command.element).has(flag::FRACTIONAL)
+                {
+                    return step;
+                }
+                let mut parent = node.parent;
+                for _ in 0..tree.nodes.len() {
+                    let Some(p) = tree
+                        .nodes
+                        .get(parent as usize)
+                        .filter(|p| p.kind.transparent())
+                    else {
+                        break;
+                    };
+                    parent = p.parent;
+                }
+                let (mut x, mut y) = (frame.x - node.frame.x, frame.y - node.frame.y);
+                let mut translated_parent = false;
+                for &(_, element, t) in &self.transforms {
+                    if t.a != 1. || t.d != 1. || t.b != 0. || t.c != 0. {
+                        return step;
+                    }
+                    if element != command.element {
+                        x += t.tx;
+                        y += t.ty;
+                        translated_parent |= element == parent;
+                    }
+                }
+                if translated_parent {
+                    let scale = grid.backing;
+                    let anchor = Edges {
+                        left: x,
+                        right: x,
+                        top: y,
+                        bottom: y,
+                    }
+                    .device(scale, false);
+                    frame.x += anchor.left / scale - x;
+                    frame.y += anchor.top / scale - y;
+                }
+            }
+            _ => {}
+        }
+        step
+    }
 }

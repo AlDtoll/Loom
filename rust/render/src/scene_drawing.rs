@@ -99,8 +99,9 @@ impl SceneDrawing {
         let fields = super::scene_content::FieldLabels::read(scene, display)?;
         let mut drawing = Self::default();
         let mut following = Vec::new();
+        let mut anchors = super::scene_strokes::PathAnchors::default();
         for (at, item) in scene.commands.iter().enumerate() {
-            let cmd = match item.step {
+            let cmd = match anchors.place(at, item, resources.layout(), display) {
                 Step::Group { effect, end } => {
                     let layer = group(effect, at, viewport)?;
                     let index = drawing.layers.len() as u32;
