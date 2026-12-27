@@ -1,3 +1,4 @@
+use super::mask::MaskOperand;
 use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
 use super::motion::{FRAME, Shown, ShownShadow, Stage, Tone, Turn};
@@ -52,7 +53,7 @@ pub enum Effect {
     Blur(f64),
     Shadow { offset: [f64; 2], radius: f64, color: Rgba },
     Clip(Shell),
-    Mask { kind: MaskKind, bounds: Frame, stencil: u32 },
+    Mask { kind: MaskKind, bounds: Frame, stencil: u32, operand: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +79,7 @@ pub struct Command {
 #[derive(Default)]
 pub struct Scene {
     pub commands: Vec<Command>,
+    pub masks: Vec<MaskOperand>,
     pub gradients: Vec<SceneGradient>,
     pub stops: Vec<(f64, Rgba)>,
     pub dashes: Vec<f64>,
@@ -100,6 +102,7 @@ impl Scene {
 
     fn clear(&mut self) {
         self.commands.clear();
+        self.masks.clear();
         self.gradients.clear();
         self.stops.clear();
         self.dashes.clear();
@@ -526,6 +529,7 @@ impl Traversal<'_> {
             self.put_content(e, kind, &paint, frame, ink, grid, &mut pen);
         }
         let next = if clips { crossing(clip, frame) } else { clip };
+        let mut mask_scope = scope;
         if !leaf && !empty(next) {
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
@@ -543,13 +547,14 @@ impl Traversal<'_> {
             pen.into.depth += 1;
             self.show_children(e, inner, grid, pen.into);
             pen.into.depth -= 1;
-            if let Some((group, mask)) = stencil {
-                self.show_stencil(group, mask, Scope { clip, ..inner }, grid, pen.into);
-            }
+            mask_scope = Scope {clip, ..inner};
         }
         pen.close(body);
         if seen {
             self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
+        }
+        if let Some((group, owner)) = stencil {
+            self.show_stencil(group, owner, mask_scope, grid, pen.into);
         }
         pen.close(above);
         if is_flat {
@@ -581,7 +586,14 @@ impl Traversal<'_> {
             *stencil = now;
         }
         if now > group + 1 {
-            self.compose(mask, scope, grid, into);
+            into.depth += 1;
+            for index in 0..self.layout.tree.children(mask).len() {
+                let child = self.layout.tree.children(mask)[index];
+                if self.effects.get(&child).is_some_and(|effects| effects.is_mask) {
+                    self.compose(child,scope,grid,into);
+                }
+            }
+            into.depth -= 1;
         }
     }
 
@@ -636,16 +648,13 @@ impl PageLayout {
                 pen.open(Effect::Shadow { offset: shadow.offset, radius: shadow.radius, color });
             }
         }
-        let kind = effects.mask?;
-        let mut children = self.layout.tree.children(e).iter().copied();
-        let mask = children.find(|child| self.effects.get(child).is_some_and(|effects| effects.is_mask));
-        let mask = mask.filter(|&mask| !self.layout.tree.style(mask).has(flag::HIDDEN));
-        if kind == MaskKind::Content && mask.is_none() {
-            return None;
-        }
+        let mask_operand = effects.mask.as_ref()?;
+        let kind = mask_operand.kind();
         let group = pen.into.commands.len() as u32;
-        pen.open(Effect::Mask { kind, bounds: shell.frame, stencil: u32::MAX });
-        (kind == MaskKind::Content).then_some(group).zip(mask)
+        let operand = pen.into.masks.len() as u32;
+        pen.into.masks.push(mask_operand.clone());
+        pen.open(Effect::Mask { kind, bounds: shell.frame, stencil: u32::MAX, operand });
+        (kind == MaskKind::Content).then_some((group,e))
     }
 
     fn surface(

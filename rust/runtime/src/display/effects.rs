@@ -1,5 +1,6 @@
 use super::keyframes::Keyframes;
 use super::motion::{Motions, Shown};
+use super::mask::MaskOperand;
 use super::theme::{Ink, Theme};
 use super::timing::{self, MotionLimits};
 use crate::layout::page::input;
@@ -111,6 +112,8 @@ pub enum MaskKind {
     Content,
     Circle,
     Capsule,
+    Sweep,
+    Shimmer,
     Path,
     Image,
 }
@@ -147,7 +150,7 @@ pub struct Effects {
     pub corners: Option<Corners>,
     pub blur: f64,
     pub mixing: Option<Mixing>,
-    pub mask: Option<MaskKind>,
+    pub mask: Option<MaskOperand>,
     pub is_mask: bool,
     pub line: Line,
     pub sides: Option<[f64; 4]>,
@@ -200,7 +203,8 @@ impl<'a> Fields<'a> {
     }
 
     fn input(&self, name: &str) -> Result<Input<'a>> {
-        self.find(name)?.map_or(Ok(Input::Null), |field| input(self.values, field))
+        self.find(name)?
+            .map_or(Ok(Input::Null), |field| input(self.values, field))
     }
 
     fn length(&self, name: &str) -> Result<Option<f64>> {
@@ -238,7 +242,10 @@ fn shadow(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shadow>> {
     let radius = fields.length("radius")?.unwrap_or(6.0);
     let whole = !matches!(fields.input("path")?, Input::Bool(false));
     Ok(Some(Shadow {
-        ink: fields.input("color")?.text().map_or(Ink::NONE, |name| theme.ink(name, true)),
+        ink: fields
+            .input("color")?
+            .text()
+            .map_or(Ink::NONE, |name| theme.ink(name, true)),
         radius,
         opacity: fields.length("opacity")?.unwrap_or(0.18),
         offset: [
@@ -251,7 +258,11 @@ fn shadow(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shadow>> {
 
 fn turned(angle: f64) -> f64 {
     use std::f64::consts::TAU;
-    if angle.is_finite() && angle % TAU != 0.0 { angle.sin().atan2(angle.cos()) } else { 0.0 }
+    if angle.is_finite() && angle % TAU != 0.0 {
+        angle.sin().atan2(angle.cos())
+    } else {
+        0.0
+    }
 }
 
 fn gradient(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shades>> {
@@ -263,7 +274,9 @@ fn gradient(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shades>> {
         None => fields.list("locations")?,
     };
     let places = places.filter(|places| places.len() == colors.len()).and_then(|places| {
-        let places = places.iter().map(|&v| fields.values.double(v).filter(|v| v.is_finite()));
+        let places = places
+            .iter()
+            .map(|&v| fields.values.double(v).filter(|v| v.is_finite()));
         places.collect::<Option<Vec<_>>>()
     });
     let shape = match fields.input("type")?.text() {
@@ -287,13 +300,18 @@ fn gradient(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shades>> {
             _ => {
                 let angle = fields.length("angle")?.unwrap_or(90.0).to_radians();
                 let (x, y) = (angle.cos() / 2.0, angle.sin() / 2.0);
-                Shape::Axial { start: [0.5 - x, 0.5 - y], end: [0.5 + x, 0.5 + y] }
+                Shape::Axial {
+                    start: [0.5 - x, 0.5 - y],
+                    end: [0.5 + x, 0.5 + y],
+                }
             }
         },
     };
     let mut inks = Vec::with_capacity(colors.len().max(2));
     for &color in colors {
-        let ink = input(fields.values, color)?.text().map_or(Ink::NONE, |name| theme.ink(name, true));
+        let ink = input(fields.values, color)?
+            .text()
+            .map_or(Ink::NONE, |name| theme.ink(name, true));
         inks.push(ink);
     }
     let mut places = places.unwrap_or_default();
@@ -314,7 +332,10 @@ fn corners(fields: &Fields<'_>, radius: f64) -> Result<Option<Corners>> {
         return Ok(None);
     }
     let number = |name| -> Result<Option<f64>> {
-        Ok(fields.find(name)?.and_then(|v| fields.values.double(v)).filter(|v| !v.is_nan()))
+        Ok(fields
+            .find(name)?
+            .and_then(|v| fields.values.double(v))
+            .filter(|v| !v.is_nan()))
     };
     let all = number("all")?.unwrap_or(radius);
     let mut radii = [0.0; 4];
@@ -333,13 +354,20 @@ fn corners(fields: &Fields<'_>, radius: f64) -> Result<Option<Corners>> {
 impl Corners {
     pub fn fitted(&self, width: f64, height: f64) -> [f64; 4] {
         let limit = width.min(height) / 2.0;
-        let radii = self.radii.map(|r| if self.proportional { r } else { r.min(limit) }.max(0.0));
+        let radii = self
+            .radii
+            .map(|r| if self.proportional { r } else { r.min(limit) }.max(0.0));
         if !self.proportional {
             return radii;
         }
         let [tl, tr, br, bl] = radii;
         let fit = |side: f64, a: f64, b: f64| if a + b > side { side.max(0.0) / (a + b) } else { 1.0 };
-        let sides = [fit(width, tl, tr), fit(width, bl, br), fit(height, tl, bl), fit(height, tr, br)];
+        let sides = [
+            fit(width, tl, tr),
+            fit(width, bl, br),
+            fit(height, tl, bl),
+            fit(height, tr, br),
+        ];
         let factor = sides.into_iter().fold(1.0, f64::min);
         radii.map(|r| r * factor)
     }
@@ -358,26 +386,86 @@ fn mixing(name: &str) -> Option<Mixing> {
         _ => name.strip_suffix("BlendMode"),
     };
     let index = MODES.iter().position(|&mode| mode == mapped.unwrap_or(name))?;
-    Some(Mixing::Mode { index: index as u32 + 1, linear: mapped.is_none() })
+    Some(Mixing::Mode {
+        index: index as u32 + 1,
+        linear: mapped.is_none(),
+    })
 }
 
-fn mask(fields: &Fields<'_>) -> Result<Option<MaskKind>> {
-    let named = |name: Option<&str>| match name {
-        Some("content") => Some(MaskKind::Content),
+fn mask(fields: &Fields<'_>) -> Result<Option<MaskOperand>> {
+    let value = input(fields.values, fields.record)?;
+    let field = fields.input("value")?;
+    let name = value.text().or(field.text());
+    let shape = match name {
         Some("circle") => Some(MaskKind::Circle),
         Some("capsule") => Some(MaskKind::Capsule),
+        Some("content") if value.text().is_some() => Some(MaskKind::Content),
         _ => None,
     };
-    if !matches!(fields.record, Value::Record(_)) {
-        return Ok(named(input(fields.values, fields.record)?.text()));
-    }
-    Ok(if fields.input("path")?.text().is_some() {
-        Some(MaskKind::Path)
-    } else if fields.input("image")?.text().is_some() {
-        Some(MaskKind::Image)
-    } else {
-        named(fields.input("value")?.text()).filter(|&kind| kind != MaskKind::Content)
-    })
+    let number = |key| -> Result<Option<f64>> {
+        Ok(fields
+            .find(key)?
+            .and_then(|v| fields.values.double(v))
+            .filter(|v| v.is_finite()))
+    };
+    Ok(Some(match name {
+        Some("pending" | "thinking") => {
+            let thinking = name == Some("thinking");
+            MaskOperand::Sweep {
+                thinking,
+                band: number("band")?.filter(|n| *n > 0.),
+                alpha: number("alpha")?
+                    .unwrap_or(if thinking { 0.6 } else { 0.3 })
+                    .clamp(0., 1.),
+                period: number("period")?.unwrap_or(1.).clamp(0.05, 60.),
+            }
+        }
+        Some("shimmer") => MaskOperand::Shimmer,
+        _ => {
+            if let Some(Value::String(id)) = fields.find("path")? {
+                let outline: Vec<f64> = if let Some(list) = fields.list("outline")? {
+                    list.iter()
+                        .filter_map(|v| fields.values.double(*v))
+                        .filter(|v| v.is_finite() && *v > 0.)
+                        .take(8)
+                        .collect()
+                } else {
+                    number("outline")?.filter(|v| *v > 0.).into_iter().collect()
+                };
+                MaskOperand::Path {
+                    data: fields.values.string(id)?.into(),
+                    stroke: if outline.is_empty() {
+                        number("stroke")?.unwrap_or(0.).max(0.)
+                    } else {
+                        0.
+                    },
+                    outline,
+                    cap: match fields.input("cap")?.text() {
+                        Some("round") => Cap::Round,
+                        Some("square") => Cap::Square,
+                        _ => Cap::Butt,
+                    },
+                    join: match fields.input("join")?.text() {
+                        Some("round") => Join::Round,
+                        Some("bevel") => Join::Bevel,
+                        _ => Join::Miter,
+                    },
+                    even_odd: fields.input("fillRule")?.text() == Some("evenOdd"),
+                }
+            } else if let Some(name) = fields.input("image")?.text() {
+                MaskOperand::Image {
+                    name: name.into(),
+                    slice: fields.input("slice")?.text().map(Into::into),
+                    asset_scale: number("assetScale")?.filter(|v| *v > 0.),
+                    fallback: shape,
+                }
+            } else if let Some(kind) = shape {
+                MaskOperand::Shape(kind)
+            } else {
+                return Ok(None);
+            }
+        }
+    }))
 }
 
 fn dash(line: &mut Line, fields: &Fields<'_>) -> Result<()> {
@@ -394,7 +482,8 @@ fn dash(line: &mut Line, fields: &Fields<'_>) -> Result<()> {
     line.phase = fields.length("phase")?.unwrap_or(0.0);
     line.dash.clear();
     for &length in list {
-        line.dash.push(coordinate(input(fields.values, length)?).unwrap_or(0.0).max(0.0));
+        line.dash
+            .push(coordinate(input(fields.values, length)?).unwrap_or(0.0).max(0.0));
     }
     Ok(())
 }
@@ -485,7 +574,10 @@ impl Effects {
             if !Self::has(prop.key) || value == Input::Null {
                 continue;
             }
-            let fields = Fields { values, record: prop.value };
+            let fields = Fields {
+                values,
+                record: prop.value,
+            };
             match prop.key {
                 key::ANIMATION => {
                     let (duration, curve) = timing::curve(values, prop.value);
@@ -526,9 +618,7 @@ impl Effects {
                 key::BLUR => found.blur = or(value.finite(), 0.0).clamp(0.0, limits.blur),
                 key::MASK => {
                     found.mask = mask(&fields)?;
-                    let named = fields.input("value")?;
-                    let name = value.text().or(named.text());
-                    if found.mask.is_none() && matches!(name, Some("shimmer" | "pending" | "thinking")) {
+                    if matches!(found.mask, Some(MaskOperand::Sweep { .. } | MaskOperand::Shimmer)) {
                         found.missing = key::MASK;
                     }
                 }

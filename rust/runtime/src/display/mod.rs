@@ -3,6 +3,8 @@ mod effects;
 mod keyframes;
 mod list;
 mod motion;
+mod mask;
+pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
 mod theme;

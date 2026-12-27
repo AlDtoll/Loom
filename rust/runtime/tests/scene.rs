@@ -195,3 +195,19 @@ fn a_presented_display_replays_the_same_effect_tree() {
     assert_eq!(replay.gradients, page.scene.gradients);
     assert_eq!(replay.dashes, page.scene.dashes);
 }
+
+#[test]
+fn mask_groups_keep_path_image_and_animation_operands_through_edits() {
+    use loom_runtime::display::{Cap,Join,MaskOperand};
+    let bytes=bytes();
+    let mut page=Page::open(&bytes);
+    page.set(3,Input::Record(&[("path",Input::Text("M0,0 L10,10")),("cap",Input::Text("square")),("join",Input::Text("round")),("outline",Input::List(&[Input::Double(-1.),Input::Double(4.)])),("stroke",Input::Double(3.)),("fillRule",Input::Text("evenOdd"))]));
+    let operand=|page:&Page<'_>, kind|page.groups().into_iter().find_map(|(_,effect,_)|match effect{
+        Effect::Mask{kind:k,operand,..} if k==kind=>page.scene.masks.get(operand as usize).cloned(),_=>None}).unwrap();
+    assert_eq!(operand(&page,MaskKind::Path),MaskOperand::Path{data:"M0,0 L10,10".into(),outline:vec![4.],stroke:0.,cap:Cap::Square,join:Join::Round,even_odd:true});
+    page.set(3,Input::Record(&[("image",Input::Text("mark")),("value",Input::Text("circle")),("slice",Input::Text("slice 1 2 3 4")),("assetScale",Input::Double(2.))]));
+    assert_eq!(operand(&page,MaskKind::Image),MaskOperand::Image{name:"mark".into(),slice:Some("slice 1 2 3 4".into()),asset_scale:Some(2.),fallback:Some(MaskKind::Circle)});
+    page.set(3,Input::Text("thinking"));
+    let band=operand(&page,MaskKind::Sweep).at(200.,0.).unwrap();
+    assert_eq!((band.center,band.reach,band.alpha(-100.),band.alpha(100.)),(-100.,100.,0.6,1.));
+}
