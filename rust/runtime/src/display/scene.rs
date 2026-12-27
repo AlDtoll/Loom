@@ -82,6 +82,7 @@ pub enum Effect {
     Project { matrix: u32, anchor: [f64; 2] },
     AlphaFilter(u32),
     Replicate { copies: super::Replicas, frame: Frame },
+    Replica { transform: Affine, opacity: f64 },
     Composite(Frame),
     Mix(Mixing),
     Opacity(f64),
@@ -168,6 +169,7 @@ pub struct Scene {
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
+    guarded_before: bool,
     pub(crate) focused_field_seen: bool,
     reduced_transparency: bool,
     glass_tints: super::GlassTints,
@@ -193,6 +195,25 @@ impl Scene {
 
     pub fn swaps(&self) -> &[super::Swap] {
         &self.swaps.table
+    }
+
+    fn is_layered(&self, element: u32, first: usize) -> bool {
+        let is_layer = |step: &Step| match step {
+            Step::Group { effect: Effect::Clip(shell), .. } => shell.radii != [0.; 4],
+            Step::Group { effect: Effect::Transform(t), .. } => t.b != 0. || t.c != 0. || t.a != t.d || t.a <= 0.,
+            Step::Group { .. } => true,
+            _ => false,
+        };
+        self.open.iter().filter_map(|&at| self.commands.get(at as usize)).any(|command| is_layer(&command.step))
+            || self.commands[first..].iter().any(|command| command.element == element && is_layer(&command.step))
+    }
+
+    pub fn swap_parts(&self) -> &[super::SwapPart] {
+        &self.swaps.parts
+    }
+
+    pub fn swap_parts_of(&self, swap: usize) -> impl Iterator<Item = &super::SwapPart> + Clone {
+        self.swaps.parts.iter().filter(move |part| part.swap as usize == swap)
     }
 
     pub fn frame_time(&self) -> Option<f64> { self.drawn.is_finite().then_some(self.drawn) }
@@ -237,7 +258,7 @@ impl Scene {
 
     pub fn flat_turn(&self, effect: Effect) -> Option<Affine> {
         match effect {
-            Effect::Transform(t) => Some(t),
+            Effect::Transform(t) | Effect::Replica { transform: t, .. } => Some(t),
             Effect::Project { matrix, anchor } => Some(flat_around(self.matrices.get(matrix as usize)?, anchor)),
             _ => None,
         }
@@ -277,6 +298,7 @@ impl Scene {
         self.missing.clear();
         self.order.clear();
         self.open.clear();
+        self.guarded_before = self.guarded;
         (self.guarded, self.focused_field_seen, self.overflow, self.depth) = (false, false, false, 0);
         (self.wake, self.due) = (None, f64::INFINITY);
     }
@@ -1385,6 +1407,7 @@ impl Traversal<'_> {
             leaning = look.matrix;
         }
         let effects = effects.as_deref();
+        let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
         if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
             if !unseen && entrance.is_some() && self.movers.lending {
                 let inner = Scope { origin: [frame.x, frame.y], ..*scope };
@@ -1618,7 +1641,7 @@ impl Traversal<'_> {
         if shows && !clips_itself(kind) {
             self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
-        let mut next = if clips { crossing(clip, frame) } else { clip };
+        let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
             && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN)
@@ -1650,8 +1673,12 @@ impl Traversal<'_> {
             }
         }
         if kind != Kind::Scene3D && !leaf && !empty(next) {
-            if let Some(copies) = effects.and_then(|e| e.replicas).filter(|r| r.count > 1) {
+            let copies = effects.and_then(|e| e.replicas).filter(|r| r.count > 1);
+            let delayed = copies.filter(|r| r.delay != 0. && scope.stage.is_some());
+            if let Some(copies) = copies.filter(|_| delayed.is_none()) {
                 pen.open(Effect::Replicate { copies, frame });
+                next = all_source();
+            } else if delayed.is_some() {
                 next = all_source();
             }
             if !transparent && self.effects.has_cuts() && self.holds_cut(e, 0) {
@@ -1707,11 +1734,49 @@ impl Traversal<'_> {
                 filmed = Some(Scope { clip: inverse.bounds(inner.clip), shift: Some(&turned), ..inner });
                 pen.open(Effect::Transform(t));
             }
-            let ties = scope.stage.is_some() && self.effects.has_ties() && effects.is_some_and(|fx| fx.physics.is_some());
-            let ties = ties.then(|| self.open_ties(e, &mut pen));
-            self.show_children(e, filmed.as_ref().unwrap_or(&inner), grid, pen.into);
-            if let Some(ties) = ties {
-                self.close_ties(e, content, ties, pen.into);
+            let child_scope = filmed.as_ref().unwrap_or(&inner);
+            if let Some(copies) = delayed {
+                let (cx, cy) = (frame.x + frame.width / 2., frame.y + frame.height / 2.);
+                let step = Affine::scaled(copies.scale, copies.scale)
+                    .then(Affine::turned(copies.rotation))
+                    .then(Affine::moved(copies.offset[0], copies.offset[1]));
+                let mut place = Affine::moved(0., 0.);
+                let outer_timing = match self {
+                    Self::Layout(page) => Some((page.movers.lag, page.movers.tail)),
+                    Self::Displayed(_) => None,
+                };
+                let span = (f64::from(copies.count - 1) * copies.delay).max(0.);
+                for copy in 0..copies.count {
+                    let opacity = copies.opacity(copy);
+                    if opacity <= 0. {
+                        break;
+                    }
+                    let transform = Affine::moved(-cx, -cy).then(place).then(Affine::moved(cx, cy));
+                    let level = pen.level();
+                    pen.open(Effect::Replica { transform, opacity });
+                    if let (Self::Layout(page), Some((outer_lag, outer_tail))) = (&mut *self, outer_timing) {
+                        page.movers.lag = outer_lag + f64::from(copy) * copies.delay;
+                        page.movers.tail = outer_tail + span;
+                    }
+                    let ties = scope.stage.is_some() && self.effects.has_ties() && effects.is_some_and(|fx| fx.physics.is_some());
+                    let ties = ties.then(|| self.open_ties(e, &mut pen));
+                    self.show_children(e, child_scope, grid, pen.into);
+                    if let Some(ties) = ties {
+                        self.close_ties(e, content, ties, pen.into);
+                    }
+                    if let (Self::Layout(page), Some((outer_lag, outer_tail))) = (&mut *self, outer_timing) {
+                        (page.movers.lag, page.movers.tail) = (outer_lag, outer_tail);
+                    }
+                    pen.close(level);
+                    place = place.then(step);
+                }
+            } else {
+                let ties = scope.stage.is_some() && self.effects.has_ties() && effects.is_some_and(|fx| fx.physics.is_some());
+                let ties = ties.then(|| self.open_ties(e, &mut pen));
+                self.show_children(e, child_scope, grid, pen.into);
+                if let Some(ties) = ties {
+                    self.close_ties(e, content, ties, pen.into);
+                }
             }
             pen.close(above);
             if let Some(index) = group && let Some((range, _)) = pen.into.glass_groups.get_mut(index) {
@@ -1748,6 +1813,12 @@ impl Traversal<'_> {
                 _ => None,
             };
             pen.into.swaps.close(swap, pen.into.commands.len(), snapshot);
+            let is_live = pen.into.guarded || pen.into.is_layered(e, first);
+            pen.into.swaps.table[swap].live = is_live;
+            if is_live || pen.into.guarded_before {
+                let Scene { swaps, commands, .. } = &mut *pen.into;
+                self.part_swap(e, swap, first, commands, swaps);
+            }
         }
         if pen.into.commands.len() == first { pen.into.turn_origins.truncate(first_turn); }
         if is_flat {
