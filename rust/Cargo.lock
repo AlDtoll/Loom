@@ -44,6 +44,7 @@ dependencies = [
  "loom-render",
  "loom-runtime",
  "loom-spelling",
+ "loom-text-tools",
  "loom-vectors",
 ]
 

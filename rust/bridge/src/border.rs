@@ -2,7 +2,7 @@
 
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, charts, find, free,
-    radial, read, regex, spelling,
+    radial, read, regex, spelling, text_tools,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -411,6 +411,30 @@ extern "C" fn loom_charts_spreads(
             let is_done =
                 spreads.is_some_and(|spreads| charts::spreads(series, first, end, size, spreads));
             if is_done { DONE } else { REFUSED }
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_links(
+    text: *const u16,
+    length: usize,
+    answer: *mut u32,
+    count: usize,
+) -> u32 {
+    fill(text, length, answer, count, text_tools::links)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_has_complete_link_tail(
+    text: *const u16,
+    length: usize,
+    start: usize,
+    end: usize,
+) -> bool {
+    guard(false, || {
+        lend(text, length, |text| {
+            text.is_some_and(|text| loom_text_tools::has_complete_tail(text, start..end))
         })
     })
 }

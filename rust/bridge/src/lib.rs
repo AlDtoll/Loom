@@ -9,6 +9,7 @@ mod radial;
 mod regex;
 mod spelling;
 mod vectors;
+mod text_tools;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};
