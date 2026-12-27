@@ -676,6 +676,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
+        let slides = live.page.slide_targets();
         let snapshot = live.page.snapshot().ok()?;
         let mut w = frame::Writer(vec![snapshot.moves_on.into()]);
         w.floats(&[snapshot.session.next_deadline().unwrap_or(f64::INFINITY)])?;
@@ -702,7 +703,8 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             let offset = snapshot.layout.layout.tree.offset(e);
             w.u32(at)?;
             w.u32(instance.node.0)?;
-            w.floats(&[offset.x, offset.y])?;
+            let x = slides.iter().find(|(strip, _)| *strip == e).map_or(offset.x, |slide| slide.1);
+            w.floats(&[x, offset.y])?;
             if let Some((node, row, place)) = snapshot.layout.first_whole_row(e) {
                 w.u32(u32::MAX)?;
                 w.u32(node)?;

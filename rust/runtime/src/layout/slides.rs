@@ -35,6 +35,25 @@ impl Slides {
         self.strips.iter().any(|(_, slide)| slide.is_some())
     }
 
+    pub fn targets(&self, page: &mut PageLayout) -> Vec<(u32, f64)> {
+        let sliding = self.strips.iter().filter_map(|(id, slide)| Some((id, slide.as_ref()?.target)));
+        sliding
+            .filter_map(|(id, target)| {
+                let e = page.live(*id)?;
+                let tree = &mut page.layout.tree;
+                Some((e, if tree.is_pager(e) { tree.pager_rest(e) } else { target }))
+            })
+            .collect()
+    }
+
+    pub fn stop(&mut self, id: InstanceId) {
+        for (strip, slide) in &mut self.strips {
+            if *strip == id {
+                *slide = None;
+            }
+        }
+    }
+
     pub fn display(
         &mut self,
         page: &mut PageLayout,
@@ -53,19 +72,7 @@ impl Slides {
             let pager = tree.is_pager(e);
             let rtl = node.has(bit::RTL);
             let width = node.frame.width;
-            let rest = if pager {
-                let page_width = (width - tree.style(e).padding.horizontal()).max(0.);
-                let count = tree.laid(e).len();
-                let selected = tree.selected_page(e);
-                let index = if rtl {
-                    count.saturating_sub(1).saturating_sub(selected)
-                } else {
-                    selected
-                };
-                index as f64 * page_width
-            } else {
-                0.
-            };
+            let rest = if pager { tree.pager_rest(e) } else { 0. };
             let state = tree.own_scroll(e);
             let end = (state.content.width - width).max(0.);
             let from = std::mem::replace(&mut state.reveal_from, f64::NAN);
@@ -128,6 +135,36 @@ impl Slides {
 }
 
 impl Tree {
+    pub(crate) fn pager_rest(&mut self, e: u32) -> f64 {
+        let width = (self.n(e).frame.width - self.style(e).padding.horizontal()).max(0.);
+        let count = self.laid(e).len();
+        let selected = self.selected_page(e);
+        let index = if self.n(e).has(bit::RTL) {
+            count.saturating_sub(1).saturating_sub(selected)
+        } else {
+            selected
+        };
+        index as f64 * width
+    }
+
+    pub(crate) fn follow_pager(&mut self, e: u32, from: f64) -> bool {
+        let rest = self.pager_rest(e);
+        let is_mirrored = self.n(e).has(bit::RTL);
+        let (count, selected) = (self.laid(e).len(), self.selected_page(e));
+        let state = self.own_scroll(e);
+        let turned = state.pager_offset != 0.;
+        state.pager_offset = if is_mirrored { state.offset.x - rest } else { rest - state.offset.x };
+        if state.pager_offset == 0. {
+            if turned {
+                state.reveal_from = from;
+            }
+            return false;
+        }
+        let neighbor = if state.pager_offset > 0. { selected.checked_sub(1) } else { Some(selected + 1).filter(|&page| page < count) };
+        let keep = neighbor.map_or(-1, |page| page as i32);
+        std::mem::replace(&mut state.pager_keep, keep) != keep
+    }
+
     pub(crate) fn attached_slides(&self, e: u32) -> Option<([u32; 2], usize)> {
         if !self.is_pager(e) || !self.n(e).has(bit::LAID) {
             return None;

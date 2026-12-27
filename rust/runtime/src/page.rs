@@ -237,6 +237,10 @@ impl<'doc> Page<'doc> {
         self.layout.set_wallpaper(wallpaper, phase);
     }
 
+    pub fn slide_targets(&mut self) -> Vec<(u32, f64)> {
+        self.slides.targets(&mut self.layout)
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {
         if self.failed {
             return Err(Error::PageFault);
@@ -534,7 +538,12 @@ impl<'doc> Page<'doc> {
                 .element(scroll.instance as usize)
                 .ok_or(Error::InvalidReference)?;
             self.layout.cancel_scroll(e);
-            changed |= self.layout.follow_scroll(e, scroll.distance);
+            let mut distance = scroll.distance;
+            if let Some((_, target)) = self.slides.targets(&mut self.layout).into_iter().find(|(strip, _)| *strip == e) {
+                self.slides.stop(self.layout.identity(e));
+                distance += target - self.layout.layout.tree.offset(e).x;
+            }
+            changed |= self.layout.follow_scroll(e, distance);
             if self.looks_ahead {
                 self.layout.look_ahead(e, scroll.distance);
             }

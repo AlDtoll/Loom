@@ -780,3 +780,34 @@ fn a_view_of_the_host_decides_the_height_of_its_place() {
     let second = heights(&page);
     assert_eq!((second[0].height, second[1].y - first[1].y), (90., 25.));
 }
+
+#[test]
+fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
+    use loom_runtime::layout::tree::Kind;
+    let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let place = |page: &Page| {
+        let s = page.snapshot().unwrap();
+        let at = (0..s.session.instances().len()).find(|&at| s.layout.element(at).is_some_and(|e| s.layout.layout.tree.n(e).kind == Kind::HScroll)).unwrap();
+        let shown = s.display.layers.iter().filter(|layer| s.layout.layout.tree.n(layer.element).kind == Kind::Rect).count();
+        (at as u32, s.layout.layout.tree.offset(s.layout.element(at).unwrap()).x, shown)
+    };
+    let time = |now| Surface { now, ..surface() };
+    let (instance, start, shown) = place(&page);
+    assert_eq!((start, shown), (0., 1));
+    page.step(&[], &[Scroll { instance, distance: 100. }], time(1.), &mut host).unwrap();
+    page.step(&[], &[Scroll { instance, distance: 60. }], time(1.1), &mut host).unwrap();
+    assert_eq!(place(&page), (instance, 160., 2));
+    page.step(&[], &[], time(3.), &mut host).unwrap();
+    assert_eq!(place(&page), (instance, 160., 2));
+    page.step(&[], &[Scroll { instance, distance: -160. }], time(4.), &mut host).unwrap();
+    assert_eq!(page.slide_targets().iter().map(|slide| slide.1).collect::<Vec<_>>(), [0.]);
+    let snapshot = page.step(&[], &[], time(4.05), &mut host).unwrap();
+    assert!(snapshot.moves_on);
+    let x = place(&page).1;
+    assert!(x > 0. && x < 160., "{x}");
+    assert!(!page.step(&[], &[], time(6.), &mut host).unwrap().moves_on);
+    assert_eq!(place(&page).1, 0.);
+}
