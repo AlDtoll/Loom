@@ -124,7 +124,7 @@ fn from_generic(c: Rgba) -> Rgba {
     [r, g, b, c[3]]
 }
 
-fn hsb([r, g, b, _]: Rgba) -> [f64; 3] {
+pub(super) fn hsb([r, g, b, _]: Rgba) -> [f64; 3] {
     let (high, low) = (r.max(g).max(b), r.min(g).min(b));
     let delta = high - low;
     if delta <= 0.0 {
@@ -143,7 +143,7 @@ fn hsb([r, g, b, _]: Rgba) -> [f64; 3] {
     [hue, delta / high, high]
 }
 
-fn from_hsb([hue, s, v]: [f64; 3]) -> [f64; 3] {
+pub(super) fn from_hsb([hue, s, v]: [f64; 3]) -> [f64; 3] {
     let turn = (hue - hue.floor()) * 6.0;
     let f = turn - turn.floor();
     let (p, q, t) = (v * (1.0 - s), v * (1.0 - s * f), v * (1.0 - s * (1.0 - f)));

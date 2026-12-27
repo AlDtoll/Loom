@@ -265,6 +265,7 @@ fn build_template(
             | Kind::Toggle
             | Kind::InfiniteProgress
             | Kind::RadialProgress
+            | Kind::ColorPicker
             | Kind::FireTimer
             | Kind::VoiceBlob
             | Kind::Segments

@@ -14,6 +14,7 @@ pub(crate) mod pointer_color;
 mod voice_blob;
 pub mod glass_wave;
 mod fire_timer;
+mod color_picker;
 mod radial;
 pub use radial::PlacedIcon;
 mod checkmark;

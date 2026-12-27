@@ -179,6 +179,7 @@ pub struct Effects {
     pub(super) voice: Option<Box<super::voice_blob::Voice>>,
     pub(super) timer: Option<Box<super::fire_timer::Timer>>,
     pub(super) radial: Option<super::radial::Meter>,
+    pub(super) picker: Option<Option<u32>>,
     pub(super) emitter: Option<Arc<super::sparks::Emitter>>,
     pub(super) checkmark: Option<bool>,
     pub(super) sprite: Option<Arc<super::scene::sprite::Sprite>>,
@@ -831,6 +832,13 @@ impl Effects {
             found.timer = Some(Box::new(super::fire_timer::Timer::read(values, props, theme)?));
         }
         if kind == Kind::RadialProgress { found.radial = Some(super::radial::Meter::read(values, props)?); }
+        if kind == Kind::ColorPicker {
+            let text = props.iter().rev().find(|p| p.key == 66 && p.action.is_none()).map(|p| p.value);
+            found.picker = Some(match text {
+                Some(Value::String(id)) => super::color_picker::read(values.string(id)?),
+                _ => None,
+            });
+        }
         if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
         if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
         if matches!(kind, Kind::Slider | Kind::Progress) {

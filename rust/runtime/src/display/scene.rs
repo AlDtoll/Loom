@@ -136,6 +136,7 @@ pub struct Scene {
     timer_wall: Option<f64>,
     timers: Map<InstanceId, super::fire_timer::Motion>,
     meters: Map<InstanceId, super::radial::Motion>,
+    pickers: Map<InstanceId, super::color_picker::Picker>,
     bars: Map<InstanceId, super::linear_bar::Motion>,
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
@@ -526,7 +527,6 @@ fn clips_itself(kind: Kind) -> bool {
         kind,
         Kind::Image
             | Kind::Media
-            | Kind::ColorPicker
             | Kind::TextField
             | Kind::SearchField
             | Kind::TokenField
@@ -603,6 +603,7 @@ impl PageLayout {
         into.bars.retain(|_, bar| std::mem::take(&mut bar.drawn));
         into.timers.retain(|_, timer| std::mem::take(&mut timer.drawn));
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
+        into.pickers.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.emissions.retain(|_, state| std::mem::take(&mut state.drawn));
@@ -1892,6 +1893,10 @@ impl PageLayout {
             let model = motion.sample(meter, frame.width, grid, now);
             let icons = motion.icons();
             return super::radial::draw(model, &icons, frame, paint, &self.theme, now, pen);
+        }
+        if let Some(text) = self.effects.get(&e).and_then(|fx| fx.picker) {
+            let color = pen.into.pickers.entry(self.identity(e)).or_default().show(text);
+            return super::color_picker::draw(color, frame, pen);
         }
         if kind == Kind::Image && let Some(on) = self.effects.get(&e).and_then(|fx| fx.checkmark) {
             let mark = pen.into.checkmarks.entry(self.identity(e)).or_default();
