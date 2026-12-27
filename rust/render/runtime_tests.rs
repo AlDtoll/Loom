@@ -498,7 +498,7 @@ fn inline_image_uses_its_shaped_run_and_only_one_appearance_fade() {
         mark.shown = shown;
         pictures.clear();
         let attachments = shaped
-            .inline_pictures(&[mark], &bands, &mut pictures)
+            .inline_pictures(&[mark], &bands, &mut pictures, |_, frame| frame)
             .unwrap();
         assert_eq!(attachments.count, u32::from(i != 0));
         if let Some(p) = pictures.first() {
@@ -566,6 +566,7 @@ fn inline_image_uses_its_shaped_run_and_only_one_appearance_fade() {
             }],
             &bands,
             &mut alone,
+            |_, frame| frame,
         )
         .unwrap();
     assert_eq!(alone[0].image.width, 14.);
@@ -581,7 +582,7 @@ fn inline_image_uses_its_shaped_run_and_only_one_appearance_fade() {
     .unwrap();
     assert_eq!(
         hidden
-            .inline_pictures(&[mark], &bands, &mut pictures)
+            .inline_pictures(&[mark], &bands, &mut pictures, |_, frame| frame)
             .unwrap()
             .count,
         0

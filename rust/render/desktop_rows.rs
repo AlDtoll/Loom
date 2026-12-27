@@ -150,6 +150,11 @@ fn next(cs: &[Cluster], start: usize, width: f64) -> usize {
     cs.len()
 }
 
+fn settled(frame: loom_render::Frame, base: [f64; 2], scale: Option<f64>) -> loom_render::Frame {
+    let on_pixel = |at: f64| scale.map_or(at, |scale| (at * scale).floor() / scale);
+    loom_render::Frame { x: on_pixel(frame.x) + base[0], y: on_pixel(frame.y) + base[1], ..frame }
+}
+
 fn held(line: &[Cluster]) -> f64 {
     let mut x = 0.;
     let mut held = 0_f64;
@@ -573,7 +578,13 @@ pub(super) fn shape(
             output,
         )?;
         let mut pictures = Vec::new();
-        block.inline_pictures(marks, &bands, &mut pictures)?;
+        let base = measured.origin(request);
+        for band in &mut bands {
+            band.origin = [band.origin[0] - base[0], band.origin[1] - base[1]];
+        }
+        block.inline_pictures(marks, &bands, &mut pictures, |mark, frame| {
+            settled(frame, base, (!mark.emoji).then_some(scale.max(1.)))
+        })?;
         for picture in pictures {
             output.attachment(picture)?;
         }
@@ -764,6 +775,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_picture_in_a_text_keeps_the_fraction_of_the_text() {
+        let frame = loom_render::Frame { x: 3.7, y: -8.2, width: 13., height: 13. };
+        let base = [10.5, 20.25];
+        let place = |scale| {
+            let frame = settled(frame, base, scale);
+            [frame.x, frame.y]
+        };
+        assert_eq!(place(Some(1.)), [13.5, 11.25]);
+        assert_eq!(place(Some(2.)), [14., 11.75]);
+        assert_eq!(place(None), [3.7 + 10.5, -8.2 + 20.25]);
     }
 
     #[test]

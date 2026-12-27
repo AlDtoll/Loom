@@ -180,6 +180,7 @@ impl ShapedText {
         marks: &[Mark],
         bands: &[Band],
         pictures: &mut Vec<Picture>,
+        settle: impl Fn(&Mark, loom_render::Frame) -> loom_render::Frame,
     ) -> Result<TableRange, Error> {
         let block = super::block(self.handle()).ok_or(Error::Resource)?;
         if bands.len() != block.lines.len() {
@@ -215,6 +216,7 @@ impl ShapedText {
                     extent.right.into(),
                     f64::from(block.ascent) + f64::from(block.descent),
                 )?;
+                let frame = settle(mark, frame);
                 if pictures.len() >= loom_render::list::MAX_COMMANDS {
                     return Err(Error::Limit);
                 }
