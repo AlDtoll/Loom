@@ -444,6 +444,66 @@ impl Presenter {
                 instance: cmd.instance,
                 ..Node::default()
             };
+            let elem_node = s.layout.layout.tree.nodes.get(cmd.element as usize);
+            let snap_own = !s.layout.moves(cmd.element)
+                && elem_node.is_some_and(|n| {
+                    !s.layout
+                        .layout
+                        .tree
+                        .style(cmd.element)
+                        .has(loom_runtime::layout::style::flag::FRACTIONAL)
+                        && !matches!(
+                            n.kind,
+                            Kind::Toggle
+                                | Kind::Slider
+                                | Kind::StepSlider
+                                | Kind::Progress
+                                | Kind::Segments
+                                | Kind::RadialProgress
+                                | Kind::InfiniteProgress
+                                | Kind::Spinner
+                                | Kind::FireTimer
+                                | Kind::Chart
+                                | Kind::ChartPreview
+                                | Kind::ChartLegend
+                                | Kind::PieChart
+                                | Kind::VoiceBlob
+                                | Kind::GlassWave
+                                | Kind::Particles
+                        )
+                });
+            let own_sizes = elem_node.map(|n| {
+                let pad = s.layout.insets(cmd.element);
+                (
+                    (n.frame.width, n.frame.height),
+                    (
+                        (n.frame.width - pad.horizontal()).max(0.),
+                        (n.frame.height - pad.vertical()).max(0.),
+                    ),
+                )
+            });
+            let snap_frame = |frame: Frame| {
+                let owns = own_sizes.is_some_and(|((ow, oh), (iw, ih))| {
+                    ((frame.width - ow).abs() < 1e-6 && (frame.height - oh).abs() < 1e-6)
+                        || ((frame.width - iw).abs() < 1e-6 && (frame.height - ih).abs() < 1e-6)
+                });
+                if snap_own && owns {
+                    snapped(frame, scale)
+                } else {
+                    frame
+                }
+            };
+            let snap_shell = |mut shell: Shell| {
+                let next = snap_frame(shell.frame);
+                if next != shell.frame {
+                    shell.frame = next;
+                    if item.kind == Kind::Circle as u8 {
+                        let half = 0.5 * shell.frame.width.min(shell.frame.height).max(0.);
+                        shell.radii = [half; 4];
+                    }
+                }
+                shell
+            };
             let corner_curve = || -> Option<&str> {
                 let props = item.properties.slice(s.session.properties())?;
                 let value = props
@@ -485,7 +545,7 @@ impl Presenter {
             };
             let mut clipped_fill = |style: &mut Style, shell: Shell, color, hard: bool, edge: usize| {
                 style.kind = 4;
-                style.shell(shell);
+                style.shell(snap_shell(shell));
                 style.flags |= 2 | u32::from(hard) << 2;
                 style.color = color;
                 if native_radius(shell).is_some()
@@ -508,15 +568,16 @@ impl Presenter {
                 Step::Spark { .. } => continue,
                 _ if panel.is_some() => {
                     style.kind = 40;
-                    style.rect(panel?.frame);
+                    style.rect(snap_frame(panel?.frame));
                     node.resource = s.resources;
                 }
                 Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
-                    style.control(shell.frame, item.kind);
+                    style.control(snap_frame(shell.frame), item.kind);
                     node.resource = s.resources;
                 }
                 Step::Shade { .. } if outside_shimmers.contains(&cmd.element) => continue,
                 Step::Backdrop { shell, filter } => {
+                    let shell = snap_shell(shell);
                     style.kind = 23;
                     style.shell(shell);
                     if path_corners {
@@ -538,10 +599,11 @@ impl Presenter {
                     }
                 }
                 Step::Shade { shell, .. } if gradient_tracks.contains(&cmd.element) => {
-                    style.control(shell.frame, item.kind);
+                    style.control(snap_frame(shell.frame), item.kind);
                     node.resource = s.resources;
                 }
                 Step::Shade { shell, gradient } => {
+                    let shell = snap_shell(shell);
                     use loom_runtime::display::{GradientShape, Shape};
                     let source = scene.gradients.get(gradient as usize)?;
                     let shape = if let Some((paint, theme)) = s.layout.gradient_paint(cmd.element) {
@@ -674,7 +736,7 @@ impl Presenter {
                             continue;
                         }
                         style.kind = 28;
-                        style.shell(shell);
+                        style.shell(snap_shell(shell));
                         style.flags = 16 | u32::from(hard) << 1;
                         style.color = color;
                         style.args[5] = scale;
@@ -696,7 +758,7 @@ impl Presenter {
                             clipped_fill(style, shell, color, hard, i + 1);
                         } else {
                             style.kind = if native.is_some() { 28 } else { 1 };
-                            style.shell(shell);
+                            style.shell(snap_shell(shell));
                             if native.is_some()
                                 && item.kind == Kind::SearchField as u8
                                 && scene.commands.get(i + 1).is_some_and(|next| {
@@ -719,6 +781,7 @@ impl Presenter {
                         );
                         return None;
                     }
+                    let shell = snap_shell(shell);
                     style.kind = if native_radius(shell).is_some() { 31 } else { 2 };
                     style.shell(shell);
                     style.color = stroke.color;
@@ -748,7 +811,7 @@ impl Presenter {
                         continue;
                     }
                     style.kind = 3;
-                    style.shell(shell);
+                    style.shell(snap_shell(shell));
                     style.color = color;
                     style.args[..3].copy_from_slice(&[offset[0], offset[1], radius]);
                     let stop = shadow_group_end(
@@ -771,7 +834,7 @@ impl Presenter {
                     } else {
                         29
                     };
-                    style.shell(shell);
+                    style.shell(snap_shell(shell));
                     style.args[5] = scale;
                     node.resource = s.resources;
                     node.name = program.name.to_string();
@@ -782,19 +845,20 @@ impl Presenter {
                     end = Some(stop as usize);
                     match effect {
                         Effect::Clip(shell) => {
+                            let placed = snap_shell(shell);
                             style.kind = 4;
-                            style.shell(shell);
+                            style.shell(placed);
                             if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
                                 if drawn_corners {
                                     style.flags = 16 | u32::from(hard) << 2;
                                     style.color = color;
                                     style.args[5] = scale;
-                                } else if native_radius(shell).is_some() {
+                                } else if native_radius(placed).is_some() {
                                     clipped_fill(style, shell, color, hard, stop as usize);
                                 } else {
                                     let mut fill = Style::default();
                                     fill.kind = 1;
-                                    fill.shell(shell);
+                                    fill.shell(placed);
                                     fill.color = color;
                                     shape_fill = Some(fill);
                                 }
@@ -837,6 +901,7 @@ impl Presenter {
                             operand,
                             stencil,
                         } => {
+                            let bounds = snap_frame(bounds);
                             if matches!(kind, MaskKind::Sweep | MaskKind::Shimmer) {
                                 style.moving_mask(bounds, scene.masks.get(operand as usize)?)?;
                             } else if kind == MaskKind::Content {
@@ -1061,7 +1126,7 @@ impl Presenter {
                             tint,
                         } => {
                             style.kind = 12;
-                            style.rect(frame);
+                            style.rect(snap_frame(frame));
                             style.args[0] = picture as f64;
                             style.color = tint.unwrap_or(color);
                         }
@@ -1082,6 +1147,7 @@ impl Presenter {
                     node.rgba = Some(picture.pixels.clone());
                 }
                 Step::Control { kind, frame } => {
+                    let frame = snap_frame(frame);
                     if kind == loom_runtime::layout::tree::Kind::Media {
                         let layer = loom_render::runtime::DisplayLayer {
                             instance: cmd.instance,
@@ -1123,7 +1189,7 @@ impl Presenter {
                     let data = scene.outline(path)?;
                     node.path = mac_path(data)?;
                     style.kind = 20;
-                    style.rect(frame);
+                    style.rect(snap_frame(frame));
                     style.flags =
                         u32::from(fits) | u32::from(even_odd) << 1 | u32::from(fill.is_some()) << 2;
                     style.color = fill.unwrap_or_default();
@@ -1148,6 +1214,7 @@ impl Presenter {
                         self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
                         return None;
                     }
+                    let shell = snap_shell(shell);
                     style.kind = 42;
                     style.shell(shell);
                     if path_corners {
