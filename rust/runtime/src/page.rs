@@ -407,6 +407,35 @@ impl<'doc> Page<'doc> {
         self.slides.targets(&mut self.layout)
     }
 
+    pub fn motion_schedule(&self) -> (bool, f64) {
+        let wake = self.display.drawing().and_then(|s| s.wake);
+        let immediate = self.layout.content_moving()
+            || self.slides.moving()
+            || self.layout.is_moving()
+            || self.layout.awaits_rows()
+            || self.layout.has_entrances()
+            || self.layout.asks_for_more()
+            || self
+                .interaction
+                .as_ref()
+                .is_some_and(|i| i.controls.steps_move(self.surface.now))
+            || self
+                .display
+                .drawing()
+                .is_some_and(|s| s.physics_worlds().is_some())
+            || self.session.has_scene()
+            || wake.is_some_and(|delay| delay <= 0.0);
+        let due = [
+            self.session.next_deadline(),
+            wake.filter(|&delay| delay > 0.0)
+                .map(|delay| self.surface.now + delay),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(f64::INFINITY, f64::min);
+        (immediate, due)
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {
         if self.failed {
             return Err(Error::PageFault);
