@@ -277,7 +277,7 @@ fn rescale(shape: &mut Shape, factor: f64, [cx, cy]: [f64; 2]) {
         Shape::Text(_, _, x, baseline, scale, _, _, _) => {
             *x = place(*x, cx);
             *baseline = place(*baseline, cy);
-            *scale *= factor as f32;
+            *scale = (f64::from(*scale) * factor) as f32;
         }
         _ => {}
     }
