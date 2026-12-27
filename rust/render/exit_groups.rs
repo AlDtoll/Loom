@@ -203,7 +203,9 @@ impl Groups {
                 let blur = pose.blur_radius > 0.;
                 let transformed = x != 0. || y != 0. || pose.scale != 1.;
                 let lens = |index: usize| source.lenses.iter().find(|(at, _)| *at == index).map(|(_, lens)| lens);
-                let direct = pose.scale == 1. || items.iter().any(|i| matches!(i.shape, Shape::Backdrop(_) | Shape::Blend(..)));
+                let frosted = items.iter().any(|i| matches!(i.shape, Shape::Backdrop(_)));
+                let masks = mask_parts(items);
+                let direct = pose.scale == 1. || frosted || items.iter().any(|i| matches!(i.shape, Shape::Blend(..)));
                 let scales = transformed && source.items.clone().zip(items).all(|(index, i)| match i.shape {
                     Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) => true,
                     Shape::Glass(_) => lens(index).is_some(),
@@ -249,10 +251,11 @@ impl Groups {
                                         .ok_or(Error::Effect)?;
                                 }
                             } else {
-                                if fade != 1. {
+                                let masks_only = masks.iter().any(|part| part.contains(&(index - source.items.start)));
+                                if fade != 1. && !masks_only {
                                     adjust_opacity(&mut shape, fade as f32);
                                 }
-                                if opacity != 1. {
+                                if opacity != 1. && !masks_only {
                                     adjust_opacity(&mut shape, opacity as f32);
                                 }
                             }
@@ -274,7 +277,7 @@ impl Groups {
                         Ok::<_, Error>(())
                     })
                 };
-                if !transformed && pose.opacity != 1. && super::layer::loom_fade_begin() {
+                if !transformed && !frosted && pose.opacity != 1. && super::layer::loom_fade_begin() {
                     replay(1.)?;
                     if !super::layer::loom_fade_end(pose.opacity as f32) {
                         replay(pose.opacity)?;
@@ -296,6 +299,22 @@ impl Groups {
         }
         Ok(())
     }
+}
+
+fn mask_parts(items: &[Item]) -> Vec<Range<usize>> {
+    use crate::desktop::group::Group;
+    let (mut open, mut parts) = (Vec::new(), Vec::new());
+    for (at, item) in items.iter().enumerate() {
+        let Shape::Group(group, _) = item.shape else { continue };
+        if matches!(group, Group::Keep { .. }) {
+            open.push(at);
+        } else {
+            let last = open.last().copied();
+            open.truncate(open.len().saturating_sub(group.reads()));
+            parts.extend(last.filter(|_| group == Group::Mask).map(|start| start..at));
+        }
+    }
+    parts
 }
 
 fn rescale(shape: &mut Shape, factor: f64, center: [f64; 2]) {
@@ -447,4 +466,26 @@ pub(super) fn copy_shape(
         other => replay::moved(other, by, copy_stops).ok_or(Error::Effect)?,
     };
     valid.then_some(copied).ok_or(Error::Index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop::group::Group;
+
+    #[test]
+    fn only_the_stencil_of_a_mask_keeps_its_opacity() {
+        let bounds = gpui::Bounds::default();
+        let keep = Group::Keep { clears: true };
+        let items = |groups: &[Option<Group>]| -> Vec<Item> {
+            let quad = || Shape::Quad(bounds, Default::default(), super::super::super::Fill::Solid(Default::default()), Default::default(), Default::default());
+            let shape = |group: &Option<Group>| group.map_or_else(quad, |group| Shape::Group(group, bounds));
+            groups.iter().map(|group| Item { clip: bounds, shape: shape(group), curve: Default::default() }).collect()
+        };
+        assert!(mask_parts(&items(&[None, Some(keep), None, Some(Group::Over(0.5))])).is_empty());
+        assert_eq!(mask_parts(&items(&[Some(keep), None, Some(keep), None, Some(Group::Mask), None])), [2..4]);
+        let nested = [Some(keep), Some(keep), None, Some(Group::Over(1.)), Some(keep), None, Some(Group::Mask)];
+        assert_eq!(mask_parts(&items(&nested)), [4..6]);
+        assert!(mask_parts(&items(&[Some(Group::Mask)])).is_empty());
+    }
 }
