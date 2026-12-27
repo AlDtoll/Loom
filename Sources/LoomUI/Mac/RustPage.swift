@@ -393,18 +393,24 @@ final class LoomRustPage {
         return scrolls
     }
 
-    private func distances() -> [Value]? {
-        guard let scrolls = readMotion() else { return nil }
-        guard !scrolls.isEmpty else { return [] }
+    private func scrollElements() -> [Int32: [Element]] {
         var elements: [Int32: [Element]] = [:]
         view.runtime.root.forEachDescendant { if $0.kind.isScroll { elements[$0.node, default: []].append($0) } }
         if view.runtime.root.kind.isScroll { elements[view.runtime.root.node, default: []].append(view.runtime.root) }
+        return elements
+    }
+
+    private func distances(_ elements: inout [Int32: [Element]]?) -> [Value]? {
+        guard let scrolls = readMotion() else { return nil }
+        guard !scrolls.isEmpty else { return [] }
+        let known = elements ?? scrollElements()
+        elements = known
         var seen: [Int32: Int] = [:]
         var result: [Value] = []
         for scroll in scrolls {
             let index = seen[scroll.node, default: 0]
             seen[scroll.node] = index + 1
-            guard let same = elements[scroll.node], index < same.count else { continue }
+            guard let same = known[scroll.node], index < same.count else { continue }
             let element = same[index]
             let distance = element.kind == .hscroll ? element.scrollOffset.x - scroll.offset.x : element.scrollPosition - scroll.offset.y
             if abs(distance) > 0.01 { result.append(.list([.int(scroll.instance), .double(Double(distance))])) }
@@ -473,6 +479,7 @@ final class LoomRustPage {
         let theme = view.renderer.theme
         let next = Opening(document: ObjectIdentifier(runtime), theme: theme.identity, isDark: theme.isDark, locale: runtime.environment?.localized("Language.Name") ?? "", wallpaper: wallpaper().key)
         reason = nil
+        var elements: [Int32: [Element]]?
         if next != opening {
             opening = next
             guard open() else { return fail("open", reason) }
@@ -484,10 +491,10 @@ final class LoomRustPage {
             for index in slots.indices where slots[index] != sent[index] { events.append(contentsOf: LoomRustPage.change(index, from: sent[index], to: slots[index])) }
             sent = slots
             surface = surfaceValues()
-            guard step(events, []) else { return fail("step", reason) }
+            guard let moved = events.isEmpty ? distances(&elements) : [], step(events, moved) else { return fail("step", reason) }
         }
         for _ in 0 ..< 3 {
-            guard let scrolls = distances() else { return fail("scroll", reason) }
+            guard let scrolls = distances(&elements) else { return fail("scroll", reason) }
             if scrolls.isEmpty { break }
             guard step([], scrolls) else { return fail("scroll", reason) }
         }
@@ -497,7 +504,11 @@ final class LoomRustPage {
         defer { CATransaction.commit() }
         attach()
         root.frame = view.content.frame
-        if display.present(page: page.id, scale: view.renderer.scale) == .fallback { return fail("draw", display.fallbackReason) }
+        switch display.present(page: page.id, scale: view.renderer.scale) {
+        case .fallback: return fail("draw", display.fallbackReason)
+        case .changed: forgetRemoved()
+        default: break
+        }
         view.plugin(LoomTabGroupPlugin.self)?.show(in: self)
         view.content.opacity = 0
         view.belowView?.content.opacity = 0
