@@ -167,24 +167,41 @@ struct Scope {
     stage: Option<Stage>,
 }
 
-struct Pen<'a> {
+pub(super) struct Pen<'a> {
     element: u32,
     instance: u32,
     into: &'a mut Scene,
 }
 
 impl Pen<'_> {
-    fn put(&mut self, step: Step) {
+    pub(super) fn level(&self) -> usize {
+        self.into.open.len()
+    }
+
+    pub(super) fn again(&mut self, seconds: f64) {
+        self.into.wake = Some(self.into.wake.map_or(seconds, |wake| wake.min(seconds)));
+    }
+
+    pub(super) fn stops(&mut self) -> &mut Vec<(f64, Rgba)> {
+        &mut self.into.stops
+    }
+
+    pub(super) fn shade(&mut self, gradient: SceneGradient) -> u32 {
+        self.into.gradients.push(gradient);
+        self.into.gradients.len() as u32 - 1
+    }
+
+    pub(super) fn put(&mut self, step: Step) {
         let (element, instance) = (self.element, self.instance);
         self.into.commands.push(Command { element, instance, step });
     }
 
-    fn open(&mut self, effect: Effect) {
+    pub(super) fn open(&mut self, effect: Effect) {
         self.into.open.push(self.into.commands.len() as u32);
         self.put(Step::Group { effect, end: 0 });
     }
 
-    fn close(&mut self, above: usize) {
+    pub(super) fn close(&mut self, above: usize) {
         while self.into.open.len() > above {
             let Some(at) = self.into.open.pop() else { return };
             let now = self.into.commands.len();
@@ -221,6 +238,25 @@ fn stretched(from: [f64; 2], to: [f64; 2], size: [f64; 2]) -> [f64; 2] {
     let (dx, dy) = (x / w / length, y / h / length);
     let reach = dx * dx + dy * dy;
     [from[0] + dx / reach, from[1] + dy / reach]
+}
+
+pub(super) fn axial(from: [f64; 2], to: [f64; 2], size: [f64; 2], stops: &mut Vec<(f64, Rgba)>, first: usize) -> GradientShape {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let length = dx.hypot(dy);
+    if !(length > 0.0) {
+        let last = stops[first..].last().map_or([0.0; 4], |stop| stop.1);
+        stops.truncate(first);
+        stops.extend([(0.0, last), (1.0, last)]);
+        return GradientShape::Linear { angle: 180.0 };
+    }
+    let (ux, uy) = (dx / length, dy / length);
+    let span = (ux.abs() * size[0] + uy.abs() * size[1]).max(0.001);
+    let middle = size[0] / 2.0 * ux + size[1] / 2.0 * uy;
+    let offset = from[0] * ux + from[1] * uy - (middle - span / 2.0);
+    for stop in &mut stops[first..] {
+        stop.0 = (offset + stop.0 * length) / span;
+    }
+    GradientShape::Linear { angle: dy.atan2(dx).to_degrees() + 90.0 }
 }
 
 fn rounds(kind: Kind) -> bool {
@@ -320,6 +356,7 @@ impl PageLayout {
             return false;
         }
         into.clear();
+        self.movers.time = stage.map(|stage| stage.time);
         self.begin_entrances(stage, viewport, grid, &mut into.wake);
         if stage.is_some() {
             self.begin_motion([viewport.width, viewport.height]);
@@ -867,6 +904,9 @@ impl PageLayout {
         } else if let Some(filter) = effects.and_then(|effects| effects.backdrop) {
             pen.put(Step::Backdrop { shell, filter });
         }
+        if let Some(shimmer) = effects.and_then(|effects| effects.shimmer) {
+            return shimmer.draw(theme, shell, self.movers.time, pen);
+        }
         if let Some(shades) = effects.and_then(|effects| effects.gradient.as_ref()) {
             let gradient = pen.into.gradients.len() as u32;
             let found = self.gradient(shades, shell.frame, &mut pen.into.stops);
@@ -895,23 +935,7 @@ impl PageLayout {
             Shape::Axial { start, end } => {
                 let from = spot(start);
                 let to = stretched(from, spot(end), size);
-                let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-                let length = dx.hypot(dy);
-                if length > 0.0 {
-                    let (ux, uy) = (dx / length, dy / length);
-                    let span = (ux.abs() * size[0] + uy.abs() * size[1]).max(0.001);
-                    let middle = size[0] / 2.0 * ux + size[1] / 2.0 * uy;
-                    let offset = from[0] * ux + from[1] * uy - (middle - span / 2.0);
-                    for stop in &mut stops[first..] {
-                        stop.0 = (offset + stop.0 * length) / span;
-                    }
-                    GradientShape::Linear { angle: dy.atan2(dx).to_degrees() + 90.0 }
-                } else {
-                    let last = stops[first..].last().map_or([0.0; 4], |stop| stop.1);
-                    stops.truncate(first);
-                    stops.extend([(0.0, last), (1.0, last)]);
-                    GradientShape::Linear { angle: 180.0 }
-                }
+                axial(from, to, size, stops, first)
             }
         };
         let count = (stops.len() - first) as u32;

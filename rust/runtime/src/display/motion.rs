@@ -384,6 +384,7 @@ pub(crate) struct Movers {
     size: [f64; 2],
     pub is_still: bool,
     pub lending: bool,
+    pub time: Option<f64>,
     pub updates: Updates,
 }
 

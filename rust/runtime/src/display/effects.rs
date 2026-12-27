@@ -1,6 +1,7 @@
 use super::keyframes::Keyframes;
 use super::motion::{Motions, Shown};
 use super::mask::MaskOperand;
+use super::shimmer::Shimmer;
 use super::theme::{Ink, Theme};
 use super::timing::{self, MotionLimits};
 use crate::layout::page::input;
@@ -171,6 +172,7 @@ impl Replicas {
 pub struct Effects {
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
+    pub shimmer: Option<super::shimmer::Shimmer>,
     pub corners: Option<Corners>,
     pub blur: f64,
     pub mixing: Option<Mixing>,
@@ -211,13 +213,13 @@ impl Anchor {
     }
 }
 
-struct Fields<'a> {
-    values: Values<'a>,
-    record: Value,
+pub(super) struct Fields<'a> {
+    pub values: Values<'a>,
+    pub record: Value,
 }
 
 impl<'a> Fields<'a> {
-    fn find(&self, name: &str) -> Result<Option<Value>> {
+    pub fn find(&self, name: &str) -> Result<Option<Value>> {
         let Value::Record(id) = self.record else {
             return Ok(None);
         };
@@ -230,20 +232,25 @@ impl<'a> Fields<'a> {
         Ok(None)
     }
 
-    fn input(&self, name: &str) -> Result<Input<'a>> {
+    pub fn input(&self, name: &str) -> Result<Input<'a>> {
         self.find(name)?
             .map_or(Ok(Input::Null), |field| input(self.values, field))
     }
 
-    fn length(&self, name: &str) -> Result<Option<f64>> {
+    pub fn length(&self, name: &str) -> Result<Option<f64>> {
         Ok(coordinate(self.input(name)?))
     }
 
-    fn list(&self, name: &str) -> Result<Option<&'a [Value]>> {
+    pub fn list(&self, name: &str) -> Result<Option<&'a [Value]>> {
         match self.find(name)? {
             Some(Value::List(range)) => self.values.list(range).map(Some),
             _ => Ok(None),
         }
+    }
+
+    pub fn ink(&self, value: Value, theme: &mut Theme) -> Result<Ink> {
+        let name = input(self.values, value)?;
+        Ok(name.text().map_or(Ink::NONE, |name| theme.ink(name, true)))
     }
 
     fn point(&self, name: &str) -> Result<Option<[f64; 2]>> {
@@ -746,7 +753,15 @@ impl Effects {
                 key::SHADOW => plain = or(value.finite(), 0.0),
                 key::SHADOW_STYLE => found.shadow = shadow(&fields, theme)?,
                 key::GRADIENT => {
-                    let special = matches!(fields.input("type")?.text(), Some("wallpaper" | "shimmer"));
+                    let kind = fields.input("type")?;
+                    if kind.text() == Some("shimmer") {
+                        found.shimmer = Shimmer::read(&fields, theme)?;
+                        if found.shimmer.is_some_and(|shimmer| shimmer.outside.is_some()) {
+                            found.missing = key::GRADIENT;
+                        }
+                        continue;
+                    }
+                    let special = kind.text() == Some("wallpaper");
                     let spaced = fields.input("space")?.text().is_some_and(|space| !space.is_empty());
                     if special || spaced {
                         found.missing = key::GRADIENT;
@@ -829,7 +844,6 @@ impl Effects {
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
                 key::TRANSFORM | key::PARTICLES
                 | key::SHADER
-                | key::MATCHED_GEOMETRY
                 | key::SPEED
                 | key::TIME_OFFSET
                 | key::BEGIN_TIME => found.missing = prop.key,

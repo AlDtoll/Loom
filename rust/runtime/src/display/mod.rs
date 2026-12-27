@@ -19,6 +19,7 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+mod shimmer;
 mod theme;
 mod timing;
 mod update;
