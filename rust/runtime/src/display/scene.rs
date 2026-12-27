@@ -733,9 +733,11 @@ impl Traversal<'_> {
         let mut effects = self.effects.get(&e).cloned();
         let layer = self.layer(e, own);
         let shown = if transparent { None } else { self.moved(e, kind, layer, scope.stage, &mut into.wake) };
-        if let (Some(shown), Some(effects)) = (&shown, &mut effects) {
+        if let Some(shown) = &shown {
             (paint.opacity, paint.border) = (shown.opacity, shown.border);
-            Arc::make_mut(effects).follow(shown);
+            if let Some(effects) = &mut effects {
+                Arc::make_mut(effects).follow(shown);
+            }
         }
         let entrance = self.entrances.pose(e);
         if let Some(p) = entrance {
