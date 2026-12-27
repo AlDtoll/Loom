@@ -224,9 +224,10 @@ impl PageLayout {
     pub fn display_at(&mut self, stage: super::Stage, viewport: Size, grid: Grid, into: &mut Display) -> bool {
         let mut drawing = into.drawing.take();
         let mut entrance_wake = None;
+        self.tick_rows(stage.time);
         self.matching.begin(stage, viewport, grid);
         self.begin_entrances(Some(stage), viewport, grid, &mut entrance_wake);
-        let flights = self.has_entrances() || !into.flights.is_empty();
+        let flights = self.has_entrances() || !self.row_flights.is_empty() || !into.flights.is_empty();
         if flights {
             into.shown = None;
         }
@@ -284,7 +285,7 @@ impl PageLayout {
 
     fn show_element(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
         let entrance = self.entrances.pose(e);
-        if entrance.is_some() || self.matching.named(e) {
+        if entrance.is_some() || self.matching.named(e) || self.row_flight(e).is_some() {
             let mut frame = self.layout.tree.n(e).frame;
             for by in into.above.iter().rev() {
                 frame.x += by[0];
@@ -294,7 +295,17 @@ impl PageLayout {
                 let curve = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
                 self.matching.sample(e, frame, curve);
             }
-            let matched = self.matching.transform(e);
+            let mut matched = self.matching.transform(e);
+            if let Some(swipe) = self.row_flight(e) {
+                let instance = self.instance_of(e);
+                swipe.buttons(frame, |clip,shell,color| {
+                    if into.layers.len() >= MAX_LAYERS { into.overflow=true; return; }
+                    into.layers.push(DisplayLayer {element:e,instance,frame:shell.frame,clip:crossing(scope.clip,clip),opacity:1.,ops:into.ops.len() as u32});
+                    into.ops.push(Op::Fill {frame:shell.frame,color,radius:shell.radii[0],ellipse:false});
+                });
+                let shift=super::Affine::moved(swipe.offset(),0.);
+                matched=Some(matched.map_or(shift,|t|t.then(shift)));
+            }
             if entrance.is_none() && matched.is_none() {
                 return self.show_body(e, scope, grid, into);
             }

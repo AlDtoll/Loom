@@ -667,6 +667,14 @@ impl Traversal<'_> {
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
+        if let Some(row) = self.row_flight(e) {
+            row.buttons(frame, |clip,shell,color| {
+                let level = pen.into.open.len();
+                pen.open(Effect::Clip(Shell {frame: clip,radii:[0.;4],smooth:false}));
+                pen.put(Step::Fill {shell,color});
+                pen.close(level);
+            });
+        }
         let first = pen.into.commands.len();
         let first_glass = pen.into.glass.len();
         let first_band = pen.into.moving_masks.len();
@@ -689,6 +697,7 @@ impl Traversal<'_> {
             Some(travel) => Some(pose.map_or(travel, |p| p.then(travel))),
             None => pose,
         };
+        let pose = self.row_flight(e).map(|r| Affine::moved(r.offset(),0.)).map_or(pose,|shift|Some(pose.map_or(shift,|t|t.then(shift))));
         if let Some(pose) = pose {
             match pose.inverse() {
                 Some(back) => clip = back.bounds(clip),

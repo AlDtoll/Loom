@@ -142,6 +142,7 @@ pub struct PageLayout {
     pub(crate) reaches: Vec<[f32; 4]>,
     pub(crate) effects: EffectTable,
     pub(crate) movers: Movers,
+    pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
@@ -192,6 +193,7 @@ impl Default for PageLayout {
             reaches: Vec::new(),
             effects: EffectTable::default(),
             movers: Movers::default(),
+            row_flights: Vec::new(),
             matching: Default::default(),
             entrances: Default::default(),
             pinned: Vec::new(),
@@ -890,6 +892,7 @@ impl PageLayout {
             self.poses.remove(&e);
             self.effects.remove(&e);
             self.movers.forget(e);
+            self.row_flights.retain(|row| row.element() != e);
             self.matching.forget(e);
             self.entrances.forget(e);
             self.layout.legends.remove(&e);

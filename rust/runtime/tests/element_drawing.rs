@@ -213,3 +213,21 @@ fn live_page_ticks_drive_both_presenters_and_stop_at_rest() {
     surface.now = 3.;
     assert_eq!(page.step(&[], &[], surface, &mut Host).unwrap().revision, revision);
 }
+
+#[test]
+fn row_wheel_moves_the_live_surface_and_draws_its_reveal_strip() {
+    use loom_runtime::{page::{Page,Surface}, controls::{Point,batch::{Input,TimedInput},wheel::Phase}};
+    let bytes = [76,79,79,77,6,0,10,0,6,99,104,111,115,101,110,7,35,102,102,48,48,48,48,3,114,111,119,7,108,101,97,100,105,110,103,5,99,111,108,111,114,2,105,100,5,116,105,116,108,101,7,35,48,48,102,102,48,48,4,114,101,97,100,2,1,4,3,5,6,7,0,1,1,5,0,0,1,1,2,0,1,1,0,0,0,1,17,0,6,17,0,5,2,10,0,3,200,1,11,0,3,80,48,0,5,3,138,3,0,137,0,8,0,6,1,8,1,5,8,5,9,5,0,0,0,0,0,7,0,0];
+    let surface = Surface {viewport: Size {width:100.,height:40.}, ..Surface::default()};
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
+    let wheel = |time, phase, dx| TimedInput { time, event:Input::Wheel {point:Point{x:8.,y:12.}, dx,dy:0.,phase,
+        momentum:Phase::None, modifiers:0,precise:true,inverted:true} };
+    let inputs = [wheel(0.,Phase::Began,0.),wheel(0.01,Phase::Changed,62.),wheel(0.02,Phase::Changed,8.)];
+    page.step_inputs(&[], &inputs,Surface{now:0.02,..surface},&mut Host,|_,_,_|unreachable!()).unwrap();
+    let shot=page.step(&[],&[],Surface{now:0.12,..surface},&mut Host).unwrap();
+    assert!(shot.display.flight_groups().iter().any(|group|group.transform.tx>0.));
+    let green = |c:[f64;4]| c[1]>0.9 && c[0]<0.1 && c[3]>0.;
+    assert!(shot.display.ops.iter().any(|op| matches!(op,loom_runtime::display::Op::Fill{color,..} if green(*color))), "{:?}",shot.display.ops);
+    let mut mac=Scene::default();assert!(shot.layout.display_scene(shot.display,&mut mac));
+    assert!(mac.commands.iter().any(|c|matches!(c.step,Step::Fill{color,..} if green(color))));
+}

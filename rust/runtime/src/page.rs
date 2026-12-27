@@ -411,6 +411,9 @@ impl<'doc> Page<'doc> {
                 )?;
                 let mut changed = before != session.revision();
                 for &change in changes {
+                    if let Change::RowSwipe(gesture) = change {
+                        changed |= self.layout.track_row(gesture,session,host,surface.reduces_motion)?;
+                    }
                     if let Change::Scroll { instance, .. } = change {
                         let e = self
                             .layout
