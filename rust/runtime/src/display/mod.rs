@@ -21,6 +21,7 @@ mod paint;
 mod scene;
 mod theme;
 mod timing;
+mod update;
 
 pub use affine::Affine;
 pub use effects::{Shape, Shades, Cap, Join, MaskKind, Mixing};

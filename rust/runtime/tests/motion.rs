@@ -66,10 +66,13 @@ fn expected(parts: &[&str]) -> Values {
 }
 
 fn agree(ours: &Values, theirs: &Values) -> bool {
-    ours.len() == theirs.len()
-        && ours.iter().zip(theirs).all(|((a, x), (b, y))| {
-            a == b && x.len() == y.len() && x.iter().zip(y).all(|(x, y)| (x - y).abs() <= 1e-9)
-        })
+    let same = |(x, y): (&Vec<f64>, &Vec<f64>)| {
+        x.len() == y.len() && x.iter().zip(y).all(|(x, y)| (x - y).abs() <= 1e-9)
+    };
+    if theirs.len() == 1 {
+        return theirs.iter().all(|(key, y)| ours.get(key).is_some_and(|x| same((x, y))));
+    }
+    ours.len() == theirs.len() && ours.iter().zip(theirs).all(|((a, x), (b, y))| a == b && same((x, y)))
 }
 
 fn replay(text: &str) -> usize {

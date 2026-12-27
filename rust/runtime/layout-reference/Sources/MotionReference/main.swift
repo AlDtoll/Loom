@@ -39,6 +39,7 @@ final class Page {
         session.engine.rightToLeft = rightToLeft
         session.hostRules.rowKeep = 4
         painter = Painter(type: type, images: images, document: session.runtime.document)
+        if let duration = session.runtime.document.meta["structuralAnimation"]?.asFiniteDouble { session.structuralAnimation = duration }
         painter.animations.limits = .of(trust)
         painter.trusted = trust == .app
         painter.follow(session)
@@ -59,6 +60,10 @@ final class Page {
     }
 
     func row(_ e: Element) -> String {
+        if !painter.animations.covers(e) {
+            let f = e.layerFrame
+            return "\(e.style.id) 0 f=" + text([f.minX, f.minY, f.width, f.height].map(Double.init))
+        }
         let (look, running) = painter.shown(e), f = look.frame, turn = look.turn, radii = look.radii
         var parts = [
             "f=" + text([f.minX, f.minY, f.width, f.height].map(Double.init)),

@@ -22,6 +22,8 @@ const TEXT: u16 = 0;
 const VALUE: u16 = 30;
 const ID: u16 = 48;
 const VERTICAL: u16 = 188;
+const LINE_WIDTH: u16 = 119;
+const LINEAR: u16 = 169;
 const LINE_LIMIT: u16 = 27;
 const IMAGE: u16 = 29;
 const ELASTIC: u16 = 225;
@@ -139,6 +141,8 @@ pub struct PageLayout {
     pub(crate) effects: EffectTable,
     pub(crate) movers: Movers,
     pub(crate) entrances: crate::display::Entrances,
+    pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
+    pub structural_animation: f64,
     pub(crate) limits: MotionLimits,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
@@ -184,6 +188,8 @@ impl Default for PageLayout {
             effects: EffectTable::default(),
             movers: Movers::default(),
             entrances: Default::default(),
+            pinned: Vec::new(),
+            structural_animation: 0.0,
             limits: MotionLimits::TRUSTED,
             poses: Map::default(),
             pictures: 0,
@@ -264,11 +270,13 @@ fn describe(
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
     let mut has_effects = false;
-    let mut is_vertical = false;
+    let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
         let v = input(values, prop.value)?;
         has_effects |= Effects::has(prop.key);
         is_vertical |= prop.key == VERTICAL && v.truthy();
+        has_width |= prop.key == LINE_WIDTH && v.double().is_some();
+        is_line |= prop.key == LINEAR && v != Input::Null;
         if Pose::has(prop.key) {
             pose.apply(prop.key, v);
         } else {
@@ -313,6 +321,19 @@ fn describe(
         }
     }
     pose.flips |= matches!(kind, Kind::Toggle | Kind::StepSlider) || kind == Kind::Slider && !is_vertical;
+    paint.insets = match kind {
+        Kind::Divider
+        | Kind::Image
+        | Kind::Spinner
+        | Kind::Svg
+        | Kind::Media
+        | Kind::Segments
+        | Kind::Toggle
+        | Kind::Progress
+        | Kind::ColorPicker => true,
+        Kind::Slider => !is_vertical && !(has_width && is_line),
+        _ => false,
+    };
     if kind == Kind::Svg {
         let picture = session.document().vectors().get(paint.vector as usize);
         style.leaf = picture.map_or_else(Size::default, |p| Size {
@@ -744,6 +765,9 @@ impl PageLayout {
         if self.revision == 0 {
             self.margins = Margins::read(session)?;
             self.layout.fractional_frames = self.margins.fractional;
+            if let Some(duration) = self.margins.structural {
+                self.structural_animation = duration;
+            }
             self.pictures = session.document().vectors().len();
         }
         let instances = session.instances();
@@ -759,6 +783,7 @@ impl PageLayout {
             Some(news) => Some(self.follow(session, news)?),
             None => None,
         };
+        self.movers.updates.restructured |= !same;
         if !same && joined.is_none() {
             self.adopt(instances);
         }
@@ -884,6 +909,10 @@ impl PageLayout {
             }
             self.entrances.inserted(e, transition);
         }
+        if self.movers.updates.records {
+            let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
+            self.record(e, owns);
+        }
         let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
         let still = next.pose.is_still();
         let old = if still { self.poses.remove(&e) } else { self.poses.insert(e, next.pose) };
@@ -905,7 +934,11 @@ impl PageLayout {
         tree.m(e).name = next.name;
         let old = tree.style(e);
         let restyled = *old != next.style;
-        let hides = old.has(flag::HIDDEN) != next.style.has(flag::HIDDEN);
+        let was_hidden = old.has(flag::HIDDEN);
+        let hides = was_hidden != next.style.has(flag::HIDDEN);
+        if hides && self.movers.updates.records {
+            self.movers.updates.hidden.push((e, was_hidden));
+        }
         let rewritten = self.bound[e as usize].content != next.content;
         let mut layout = restyled || rewritten;
         let mut change = ParentChange::None;
