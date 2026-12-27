@@ -195,6 +195,7 @@ final class LoomRustPage {
     private var stopFrames: (() -> Void)?
     private var drawn: [UInt64: Drawn] = [:]
     private var isWorking = false
+    private var scrollBranches: [Bool] = []
     private(set) var isLive = false
     private var comparison: DispatchWorkItem?
     private weak var adopted: CALayer?
@@ -331,6 +332,7 @@ final class LoomRustPage {
         page = nil
         let runtime = view.runtime
         let theme = view.renderer.theme
+        scrollBranches = LoomRustPage.scrollBranches(runtime.document.nodes)
         let document = [UInt8](runtime.document.withoutBehaviour().encoded())
         var bindings: [Value] = []
         for name in runtime.document.functions {
@@ -401,9 +403,27 @@ final class LoomRustPage {
 
     private func scrollElements() -> [Int32: [Element]] {
         var elements: [Int32: [Element]] = [:]
-        view.runtime.root.forEachDescendant { if $0.kind.isScroll { elements[$0.node, default: []].append($0) } }
-        if view.runtime.root.kind.isScroll { elements[view.runtime.root.node, default: []].append(view.runtime.root) }
+        func visit(_ element: Element) {
+            if element.kind.isScroll { elements[element.node, default: []].append(element) }
+            let node = Int(element.node)
+            guard !scrollBranches.indices.contains(node) || scrollBranches[node] else { return }
+            element.children.forEach(visit)
+        }
+        visit(view.runtime.root)
         return elements
+    }
+
+    static func scrollBranches(_ nodes: [Node]) -> [Bool] {
+        var known = [Bool?](repeating: nil, count: nodes.count)
+        func holds(_ index: Int32) -> Bool {
+            guard nodes.indices.contains(Int(index)) else { return true }
+            let node = nodes[Int(index)]
+            if let known = known[Int(index)] { return known }
+            let found = node.children.reduce(false) { holds($1) || nodes.indices.contains(Int($1)) && nodes[Int($1)].kind.isScroll || $0 }
+            known[Int(index)] = found
+            return found
+        }
+        return nodes.indices.map { holds(Int32($0)) }
     }
 
     private func distances(_ elements: inout [Int32: [Element]]?) -> [Value]? {

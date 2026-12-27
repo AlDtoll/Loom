@@ -49,5 +49,11 @@ final class RustPageChangeTests: XCTestCase {
             }
         }
     }
+
+    func testOnlyBranchesWithAScrollAreaAreSearched() {
+        let nodes = [Node(kind: .vstack, children: [1, 4]), Node(kind: .conditional, children: [2]), Node(kind: .group, children: [3]), Node(kind: .hscroll, children: [5]),
+                     Node(kind: .hstack, children: [5, 5]), Node(kind: .text), Node(kind: .vstack, children: [99])]
+        XCTAssertEqual(LoomRustPage.scrollBranches(nodes), [true, true, true, false, false, false, true])
+    }
 }
 #endif
