@@ -10,7 +10,7 @@ For a library subscription that calls applyListOps, send event [7, slot, fieldOr
 
 ## Input
 
-The four-byte magic LPI1 precedes one value. Integers, doubles, lengths and fixed fields use little endian. Each value starts with one byte. Tags 0, 1 and 2 are null, false and true. Tag 3 has a signed 64-bit integer, 4 a binary64 number, 5 a UTF-8 string preceded by its u32 byte length, 6 a u32 count and that many values, and 7 a u32 count and that many pairs of a length-prefixed UTF-8 key and a value. The packet limit is 16 MiB, 262,144 nodes, 64 levels and 1 MiB per string.
+The four-byte magic LPI1 precedes one value. Integers, doubles, lengths and fixed fields use little endian. Each value starts with one byte. Tags 0, 1 and 2 are null, false and true. Tag 3 has a signed 64-bit integer, 4 a binary64 number, 5 a UTF-8 string preceded by its u32 byte length, 6 a u32 count and that many values, and 7 a u32 count and that many pairs of a length-prefixed UTF-8 key and a value. The packet limit is 16 MiB, about two million nodes, 64 levels and 1 MiB per string.
 
 An opening packet is the list [surface, measurements, bindings, slots]. The surface fields in order are viewport width, height, time in seconds, scale factor, backing scale, flags, row-keep multiplier or null, and resource revision. Flag bits 1, 2, 4 and 8 select dark, right-to-left, reduced motion and accessibility. A binding is [name, kind, minimumTrust, minimumArity, maximumArity]. Kinds 0 through 3 mean pure, action, source and async. A slot is [compiledSlotIndex, initialValue].
 

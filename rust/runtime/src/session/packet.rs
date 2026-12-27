@@ -1,5 +1,7 @@
 use super::Input;
 
+const MAX_VALUES: usize = 2_000_000 - 2;
+
 enum Values<'a> {
     List(Vec<Input<'a>>),
     Record(Vec<(&'a str, Input<'a>)>),
@@ -133,7 +135,7 @@ pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
     Reader {
         data: bytes.strip_prefix(b"LPI1")?,
         levels: Vec::new(),
-        left: 262_144 - 1,
+        left: MAX_VALUES,
         recording: false,
     }
     .read(work)
@@ -143,7 +145,7 @@ pub fn recorded<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T>
     Reader {
         data: bytes,
         levels: Vec::new(),
-        left: 2_000_000 - 2,
+        left: MAX_VALUES,
         recording: true,
     }
     .read(work)
@@ -194,8 +196,9 @@ mod tests {
     #[test]
     fn sizes_and_depth_are_checked_before_visiting() {
         let mut data = b"LPI1".to_vec();
-        data.extend([6, 0, 0, 4, 0]);
-        data.resize(data.len() + 262_144, 0);
+        data.push(6);
+        data.extend((MAX_VALUES as u32 + 1).to_le_bytes());
+        data.resize(data.len() + MAX_VALUES + 1, 0);
         assert!(page(&data, |_| ()).is_none());
         let mut deep = b"LPI1".to_vec();
         for _ in 0..64 {
