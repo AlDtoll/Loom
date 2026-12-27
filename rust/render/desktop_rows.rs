@@ -284,6 +284,7 @@ pub(super) fn shape(
     };
     let mut inline = Vec::new();
     let mut highlights = Vec::new();
+    let mut spoilers = Vec::new();
     let mut spans = desktop_text::spans(
         request,
         font,
@@ -291,6 +292,7 @@ pub(super) fn shape(
         theme,
         &mut inline,
         &mut highlights,
+        &mut spoilers,
         missing,
     )?;
     let mut marks = Vec::new();
@@ -405,7 +407,7 @@ pub(super) fn shape(
         FirstLineIndent::new(0., request.inner.width, false),
         false,
     )?;
-    if !marks.is_empty() || !highlights.is_empty() {
+    if !marks.is_empty() || !highlights.is_empty() || !spoilers.is_empty() {
         let mut bands = Vec::new();
         measured.bands(
             measured.origin(request),
@@ -421,6 +423,15 @@ pub(super) fn shape(
             &bands,
             fixed,
             measured.origin(request)[0],
+            output,
+        )?;
+        super::desktop_highlights::spoilers(
+            &spoilers,
+            block.handle(),
+            &rows,
+            &spans,
+            &bands,
+            fixed.unwrap_or(height),
             output,
         )?;
         let mut pictures = Vec::new();

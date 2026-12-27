@@ -653,6 +653,7 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
             assert!(r.inner.width > 0.);
             assert_eq!(r.origin(r.inner.height), [r.inner.x, r.inner.y]);
             let pos = r.origin(16.);
+            out.spoiler(r.inner)?;
             out.background(loom_render::page_text::TextBackground {
                 frame: r.inner, radius: 2., color: 0x123456ff,
             })?;
@@ -692,6 +693,7 @@ fn visible_text_uses_session_content_and_reuses_unchanged_shaping() {
                 let backgrounds = frame.resources.text_backgrounds(layer).unwrap();
                 assert_eq!(backgrounds.len(), 1);
                 assert_eq!(backgrounds[0].color, 0x123456ff);
+                assert_eq!(frame.resources.text_spoilers(layer).unwrap(), &[backgrounds[0].frame]);
                 assert_eq!(runs[0].block, layer.instance);
                 assert!(frame.resources.attachments(layer).unwrap().is_empty());
                 seen += 1;

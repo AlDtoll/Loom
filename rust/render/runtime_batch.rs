@@ -248,6 +248,14 @@ pub(super) fn draw(
                     }
                     batch.text(line, opacity)?;
                 }
+                super::desktop_dust::paint(
+                    batch,
+                    input.display,
+                    resources.text_spoilers(layer)?,
+                    exact.unwrap_or(Affine::IDENTITY),
+                    color,
+                    opacity,
+                )?;
                 let images = resources.attachments(layer)?;
                 batch.spend(images.len())?;
                 for mut image in images.iter().copied() {

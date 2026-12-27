@@ -61,6 +61,7 @@ pub(super) fn spans<'a>(
     theme: &mut loom_render::runtime::Theme,
     inline: &mut Vec<Inline>,
     highlights: &mut Vec<super::desktop_highlights::Highlight>,
+    spoilers: &mut Vec<TableRange>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
     let values = request.span_values;
@@ -136,10 +137,8 @@ pub(super) fn spans<'a>(
                         "badge" => badge = values.truth(value).map_err(|_| Error::Index)?,
                         "block" => block = values.truth(value).map_err(|_| Error::Index)?,
                         "link" => link = !named(value, values)?.is_empty(),
-                        "spoiler" if values.truth(value).map_err(|_| Error::Index)? => {
-                            concealed = true;
-                            missing("span", "spoiler")?;
-                            face.color &= 0xffffff00;
+                        "spoiler" => {
+                            concealed = values.truth(value).map_err(|_| Error::Index)?;
                         }
                         "weight" => {
                             let Value::String(id) = value else {
@@ -191,6 +190,10 @@ pub(super) fn spans<'a>(
                 face.size
             }
         });
+        if concealed {
+            spoilers.push(range);
+            face.color &= 0xffffff00;
+        }
         let hidden = face.color & 255 == 0;
         if !ink.is_empty() || link {
             if ink.is_empty() {
@@ -247,7 +250,7 @@ pub(super) fn spans<'a>(
             });
         }
         let mut gap = 0.;
-        if !background.is_empty() && !concealed {
+        if !background.is_empty() {
             let token = theme.ink(background, false);
             let color = loom_render::runtime::packed(theme.color(token, "surface"), 1.);
             if color & 255 != 0 && block && !pill {
@@ -271,7 +274,7 @@ pub(super) fn spans<'a>(
                 highlights.push(super::desktop_highlights::Highlight {
                     shape,
                     bytes: range,
-                    color,
+                    color: if concealed { 0 } else { color },
                     padding,
                     ascent: metrics.ascent.into(),
                     descent: metrics.descent.into(),

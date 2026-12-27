@@ -46,11 +46,23 @@ impl TextBackground {
 
 pub struct TextOutput<'a> {
     backgrounds: &'a mut Vec<TextBackground>,
+    spoilers: &'a mut Vec<Frame>,
     lines: &'a mut Vec<TextLine>,
     pictures: &'a mut Vec<Picture>,
 }
 
 impl TextOutput<'_> {
+    pub fn spoiler(&mut self, frame: Frame) -> Result<(), Error> {
+        if !crate::list::frame_ok(frame) {
+            return Err(Error::Geometry);
+        }
+        if self.spoilers.len() >= MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.spoilers.push(frame);
+        Ok(())
+    }
+
     pub fn background(&mut self, background: TextBackground) -> Result<(), Error> {
         if !background.valid() { return Err(Error::Geometry); }
         if self.backgrounds.len() >= MAX_COMMANDS { return Err(Error::Limit); }
@@ -86,12 +98,14 @@ struct Entry {
     lines: TableRange,
     pictures: TableRange,
     backgrounds: TableRange,
+    spoilers: TableRange,
 }
 
 #[derive(Default)]
 pub struct PageText {
     revision: Option<Revision>,
     backgrounds: Vec<TextBackground>,
+    spoilers: Vec<Frame>,
     entries: Vec<Entry>,
     lines: Vec<TextLine>,
     pictures: Vec<Picture>,
@@ -128,6 +142,7 @@ impl PageText {
         self.revision = None;
         self.entries.clear();
         self.backgrounds.clear();
+        self.spoilers.clear();
         self.lines.clear();
         self.pictures.clear();
         crate::scene_content::visit_text(s.display, |layer, op| {
@@ -159,7 +174,7 @@ impl PageText {
             .map_err(|_| Error::Resource)?
             {
                 let empty = TableRange { start: 0, count: 0 };
-                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty });
+                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty });
                 return Ok(());
             }
             let field =
@@ -193,6 +208,7 @@ impl PageText {
             let lines = self.lines.len();
             let pictures = self.pictures.len();
             let backgrounds = self.backgrounds.len();
+            let spoilers = self.spoilers.len();
             let font = crate::page_font::PageFont::read(s.session, layer.instance)?;
             s.session.values().with_markdown_runs(style, text, spans, |text, spans, span_values| {
                 let request = TextRequest {
@@ -213,6 +229,7 @@ impl PageText {
                     layer, request,
                     &mut TextOutput {
                         backgrounds: &mut self.backgrounds,
+                        spoilers: &mut self.spoilers,
                         lines: &mut self.lines,
                         pictures: &mut self.pictures,
                     },
@@ -223,6 +240,7 @@ impl PageText {
                 lines: appended(lines, self.lines.len())?,
                 pictures: appended(pictures, self.pictures.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
+                spoilers: appended(spoilers, self.spoilers.len())?,
             });
             Ok(())
         })?;
@@ -248,6 +266,9 @@ impl PageText {
     }
     pub fn backgrounds(&self, layer: &DisplayLayer) -> Result<&[TextBackground], Error> {
         self.entry(layer)?.backgrounds.slice(&self.backgrounds).ok_or(Error::Index)
+    }
+    pub fn spoilers(&self, layer: &DisplayLayer) -> Result<&[Frame], Error> {
+        self.entry(layer)?.spoilers.slice(&self.spoilers).ok_or(Error::Index)
     }
     pub fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         self.entry(layer)?

@@ -53,6 +53,9 @@ pub trait Bindings {
     fn text_backgrounds(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         Ok(&[])
     }
+    fn text_spoilers(&self, _layer: &DisplayLayer) -> Result<&[crate::Frame], Error> {
+        Ok(&[])
+    }
     fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
         Ok(&[])
     }

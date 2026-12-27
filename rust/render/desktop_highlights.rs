@@ -24,7 +24,7 @@ pub(super) struct Highlight {
     pub descent: f64,
 }
 
-fn badge_height(spans: &[Span<'_>], row: &Row) -> Result<f64, Error> {
+fn line_metrics(spans: &[Span<'_>], row: &Row) -> Result<(f64, f64), Error> {
     let mut ascent = 0_f32;
     let mut descent = 0_f32;
     let first =
@@ -49,7 +49,7 @@ fn badge_height(spans: &[Span<'_>], row: &Row) -> Result<f64, Error> {
         ascent = ascent.max(metrics.ascent);
         descent = descent.max(metrics.descent);
     }
-    Ok(f64::from(ascent) + f64::from(descent) + 2.)
+    Ok((f64::from(ascent), f64::from(descent)))
 }
 
 pub(super) fn paint(
@@ -104,7 +104,8 @@ pub(super) fn paint(
                     )
                 }
                 Shape::Badge => {
-                    let height = badge_height(spans, row)?;
+                    let (ascent, descent) = line_metrics(spans, row)?;
+                    let height = ascent + descent + 2.;
                     let width = right - left + if to == end { 3. } else { 0. };
                     (
                         Frame {
@@ -149,6 +150,63 @@ pub(super) fn paint(
                 radius: radius as f32,
                 color: highlight.color,
             })?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn spoilers(
+    hidden: &[TableRange],
+    block: u32,
+    rows: &[Row],
+    spans: &[Span<'_>],
+    bands: &[Band],
+    line_height: f64,
+    output: &mut TextOutput<'_>,
+) -> Result<(), Error> {
+    use crate::desktop::text;
+    for part in hidden {
+        let end = part.start + part.count;
+        let first = rows.partition_point(|row| row.bytes.start + row.bytes.count <= part.start);
+        for (index, row) in rows
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take_while(|(_, row)| row.bytes.start < end)
+        {
+            let line = index as u32;
+            let last = row.bytes.start + row.bytes.count;
+            let from = part.start.max(row.bytes.start);
+            let to = end.min(last);
+            if from >= to {
+                continue;
+            }
+            let [x, baseline] = bands[index].origin;
+            let (_, descent) = line_metrics(spans, row)?;
+            let mut add = |left: f32, right: f32| {
+                output.spoiler(Frame {
+                    x: x + f64::from(left),
+                    y: baseline - line_height + 2.,
+                    width: f64::from(right) - f64::from(left),
+                    height: line_height + descent.ceil(),
+                })
+            };
+            if text::loom_text_right_to_left(block, line) {
+                for i in 0..text::loom_text_extents(block, line, from, to) {
+                    let edge = |right| text::loom_text_extent_edge(block, line, from, to, i, right);
+                    let left = edge(false);
+                    add(left, edge(true).max(left))?;
+                }
+            } else {
+                let width = text::loom_text_line_width(block, line);
+                let left = text::loom_text_x(block, line, from);
+                let right = if to == last {
+                    width
+                } else {
+                    text::loom_text_x(block, line, to).min(width)
+                };
+                add(left.min(right), left.max(right))?;
+            }
         }
     }
     Ok(())

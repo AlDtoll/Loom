@@ -15,6 +15,8 @@ mod capture;
 #[cfg(feature = "capture")]
 pub use capture::Capture;
 
+#[path = "desktop_dust.rs"]
+mod desktop_dust;
 #[path = "runtime_batch.rs"]
 mod runtime_batch;
 #[path = "scene_batch.rs"]
