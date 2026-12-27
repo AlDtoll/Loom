@@ -14,7 +14,7 @@ typedef struct { double scale, x, y; } Placement;
 extern Placement loom_ca_path_fit(double,double,double,double,double,double) __attribute__((weak_import));
 
 typedef struct { size_t width, height; double center[4]; uint32_t sliced; } BitmapInfo;
-extern BitmapInfo loom_ca_bitmap_info(uint64_t,uint64_t,uint32_t) __attribute__((weak_import));
+extern BitmapInfo loom_ca_bitmap_info(uint64_t,uint64_t,uint32_t,size_t,size_t) __attribute__((weak_import));
 extern bool loom_picture_read(uint64_t,uint8_t *,size_t) __attribute__((weak_import));
 
 static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
@@ -26,20 +26,25 @@ static CGImageRef bgraImage(NSData *data, size_t width, size_t height) {
     return image;
 }
 
+static CALayer *imageLayer(CGImageRef image, BitmapInfo b, CGFloat assetScale) {
+    CALayer *layer = CALayer.layer;
+    layer.contents = (__bridge id)image;
+    if (b.sliced) layer.contentsScale = assetScale;
+    layer.contentsGravity = b.sliced ? kCAGravityResize : kCAGravityResizeAspect;
+    layer.contentsCenter = CGRectMake(b.center[0],b.center[1],b.center[2],b.center[3]);
+    return layer;
+}
+
 static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element, CGFloat assetScale) {
     if (!handle || !loom_ca_bitmap_info || !loom_picture_read) return nil;
-    BitmapInfo b = loom_ca_bitmap_info(handle,page,element);
+    BitmapInfo b = loom_ca_bitmap_info(handle,page,element,0,0);
     if (!b.width || !b.height || b.width > SIZE_MAX / 4 / b.height) return nil;
     NSMutableData *data = [NSMutableData dataWithLength:b.width * b.height * 4];
     if (!loom_picture_read(handle,data.mutableBytes,data.length)) return nil;
     CGImageRef image = bgraImage(data,b.width,b.height);
     if (!image) return nil;
-    CALayer *layer = CALayer.layer;
-    layer.contents = (__bridge id)image;
+    CALayer *layer = imageLayer(image,b,assetScale);
     CGImageRelease(image);
-    if (b.sliced) layer.contentsScale = assetScale;
-    layer.contentsGravity = b.sliced ? kCAGravityResize : kCAGravityResizeAspect;
-    layer.contentsCenter = CGRectMake(b.center[0],b.center[1],b.center[2],b.center[3]);
     return layer;
 }
 
@@ -144,6 +149,17 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
             if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
                 content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
+            }
+            if (!content && mask && display.maskImage && loom_ca_bitmap_info) {
+                __block CALayer *prepared = nil;
+                uint64_t page = display->_presentingPage;
+                uint32_t element = (uint32_t)s->args[0];
+                CGFloat scale = s->args[1];
+                display.maskImage(name, ^(CGImageRef image) {
+                    BitmapInfo b = loom_ca_bitmap_info(0,page,element,CGImageGetWidth(image),CGImageGetHeight(image));
+                    if (b.width && b.height) prepared = imageLayer(image,b,scale);
+                });
+                content = prepared;
             }
             if (!content && mask) return missingPicture(display,key,name,YES);
             if (!content && s->kind == LoomMacResourcePicture) {
