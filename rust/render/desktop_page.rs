@@ -11,8 +11,12 @@ use loom_render::{
     text::Value,
 };
 
+#[path = "desktop_scenes.rs"]
+mod desktop_scenes;
+
 #[derive(Default)]
 pub struct NativePage {
+    scenes: desktop_scenes::DesktopScenes,
     reported: std::collections::HashSet<String>,
     paragraphs: resources::Paragraphs,
     resources: PageResources,
@@ -179,6 +183,7 @@ impl NativePage {
                 })
                 .map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
         }
+        self.scenes.prepare(snapshot, &mut self.resources.scene_pictures).map_err(|e| ("3D scene picture".into(),e))?;
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
         }

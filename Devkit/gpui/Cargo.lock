@@ -3258,6 +3258,14 @@ name = "loom-charts"
 version = "0.1.0"
 
 [[package]]
+name = "loom-game"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+ "loom-wire-bytes",
+]
+
+[[package]]
 name = "loom-gpui"
 version = "0.1.0"
 dependencies = [
@@ -3313,6 +3321,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-model-payload"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
+
+[[package]]
 name = "loom-motion"
 version = "0.1.0"
 dependencies = [
@@ -3335,6 +3350,10 @@ name = "loom-pixels"
 version = "0.1.0"
 
 [[package]]
+name = "loom-raster-3d"
+version = "0.1.0"
+
+[[package]]
 name = "loom-regex"
 version = "0.1.0"
 
@@ -3343,7 +3362,9 @@ name = "loom-render"
 version = "0.1.0"
 dependencies = [
  "loom-pixels",
+ "loom-raster-3d",
  "loom-runtime",
+ "loom-scene-3d",
 ]
 
 [[package]]
@@ -3361,11 +3382,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-scene-3d"
+version = "0.1.0"
+dependencies = [
+ "loom-game",
+ "loom-model-payload",
+ "loom-motion",
+ "loom-raster-3d",
+ "loom-runtime",
+ "loom-terrain-particles",
+]
+
+[[package]]
 name = "loom-spelling"
 version = "0.1.0"
 
 [[package]]
 name = "loom-strings"
+version = "0.1.0"
+
+[[package]]
+name = "loom-terrain-particles"
 version = "0.1.0"
 
 [[package]]
