@@ -566,6 +566,26 @@ pub(super) fn shape(
                     })?;
                 }
             }
+        } else if field.editing() {
+            let directions = loom_render::page_text::FieldLines::paragraph_directions(
+                &request.text, rows.iter().map(|row| row.bytes.start),
+            );
+            let size = measured.answer(true).size;
+            for (line, rtl) in directions.enumerate() {
+                let width = block.measured_line(line as u32, rtl)?.width;
+                let left = if rtl || request.alignment == loom_render::runtime::Align::End {
+                    request.inner.x + (request.inner.width - width).max(0.)
+                } else if request.alignment == loom_render::runtime::Align::Center {
+                    origin[0] + (size.width - width).max(0.) / 2.
+                } else {
+                    request.inner.x
+                };
+                output.line(loom_render::list::TextLine::placed(
+                    block.handle(),
+                    loom_render::text::PlacedLine { line, x: 0., baseline: laid.grid.baseline(line) },
+                    [left, origin[1]],
+                )?)?;
+            }
         } else {
             measured.paint_at(origin, request.alignment, request.natural, output)?;
         }

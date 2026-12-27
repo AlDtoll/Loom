@@ -54,7 +54,54 @@ pub struct FieldLines {
     placeholder_limit: Option<i64>,
 }
 
+fn strong_direction(paragraph: &str) -> Option<bool> {
+    let mut isolates = 0usize;
+    for c in paragraph.chars() {
+        match c as u32 {
+            0x2066..=0x2068 => isolates += 1,
+            0x2069 => isolates = isolates.saturating_sub(1),
+            _ if isolates != 0 => continue,
+            0x200e => return Some(false),
+            0x200f | 0x61c => return Some(true),
+            _ if c.is_ascii_alphabetic() => return Some(false),
+            _ if c.is_alphabetic()
+                && loom_regex::matches(c.encode_utf8(&mut [0; 4]), r"\p{L}") == Some(true) =>
+            {
+                return Some(matches!(c as u32,
+                    0x590..=0x8ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff | 0x10800..=0x10fff | 0x1e800..=0x1efff
+                ));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 impl FieldLines {
+    pub fn editing(self) -> bool {
+        self.multiline && self.placeholder_limit.is_none()
+    }
+
+    pub fn paragraph_directions<'a>(
+        text: &'a str,
+        starts: impl Iterator<Item = u32> + 'a,
+    ) -> impl Iterator<Item = bool> + 'a {
+        let mut paragraphs = text.split_inclusive([
+            '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+        ]);
+        let (mut end, mut rtl) = (0, false);
+        starts.map(move |start| {
+            while start as usize >= end {
+                let Some(paragraph) = paragraphs.next() else {
+                    break;
+                };
+                end += paragraph.len();
+                rtl = strong_direction(paragraph).unwrap_or(rtl);
+            }
+            rtl
+        })
+    }
+
     pub fn dots(self, size: f64, weight: f64) -> Option<DotMetrics> {
         let boldness = (weight - 400.) / 300.;
         self.masked.then_some(DotMetrics {
@@ -372,6 +419,15 @@ impl Display {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapped_lines_and_neutral_paragraphs_inherit_the_first_strong_letter() {
+        let text = "ABC שלום\nשלום world\n123\n\u{2067}שלום\u{2069}English";
+        let starts = [0, 4, 13, 22, 28, 32];
+        let directions: Vec<_> =
+            FieldLines::paragraph_directions(text, starts.into_iter()).collect();
+        assert_eq!(directions, [false, false, true, true, true, false]);
+    }
 
     #[test]
     fn masks_expose_only_one_dot_per_character() {
