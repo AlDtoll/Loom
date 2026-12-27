@@ -269,7 +269,7 @@ impl Theme {
         theme
     }
 
-    pub(crate) fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.generation
     }
 

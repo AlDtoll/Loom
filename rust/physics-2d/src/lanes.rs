@@ -44,7 +44,7 @@ impl F4 {
 
     #[inline(always)]
     pub const fn splat(x: f32) -> Self {
-        Self([x; LANES])
+        Self([x, x, x, x])
     }
 
     #[inline(always)]

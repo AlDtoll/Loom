@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use crate::lanes::F4;
 use crate::math::{V2, length_squared};
@@ -6,9 +6,22 @@ use crate::physics_world::IslandState;
 use crate::physics_world::body_flags::AWAKE;
 use crate::types::BodyState;
 
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C, align(32))]
+pub struct LocalState {
+    pub motion: F4,
+    pub place: F4,
+}
+
 #[derive(Debug)]
 #[repr(align(32))]
-pub struct SharedState([AtomicU64; 4]);
+pub struct SharedState {
+    xy: AtomicU64,
+    w: AtomicU32,
+    flags: AtomicU32,
+    dp: AtomicU64,
+    dq: AtomicU64,
+}
 
 impl Default for SharedState {
     fn default() -> Self {
@@ -30,8 +43,7 @@ impl IslandState for SharedState {
     }
 
     fn set_flags(&mut self, flags: u32) {
-        let [w, _] = unpack(self.word::<1>());
-        *self.0[1].get_mut() = pack(w, f32::from_bits(flags));
+        *self.flags.get_mut() = flags;
     }
 
     fn is_moving(&self) -> bool {
@@ -56,24 +68,23 @@ pub fn unpack(both: u64) -> [f32; 2] {
 
 impl SharedState {
     pub const fn new() -> Self {
-        Self([const { AtomicU64::new(0) }; 4])
-    }
-
-    #[inline(always)]
-    fn half(&self, from: usize) -> F4 {
-        let ([a, b], [c, d]) = (unpack(self.0[from].load(Relaxed)), unpack(self.0[from + 1].load(Relaxed)));
-        F4([a, b, c, d])
-    }
-
-    #[inline(always)]
-    fn set_half(&self, from: usize, F4([a, b, c, d]): F4) {
-        self.0[from].store(pack(a, b), Relaxed);
-        self.0[from + 1].store(pack(c, d), Relaxed);
+        Self {
+            xy: AtomicU64::new(0),
+            w: AtomicU32::new(0),
+            flags: AtomicU32::new(0),
+            dp: AtomicU64::new(0),
+            dq: AtomicU64::new(0),
+        }
     }
 
     #[inline(always)]
     pub fn word<const AT: usize>(&self) -> u64 {
-        self.0[AT].load(Relaxed)
+        match AT {
+            0 => self.xy.load(Relaxed),
+            1 => u64::from(self.w.load(Relaxed)) | u64::from(self.flags.load(Relaxed)) << 32,
+            2 => self.dp.load(Relaxed),
+            _ => self.dq.load(Relaxed),
+        }
     }
 
     #[inline(always)]
@@ -88,50 +99,76 @@ impl SharedState {
 
     #[inline(always)]
     pub fn set_words(&self, [first, second]: [u64; 2]) {
-        self.0[0].store(first, Relaxed);
-        self.0[1].store(second, Relaxed);
+        self.xy.store(first, Relaxed);
+        self.w.store(second as u32, Relaxed);
+        self.flags.store((second >> 32) as u32, Relaxed);
     }
 
     #[inline(always)]
     pub fn set_place_words(&self, [first, second]: [u64; 2]) {
-        self.0[2].store(first, Relaxed);
-        self.0[3].store(second, Relaxed);
+        self.dp.store(first, Relaxed);
+        self.dq.store(second, Relaxed);
     }
 
     #[inline(always)]
     pub fn motion(&self) -> F4 {
-        self.half(0)
+        let [x, y] = unpack(self.xy.load(Relaxed));
+        F4([x, y, f32::from_bits(self.w.load(Relaxed)), f32::from_bits(self.flags.load(Relaxed))])
     }
 
     #[inline(always)]
-    pub fn set_motion(&self, motion: F4) {
-        self.set_half(0, motion);
+    pub fn set_motion(&self, F4([x, y, w, flags]): F4) {
+        self.xy.store(pack(x, y), Relaxed);
+        self.w.store(w.to_bits(), Relaxed);
+        self.flags.store(flags.to_bits(), Relaxed);
+    }
+
+    #[inline(always)]
+    pub fn velocity_row(&self) -> [f32; 3] {
+        let [x, y] = unpack(self.xy.load(Relaxed));
+        [x, y, f32::from_bits(self.w.load(Relaxed))]
+    }
+
+    #[inline(always)]
+    pub fn set_velocity_row(&self, vx: f32, vy: f32, w: f32) {
+        self.xy.store(pack(vx, vy), Relaxed);
+        self.w.store(w.to_bits(), Relaxed);
+    }
+
+    #[inline(always)]
+    pub fn turn_row(&self) -> [f32; 3] {
+        let [px, py] = unpack(self.dp.load(Relaxed));
+        let [_, qy] = unpack(self.dq.load(Relaxed));
+        [px, py, qy]
     }
 
     #[inline(always)]
     pub fn place(&self) -> F4 {
-        self.half(2)
+        let [px, py] = unpack(self.dp.load(Relaxed));
+        let [qx, qy] = unpack(self.dq.load(Relaxed));
+        F4([px, py, qx, qy])
     }
 
     #[inline(always)]
-    pub fn set_place_row(&self, place: F4) {
-        self.set_half(2, place);
+    pub fn set_place_row(&self, F4([px, py, qx, qy]): F4) {
+        self.dp.store(pack(px, py), Relaxed);
+        self.dq.store(pack(qx, qy), Relaxed);
     }
 
     #[inline(always)]
     pub fn v(&self) -> V2 {
-        let [x, y] = unpack(self.word::<0>());
+        let [x, y] = unpack(self.xy.load(Relaxed));
         V2::new(x, y)
     }
 
     #[inline(always)]
     pub fn w(&self) -> f32 {
-        unpack(self.word::<1>())[0]
+        f32::from_bits(self.w.load(Relaxed))
     }
 
     #[inline(always)]
     pub fn flags(&self) -> u32 {
-        (self.word::<1>() >> 32) as u32
+        self.flags.load(Relaxed)
     }
 
     #[inline(always)]
@@ -148,12 +185,12 @@ impl SharedState {
 
     #[inline(always)]
     pub fn set_velocity(&self, v: V2, w: f32) {
-        let [_, flags] = unpack(self.0[1].load(Relaxed));
-        self.set_motion(F4([v.x, v.y, w, flags]));
+        self.xy.store(pack(v.x, v.y), Relaxed);
+        self.w.store(w.to_bits(), Relaxed);
     }
 
     #[inline(always)]
     pub fn set_place(&self, dp: V2, dq: V2) {
-        self.set_half(2, F4([dp.x, dp.y, dq.x, dq.y]));
+        self.set_place_row(F4([dp.x, dp.y, dq.x, dq.y]));
     }
 }

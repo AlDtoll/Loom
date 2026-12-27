@@ -4,10 +4,10 @@ use crate::contact_softness::ContactSoftness;
 #[cfg(target_arch = "x86_64")]
 use crate::fused;
 use crate::joint_rows::{self, JointRun};
-use crate::lanes::{F4, I4, LANES, Lanes, Two, transpose};
+use crate::lanes::{F4, I4, LANES, Lanes, transpose};
 use crate::math::{cross, cross_sv, dot, right_perp};
 use crate::physics_world::body_flags::DYNAMIC;
-use crate::shared_state::SharedState;
+use crate::shared_state::{LocalState, SharedState};
 use crate::touches::{Contacts, TouchPoint};
 use crate::types::BodySim;
 use std::array::{from_fn, from_mut, from_ref};
@@ -211,7 +211,6 @@ struct Motion<T> {
     vx: T,
     vy: T,
     w: T,
-    flags: T,
 }
 
 struct Turn<T> {
@@ -249,62 +248,109 @@ fn put<T: Lanes, R, const N: usize>(rows: &mut [R; N], value: T, field: impl Fn(
     value.store(0, &mut |i, value| *field(&mut rows[i]) = value);
 }
 
-#[inline(always)]
-fn gather<const HALF: usize>(states: &[SharedState], ids: I4) -> [F4; LANES] {
-    let row = |i: i32| {
-        let s = &states[i as usize];
-        if HALF == 0 { s.motion() } else { s.place() }
-    };
-    let [a, b, c, d] = ids.0;
-    transpose([row(a), row(b), row(c), row(d)])
+pub(crate) trait BodyStates {
+    fn gather_motion(&self, ids: I4) -> [F4; 3];
+    fn gather_turn(&self, ids: I4) -> [F4; 3];
+    fn scatter_motion(&mut self, ids: I4, mask: u8, vx: F4, vy: F4, w: F4);
+}
+
+impl BodyStates for &[SharedState] {
+    #[inline(always)]
+    fn gather_motion(&self, ids: I4) -> [F4; 3] {
+        let [a, b, c, d] = ids.0;
+        let [a, b, c, d] = [a, b, c, d].map(|i| self[i as usize].velocity_row());
+        [F4([a[0], b[0], c[0], d[0]]), F4([a[1], b[1], c[1], d[1]]), F4([a[2], b[2], c[2], d[2]])]
+    }
+
+    #[inline(always)]
+    fn gather_turn(&self, ids: I4) -> [F4; 3] {
+        let [a, b, c, d] = ids.0;
+        let [a, b, c, d] = [a, b, c, d].map(|i| self[i as usize].turn_row());
+        [F4([a[0], b[0], c[0], d[0]]), F4([a[1], b[1], c[1], d[1]]), F4([a[2], b[2], c[2], d[2]])]
+    }
+
+    #[inline(always)]
+    fn scatter_motion(&mut self, ids: I4, mask: u8, vx: F4, vy: F4, w: F4) {
+        for lane in 0..LANES {
+            if mask & (1 << lane) != 0 {
+                self[ids.0[lane] as usize].set_velocity_row(vx.0[lane], vy.0[lane], w.0[lane]);
+            }
+        }
+    }
+}
+
+impl BodyStates for &mut [LocalState] {
+    #[inline(always)]
+    fn gather_motion(&self, ids: I4) -> [F4; 3] {
+        let [a, b, c, d] = ids.0;
+        let [vx, vy, w, _] = transpose([
+            self[a as usize].motion,
+            self[b as usize].motion,
+            self[c as usize].motion,
+            self[d as usize].motion,
+        ]);
+        [vx, vy, w]
+    }
+
+    #[inline(always)]
+    fn gather_turn(&self, ids: I4) -> [F4; 3] {
+        let [a, b, c, d] = ids.0;
+        let [dpx, dpy, _, dqs] = transpose([
+            self[a as usize].place,
+            self[b as usize].place,
+            self[c as usize].place,
+            self[d as usize].place,
+        ]);
+        [dpx, dpy, dqs]
+    }
+
+    #[inline(always)]
+    fn scatter_motion(&mut self, ids: I4, mask: u8, vx: F4, vy: F4, w: F4) {
+        let rows = transpose([vx, vy, w, F4::ZERO]);
+        for (lane, row) in rows.into_iter().enumerate() {
+            if mask & (1 << lane) != 0 {
+                self[ids.0[lane] as usize].motion = row;
+            }
+        }
+    }
 }
 
 impl<T: Lanes> Motion<T> {
     #[inline(always)]
-    fn gather<const N: usize>(states: &[SharedState], c: &[Bundle; N], ids: impl Fn(&Bundle) -> I4) -> Self {
-        let mut rows = [[F4::ZERO; LANES]; N];
+    fn gather<S: BodyStates, const N: usize>(states: &S, c: &[Bundle; N], ids: impl Fn(&Bundle) -> I4) -> Self {
+        let mut rows = [[F4::ZERO; 3]; N];
         for (row, c) in rows.iter_mut().zip(c) {
-            *row = gather::<0>(states, ids(c));
+            *row = states.gather_motion(ids(c));
         }
-        Self {
-            vx: wide(&rows, |r| r[0]),
-            vy: wide(&rows, |r| r[1]),
-            w: wide(&rows, |r| r[2]),
-            flags: wide(&rows, |r| r[3]),
-        }
+        Self { vx: wide(&rows, |r| r[0]), vy: wide(&rows, |r| r[1]), w: wide(&rows, |r| r[2]) }
     }
 
     #[inline(always)]
-    fn scatter<const N: usize>(
+    fn scatter<S: BodyStates, const N: usize>(
         self,
-        states: &[SharedState],
+        states: &mut S,
         c: &[Bundle; N],
         ids: impl Fn(&Bundle) -> (I4, u8),
     ) {
-        let mut rows = [[F4::ZERO; LANES]; N];
+        let mut rows = [[F4::ZERO; 3]; N];
         put(&mut rows, self.vx, |r| &mut r[0]);
         put(&mut rows, self.vy, |r| &mut r[1]);
         put(&mut rows, self.w, |r| &mut r[2]);
-        put(&mut rows, self.flags, |r| &mut r[3]);
-        for (rows, c) in rows.into_iter().zip(c) {
+        for ([vx, vy, w], c) in rows.into_iter().zip(c) {
             let (ids, mask) = ids(c);
-            for (lane, motion) in transpose(rows).into_iter().enumerate() {
-                if mask & (1 << lane) != 0 {
-                    states[ids.0[lane] as usize].set_motion(motion);
-                }
-            }
+            states.scatter_motion(ids, mask, vx, vy, w);
         }
     }
 }
 
 impl<T: Lanes> Turn<T> {
     #[inline(always)]
-    fn gather<const N: usize>(states: &[SharedState], c: &[Bundle; N], ids: impl Fn(&Bundle) -> I4) -> Self {
-        let mut rows = [[F4::ZERO; LANES]; N];
+    fn gather<S: BodyStates, const N: usize>(states: &S, c: &[Bundle; N], ids: impl Fn(&Bundle) -> I4) -> Self {
+        let mut rows = [[F4::ZERO; 3]; N];
         for (row, c) in rows.iter_mut().zip(c) {
-            *row = gather::<1>(states, ids(c));
+            *row = states.gather_turn(ids(c));
         }
-        Self { dpx: wide(&rows, |r| r[0]), dpy: wide(&rows, |r| r[1]), dqs: wide(&rows, |r| r[3]) }
+        Self { dpx: wide(&rows, |r| r[0]), dpy: wide(&rows, |r| r[1]), dqs: wide(&rows, |r| r[2]) }
     }
 }
 
@@ -329,12 +375,12 @@ impl<T: Lanes> Arms<T> {
 
 impl<T: Lanes> Pair<T> {
     #[inline(always)]
-    fn gather<const N: usize>(states: &[SharedState], c: &[Bundle; N]) -> Self {
+    fn gather<S: BodyStates, const N: usize>(states: &S, c: &[Bundle; N]) -> Self {
         Self { a: Motion::gather(states, c, |c| c.a), b: Motion::gather(states, c, |c| c.b) }
     }
 
     #[inline(always)]
-    fn scatter<const N: usize>(self, states: &[SharedState], c: &[Bundle; N]) {
+    fn scatter<S: BodyStates, const N: usize>(self, states: &mut S, c: &[Bundle; N]) {
         self.a.scatter(states, c, |c| (c.a, c.write_a));
         self.b.scatter(states, c, |c| (c.b, c.write_b));
     }
@@ -395,9 +441,9 @@ impl<T: Lanes> Pair<T> {
 }
 
 trait Kernel {
-    fn run<T: Lanes, const N: usize, const P: usize>(
+    fn run<T: Lanes, S: BodyStates, const N: usize, const P: usize>(
         &self,
-        states: &[SharedState],
+        states: &mut S,
         c: &mut [Bundle; N],
         points: &mut [[PointW; P]; N],
         rolling: Option<&mut [Rolling; N]>,
@@ -409,9 +455,9 @@ struct WarmStart;
 
 impl Kernel for WarmStart {
     #[inline(always)]
-    fn run<T: Lanes, const N: usize, const P: usize>(
+    fn run<T: Lanes, S: BodyStates, const N: usize, const P: usize>(
         &self,
-        states: &[SharedState],
+        states: &mut S,
         c: &mut [Bundle; N],
         points: &mut [[PointW; P]; N],
         rolling: Option<&mut [Rolling; N]>,
@@ -474,9 +520,9 @@ impl Solve {
 
 impl Kernel for Solve {
     #[inline(always)]
-    fn run<T: Lanes, const N: usize, const P: usize>(
+    fn run<T: Lanes, S: BodyStates, const N: usize, const P: usize>(
         &self,
-        states: &[SharedState],
+        states: &mut S,
         c: &mut [Bundle; N],
         points: &mut [[PointW; P]; N],
         rolling: Option<&mut [Rolling; N]>,
@@ -553,9 +599,9 @@ pub(crate) struct Restitution {
 
 impl Kernel for Restitution {
     #[inline(always)]
-    fn run<T: Lanes, const N: usize, const P: usize>(
+    fn run<T: Lanes, S: BodyStates, const N: usize, const P: usize>(
         &self,
-        states: &[SharedState],
+        states: &mut S,
         c: &mut [Bundle; N],
         points: &mut [[PointW; P]; N],
         _: Option<&mut [Rolling; N]>,
@@ -663,28 +709,41 @@ fn fused_groups<const P: usize>(stage: Stage, part: &mut Part, states: &[SharedS
 }
 
 #[inline(always)]
-fn run<T: Lanes>(stage: Stage, part: &mut Part, states: &[SharedState]) {
+pub(crate) fn run_local(stage: Stage, part: &mut Part, states: &mut [LocalState]) {
+    if part.bounces.is_empty() && matches!(stage, Stage::Restitution(_)) {
+        return;
+    }
+    let mut access = states;
     match stage {
-        Stage::WarmStart => run_kernel::<T>(&WarmStart, part, states),
-        Stage::Solve(solve) => run_kernel::<T>(solve, part, states),
-        Stage::Restitution(restitution) => run_kernel::<T>(restitution, part, states),
+        Stage::WarmStart => run_kernel::<F4, _>(&WarmStart, part, &mut access),
+        Stage::Solve(solve) => run_kernel::<F4, _>(solve, part, &mut access),
+        Stage::Restitution(restitution) => run_kernel::<F4, _>(restitution, part, &mut access),
     }
 }
 
 #[inline(always)]
-fn run_kernel<T: Lanes>(kernel: &impl Kernel, part: &mut Part, states: &[SharedState]) {
-    match (part.apart, part.points_each) {
-        (true, 1) => run_groups::<Two<T>, T, 2, 1>(kernel, part, states),
-        (true, _) => run_groups::<Two<T>, T, 2, 2>(kernel, part, states),
-        _ => run_groups::<T, T, 1, 2>(kernel, part, states),
+fn run<T: Lanes>(stage: Stage, part: &mut Part, mut states: &[SharedState]) {
+    match stage {
+        Stage::WarmStart => run_kernel::<T, _>(&WarmStart, part, &mut states),
+        Stage::Solve(solve) => run_kernel::<T, _>(solve, part, &mut states),
+        Stage::Restitution(restitution) => run_kernel::<T, _>(restitution, part, &mut states),
     }
 }
 
 #[inline(always)]
-fn run_groups<T: Lanes, One: Lanes, const N: usize, const P: usize>(
+fn run_kernel<T: Lanes, S: BodyStates>(kernel: &impl Kernel, part: &mut Part, states: &mut S) {
+    if part.points_each == 1 {
+        run_groups::<T, T, S, 1, 1>(kernel, part, states);
+    } else {
+        run_groups::<T, T, S, 1, 2>(kernel, part, states);
+    }
+}
+
+#[inline(always)]
+fn run_groups<T: Lanes, One: Lanes, S: BodyStates, const N: usize, const P: usize>(
     kernel: &impl Kernel,
     part: &mut Part,
-    states: &[SharedState],
+    states: &mut S,
 ) {
     let (points, _) = part.points.as_chunks_mut::<P>();
     let (groups, last) = part.bundles.as_chunks_mut::<N>();
@@ -693,12 +752,12 @@ fn run_groups<T: Lanes, One: Lanes, const N: usize, const P: usize>(
     let (bounces, last_bounces) = part.bounces.as_chunks::<N>();
     let (mut rolling, mut bounces) = (rolling.iter_mut(), bounces.iter());
     for (c, p) in groups.iter_mut().zip(group_points) {
-        kernel.run::<T, N, P>(states, c, p, rolling.next(), bounces.next());
+        kernel.run::<T, S, N, P>(states, c, p, rolling.next(), bounces.next());
     }
     let (mut rolling, mut bounces) = (last_rolling.iter_mut(), last_bounces.iter());
     for (c, p) in last.iter_mut().zip(last_points) {
         let (rolling, bounces) = (rolling.next().map(from_mut), bounces.next().map(from_ref));
-        kernel.run::<One, 1, P>(states, from_mut(c), from_mut(p), rolling, bounces);
+        kernel.run::<One, S, 1, P>(states, from_mut(c), from_mut(p), rolling, bounces);
     }
 }
 
@@ -767,13 +826,14 @@ mod tests {
         let moving = BodyState { flags: 0x7fc0_1234, dp: V2::new(2.0, -1.0), ..BodyState::default() };
         let states = [BodyState::default(), moving].map(SharedState::from);
         let c = [Bundle { a: I4([0, 1, 1, 0]), write_a: 2, ..Bundle::default() }];
-        let mut v = Motion::<F4>::gather(&states, &c, |c| c.a);
+        let mut view = &states[..];
+        let mut v = Motion::<F4>::gather(&view, &c, |c| c.a);
         v.vx = F4([1.0, 2.0, 3.0, 4.0]);
-        v.scatter(&states, &c, |c| (c.a, c.write_a));
+        v.scatter(&mut view, &c, |c| (c.a, c.write_a));
         assert_eq!(states[0].load(), BodyState::default());
         assert_eq!(states[1].load().v.x, 2.0);
         assert_eq!(states[1].load().flags, 0x7fc0_1234);
-        assert_eq!(Turn::<F4>::gather(&states, &c, |c| c.a).dpx, F4([0.0, 2.0, 2.0, 0.0]));
+        assert_eq!(Turn::<F4>::gather(&view, &c, |c| c.a).dpx, F4([0.0, 2.0, 2.0, 0.0]));
     }
 
     #[test]

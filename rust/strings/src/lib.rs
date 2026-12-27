@@ -35,12 +35,16 @@ pub fn equal(a: &str, b: &str) -> bool {
 }
 
 pub fn less(a: &str, b: &str) -> bool {
-    let Some(place) = difference(a, b) else { return a.len() < b.len() };
+    precedence(a, b).is_lt()
+}
+
+pub fn precedence(a: &str, b: &str) -> Ordering {
+    let Some(place) = difference(a, b) else { return a.len().cmp(&b.len()) };
     if let Some(order) = plain_order(a, b, place) {
-        return order.is_lt();
+        return order;
     }
     let (order, is_start) = composed_order(a, b, place);
-    if is_start { a.len() < b.len() } else { order.is_lt() }
+    if is_start { a.len().cmp(&b.len()) } else { order }
 }
 
 pub fn order(a: &str, b: &str) -> Ordering {

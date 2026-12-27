@@ -155,7 +155,7 @@ impl PageLayout {
         None
     }
 
-    fn leaves_alone(&self, e: u32) -> bool {
+    pub(super) fn leaves_alone(&self, e: u32) -> bool {
         let tree = &self.layout.tree;
         if tree.n(e).kind.transparent() || self.structural_animation <= 0. && !self.animates {
             return false;

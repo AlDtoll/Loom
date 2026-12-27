@@ -862,6 +862,7 @@ impl Report {
                 }
                 let result = (|| {
                     let mut asked = Vec::new();
+                    let mut consumed = false;
                     if let Some(s) = session.as_mut() {
                         let mut input = Reader {
                             bytes: &command,
@@ -876,8 +877,9 @@ impl Report {
                         }
                         if capture.is_some() {
                             let before = s.revision();
-                            outline.record(s, &mut page, &mut input, op, host.now / 1000.)?;
-                            if s.revision() != before {
+                            let prior = s.effects().len();
+                            consumed = outline.record(s, &mut page, &mut input, op, host.now / 1000.)?;
+                            if s.revision() != before || s.effects().len() != prior {
                                 host.collect(s, &reader)?;
                             }
                         }
@@ -918,6 +920,7 @@ impl Report {
                         true,
                         Some((&bindings, environment.take().unwrap_or_default())),
                         &asked,
+                        consumed,
                         |s| {
                             host.collect(s, &reader)?;
                             if at == 0 && *rtl {

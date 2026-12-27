@@ -164,6 +164,85 @@ impl<'a> PageFont<'a> {
             Ok(font)
         }
     }
+
+    pub fn is_default(self) -> bool {
+        self.style.is_none()
+            && self.size.is_none()
+            && self.weight.is_none()
+            && self.monospaced.is_none()
+            && !self.digits
+            && self.design.is_none()
+            && self.line_height.is_none()
+            && self.features.is_none()
+    }
+
+    pub fn read_indexed(
+        slots: &mut Vec<u16>,
+        table: &mut Vec<Self>,
+        session: &'a Session<'_>,
+        index: u32,
+    ) -> Result<Self, Error> {
+        let instances = session.instances();
+        if slots.len() < instances.len() {
+            slots.resize(instances.len(), 0);
+        }
+        if table.is_empty() {
+            table.push(Self::default());
+        }
+        let item = instances.get(index as usize).ok_or(Error::Index)?;
+        let props = item
+            .properties
+            .slice(session.properties())
+            .ok_or(Error::Index)?;
+        let mut font = Self::local(props, session.values())?;
+        let Some(parent) = item.parent else {
+            return Ok(font);
+        };
+        let slot = slots.get(parent as usize).copied().ok_or(Error::Index)?;
+        if slot != 0 {
+            font.inherit(table[slot as usize - 1]);
+            return Ok(font);
+        }
+        let mut chain = Vec::new();
+        let mut cursor = Some(parent);
+        let mut inherited_slot = 1u16;
+        for _ in 0..instances.len() {
+            let Some(id) = cursor else { break };
+            let known = slots.get(id as usize).copied().ok_or(Error::Index)?;
+            if known != 0 {
+                inherited_slot = known;
+                cursor = None;
+                break;
+            }
+            let node = instances.get(id as usize).ok_or(Error::Index)?;
+            let node_props = node
+                .properties
+                .slice(session.properties())
+                .ok_or(Error::Index)?;
+            chain.push((id, Self::local(node_props, session.values())?));
+            cursor = node.parent;
+        }
+        if cursor.is_some() {
+            return Err(Error::Index);
+        }
+        for (id, mut local) in chain.into_iter().rev() {
+            if local.is_default() {
+                slots[id as usize] = inherited_slot;
+            } else {
+                local.inherit(table[inherited_slot as usize - 1]);
+                if table.len() < usize::from(u16::MAX) {
+                    table.push(local);
+                    inherited_slot = table.len() as u16;
+                    slots[id as usize] = inherited_slot;
+                } else {
+                    font.inherit(local);
+                    return Ok(font);
+                }
+            }
+        }
+        font.inherit(table[inherited_slot as usize - 1]);
+        Ok(font)
+    }
 }
 
 #[cfg(test)]
