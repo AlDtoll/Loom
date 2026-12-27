@@ -7,14 +7,17 @@ pub struct RoundedRect {
     pub smooth: bool,
 }
 
-pub fn fractional_layer(layout: &crate::runtime::PageLayout, element: u32, bounds: Frame, scale: f64) -> bool {
+pub fn is_fractional(layout: &crate::runtime::PageLayout, element: u32) -> bool {
     let tree = &layout.layout.tree;
     tree.nodes.get(element as usize).is_some()
         && tree.style(element).has(loom_runtime::layout::style::flag::FRACTIONAL)
-        && off_grid(bounds, scale)
 }
 
-pub(crate) fn off_grid(bounds: Frame, scale: f64) -> bool {
+pub fn fractional_layer(layout: &crate::runtime::PageLayout, element: u32, bounds: Frame, scale: f64) -> bool {
+    is_fractional(layout, element) && off_grid(bounds, scale)
+}
+
+pub fn off_grid(bounds: Frame, scale: f64) -> bool {
     [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height]
         .into_iter()
         .any(|edge| {

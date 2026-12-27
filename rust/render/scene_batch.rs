@@ -79,6 +79,7 @@ struct Canvas {
     alpha: f64,
     flat: bool,
     mixing: bool,
+    shifted: bool,
 }
 
 #[derive(Default)]
@@ -138,6 +139,7 @@ pub(super) fn page(
         alpha,
         flat: false,
         mixing: false,
+        shifted: false,
     };
     super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))?;
     if batch.hosted_depth == 0 {
@@ -385,6 +387,7 @@ fn turned(
         t: moved(-x, -y).then(scaled(size)),
         alpha: 1.,
         flat: canvas.flat || !t.straight(),
+        shifted: false,
         ..canvas
     };
     let clips = batch.clips;
@@ -576,6 +579,7 @@ impl Painter<'_> {
         let own = scene.commands[first].element;
         let mut canvas = outer;
         let mut look = Look::default();
+        let mut has_turn = false;
         let mut at = first;
         let mut stage = 0;
         while at < end {
@@ -600,8 +604,9 @@ impl Painter<'_> {
             stage = order;
             match effect {
                 Effect::Transform(t) => {
+                    has_turn = true;
                     look.origin = scene.turn_origin(at);
-                    if !even(placed(t)) {
+                    if !even(placed(t)) || (!canvas.shifted && self.has_fractional(own)) {
                         canvas = self.anchored(own, look.origin, canvas);
                     }
                     canvas.t = placed(t).then(canvas.t);
@@ -618,6 +623,34 @@ impl Painter<'_> {
         }
         if canvas.alpha <= 0.001 {
             return Ok(());
+        }
+        if !even(canvas.t) {
+            canvas.shifted = false;
+        } else if (self.has_fractional(own)
+            || canvas.shifted && self.layout.is_some_and(|l| l.element_needs_layer(own)))
+            && scene.commands[at..end].iter().any(|c| c.element != own)
+            && let Some(node) = self.layout.and_then(|l| l.layout.tree.nodes.get(own as usize))
+        {
+            let scale = super::stage(|s| f64::from(s.scale));
+            let origin = if has_turn {
+                look.origin
+            } else {
+                self.layout.map_or([0.; 2], |l| l.element_origin(own))
+            };
+            let own_frame = Frame {
+                x: origin[0],
+                y: origin[1],
+                width: node.frame.width,
+                height: node.frame.height,
+            };
+            let own_origin = Frame {
+                x: origin[0],
+                y: origin[1],
+                width: 0.,
+                height: 0.,
+            };
+            canvas.shifted = loom_render::clip::off_grid(canvas.t.bounds(own_frame), scale)
+                && loom_render::clip::off_grid(canvas.t.bounds(own_origin), scale);
         }
         let still = Affine { tx: outer.t.tx, ty: outer.t.ty, ..canvas.t };
         if stage == 1 && still == outer.t && (canvas.t.tx, canvas.t.ty) != (outer.t.tx, outer.t.ty) {
@@ -823,9 +856,22 @@ impl Painter<'_> {
         canvas
     }
 
+    fn has_fractional(&self, element: u32) -> bool {
+        self.layout.is_some_and(|layout| loom_render::clip::is_fractional(layout, element))
+    }
+
     fn fractional(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
         even(canvas.t) && self.layout.is_some_and(|layout| {
             loom_render::clip::fractional_layer(layout, element, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)))
+        })
+    }
+
+    fn between(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
+        even(canvas.t) && self.layout.is_some_and(|layout| {
+            let scale = stage(|s| f64::from(s.scale));
+            (loom_render::clip::is_fractional(layout, element)
+                || canvas.shifted && layout.element_needs_layer(element))
+                && loom_render::clip::off_grid(canvas.t.bounds(frame), scale)
         })
     }
 
@@ -858,7 +904,11 @@ impl Painter<'_> {
             }
             Effect::Clip(shell) => {
                 let frame = shell.frame;
-                let canvas = self.anchored(command.element, [frame.x, frame.y], canvas);
+                let canvas = if !canvas.shifted {
+                    self.anchored(command.element, [frame.x, frame.y], canvas)
+                } else {
+                    canvas
+                };
                 let mixes = canvas.mixing || self.layout.is_some_and(|layout| layout.contains_blend(command.element));
                 if !mixes && self.fractional(command.element, frame, canvas)
                     && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
@@ -869,7 +919,7 @@ impl Painter<'_> {
                     }
                 }
                 clipped(batch, Canvas { mixing: mixes, ..canvas }, shape(shell), |batch| {
-                    let mut canvas = canvas;
+                    let mut canvas = Canvas { shifted: false, ..canvas };
                     if let Some(layout) = self.layout
                         && layout.layout.tree.nodes.get(command.element as usize)
                             .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll))
@@ -1477,16 +1527,19 @@ impl Painter<'_> {
         let command = scene.commands[at];
         match step {
             Step::Group { .. } => Err(Error::Group),
-            Step::Fill { shell, color } if self.fractional(command.element, shell.frame, canvas) => {
-                let color = packed(color, canvas.alpha);
-                if color & 255 != 0 && shell.frame.width > 0. && shell.frame.height > 0. {
-                    let quad = Quad { shape: shape(shell), color, ..Default::default() };
-                    super::transform::contour(quad, 0., canvas.t);
-                    host::loom_path_fill(color, false);
+            Step::Fill { shell, color } => {
+                if self.between(command.element, shell.frame, canvas) {
+                    let color = packed(color, canvas.alpha);
+                    if color & 255 != 0 && shell.frame.width > 0. && shell.frame.height > 0. {
+                        let quad = Quad { shape: shape(shell), color, ..Default::default() };
+                        super::transform::contour(quad, 0., canvas.t);
+                        host::loom_path_fill(color, false);
+                    }
+                    Ok(())
+                } else {
+                    fill(batch, canvas, shape(shell), color)
                 }
-                Ok(())
             }
-            Step::Fill { shell, color } => fill(batch, canvas, shape(shell), color),
             Step::Shadow {
                 shell,
                 offset,
@@ -1516,7 +1569,10 @@ impl Painter<'_> {
                     1.,
                 )
             }
-            Step::Shade { shell, gradient } => self.shade(batch, canvas, shell, gradient),
+            Step::Shade { shell, gradient } => {
+                let between = self.between(command.element, shell.frame, canvas);
+                self.shade(batch, canvas, shell, between, gradient)
+            }
             Step::Border { shell, stroke } => self.edge(batch, canvas, shell, stroke),
             Step::Path {
                 path,
@@ -1547,6 +1603,12 @@ impl Painter<'_> {
                 if kind == Kind::GlassWave && let Some(wave) = self.scene.wave(command.instance) { return glass_wave::draw(batch, canvas, frame, wave); }
                 if self.frame.has_hosted_content(command.instance) {
                     let layer = self.layer(command.element, command.instance, frame);
+                    if self.between(command.element, frame, canvas) {
+                        let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.draw(batch, &layer, &[], inner);
+                        if turned([frame.x, frame.y], None, batch, canvas, &mut draw)? {
+                            return Ok(());
+                        }
+                    }
                     return self.draw(batch, &layer, &[], canvas);
                 }
                 #[cfg(feature = "capture")]
@@ -1731,6 +1793,7 @@ impl Painter<'_> {
         batch: &mut Batch<'_>,
         canvas: Canvas,
         shell: Shell,
+        between: bool,
         gradient: u32,
     ) -> Result<(), Error> {
         let scene = self.scene;
@@ -1776,6 +1839,15 @@ impl Painter<'_> {
                     }),
                     ..Default::default()
                 };
+                if between {
+                    super::transform::contour(quad, 0., canvas.t);
+                    host::loom_gradient(angle as f32);
+                    for stop in &stops {
+                        host::loom_gradient_stop(stop.at, stop.color);
+                    }
+                    host::loom_path_fill(0, false);
+                    return Ok(());
+                }
                 return list(
                     batch,
                     canvas,

@@ -1864,3 +1864,41 @@ Pager(selection: page) {
     slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
     assert_eq!(page.layout.offset(pager).x, 320.);
 }
+
+#[test]
+fn child_of_fractional_parent_snaps_local_size_and_stays_visible_at_edge() {
+    use loom_runtime::{
+        display::{Grid, Scene, Step},
+        page::{Page, Surface},
+    };
+    let source = r##"
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Circle().fill("#ff0000").frame(width: 2.6, height: 2.6)
+    }.frame(width: 2.6, height: 2.6).margin(leading: 5.3, top: 0).offset(y: -2.8).pixelSnap(false)
+}.frame(width: 40, height: 40)
+"##;
+    let bytes = compiled(source);
+    let viewport = Size { width: 40., height: 40. };
+    let surface = |backing| Surface { viewport, grid: Grid { factor: 1., backing }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Room).unwrap();
+    let mut scene = Scene::default();
+    let snap = page.snapshot().unwrap();
+    assert!(snap.layout.display_scene(snap.display, &mut scene));
+    let shell = scene
+        .commands
+        .iter()
+        .find_map(|c| match c.step {
+            Step::Fill { shell, .. } => Some(shell),
+            _ => None,
+        })
+        .expect("snapped child circle crossing y=0 must not be culled");
+    assert!((shell.frame.x - 5.3).abs() < 1e-6);
+    assert!(shell.frame.y.abs() < 1e-6);
+    assert_eq!([shell.frame.width, shell.frame.height], [3., 3.]);
+    assert_eq!(shell.radii, [1.5; 4]);
+    page.step(&[], &[], surface(2.), &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    assert!(snap.layout.display_scene(snap.display, &mut scene));
+    assert!(scene.commands.iter().all(|c| !matches!(c.step, Step::Fill { .. })));
+}
