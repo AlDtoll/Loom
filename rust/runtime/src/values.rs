@@ -869,15 +869,12 @@ impl Arena {
     pub(crate) fn import_lazy_rows(
         &mut self,
         constants: &Constants<'_>,
-        bytes: &[u8],
-        offsets: Vec<u32>,
+        data: std::sync::Arc<lazy::CompactData>,
         chunks: &[(u32, u16)],
         shape_names: &[&str],
-        key_wire_lens: [u16; 32],
         input_for_sorted: [u8; 32],
         sorted_for_input: [u8; 32],
         sorted_input: bool,
-        shaped_wire: bool,
         arena_charge: usize,
     ) -> Result<Option<Value>> {
         if self.chunks.len() + chunks.len() > MAX_CHUNKS {
@@ -907,17 +904,14 @@ impl Arena {
                 shape
             };
             self.charge(arena_charge)?;
-            let count = offsets.len().saturating_sub(1);
+            let count = data.offsets.len();
             let backing = std::sync::Arc::new(LazyBacking {
-                bytes: bytes.into(),
-                offsets: offsets.into_boxed_slice(),
+                data,
                 shape,
                 field_count: shape_names.len() as u16,
-                key_wire_lens,
                 input_for_sorted,
                 sorted_for_input,
                 sorted_input,
-                shaped_wire,
             });
             let first_chunk = self.chunks.len();
             self.chunks.reserve(chunks.len());
