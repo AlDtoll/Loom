@@ -1,4 +1,4 @@
-use crate::math::{max, min};
+use crate::math::{lane_max, lane_min, max};
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
 pub const LANES: usize = 4;
@@ -49,11 +49,16 @@ impl F4 {
 
     #[inline(always)]
     pub fn min(self, rhs: Self) -> Self {
-        each!(i => min(self.0[i], rhs.0[i]))
+        each!(i => lane_min(self.0[i], rhs.0[i]))
     }
 
     #[inline(always)]
     pub fn max(self, rhs: Self) -> Self {
+        each!(i => lane_max(self.0[i], rhs.0[i]))
+    }
+
+    #[inline(always)]
+    pub fn max_one_by_one(self, rhs: Self) -> Self {
         each!(i => max(self.0[i], rhs.0[i]))
     }
 

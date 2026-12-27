@@ -236,12 +236,12 @@ impl RevoluteRow {
         let old = self.lower_impulse;
         let (bias, mass_scale, impulse_scale) = self.limit_terms(angle - self.lower, use_bias);
         let impulse = self.axial_mass.flipped() * mass_scale * (b.w - a.w + bias) - impulse_scale * old;
-        self.lower_impulse = (old + impulse).max(F4::ZERO);
+        self.lower_impulse = (old + impulse).max_one_by_one(F4::ZERO);
         self.turn(a, b, self.lower_impulse - old);
         let old = self.upper_impulse;
         let (bias, mass_scale, impulse_scale) = self.limit_terms(self.upper - angle, use_bias);
         let impulse = self.axial_mass.flipped() * mass_scale * (a.w - b.w + bias) - impulse_scale * old;
-        self.upper_impulse = (old + impulse).max(F4::ZERO);
+        self.upper_impulse = (old + impulse).max_one_by_one(F4::ZERO);
         let change = self.upper_impulse - old;
         a.w += self.i_a * change;
         b.w -= self.i_b * change;

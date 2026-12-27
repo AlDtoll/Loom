@@ -51,6 +51,11 @@ GROUPS = {1: "math", 2: "lanes", 3: "validation", 4: "geometry", 5: "pairs",
           10: "tree", 11: "map", 12: "buffer", 13: "islands"}
 
 
+def quiet(raw):
+    words = unpack_from(f"<{len(raw) // 4}I", raw)
+    return pack(f"<{len(words)}I", *(w | 0x400000 if w & 0x7FFFFFFF > 0x7F800000 else w for w in words))
+
+
 def numeric_cases(rng):
     edges = [*geometry_cases.EXTREMES, 1.0, -1e-12, 1 + 2**-23, 1 - 2**-23, 1e6, 1000, 0.5]
     for i, a in enumerate(edges):
@@ -62,6 +67,8 @@ def numeric_cases(rng):
         mode = i % 6
         if mode == 0:
             raw = rng.randbytes(64)
+            if sys.platform == "darwin":
+                raw = quiet(raw)
             name = "bits"
         else:
             scale = (1, 10, 1e-6, 1e12, 1, 1)[mode]

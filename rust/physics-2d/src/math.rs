@@ -12,6 +12,33 @@ pub fn max(a: f32, b: f32) -> f32 {
     if a <= b { b } else { a }
 }
 
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+#[inline(always)]
+pub fn lane_min(a: f32, b: f32) -> f32 {
+    a.min(b)
+}
+
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+#[inline(always)]
+pub fn lane_max(a: f32, b: f32) -> f32 {
+    a.max(b)
+}
+
+#[cfg(all(target_vendor = "apple", not(target_arch = "aarch64")))]
+#[inline(always)]
+pub fn lane_min(a: f32, b: f32) -> f32 {
+    if a < b || b.is_nan() { a } else { b }
+}
+
+#[cfg(all(target_vendor = "apple", not(target_arch = "aarch64")))]
+#[inline(always)]
+pub fn lane_max(a: f32, b: f32) -> f32 {
+    if a > b || b.is_nan() { a } else { b }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+pub use self::{max as lane_max, min as lane_min};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[repr(C, align(8))]
 pub struct V2 {
@@ -117,12 +144,12 @@ impl DivAssign<f32> for V2 {
 
 #[inline]
 pub fn vmin(a: V2, b: V2) -> V2 {
-    V2::new(min(a.x, b.x), min(a.y, b.y))
+    V2::new(lane_min(a.x, b.x), lane_min(a.y, b.y))
 }
 
 #[inline]
 pub fn vmax(a: V2, b: V2) -> V2 {
-    V2::new(max(a.x, b.x), max(a.y, b.y))
+    V2::new(lane_max(a.x, b.x), lane_max(a.y, b.y))
 }
 
 #[inline]
@@ -188,7 +215,8 @@ pub fn inv_mul_rot(q: V2, r: V2) -> V2 {
     V2::new(q.x * r.x + q.y * r.y, q.x * r.y - q.y * r.x)
 }
 
-#[inline]
+#[cfg_attr(target_vendor = "apple", inline(never))]
+#[cfg_attr(not(target_vendor = "apple"), inline)]
 pub fn rotation(angle: f32) -> V2 {
     V2::new(angle.cos(), angle.sin())
 }
@@ -303,6 +331,16 @@ mod tests {
         assert_eq!(max(1.0, f32::NAN), 1.0);
         assert!(min(f32::NAN, 1.0).is_nan());
         assert!(max(f32::NAN, 1.0).is_nan());
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn lanes_take_the_number_beside_a_nan_as_simd_does_on_the_mac() {
+        assert_eq!(lane_min(f32::NAN, 1.0), 1.0);
+        assert_eq!(lane_max(f32::NAN, 1.0), 1.0);
+        assert_eq!(lane_min(1.0, f32::NAN), 1.0);
+        assert_eq!(lane_max(1.0, f32::NAN), 1.0);
+        assert_eq!(lane_min(0.0, -0.0).to_bits(), (-0.0f32).to_bits());
     }
 
     #[test]
