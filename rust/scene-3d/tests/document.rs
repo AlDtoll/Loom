@@ -1097,3 +1097,26 @@ Scene3D(camera: .follow("ball", offset: [0, 5, 7], bounds: [[8, 0, 8], [-8, 0, -
     assert_eq!(scene.driver.camera.rig.bounds_min, Some([-8., 0., -8.]));
     assert_eq!(scene.driver.camera.rig.bounds_max, Some([8., 0., 8.]));
 }
+
+#[test]
+fn inserted_mesh_draws_before_the_retained_sibling_that_follows_it() {
+    let document = compile(r#"
+state shown = false
+Scene3D(background: "black") {
+    if shown { Mesh(.box).position([1, 0, 0]) }
+    Mesh(.box).position([2, 0, 0]).id("retained")
+}
+"#);
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    ).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    for shown in [false, true, false, true] {
+        session.step(&[Event::Set(SlotId(0), Input::Bool(shown))]).unwrap();
+        let frame = scene.frame_session(&session, 1, root, 0., [80., 80.], &mut NoPhysics, &mut Rest).unwrap();
+        let order: Vec<_> = frame.picture.instances.iter().map(|i| i.transform[3][0]).collect();
+        assert_eq!(order, if shown { vec![1., 2.] } else { vec![2.] });
+    }
+}

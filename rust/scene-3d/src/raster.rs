@@ -12,6 +12,8 @@ pub(crate) struct Picture {
     meshes: HashMap<Resource, Vec<raster::Instance>>,
     trust: Trust,
     pub(crate) slots: Vec<usize>,
+    pub(crate) order: Vec<u64>,
+    ranks: Vec<usize>,
     textures: HashMap<String, raster::Texture>,
     bindings: Vec<Option<Resource>>,
     users: HashMap<Resource, Vec<usize>>,
@@ -32,6 +34,8 @@ impl Picture {
             meshes: HashMap::new(),
             trust,
             slots: Vec::new(),
+            order: Vec::new(),
+            ranks: Vec::new(),
             textures: HashMap::new(),
             bindings: Vec::new(),
             users: HashMap::new(),
@@ -102,13 +106,40 @@ impl Picture {
         }
         self.bindings[slot] = mesh;
     }
+    fn rank(&self, slot: usize) -> (usize, usize) {
+        (self.ranks.get(slot).copied().unwrap_or(usize::MAX), slot)
+    }
+
+    fn sync_order(&mut self, snapshot: &Snapshot<'_>) {
+        if self.order.is_empty() {
+            return;
+        }
+        self.ranks.fill(usize::MAX);
+        for (rank, key) in self.order.drain(..).enumerate() {
+            if let Some(id) = snapshot.authored(key) {
+                let slot = id.index as usize;
+                if self.ranks.len() <= slot {
+                    self.ranks.resize(slot + 1, usize::MAX);
+                }
+                self.ranks[slot] = rank;
+            }
+        }
+        if !self.slots.is_sorted_by_key(|&i| self.rank(i)) {
+            self.slots.dedup();
+            self.slots.sort_unstable_by_key(|&i| (self.ranks.get(i).copied().unwrap_or(usize::MAX), i));
+            self.dirty_slots.append(&mut self.slots);
+            self.scene.instances.clear();
+        }
+    }
+
     pub(crate) fn update_slot(
         &mut self,
         slot: usize,
         node: Option<(Id, &super::Placed)>,
         snapshot: &Snapshot<'_>,
     ) {
-        let start = self.slots.partition_point(|i| *i < slot);
+        let rank = self.rank(slot);
+        let start = self.slots.partition_point(|&i| self.rank(i) < rank);
         let end = start + self.slots[start..].partition_point(|i| *i == slot);
         let placed = node.filter(|(_, p)| p.shown && p.bounds.is_some());
         let surface = placed.and_then(|(id, _)| snapshot.surface(id));
@@ -164,6 +195,7 @@ impl Picture {
             }
         }
         self.dirty_slots.clear();
+        self.sync_order(snapshot);
         for mesh in self.reload.drain(..) {
             if let Some(users) = self.users.get(&mesh) {
                 self.dirty_slots.extend_from_slice(users);

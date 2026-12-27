@@ -21,7 +21,7 @@ pub struct Driver {
     pub navigation: Navigation,
     walks: Vec<Walk>,
     pub phases: Phases,
-    picture: crate::raster::Picture,
+    pub(crate) picture: crate::raster::Picture,
     pub time: f64,
     pub paused: bool,
     pub ticking: bool,
