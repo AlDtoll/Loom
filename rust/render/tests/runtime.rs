@@ -495,6 +495,34 @@ fn display_preserves_mirrored_zero_and_directional_text_alignment() {
 }
 
 #[test]
+fn entering_media_only_asks_for_visible_frames() {
+    use loom_render::page_paint::PagePaint;
+    use loom_runtime::{display::Stage, model::SlotId, session::{Event, Input}};
+
+    let hex = "4c4f4f4d060008000776697369626c65056669727374056f74686572046e6f6e650574686972641467726f7740302e312f302e322f656173654f7574137374727563747572616c416e696d6174696f6e01010700010101000101010000061700031d0005020a0003300b000330001700041d0005030a0003300b00033033000504001700041d0005050a0003300b0003303300050600130000030001020f000126010001030200000104050000080004333333333333d33f00";
+    let data: Vec<u8> = (0..hex.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i+2], 16).unwrap())
+        .collect();
+    let doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 100., height: 100. };
+    let mut display = Display::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    page.display_at(Stage::at(0.), size, Grid::default(), &mut display);
+    session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let source = PagePaint::new(&session);
+    for (time, expected) in [(0., &["other"][..]), (0.1, &["first", "other", "third"][..]), (1., &["first", "other", "third"][..])] {
+        page.display_at(Stage::at(time), size, Grid::default(), &mut display);
+        let names: Vec<_> = source.presented_media(&page, &display)
+            .map(|entry| entry.unwrap().1.source.to_string())
+            .collect();
+        assert_eq!(names, expected);
+    }
+}
+
+#[test]
 fn media_inside_an_invisible_stack_does_not_ask_the_host() {
     use loom_render::{TableRange, page_paint::PagePaint};
     use loom_runtime::{

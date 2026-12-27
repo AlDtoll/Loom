@@ -1073,7 +1073,9 @@ impl PageLayout {
             {
                 self.entrances.row(e, list.identity, index as usize);
             }
-            self.entrances.inserted(e, transition);
+            let animated_media = self.layout.tree.n(e).kind == Kind::Media
+                && (self.movers.updates.records || self.structural_animation > 0.0);
+            self.entrances.inserted(e, transition, animated_media);
         }
         if self.movers.updates.records {
             let owns = next.effects.as_ref().is_some_and(|effects| effects.motions.is_some());
