@@ -722,11 +722,23 @@ impl Painter<'_> {
         match look.mix {
             None => self.softened(batch, range, canvas, &look),
             Some(Mixing::Mode { index, linear }) => {
+                let mixes_fill = |step| match step {
+                    Step::Fill { .. } => true,
+                    Step::Shade { gradient, .. } => {
+                        self.scene.gradients.get(gradient as usize).is_some_and(|g| {
+                            matches!(g.shape, GradientShape::Linear { .. }) && g.stops.count <= 16
+                        })
+                    }
+                    _ => false,
+                };
                 if let [command] = self.scene.commands[range.clone()]
-                    && let Step::Fill { .. } | Step::Shade { .. } = command.step
+                    && mixes_fill(command.step)
                     && !look.fades
                     && look.blur == 0.
+                    && look.deep.is_none()
                     && even(canvas.t)
+                    && !canvas.shifted
+                    && !self.has_fractional(command.element)
                 {
                     host::loom_blend(index, linear);
                     return self.softened(batch, range, canvas, &look);
@@ -1668,14 +1680,14 @@ impl Painter<'_> {
             } => {
                 let data = scene.outline(path).ok_or(Error::Index)?;
                 let mut frame = self.anchors.frame(at, frame);
-                let canvas = if !canvas.shifted {
+                let mut canvas = if !canvas.shifted {
                     self.anchored(command.element, [frame.x, frame.y], canvas)
                 } else {
                     canvas
                 };
                 let kind = self.layout.and_then(|layout| layout.layout.tree.nodes.get(command.element as usize))
                     .map(|node| node.kind);
-                let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame);
+                let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame, &mut canvas.t);
                 let Some(trace) = parsed(data, offset) else {
                     return Ok(());
                 };
