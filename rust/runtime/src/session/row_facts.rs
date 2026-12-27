@@ -16,6 +16,41 @@ pub struct RowFacts {
     pub sticky: Vec<usize>,
     pub sticky_nodes: Vec<u32>,
     pub fixed: bool,
+    pub linked: bool,
+}
+
+impl RowFacts {
+    fn follow(&mut self, edit: Edit, news: Self) -> bool {
+        let old = edit.start..edit.old_end;
+        let moved = edit.old_end != edit.new_end;
+        let through = (edit.old_end + 1).min(self.keys.len());
+        let (kept, grown) = (self.keys.len() - through, news.keys.len());
+        let mut changed = moved
+            || self.keys[old.start..through] != news.keys
+            || !self.heights.is_empty() && self.heights[old.start..through] != news.heights;
+        for (known, news) in [(&mut self.sections, &news.sections), (&mut self.sticky, &news.sticky)] {
+            let from = known.partition_point(|&row| row < old.start);
+            let to = known.partition_point(|&row| row < through);
+            changed |= known[from..to] != news[..];
+            if moved {
+                for row in &mut known[to..] {
+                    *row = *row - through + old.start + grown;
+                }
+            }
+            if known[from..to] != news[..] {
+                known.splice(from..to, news.iter().copied());
+            }
+        }
+        self.keys.splice(old.start..through, news.keys);
+        if !self.heights.is_empty() || !news.heights.is_empty() {
+            self.heights.splice(old.start..through, news.heights);
+        }
+        debug_assert_eq!(self.keys.len(), old.start + grown + kept);
+        changed |= self.fixed != (self.fixed || news.fixed);
+        self.fixed |= news.fixed;
+        self.linked = news.linked;
+        changed
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -120,6 +155,31 @@ impl FastExpr {
     fn needs_scope(self) -> bool {
         matches!(self, Self::General(_))
     }
+
+    fn ties(self) -> Ties {
+        match self {
+            Self::Ordinal => Ties { place: true, ..Ties::default() },
+            Self::PrevFieldNeq { slot, .. } => Ties { before: Some(slot), ..Ties::default() },
+            Self::General(_) => Ties { free: true, ..Ties::default() },
+            _ => Ties::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Ties {
+    free: bool,
+    place: bool,
+    before: Option<SlotId>,
+}
+
+impl Ties {
+    fn add(&mut self, expr: FastExpr) {
+        let more = expr.ties();
+        self.free |= more.free || matches!((self.before, more.before), (Some(a), Some(b)) if a != b);
+        self.place |= more.place;
+        self.before = self.before.or(more.before);
+    }
 }
 
 enum HeaderStep {
@@ -149,6 +209,7 @@ struct HeaderPlan {
     roots: Range<usize>,
     has_headed: bool,
     needs_scope: bool,
+    ties: Ties,
 }
 
 impl HeaderPlan {
@@ -159,6 +220,7 @@ impl HeaderPlan {
             roots: 0..0,
             has_headed: false,
             needs_scope: false,
+            ties: Ties::default(),
         };
         let mut root_ids = Vec::with_capacity(children.len());
         let mut any = false;
@@ -207,6 +269,7 @@ impl HeaderPlan {
                 let cond_prop = property(doc, node, CONDITION).ok_or(Error::InvalidReference)?;
                 let cond = FastExpr::classify(doc, item_local, cond_prop);
                 self.needs_scope |= cond.needs_scope();
+                self.ties.add(cond);
                 let idx = self.steps.len() as u32;
                 self.steps.push(HeaderStep::If {
                     cond,
@@ -240,6 +303,7 @@ impl HeaderPlan {
                 let idx = self.steps.len() as u32;
                 if node.kind == 28 {
                     self.needs_scope = true;
+                    self.ties.free = true;
                     self.steps.push(HeaderStep::Let {
                         locals: node.locals,
                         props: node.properties,
@@ -262,6 +326,9 @@ impl HeaderPlan {
                 }
                 self.needs_scope |= sticky.is_some_and(FastExpr::needs_scope)
                     || section.is_some_and(FastExpr::needs_scope);
+                for expr in [sticky, section].into_iter().flatten() {
+                    self.ties.add(expr);
+                }
                 let idx = self.steps.len() as u32;
                 self.steps.push(HeaderStep::Leaf { sticky, section });
                 Ok((idx, true))
@@ -610,6 +677,17 @@ struct Header {
 
 impl Session<'_> {
     pub fn row_facts(&mut self, id: InstanceId) -> Result<RowFacts> {
+        let mut facts = RowFacts::default();
+        self.follow_facts(id, &mut facts, None)?;
+        Ok(facts)
+    }
+
+    pub(crate) fn follow_facts(
+        &mut self,
+        id: InstanceId,
+        known: &mut RowFacts,
+        edit: Option<Edit>,
+    ) -> Result<bool> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
         let (count, items) = (list.count, list.items);
         let instance = &self.frame.instances[list.instance as usize];
@@ -644,13 +722,7 @@ impl Session<'_> {
             .slice(&self.document.tree.children)
             .ok_or(Error::InvalidReference)?
             .to_vec();
-        let mut facts = RowFacts {
-            keys: Vec::with_capacity(count as usize),
-            ..RowFacts::default()
-        };
-        if height.is_some() {
-            facts.heights.reserve(count as usize);
-        }
+        let mut facts = RowFacts::default();
         for &child in &children {
             sticky_nodes(
                 &self.document,
@@ -661,6 +733,30 @@ impl Session<'_> {
             )?;
         }
         let header_plan = HeaderPlan::compile(&self.document, &children, item_local)?;
+        let mut ties = header_plan.ties;
+        for expr in [Some(key_plan), height].into_iter().flatten() {
+            ties.add(expr);
+        }
+        facts.linked = ties.before.is_none_or(|slot| self.frame.slots.get(slot.0 as usize) == Some(&items));
+        let edit = edit.filter(|edit| {
+            let sticks = known.sticky.partition_point(|&row| row < edit.start)
+                != known.sticky.partition_point(|&row| row <= edit.old_end);
+            !ties.free
+                && known.linked
+                && facts.linked
+                && (!ties.place || edit.old_end == edit.new_end)
+                && !(known.fixed && sticks)
+                && known.keys.len() + edit.new_end == count as usize + edit.old_end
+        });
+        let rows = match edit {
+            Some(edit) if edit.is_nothing() => return Ok(false),
+            Some(edit) => edit.start as u32..(edit.new_end as u32 + 1).min(count),
+            None => 0..count,
+        };
+        facts.keys.reserve_exact(rows.len());
+        if height.is_some() {
+            facts.heights.reserve_exact(rows.len());
+        }
         let needs_scope = header_plan.needs_scope
             || key_plan.needs_scope()
             || height.is_some_and(FastExpr::needs_scope);
@@ -672,7 +768,7 @@ impl Session<'_> {
         let mut saved_outer = Vec::new();
         let mark = self.frame.arena.mark();
         let result = self.with_turn(|turn| {
-            for index in 0..count {
+            for index in rows {
                 turn.state.reads.clear();
                 turn.budget.charge(1)?;
                 let item = if let Value::List(range) = items {
@@ -733,7 +829,16 @@ impl Session<'_> {
             Ok(())
         });
         self.frame.arena.rewind(mark);
-        result.map(|()| facts)
+        result?;
+        Ok(match edit {
+            Some(edit) => known.follow(edit, facts),
+            None => {
+                known.linked = facts.linked;
+                let changed = *known != facts;
+                *known = facts;
+                changed
+            }
+        })
     }
 }
 
