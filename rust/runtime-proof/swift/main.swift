@@ -129,6 +129,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     let blocks = FileManager.default.fileExists(atPath: tests.path) ? try LoomFixtureBlock.parse(String(contentsOf: tests, encoding: .utf8), keyword: "test") : []
     let registry = try tools.fixtureRegistry(for: file)
     let project = CommandLine.arguments[1] == "project"
+    let pixels = CommandLine.arguments[1] == "pixels"
     let core = project || CommandLine.arguments[1] == "core"
     let hosts = project ? try FileHandle(forWritingTo: URL(fileURLWithPath: CommandLine.arguments[3])) : nil
     defer { try? hosts?.close() }
@@ -215,7 +216,16 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
             }
         }
         defer { ProofSurface.input = nil }
-        func sample(_ name: String, since start: UInt64) {
+        func sample(_ name: String, since start: UInt64) throws {
+            if pixels {
+                #if LOOM_PIXEL_PROOF
+                try PixelCapture.write(step, runtime: screen.runtime, size: screen.test.size(for: document), time: screen.test.seconds)
+                step += 1
+                return
+                #else
+                throw LoomToolError("pixel recorder was not built")
+                #endif
+            }
             if core {
                 var data = Data()
                 coreValue(.string(event), into: &data)
@@ -236,7 +246,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
             }
             step += 1
         }
-        sample("open " + script.name, since: start)
+        try sample("open " + script.name, since: start)
         for command in script.steps {
             let start = DispatchTime.now().uptimeNanoseconds
             event = command.op
@@ -274,8 +284,8 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 }
                 frame.frame(screen)
             } catch { throw LoomToolError("\(script.name), step \(step) \(command.source ?? command.op): \(error)") }
-            sample(command.source.map { command.op + " " + $0 } ?? command.op, since: start)
-            if let assertion, !bench && !core {
+            try sample(command.source.map { command.op + " " + $0 } ?? command.op, since: start)
+            if let assertion, !bench && !core && !pixels {
                 FileHandle.standardOutput.write(Data("\(step - 1)\t-\tassertion\t\(string(assertion))\n".utf8))
             }
         }
@@ -296,7 +306,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                              .bool(scenario.theme == "dark"), .list(calls + extraCalls), .bool(scenario.direction == "rtl")]), into: &header)
             packet(header, to: hosts)
         }
-        if !bench && !core {
+        if !bench && !core && !pixels {
             FileHandle.standardOutput.write(Data("\(step - 1)\t-\tcomplete\tt\n".utf8))
         }
     }
@@ -321,6 +331,9 @@ do {
     let tools = LoomDeveloperTools(root: root, libraries: [LoomGallery.messageFinderLibrary, tooling.galleryMessages], profile: profile.with(tooling: tooling))
     LoomStandardLibrary.reduceMotionOverride = false
     LoomView.makeSurface = { ProofSurface($0) }
+    #if LOOM_PIXEL_PROOF
+    if args[0] == "pixels" { try PixelCapture.install(args.last) }
+    #endif
     switch (args[0], args.count) {
     case ("strings",2):
         let strings = LoomPortableCheck.loadStrings(URL(fileURLWithPath: args[1]))
@@ -361,7 +374,7 @@ do {
             try JSONSerialization.data(withJSONObject: mock, options: [.sortedKeys]).write(to: folder.appendingPathComponent(scene.name + ".mock.json"))
         }
     case ("prepare",3): try prepare(URL(fileURLWithPath: args[1]), into: URL(fileURLWithPath: args[2]), tools: tools)
-    case ("record",2), ("bench",2), ("core",2), ("project",3): try replay(URL(fileURLWithPath: args[1]), bench: args[0] == "bench", tools: tools)
+    case ("record",2), ("bench",2), ("core",2), ("project",3), ("pixels",3): try replay(URL(fileURLWithPath: args[1]), bench: args[0] == "bench", tools: tools)
     default: throw LoomToolError("invalid recorder arguments")
     }
 } catch {

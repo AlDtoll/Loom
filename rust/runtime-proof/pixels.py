@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -45,6 +46,7 @@ def read(stream, count, side):
 
 
 def compare(left, right, steps, scale, sizes):
+    varied = 0
     for step in range(steps):
         frames = []
         for side, stream in (("Swift", left), ("Rust", right)):
@@ -61,24 +63,31 @@ def compare(left, right, steps, scale, sizes):
             sizes.append((width, height))
         elif step < len(sizes) and any(abs(a - 2 * b) > 1 for a, b in zip(frames[0], sizes[step])):
             raise ValueError(f"inconsistent 2x dimensions at step {step}")
+        first_pixel = None
+        solid = True
         for y in range(0, height, 32):
             length = min(32, height - y) * width * 4
             a, b = read(left, length, "Swift"), read(right, length, "Rust")
+            if first_pixel is None:
+                first_pixel = a[:4]
+            if solid and a.count(first_pixel) != length // 4:
+                solid = False
             if a != b:
                 pos = next(i for i in range(length) if a[i] != b[i]) // 4
                 offset = pos * 4
                 return dict(status="different", step=step, x=pos % width, y=y + pos // width,
                             swiftRGBA=list(a[offset:offset+4]), rustRGBA=list(b[offset:offset+4]))
+        varied += not solid
     if left.read(1) or right.read(1):
         raise ValueError("extra pixel frames")
-    return dict(status="equal", steps=steps)
+    return dict(status="equal", steps=steps, nonuniformFrames=varied)
 
 
 def page(row, swift, rust, timeout, corpus):
     bundle = Path(row["bundle"])
     result = dict(page=row["page"], bundle=str(bundle), status="unavailable")
     if not row["recorded"]:
-        return dict(result, error=row.get("error", "bundle was not recorded"))
+        return dict(result, recorded=False, error=row.get("error", "bundle was not recorded"))
     try:
         steps = int((bundle / "steps").read_text())
         scripts = json.loads((bundle / "script.json").read_text())["scripts"]
@@ -103,6 +112,8 @@ def page(row, swift, rust, timeout, corpus):
                     shutil.copyfileobj(archive, source)
                 source.seek(0)
                 right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, env, source))
+                if not right.peek(1):
+                    raise ValueError("Rust emitted no frame")
                 left = stack.enter_context(capture([swift, "pixels", bundle, str(scale)], timeout, env))
                 outcome = compare(left, right, steps, scale, sizes)
                 if outcome["status"] == "different":
@@ -125,18 +136,35 @@ def main():
     parser = argparse.ArgumentParser()
     for name in ("manifest", "swift", "rust", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=240)
     args = parser.parse_args()
     if args.swift.samefile(args.rust):
         parser.error("the pixel proof requires independent Swift and Rust executables")
+    if args.timeout < 1:
+        parser.error("timeout must be positive")
+    if not 1 <= args.jobs <= 5:
+        parser.error("jobs must be between 1 and 5")
     counts = dict(equal=0, different=0, unavailable=0)
-    with args.manifest.open() as rows, args.output.open("x", buffering=1) as output:
-        for line in rows:
-            result = page(json.loads(line), args.swift.resolve(), args.rust.resolve(), args.timeout, args.manifest.resolve().parent)
+    unrecorded = nonuniform = 0
+    swift, rust = args.swift.resolve(), args.rust.resolve()
+    corpus = args.manifest.resolve().parent
+
+    def run(row):
+        return page(row, swift, rust, args.timeout, corpus)
+
+    with args.manifest.open() as rows, args.output.open("x", buffering=1) as output, ThreadPoolExecutor(args.jobs) as workers:
+        for result in workers.map(run, map(json.loads, rows)):
             print(json.dumps(result, ensure_ascii=False), file=output)
             counts[result["status"]] += 1
-    print(f'{counts["equal"]}/{sum(counts.values())} pages equal in pixels at 1x and 2x, '
-          f'{counts["different"]} different, {counts["unavailable"]} unavailable')
+            if result.get("recorded") is False:
+                unrecorded += 1
+            elif result["status"] == "equal" and any(result[s]["nonuniformFrames"] for s in ("1", "2")):
+                nonuniform += 1
+    total = sum(counts.values()) - unrecorded
+    print(f'{counts["equal"]}/{total} recorded pages equal in pixels at 1x and 2x '
+          f'({nonuniform} with nonuniform frames), {counts["different"]} different, '
+          f'{counts["unavailable"] - unrecorded} unavailable, {unrecorded} inputs not recorded')
     return 0 if counts["equal"] and not (counts["different"] or counts["unavailable"]) else 1
 
 

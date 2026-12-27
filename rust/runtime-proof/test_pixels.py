@@ -17,7 +17,7 @@ class PixelComparison(unittest.TestCase):
             pixels = bytes(range(4)) * (width * height)
             stream = b"".join(frame(i, scale, width, height, pixels) for i in range(2))
             self.assertEqual(compare(io.BytesIO(stream), io.BytesIO(stream), 2, scale, sizes),
-                             {"status": "equal", "steps": 2})
+                             {"status": "equal", "steps": 2, "nonuniformFrames": 0})
             changed = stream[:-1] + b"\x04"
             diff = compare(io.BytesIO(stream), io.BytesIO(changed), 2, scale, [])
             self.assertEqual((diff["step"], diff["x"], diff["y"]), (1, width - 1, height - 1))
