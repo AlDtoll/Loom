@@ -247,12 +247,12 @@ impl NamedPictures {
         self.proof(&format!("\x1f{w:x}x{h:x}\x1f{name}"), dark)
     }
 
-    fn proof_frame(&mut self, name: &str, dark: bool, width: f64, height: f64) -> HostPicture {
+    fn proof_frame(&mut self, name: &str, dark: bool, width: f64, height: f64) -> (HostPicture, bool) {
         let sized = self.proof_sized(name, dark, width, height);
         if sized.id != 0 || name.is_empty() || name.starts_with('\x1f') || name.len() > 120 {
-            return sized;
+            return (sized, sized.id != 0);
         }
-        self.proof(name, dark)
+        (self.proof(name, dark), false)
     }
 
     fn resolve(
@@ -294,6 +294,7 @@ impl NamedPictures {
                 return Ok(None);
             }
         }
+        let mut hosted = false;
         if image.id == 0 && let Some(dark) = self.proof_appearance {
             #[cfg(feature = "capture")]
             if let Some((page, _)) = source {
@@ -304,7 +305,9 @@ impl NamedPictures {
                 );
             }
             if image.id == 0 {
-                image = self.proof_frame(request.name.as_ref(), dark, frame.width, frame.height);
+                (image, hosted) = self.proof_frame(request.name.as_ref(), dark, frame.width, frame.height);
+            } else {
+                hosted = true;
             }
         }
         if image.id == 0
@@ -325,14 +328,12 @@ impl NamedPictures {
             (image.template && !request.original_colors).then_some(request.accent_rgba)
         }).or(image.has_tint.then_some(image.fallback_tint));
         let mut id = image.id;
-        if request.grayscale && tint.is_none() {
-            id = self.samples.gray(id).unwrap_or(id);
+        if !hosted {
+            if request.grayscale && tint.is_none() {
+                id = self.samples.gray(id).unwrap_or(id);
+            }
+            id = self.samples.picture(id, request.sampling, [frame.width * scale, frame.height * scale]);
         }
-        let id = self.samples.picture(
-            id,
-            request.sampling,
-            [frame.width * scale, frame.height * scale],
-        );
         Ok(Some(ImageAsset {
             handle: id,
             size: Size {
@@ -386,12 +387,12 @@ mod tests {
         ] {
             pictures.catalog.insert((false, key.into()), HostPicture { id, ..Default::default() });
         }
-        assert_eq!(pictures.proof_frame("preview", false, 200., 45.).id, 2);
-        assert_eq!(pictures.proof_frame("preview", false, 200., 60.).id, 3);
-        assert_eq!(pictures.proof_frame("preview", false, 22.25, 22.25).id, 4);
-        assert_eq!(pictures.proof_frame("preview", false, 200.5, 45.).id, 1);
-        assert_eq!(pictures.proof_frame("preview", false, f64::NAN, 45.).id, 1);
-        assert_eq!(pictures.proof_frame("\x1f4069000000000000x4046800000000000\x1fpreview", false, 1., 1.).id, 0);
+        assert_eq!(pictures.proof_frame("preview", false, 200., 45.).0.id, 2);
+        assert_eq!(pictures.proof_frame("preview", false, 200., 60.).0.id, 3);
+        assert_eq!(pictures.proof_frame("preview", false, 22.25, 22.25).0.id, 4);
+        assert_eq!(pictures.proof_frame("preview", false, 200.5, 45.).0.id, 1);
+        assert_eq!(pictures.proof_frame("preview", false, f64::NAN, 45.).0.id, 1);
+        assert_eq!(pictures.proof_frame("\x1f4069000000000000x4046800000000000\x1fpreview", false, 1., 1.).0.id, 0);
     }
 
     #[test]
@@ -409,12 +410,8 @@ mod tests {
         assert_eq!(pictures.proof("icon.test", true).width, 18.);
     }
 
-    #[test]
-    fn missing_images_leave_other_named_images_drawable() {
-        let _guard = super::super::tests::exclusive();
-        let mut images = NamedPictures::default();
-        images.session = loom_image_session();
-        let mut request = ImageRequest {
+    fn request() -> ImageRequest<'static> {
+        ImageRequest {
             identity: Default::default(),
             name: "not/a/known-picture".into(),
             shape: BoxShape {
@@ -437,7 +434,33 @@ mod tests {
             grayscale: false,
             inline_emoji: false,
             original_colors: false,
-        };
+        }
+    }
+
+    #[test]
+    fn hosted_pixels_keep_the_supplied_colors_while_plain_art_is_converted() {
+        let _guard = super::super::tests::exclusive();
+        let bitmap = crate::desktop::runtime_render::resources::DecodedPicture::rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+        let id = bitmap.handle().unwrap();
+        let mut pictures = NamedPictures::default();
+        pictures.proof_appearance = Some(false);
+        for name in ["preview", "\x1f4038000000000000x4038000000000000\x1fpreview"] {
+            pictures.catalog.insert((false, name.into()), HostPicture { id, width: 1., height: 1., ..Default::default() });
+        }
+        let mut image = request();
+        image.name = "preview".into();
+        image.grayscale = true;
+        assert_eq!(pictures.resolve(&mut image, 1., None).unwrap().unwrap().handle, id);
+        image.shape.frame.width = 23.;
+        assert_ne!(pictures.resolve(&mut image, 1., None).unwrap().unwrap().handle, id);
+    }
+
+    #[test]
+    fn missing_images_leave_other_named_images_drawable() {
+        let _guard = super::super::tests::exclusive();
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        let mut request = request();
         assert!(images.resolve(&mut request, 1., None).unwrap().is_none());
         assert!(images.resolve(&mut request, 1., None).unwrap().is_none());
         assert_eq!(images.missing.len(), 1);
