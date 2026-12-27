@@ -133,6 +133,9 @@ impl NativePage {
                     return Err(("protected capture".into(), Error::Resource));
                 }
             }
+            self.pictures
+                .prepare(&mut self.resources.images, snapshot)
+                .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
             let mut palette = snapshot.layout.theme.clone();
             let mut resource = None;
@@ -145,6 +148,7 @@ impl NativePage {
                         &request,
                         output,
                         &mut palette,
+                        |batch| self.pictures.prepare(batch, snapshot),
                         |kind, name| {
                             let message = format!(
                                 "{kind} {}",
@@ -175,8 +179,6 @@ impl NativePage {
                 })
                 .map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
         }
-        self.pictures.prepare(&mut self.resources.images, snapshot)
-            .map_err(|e| ("picture placement".into(), e))?;
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
         }

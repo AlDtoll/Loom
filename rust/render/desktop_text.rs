@@ -34,11 +34,18 @@ fn named(value: Value, values: loom_render::text::Values<'_>) -> Result<&str, Er
     }
 }
 
+pub(super) struct Inline {
+    pub span: usize,
+    pub emoji: bool,
+    pub request: loom_render::page_paint::ImageRequest<'static>,
+}
+
 pub(super) fn spans<'a>(
     request: &TextRequest<'a>,
     base: resources::Face<'a>,
     whole: TableRange,
     theme: &mut loom_render::runtime::Theme,
+    inline: &mut Vec<Inline>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
     let values = request.values;
@@ -66,6 +73,7 @@ pub(super) fn spans<'a>(
         let mut code = false;
         let mut name = "";
         let mut size = None;
+        let (mut image, mut emoji) = ("", "");
         match attrs {
             Value::Null | Value::String(_) => {}
             Value::Record(id) => {
@@ -76,6 +84,8 @@ pub(super) fn spans<'a>(
                     }
                     match values.string(key).map_err(|_| Error::Index)? {
                         "text" => {}
+                        "image" => image = named(value, values)?,
+                        "emoji" => emoji = named(value, values)?,
                         "name" => name = named(value, values)?,
                         "kern" => {
                             if let Some(n) = values.double(value).filter(|n| n.is_finite()) {
@@ -163,6 +173,36 @@ pub(super) fn spans<'a>(
             if hidden {
                 face.color &= 0xffffff00;
             }
+        }
+        if !image.is_empty() || !emoji.is_empty() {
+            let is_emoji = image.is_empty();
+            let points = f64::from(face.size);
+            inline.push(Inline {
+                span: result.len(),
+                emoji: is_emoji,
+                request: loom_render::page_paint::ImageRequest {
+                    identity: request.identity,
+                    name: (if is_emoji { emoji } else { image }).to_owned().into(),
+                    shape: loom_render::list::BoxShape {
+                        frame: loom_render::Frame {
+                            width: points,
+                            height: points,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    placement: Default::default(),
+                    sampling: Default::default(),
+                    mode: "fit".into(),
+                    tint_rgba: None,
+                    accent_rgba: face.color,
+                    current_rgba: face.color,
+                    tint: Value::Null,
+                    symbol: Value::Null,
+                    grayscale: false,
+                    original_colors: is_emoji,
+                },
+            });
         }
         result.push(resources::Span {
             bytes: range,
