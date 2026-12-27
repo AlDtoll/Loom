@@ -4,6 +4,7 @@ pub mod actions;
 pub mod appearance;
 pub mod batch;
 pub mod caret;
+pub mod caret_places;
 pub mod chain;
 pub mod characters;
 pub mod clipboard;
