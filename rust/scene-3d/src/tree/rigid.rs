@@ -54,6 +54,9 @@ pub(crate) struct Bodies {
     live: Vec<Live>,
     handles: HashMap<u64, i32>,
     clock: Option<FixedClock>,
+    tick_every: i64,
+    tick_time: Option<f64>,
+    stepped: bool,
 }
 
 pub(crate) fn rotation(world: Matrix) -> Quat {
@@ -125,7 +128,10 @@ pub struct BodyState {
 
 impl Snapshot<'_> {
     pub(crate) fn fixed_time(&self) -> f64 {
-        self.data.bodies.clock.as_ref().map_or(0., FixedClock::time)
+        let bodies = &self.data.bodies;
+        bodies
+            .tick_time
+            .unwrap_or_else(|| bodies.clock.as_ref().map_or(0., FixedClock::time))
     }
     pub(crate) fn shape_cast(
         &self,
@@ -206,6 +212,50 @@ impl Snapshot<'_> {
 }
 
 impl Scene {
+    pub(crate) fn fixed_timing(&mut self, scale: f64, rate: f64) {
+        let scale = if self.trust == Trust::Untrusted {
+            scale.min(1.)
+        } else {
+            scale
+        };
+        let cap = self.limits.ticks;
+        let rate = if cap > 0 { rate.min(cap as f64) } else { rate };
+        let bodies = &mut self.data.bodies;
+        let clock = bodies.clock.get_or_insert_with(|| FixedClock::new(60, 4));
+        clock.set_time_scale(scale);
+        clock.set_max_steps((4 * clock.time_scale().ceil() as i64).clamp(4, 16));
+        bodies.tick_every = FixedClock::ticks_every(clock.hz(), rate);
+    }
+
+    pub fn fixed_steps(
+        &mut self,
+        elapsed: f64,
+    ) -> impl Iterator<Item = Option<(f64, f64)>> + use<> {
+        let bodies = &mut self.data.bodies;
+        let clock = bodies.clock.get_or_insert_with(|| FixedClock::new(60, 4));
+        let count = clock.advance(elapsed);
+        bodies.stepped = true;
+        let every = bodies.tick_every.max(1);
+        let interval = every.min(clock.hz()) as f64 / clock.hz() as f64;
+        let end = clock.steps();
+        let time = clock.time();
+        let dt = clock.dt();
+        (end - count..end).map(move |index| {
+            (index % every == 0).then_some((time - (end - index - 1) as f64 * dt, interval))
+        })
+    }
+
+    pub fn set_tick_time(&mut self, time: Option<f64>) {
+        self.data.bodies.tick_time = time;
+    }
+
+    pub fn step_physics(&mut self) {
+        let bodies = &mut self.data.bodies;
+        if let (Some(world), Some(clock)) = (&mut bodies.world, &bodies.clock) {
+            Bodies::step(world, &mut bodies.vehicles, clock.dt() as f32);
+        }
+    }
+
     pub(crate) fn reset_bodies(&mut self) {
         let d = &mut self.data;
         for item in std::mem::take(&mut d.bodies.live) {
@@ -228,7 +278,9 @@ impl Scene {
         d.bodies.constraints.reset();
         d.bodies.handles.clear();
         d.bodies.world = None;
-        d.bodies.clock = None;
+        if let Some(clock) = &mut d.bodies.clock {
+            clock.reset();
+        }
     }
 }
 
@@ -339,7 +391,15 @@ impl Bodies {
         Some(handle)
     }
 
+    fn step(world: &mut World, vehicles: &mut std::collections::BTreeMap<i32, Vehicle>, dt: f32) {
+        for vehicle in vehicles.values_mut() {
+            vehicle.step(world, dt)
+        }
+        world.step(dt, 4);
+    }
+
     pub(super) fn advance(&mut self, t: &mut Tables, trust: Trust, dt: f32, time: f32) {
+        let stepped = std::mem::take(&mut self.stepped);
         if self.specs.is_empty() && self.live.is_empty() {
             return;
         }
@@ -439,12 +499,10 @@ impl Bodies {
             }
         }
         let clock = self.clock.get_or_insert_with(|| FixedClock::new(60, 4));
-        let due = clock.advance(f64::from(dt));
-        for _ in 0..due {
-            for vehicle in self.vehicles.values_mut() {
-                vehicle.step(world, clock.dt() as f32)
+        if !stepped {
+            for _ in 0..clock.advance(f64::from(dt)) {
+                Self::step(world, &mut self.vehicles, clock.dt() as f32);
             }
-            world.step(clock.dt() as f32, 4);
         }
         t.physics_awake = false;
         for item in &self.live {

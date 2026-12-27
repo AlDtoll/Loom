@@ -1467,3 +1467,52 @@ ZStack {
         page.scene(size, Grid::default(), &mut scene);
     }
 }
+
+#[test]
+fn fixed_ticks_apply_forces_before_each_substep_and_the_camera_tick() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+
+    let bytes = drawing_document(r#"
+import g3d
+state ticks = 0
+state before = 0
+state after = 0
+state stamp = 0
+on fixedTick(dt) {
+    ticks += 1
+    before = g3d.body("ball").velocity[0]
+    stamp = g3d.fixedTime()
+    g3d.force("ball", [60, 0, 0])
+}
+on tick(dt) { after = g3d.body("ball").velocity[0] }
+Scene3D(gravity: [0, 0, 0], tickHz: 60) {
+    Mesh(.sphere).body3d(.custom, mass: 1, linearDamping: 0).id("ball")
+}.frame(width: 64, height: 64)
+"#);
+    let surface = Surface {
+        viewport: Size { width: 64., height: 64. },
+        ..Surface::default()
+    };
+    let bindings = [loom_runtime::host::NamedBinding {
+        name: "g3d.force",
+        kind: loom_runtime::host::Kind::Action,
+        access: Trust::App,
+        min_arguments: 2,
+        max_arguments: 3,
+        replies: &[],
+    }];
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &bindings, surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes.prepare_frame(&page.snapshot().unwrap(), 1., true).unwrap();
+    for (now, ticks, stamp) in [(1. / 30., 2., 0.0333), (1. / 20., 3., 0.05)] {
+        let frame = page.step(&[], &[], Surface { now, ..surface }, &mut Lines).unwrap();
+        let state = frame.session.state();
+        let values = frame.session.values();
+        assert_eq!(values.double(state[0]), Some(ticks));
+        assert_eq!(values.double(state[1]), Some(ticks - 1.));
+        assert_eq!(values.double(state[2]), Some(ticks));
+        assert_eq!(values.double(state[3]), Some(stamp));
+        scenes.prepare_frame(&frame, 1., true).unwrap();
+    }
+}

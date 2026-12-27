@@ -770,6 +770,10 @@ impl DocumentScene {
             .get("idleFps")
             .and_then(|v| r.values.double(v))
             .unwrap_or(0.);
+        d.scene.fixed_timing(
+            r.get("timeScale").and_then(|v| r.values.double(v)).unwrap_or(1.),
+            r.get("tickHz").and_then(|v| r.values.double(v)).unwrap_or(60.),
+        );
         cfg.tick_fps = r
             .get("tickFps")
             .and_then(|v| r.values.double(v))

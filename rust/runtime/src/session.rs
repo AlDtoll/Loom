@@ -1105,13 +1105,18 @@ impl<'a> Session<'a> {
     }
 
     pub fn advance_scene(&mut self, now: f64) -> Result<()> {
-        if let Some(scene) = self.hosts.scene()?
-            && let Some(elapsed) = scene.advance(now)?
-            && self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some("tick"))
-        {
-            self.step(&[Event::Handler("tick", &[Input::Double(elapsed)])])?;
-        }
-        Ok(())
+        let Some(scene) = self.hosts.scene()? else { return Ok(()) };
+        let handles = |name| self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name));
+        let fixed = handles("fixedTick");
+        let ticking = handles("tick");
+        self.project(|session| {
+            let mut run = |dt| session.step(&[Event::Handler("fixedTick", &[Input::Double(dt)])]);
+            let callback: Option<&mut dyn FnMut(f64) -> Result<()>> = if fixed { Some(&mut run) } else { None };
+            if let Some(elapsed) = scene.advance(now, callback)? && ticking {
+                session.step(&[Event::Handler("tick", &[Input::Double(elapsed)])])?;
+            }
+            Ok(())
+        })
     }
 
     pub fn trust(&self) -> Trust {

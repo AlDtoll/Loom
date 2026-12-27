@@ -28,11 +28,38 @@ impl SceneHost for World {
         }
     }
 
-    fn advance(&self, now: f64) -> Result<Option<f64>> {
+    fn advance(
+        &self,
+        now: f64,
+        fixed_tick: Option<&mut dyn FnMut(f64) -> Result<()>>,
+    ) -> Result<Option<f64>> {
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
         let dt = world.clock.tick(now);
         if dt <= 0. || world.document.driver.paused {
             return Ok(None);
+        }
+        if let Some(tick) = fixed_tick {
+            let steps = world.document.driver.scene.fixed_steps(dt.min(0.1));
+            for step in steps {
+                if let Some((time, interval)) = step
+                    && !world.document.driver.budget.frozen
+                {
+                    world.document.driver.scene.set_tick_time(Some(time));
+                    drop(world);
+                    let start = std::time::Instant::now();
+                    let result = tick(interval);
+                    let elapsed = start.elapsed();
+                    world = self.0.lock().map_err(|_| Error::PageFault)?;
+                    world.document.driver.scene.set_tick_time(None);
+                    result?;
+                    world
+                        .document
+                        .driver
+                        .budget
+                        .record(elapsed.as_secs_f64() * 1000.);
+                }
+                world.document.driver.scene.step_physics();
+            }
         }
         let size = world.size;
         let frame = world

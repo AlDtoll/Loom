@@ -97,7 +97,11 @@ pub(crate) fn library_answer(
 
 pub trait SceneHost: LibraryHost {
     fn action(&self, _name: &str, _args: &[Value], _values: Values<'_>) {}
-    fn advance(&self, now: f64) -> Result<Option<f64>>;
+    fn advance(
+        &self,
+        now: f64,
+        fixed_tick: Option<&mut dyn FnMut(f64) -> Result<()>>,
+    ) -> Result<Option<f64>>;
 }
 
 pub trait LibraryHost: Send + Sync {
