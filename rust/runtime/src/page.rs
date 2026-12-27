@@ -409,6 +409,7 @@ impl<'doc> Page<'doc> {
             }
             let before = self.session.revision();
             let changed = self.session.project(|session| {
+                interaction.view.reduces_motion = surface.reduces_motion;
                 let changes = interaction.view.step(
                     &mut interaction.controls,
                     &mut interaction.actions,
@@ -417,7 +418,7 @@ impl<'doc> Page<'doc> {
                     inputs,
                     tap,
                 )?;
-                let mut changed = before != session.revision();
+                let mut changed = interaction.view.row_dirty || before != session.revision();
                 for &change in changes {
                     changed |= matches!(change, Change::Focus(_));
                     if let Change::RowSwipe(gesture) = change {
