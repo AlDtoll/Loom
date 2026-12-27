@@ -3360,7 +3360,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             top.painter.menu?.type(text, at: clock.now)
             return loom_host_redraw()
         }
-        if kind != 2, kind != 1 || range.map({ field.edit[$0] }) != text { top.painter.menu = nil }
+        let marksAgain = kind == 1 && top.painter.menu != nil && range.map { field.edit[$0] } == text
+        if kind != 2, !marksAgain { top.painter.menu = nil }
         if kind == 4, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(field) else { return } }
         if KeyEntry.holds(e) {
             if kind == 4 || kind == 0 && !text.isEmpty { enter(e, KeyEntry.text(kind == 4 ? "paste" : "insert", text)) }
@@ -3376,7 +3377,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                     let insert = e.kind == .searchField ? LoomSingleLine.flattened(text) : text
                     edit.replace(range, with: kind == 4 ? edit.pasted(insert) : insert, as: kind == 0 ? .typing : .other)
                 }
-            case 1: edit.mark(range, with: text, selected: selected)
+            case 1:
+                if marksAgain, selected == nil, let range { edit.compose(range) } else { edit.mark(range, with: text, selected: selected) }
             case 2: edit.unmark()
             default: if let range { edit.select(range) }
             }

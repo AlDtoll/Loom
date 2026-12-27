@@ -355,8 +355,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
 
     private func run(_ source: String, _ keys: String...) throws -> Screen {
         let screen = try make(source, size: size)
-        let file = temporaryFile(".png")
-        XCTAssertTrue(try Desktop.run(screen, Options(["key.loom"] + keys.flatMap { ["--key", $0] } + ["--shot", file.path])))
+        _ = try pictureData(screen, keys.flatMap { ["--key", $0] })
         return screen
     }
 
@@ -391,6 +390,23 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             XCTAssertEqual(screen.openMenu != nil, isOpen, text)
         }
         XCTAssertEqual(screen.painter.field?.edit.text, "ones two")
+    }
+
+    func testCopyFromTheEditMenuTakesTheSelectedWordThatAnInputMethodMarksMeanwhile() throws {
+        var copies: [String] = []
+        hold(Screen.copy, { text in
+            copies.append(text)
+            return true
+        }) { Screen.copy = $0 }
+        for selected in [nil, 0..<3] as [Range<Int>?] {
+            let screen = try run(nameField, "tab", "home", "shift+right", "shift+right", "shift+right", "menu"), session = try XCTUnwrap(screen.painter.field?.session)
+            screen.edit(1, session: session, range: 0..<3, text: "one", selected: selected)
+            XCTAssertEqual(screen.painter.field?.edit.marked, 0..<3)
+            screen.choose(.copy)
+            XCTAssertEqual(copies.popLast(), "one")
+            XCTAssertNil(screen.openMenu)
+            XCTAssertEqual(screen.painter.field?.edit.text, "one two")
+        }
     }
 
     private func menuKey(_ screen: Screen, held: Bool = false) throws {
