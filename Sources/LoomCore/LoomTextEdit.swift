@@ -130,17 +130,13 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     static func joinsWords(_ c: Character) -> Bool {
-        switch c {
-        case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true
-        default: return false
-        }
+        switch c { case "'", "\u{2019}", ".", ",", ";", "\"", "\u{5F3}", "\u{5F4}", "\u{66B}", "\u{66C}", "\u{AD}", "\u{B7}": return true; default: return false }
     }
 
     private static func isHebrew(_ c: Character) -> Bool {
         c.unicodeScalars.first.map { (0x5D0...0x5F2).contains($0.value) || (0xFB1D...0xFB4F).contains($0.value) } ?? false
     }
 
-    /// A pictograph such as 😀, 👍🏽 or 🇷🇺. Moving and deleting by words takes a run of them as a word of its own, not as a gap between words.
     public static func isEmoji(_ c: Character) -> Bool {
         let scalars = c.unicodeScalars
         return scalars.contains { $0.properties.isEmojiPresentation } || scalars.count > 1 && scalars.contains { $0.value > 0x7F && $0.properties.isEmoji }
@@ -149,13 +145,12 @@ public struct LoomTextEdit: Equatable, Sendable {
     public func word(from offset: Int, forward: Bool) -> Int {
         var at = index(character(at: offset))
         if !forward, at < index(offset) { at = text.index(after: at) }
-        func group(_ at: String.Index) -> Int { Self.isWord(text, at) ? 1 : Self.isEmoji(text[at]) ? 2 : 0 }
-        func next() -> String.Index? { forward ? at < text.endIndex ? at : nil : at > text.startIndex ? text.index(before: at) : nil }
-        func skip(_ wanted: Int) {
-            while let next = next(), group(next) == wanted { at = forward ? text.index(after: at) : next }
+        var run = 0
+        while let next = forward ? at < text.endIndex ? at : nil : at > text.startIndex ? text.index(before: at) : nil {
+            let kind = Self.isWord(text, next) ? 1 : Self.isEmoji(text[next]) ? 2 : 0
+            guard kind == run || run == 0 else { break }
+            (run, at) = (kind, forward ? text.index(after: at) : next)
         }
-        skip(0)
-        if let next = next() { skip(group(next)) }
         return at.utf16Offset(in: text)
     }
 
@@ -167,16 +162,9 @@ public struct LoomTextEdit: Equatable, Sendable {
         var start = index(character(at: offset))
         if start > text.startIndex, start == text.endIndex || kind(start) == 0 { start = text.index(before: start) }
         let found = start < text.endIndex ? kind(start) : 0
-        guard found != 0 else {
-            let empty = snapped(offset)
-            return empty..<empty
-        }
+        guard found != 0 else { return snapped(offset..<offset) }
         var end = text.index(after: start)
-        while start > text.startIndex {
-            let before = text.index(before: start)
-            guard kind(before) == found else { break }
-            start = before
-        }
+        while start > text.startIndex, kind(text.index(before: start)) == found { start = text.index(before: start) }
         while end < text.endIndex, kind(end) == found { end = text.index(after: end) }
         return start.utf16Offset(in: text)..<end.utf16Offset(in: text)
     }
@@ -197,12 +185,8 @@ public struct LoomTextEdit: Equatable, Sendable {
     public mutating func reset(_ value: String) {
         guard !Self.same(value, text) else { return }
         text = value
-        marked = nil
-        origin = nil
-        compositionSource = nil
-        run = nil
-        undo = []
-        future = []
+        (marked, origin, compositionSource, run) = (nil, nil, nil, nil)
+        (undo, future) = ([], [])
         caret = snapped(caret)
         anchor = snapped(anchor)
         if groupStart != nil { groupStart = snapshot }
