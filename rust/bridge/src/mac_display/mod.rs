@@ -120,6 +120,8 @@ struct Presenter {
     by_place: Map<tree::Key, usize>,
     by_id: Map<u64, usize>,
     inside: Map<u64, bool>,
+    inherited_look: Map<u32, Option<(u64, u16)>>,
+    look_trail: Vec<u32>,
 }
 
 fn recycle<K, V, S: Default>(map: &mut HashMap<K, V, S>) {
@@ -652,7 +654,6 @@ impl Presenter {
             width: size.width,
             height: size.height,
         };
-        let mut look = Vec::with_capacity(4096);
         let mut tree = std::mem::take(&mut self.spare);
         for (index, id) in roots(self.routes.len()).enumerate() {
             tree.add(id, Node::default(), self.previous.root(index));
@@ -679,6 +680,8 @@ impl Presenter {
         self.counts.clear();
         let mut near = tree.nodes.len();
         let mut all = std::mem::take(&mut self.by_place);
+        let mut inherited_look = std::mem::take(&mut self.inherited_look);
+        let mut look_trail = std::mem::take(&mut self.look_trail);
         let mut copies = Copies::default();
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
             let ordinal = self.counts.entry((identity, kind)).or_insert(0);
@@ -2102,12 +2105,7 @@ impl Presenter {
             }
             if matches!(style.kind, 9..=13 | 29 | 40 | 41) {
                 style.args[5] = scale;
-                use std::hash::{DefaultHasher, Hash, Hasher};
-                let mut hasher = DefaultHasher::new();
-                crate::page::host::element_into(&s, cmd.instance, &mut look)
-                    .map(|()| look.as_slice())
-                    .hash(&mut hasher);
-                node.look = hasher.finish();
+                node.look = crate::page::host::element_look(&s, cmd.instance, &mut inherited_look, &mut look_trail);
             }
             if let Some(panel) = gradient_clip {
                 let (place, id) = reserve(node.identity, style.kind)?;
@@ -2181,6 +2179,14 @@ impl Presenter {
         self.first_child = first_child;
         recycle(&mut all);
         self.by_place = all;
+        recycle(&mut inherited_look);
+        self.inherited_look = inherited_look;
+        if look_trail.capacity() > 512 {
+            look_trail = Vec::new();
+        } else {
+            look_trail.clear();
+        }
+        self.look_trail = look_trail;
         Some(tree)
     }
 }
