@@ -944,12 +944,6 @@ impl Painter<'_> {
         self.layout.is_some_and(|layout| loom_render::clip::is_fractional(layout, element))
     }
 
-    fn fractional(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
-        even(canvas.t) && self.layout.is_some_and(|layout| {
-            loom_render::clip::fractional_layer(layout, element, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)))
-        })
-    }
-
     fn between(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
         even(canvas.t) && self.layout.is_some_and(|layout| {
             let scale = stage(|s| f64::from(s.scale));
@@ -994,7 +988,7 @@ impl Painter<'_> {
                     canvas
                 };
                 let mixes = canvas.mixing || self.layout.is_some_and(|layout| layout.contains_blend(command.element));
-                if !mixes && self.fractional(command.element, frame, canvas)
+                if !mixes && self.between(command.element, frame, canvas)
                     && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
                 {
                     let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.walk(batch, body.clone(), inner);
