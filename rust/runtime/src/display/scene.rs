@@ -1400,9 +1400,6 @@ impl Traversal<'_> {
             pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y]));
             pen.open(Effect::Transform(pose));
         }
-        if let Self::Layout(page) = self && !transparent && page.matching.named(e) {
-            page.matching.note(e, t.bounds(frame));
-        }
         let mut shifted = scope.shifted;
         if !is_even_affine(t) {
             shifted = false;
@@ -1419,7 +1416,15 @@ impl Traversal<'_> {
             pen.open(Effect::Project { matrix: index, anchor });
             clip = all_source();
         }
-        let shell = self.shell(e, kind, &paint, effects, shown.map(|shown| shown.radii), frame);
+        let arriving = arrival.and_then(|_| {
+            let rest = self.shell(e, kind, &paint, effects, None, layer).radii;
+            self.matching.arriving_radii(e, rest)
+        });
+        let radii = arriving.or(shown.map(|shown| shown.radii));
+        let shell = self.shell(e, kind, &paint, effects, radii, frame);
+        if let Self::Layout(page) = self && !transparent && page.matching.named(e) {
+            page.matching.note(e, t.bounds(frame), shell.radii);
+        }
         if let Some(mask) = shown.and_then(|shown| shown.rect_mask) {
             let region = Frame { x: frame.x + mask.x, y: frame.y + mask.y, ..mask };
             pen.open(Effect::Clip(Shell { frame: region, radii: [0.; 4], smooth: false }));
