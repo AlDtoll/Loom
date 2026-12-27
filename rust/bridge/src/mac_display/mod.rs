@@ -183,6 +183,11 @@ impl Presenter {
                                 return None;
                             }
                         }
+                        Effect::Project { .. } | Effect::Replicate { .. } => {
+                            let kind = if matches!(effect, Effect::Project { .. }) { "projective transform" } else { "replica group" };
+                            self.reason = format!("Unsupported {kind} at element {}", cmd.element);
+                            return None;
+                        }
                         Effect::Mix(mode) => {
                             self.reason =
                                 format!("Unsupported {mode:?} blend at element {}", cmd.element);
