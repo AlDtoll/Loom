@@ -63,6 +63,35 @@ impl FactProvider<'_> {
     }
 }
 
+pub struct Translations(HashMap<Box<str>, Box<str>>);
+
+fn charge_string(key: &str, value: &str, budget: &mut usize) -> Result<()> {
+    if key.len() > STRING_BYTES || value.len() > STRING_BYTES {
+        return Err(Error::Limit("environment string"));
+    }
+    *budget = budget
+        .checked_sub(key.len() + value.len() + 32)
+        .ok_or(Error::Limit("environment bytes"))?;
+    Ok(())
+}
+
+impl Translations {
+    pub fn new<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Self> {
+        let mut strings = HashMap::new();
+        let mut remaining = STATE_BYTES;
+        for (key, value) in pairs {
+            if strings.len() == COLLECTION_LIMIT {
+                return Err(Error::Limit("environment entries"));
+            }
+            charge_string(key, value, &mut remaining)?;
+            if strings.insert(key.into(), value.into()).is_some() {
+                return Err(Error::InvalidReference);
+            }
+        }
+        Ok(Self(strings))
+    }
+}
+
 #[derive(Default)]
 pub struct Environment<'a> {
     integers: Option<&'a LocaleInteger>,
@@ -73,6 +102,7 @@ pub struct Environment<'a> {
     provider: Option<(FactProvider<'a>, [u64; 4])>,
     libraries: HashMap<&'a str, Vec<LibraryFact<'a>>>,
     strings: HashMap<&'a str, &'a str>,
+    translations: Option<std::sync::Arc<Translations>>,
     facts: HashMap<u8, Vec<Fact<'a>>>,
 }
 
@@ -84,12 +114,7 @@ impl<'a> Environment<'a> {
             return Err(Error::Limit("environment entries"));
         }
         for &(key, value) in strings {
-            if key.len() > STRING_BYTES || value.len() > STRING_BYTES {
-                return Err(Error::Limit("environment string"));
-            }
-            budget = budget
-                .checked_sub(key.len() + value.len() + 32)
-                .ok_or(Error::Limit("environment bytes"))?;
+            charge_string(key, value, &mut budget)?;
             if env.strings.insert(key, value).is_some() {
                 return Err(Error::InvalidReference);
             }
@@ -101,6 +126,18 @@ impl<'a> Environment<'a> {
             env.facts.entry(fact.opcode).or_default().push(*fact);
         }
         Ok(env)
+    }
+
+    pub fn with_translations(mut self, translations: std::sync::Arc<Translations>) -> Self {
+        self.translations = Some(translations);
+        self
+    }
+
+    fn translation(&self, key: &str) -> Option<&str> {
+        self.strings
+            .get(key)
+            .copied()
+            .or_else(|| self.translations.as_ref()?.0.get(key).map(Box::as_ref))
     }
 
     pub fn with_canonical_forms(mut self, pairs: &[(&str, &str)]) -> Result<Self> {
@@ -245,7 +282,9 @@ impl<'a> Environment<'a> {
 
     pub(crate) fn handles(&self, op: u8) -> bool {
         op == 55 && self.integers.is_some()
-            || matches!(op, 13 | 61) && !self.strings.is_empty()
+            || matches!(op, 13 | 61)
+                && (!self.strings.is_empty()
+                    || self.translations.as_ref().is_some_and(|t| !t.0.is_empty()))
             || self.facts.contains_key(&op)
             || self.supplied(op)
     }
@@ -269,10 +308,7 @@ impl<'a> Environment<'a> {
             let other = format!("{base}_other");
             args.push(Value::Int(n));
             let key = if n.unsigned_abs() == 1
-                && self
-                    .strings
-                    .get(singular.as_str())
-                    .is_some_and(|s| *s != singular)
+                && self.translation(&singular).is_some_and(|s| s != singular)
             {
                 singular
             } else {
@@ -282,7 +318,7 @@ impl<'a> Environment<'a> {
         } else {
             (v.text(first)?, 1)
         };
-        let template = self.strings.get(key.as_str()).copied().unwrap_or(&key);
+        let template = self.translation(&key).unwrap_or(&key);
         if template.len() > STRING_BYTES {
             return Ok(Value::Null);
         }

@@ -126,6 +126,13 @@ extern "C" fn loom_page_schema(document: *const u8, length: usize, trust: u32) -
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_translations(data: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(data, length, crate::page::translations)
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_open(
     document: *const u8,
     length: usize,
@@ -428,6 +435,56 @@ mod page_tests {
         assert!(bytes.starts_with(b"LPF1"));
         bytes
     }
+    #[test]
+    fn pages_share_a_language_table_and_can_switch_independently() {
+        let doc = [
+            76, 79, 79, 77, 4, 0, 3, 0, 4, 110, 97, 109, 101, 5, 84, 105, 116, 108, 101, 0, 1, 1,
+            5, 2, 0, 1, 2, 1, 0, 9, 13, 1, 0, 1, 17, 0, 1, 48, 1, 0, 0, 0, 0, 0, 7, 0,
+        ];
+        let table = |translation: &str| {
+            let mut bytes = b"LPI1".to_vec();
+            bytes.extend_from_slice(&[7, 1, 0, 0, 0, 5, 0, 0, 0]);
+            bytes.extend_from_slice(b"Title");
+            bytes.push(5);
+            bytes.extend_from_slice(&(translation.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(translation.as_bytes());
+            let answer = loom_page_translations(bytes.as_ptr(), bytes.len());
+            assert_eq!(answer.state, DONE);
+            answer.id
+        };
+        let table_id = table("Chats");
+        let mut cfg = packet(list(&[]), list(&[]));
+        cfg[5..9].copy_from_slice(&7u32.to_le_bytes());
+        cfg.extend(list(&[]));
+        cfg.extend(list(&[]));
+        cfg.extend(int(table_id as i64));
+        let open = || loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let first = open();
+        let second = open();
+        assert_eq!((first.state, second.state), (DONE, DONE));
+        assert!(loom_bridge_free(table_id));
+        assert_eq!(open().state, REFUSED);
+        let in_language = |id, expected: &[u8]| {
+            frame(loom_page_frame(id))
+                .windows(expected.len())
+                .any(|w| w == expected)
+        };
+        assert!(in_language(first.id, b"Chats"));
+        let other = table("Discussions");
+        let mut refresh = packet(list(&[]), list(&[]));
+        refresh[5..9].copy_from_slice(&5u32.to_le_bytes());
+        refresh.extend(int(other as i64));
+        let updated = frame(loom_page_refresh_environment(
+            first.id,
+            refresh.as_ptr(),
+            refresh.len(),
+        ));
+        assert!(updated.windows(11).any(|w| w == b"Discussions"));
+        assert!(loom_bridge_free(other));
+        assert!(in_language(second.id, b"Chats"));
+        assert!(loom_bridge_free(first.id) && loom_bridge_free(second.id));
+    }
+
     #[test]
     fn native_number_fields_survive_open_and_can_be_supplied_with_a_state_change() {
         let doc = [

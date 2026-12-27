@@ -233,6 +233,51 @@ fn binding(value: Input<'_>) -> Option<NamedBinding<'_, 'static>> {
     })
 }
 
+pub(crate) fn translations(data: Option<&[u8]>) -> LoomBridgeAnswer {
+    keep(
+        |_| 0,
+        || {
+            packet(data?, |root| {
+                let Input::Record(entries) = root else {
+                    return None;
+                };
+                let pairs = entries
+                    .iter()
+                    .map(|&(key, value)| Some((key, text(value)?)))
+                    .collect::<Option<Vec<_>>>()?;
+                loom_runtime::environment::Translations::new(pairs).ok()
+            })
+        },
+    )
+}
+
+fn environment(
+    fields: &[Input<'_>],
+    discover: bool,
+) -> Option<(
+    std::sync::Arc<library::Library>,
+    loom_runtime::environment::Environment<'static>,
+)> {
+    let (replies, translations) = match fields {
+        [replies @ .., source] if replies.len() == 2 => (
+            replies,
+            Some(find::<loom_runtime::environment::Translations>(integer(
+                *source,
+            )?)?),
+        ),
+        _ => (fields, None),
+    };
+    let library = std::sync::Arc::new(library::Library::new(
+        library::Replies::read(replies)?,
+        discover,
+    )?);
+    let mut env = library.environment();
+    if let Some(translations) = translations {
+        env = env.with_translations(translations);
+    }
+    Some((library, env))
+}
+
 fn configured(
     document: Option<&[u8]>,
     access: u32,
@@ -248,9 +293,7 @@ fn configured(
         let [settings, metrics, bindings, slots, rest @ ..] = list(root)? else {
             return None;
         };
-        let rows = library::Replies::read(rest)?;
-        let library = std::sync::Arc::new(library::Library::new(rows, discover)?);
-        let env = library.environment();
+        let (library, env) = environment(rest, discover)?;
         let surface = surface(*settings)?;
         let mut host = Measurements::new(*metrics)?;
         host.requests = discover.then(Default::default);
@@ -422,23 +465,22 @@ pub(crate) fn frame(id: u64) -> LoomBridgeAnswer {
 
 pub(crate) fn refresh_environment(id: u64, config: Option<&[u8]>) -> LoomBridgeAnswer {
     bytes(|| {
-        let (surface, mut metrics, library) = packet(config?, |root| {
+        let (surface, mut metrics, library, env) = packet(config?, |root| {
             let [settings, metrics, replies @ ..] = list(root)? else {
                 return None;
             };
-            let library = library::Library::new(library::Replies::read(replies)?, false)?;
+            let (library, env) = environment(replies, false)?;
             Some((
                 surface(*settings)?,
                 Measurements::new(*metrics)?,
-                std::sync::Arc::new(library),
+                library,
+                env,
             ))
         })?;
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
-        let result = live
-            .page
-            .refresh_environment(library.environment(), surface, &mut metrics);
+        let result = live.page.refresh_environment(env, surface, &mut metrics);
         if result.is_err() || metrics.missing {
             *guard = None;
             return None;
