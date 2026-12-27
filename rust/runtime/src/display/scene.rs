@@ -1180,6 +1180,9 @@ impl PageLayout {
     ) {
         if let Some(titles) = self.effects.get(&e).and_then(|fx| fx.segments.as_deref()) {
             let strip = pen.into.strips.entry(self.identity(e)).or_default();
+            if let Some(widths) = self.segment_widths.get(&e).filter(|w| w.len() == titles.labels.len()) {
+                strip.place(titles, frame, self.layout.tree.n(e).has(bit::RTL), widths);
+            }
             if strip.update(titles, self.movers.loops()) { pen.again(FRAME); }
         }
         if kind == Kind::Spinner {

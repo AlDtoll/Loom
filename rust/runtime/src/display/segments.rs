@@ -109,21 +109,22 @@ impl SegmentTitles {
 
     pub fn layout(&self, frame: Frame, rtl: bool, widths: &[f64]) -> Layout {
         let mut layout = Layout::default();
-        layout.set(
-            Style {
-                size: Point {
-                    x: frame.width,
-                    y: frame.height,
-                },
-                compact: self.compact,
-                overlapping: self.overlapping,
-                rtl,
-                fills_height: true,
-                custom: None,
-            },
-            widths,
-        );
+        layout.set(self.style(frame, rtl), widths);
         layout
+    }
+
+    fn style(&self, frame: Frame, rtl: bool) -> Style {
+        Style {
+            size: Point {
+                x: frame.width,
+                y: frame.height,
+            },
+            compact: self.compact,
+            overlapping: self.overlapping,
+            rtl,
+            fills_height: true,
+            custom: None,
+        }
     }
 
     pub fn selected(&self, layout: &Layout) -> Option<Frame> {
@@ -235,6 +236,10 @@ pub(super) struct Strip {
 }
 
 impl Strip {
+    pub fn place(&mut self, titles: &SegmentTitles, frame: Frame, rtl: bool, widths: &[f64]) {
+        self.state.layout.set(titles.style(frame, rtl), widths);
+    }
+
     pub fn update(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
         self.drawn = true;
         let count = titles.labels.len();
@@ -270,6 +275,7 @@ impl Strip {
         } else if self.state.position.is_none() || time.is_none() {
             self.track = self.state.position.map(Track::new);
         }
+        self.state.fit_viewport();
         self.position = self
             .track
             .as_mut()
@@ -280,16 +286,26 @@ impl Strip {
 }
 
 impl super::Scene {
+    pub fn segment_offset(&self, page: &PageLayout, element: u32) -> f64 {
+        if page.segment_titles(element).is_none() {
+            return 0.;
+        }
+        self.strips
+            .get(&page.identity(element))
+            .map_or(0., |strip| strip.state.scroll_offset)
+    }
+
     pub fn selection_pill(
         &self,
         page: &PageLayout,
         element: u32,
         layout: &Layout,
     ) -> Option<Frame> {
+        let (titles, _) = page.segment_titles(element)?;
         if let Some(strip) = self.strips.get(&page.identity(element)) {
-            layout.selection(0., strip.position?)
+            layout.selection(strip.state.scroll_offset, strip.position?)
         } else {
-            page.segment_titles(element)?.0.selected(layout)
+            titles.selected(layout)
         }
     }
 }
@@ -315,4 +331,40 @@ fn pill_slides_from_visible_selection_and_tracks_fractional_positions_immediatel
     titles.value = -1.;
     assert!(!strip.update(&titles, Some(0.1)));
     assert_eq!(strip.position, None);
+}
+
+#[test]
+fn narrow_strip_reveals_the_selection_then_clamps_when_resized() {
+    let mut titles = SegmentTitles {
+        labels: vec!["Item".into(); 6],
+        value: 5.,
+        ..Default::default()
+    };
+    for rtl in [false, true] {
+        let mut strip = Strip::default();
+        let frame = Frame {
+            width: 120.,
+            height: 40.,
+            ..Default::default()
+        };
+        titles.value = 5.;
+        strip.place(&titles, frame, rtl, &[60.; 6]);
+        strip.update(&titles, Some(0.));
+        assert!(strip.state.scroll_offset > 0.);
+        assert_eq!(strip.state.scroll_offset, strip.state.layout.maximum);
+        titles.value = 0.;
+        strip.update(&titles, Some(0.1));
+        assert_eq!(strip.state.scroll_offset, 0.);
+        strip.place(
+            &titles,
+            Frame {
+                width: 800.,
+                ..frame
+            },
+            rtl,
+            &[60.; 6],
+        );
+        strip.update(&titles, Some(0.5));
+        assert_eq!(strip.state.layout.maximum, 0.);
+    }
 }

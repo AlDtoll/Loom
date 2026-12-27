@@ -108,26 +108,43 @@ impl Painter<'_> {
         let ink = page
             .theme
             .token(if titles.white { "white" } else { "text" });
-        if let Some(pill) = self.scene.selection_pill(page, element, &layout) {
-            let mut wash = ink;
-            wash[3] = titles.pill_alpha(page.theme.dark);
-            fill(
+        let offset = self.scene.segment_offset(page, element);
+        let draw = |batch: &mut Batch<'_>| {
+            if let Some(pill) = self.scene.selection_pill(page, element, &layout) {
+                let mut wash = ink;
+                wash[3] = titles.pill_alpha(page.theme.dark);
+                fill(
+                    batch,
+                    canvas,
+                    BoxShape {
+                        frame: place(pill),
+                        radii: [(pill.height / 2.) as f32; 4],
+                        smooth: false,
+                    },
+                    wash,
+                )?;
+            }
+            let scale = stage(|s| f64::from(s.scale));
+            for (label, slot) in labels.into_iter().zip(layout.slots(offset)) {
+                let placed = titles.label(&layout, label.size, slot, scale);
+                label.draw(batch, canvas, place(placed), packed(ink, canvas.alpha))?;
+                batch.labels.push(label.block);
+            }
+            Ok(())
+        };
+        if layout.maximum > 0. {
+            super::clipped(
                 batch,
                 canvas,
                 BoxShape {
-                    frame: place(pill),
-                    radii: [(pill.height / 2.) as f32; 4],
+                    frame,
+                    radii: [(frame.height / 2.) as f32; 4],
                     smooth: false,
                 },
-                wash,
-            )?;
+                draw,
+            )
+        } else {
+            draw(batch)
         }
-        let scale = stage(|s| f64::from(s.scale));
-        for (label, slot) in labels.into_iter().zip(layout.slots(0.)) {
-            let placed = titles.label(&layout, label.size, slot, scale);
-            label.draw(batch, canvas, place(placed), packed(ink, canvas.alpha))?;
-            batch.labels.push(label.block);
-        }
-        Ok(())
     }
 }
