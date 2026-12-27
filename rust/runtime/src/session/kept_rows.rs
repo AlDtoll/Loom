@@ -308,36 +308,28 @@ impl<'a> Turn<'a, '_> {
                 ..*instance
             });
         }
-        let to = |property: usize| (property as i64 + property_shift) as usize;
         let mut checked = checked.into_iter().peekable();
         for consumer in old.dependencies.within(properties) {
             while let Some(next) = checked.next_if(|next| next.property < consumer.property) {
-                {
- let at = to(next.property);
- self.keep_checked(next, instance_shift, at)
-};
+                self.keep_checked(next, instance_shift, property_shift);
             }
             match checked.next_if(|next| next.property == consumer.property) {
-                Some(next) => {
- let at = to(next.property);
- self.keep_checked(next, instance_shift, at)
-},
+                Some(next) => self.keep_checked(next, instance_shift, property_shift),
                 None => {
                     let instance = (i64::from(consumer.instance) + instance_shift) as u32;
-                    self.state.dependencies.copy(consumer, instance, to(consumer.property));
+                    let property = (consumer.property as i64 + property_shift) as usize;
+                    self.state.dependencies.copy(consumer, instance, property);
                 }
             }
         }
         for next in checked {
-            {
- let at = to(next.property);
- self.keep_checked(next, instance_shift, at)
-};
+            self.keep_checked(next, instance_shift, property_shift);
         }
         Ok(())
     }
 
-    fn keep_checked(&mut self, next: Checked, instance_shift: i64, property: usize) {
+    fn keep_checked(&mut self, next: Checked, instance_shift: i64, property_shift: i64) {
+        let property = (next.property as i64 + property_shift) as usize;
         self.state.properties[property].value = next.value;
         if let Some(mut reads) = next.reads {
             let instance = (i64::from(next.instance) + instance_shift) as u32;
