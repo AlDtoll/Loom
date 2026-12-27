@@ -319,4 +319,147 @@ impl StepFills {
         }
         Ok(Some(drawing))
     }
+
+    pub fn chart_legend(
+        source: &ChartSource<'_>,
+        snapshot: &Snapshot<'_, '_>,
+        frame: Frame,
+        mut measure: impl FnMut(&str) -> Result<f64, Error>,
+        mut line: impl FnMut(&str, f32, f32) -> Result<Label, Error>,
+    ) -> Result<Option<Self>, Error> {
+        use crate::list::{ColorStop, Gradient};
+        use loom_runtime::layout::legend::{self, Shown};
+        if frame.width <= 1. {
+            return Ok(None);
+        }
+        let theme = &snapshot.layout.theme;
+        let dark = theme.dark;
+        let Some(legend) = source.chart_legend(dark).map_err(|_| Error::Index)? else {
+            return Ok(None);
+        };
+        let mut names: Vec<String> = Vec::with_capacity(legend.chips.len());
+        let mut raw_colors: Vec<String> = Vec::with_capacity(legend.chips.len());
+        let mut active = Vec::with_capacity(legend.chips.len());
+        let mut counts = Vec::with_capacity(legend.chips.len());
+        for chip in legend.chips {
+            counts.push(chip.title.chars().count() as u32);
+            names.push(chip.title);
+            raw_colors.push(chip.color);
+            active.push(chip.active);
+        }
+        let colors = Self::chart_colors(snapshot, &raw_colors);
+        let fitted_text = |name: &str, shown: Shown| -> String {
+            match shown {
+                Shown::Whole => name.to_owned(),
+                Shown::Prefix(n) => {
+                    let mut text: String = name.chars().take(n as usize).collect();
+                    text.push('…');
+                    text
+                }
+                Shown::Nothing => String::new(),
+            }
+        };
+        let mut failed = None;
+        let (placed, _) = legend::chips(&counts, frame.width, |index, shown| {
+            if failed.is_some() {
+                return 0.;
+            }
+            let text = fitted_text(&names[index], shown);
+            match measure(&text) {
+                Ok(width) => width,
+                Err(error) => {
+                    failed = Some(error);
+                    0.
+                }
+            }
+        });
+        if let Some(error) = failed {
+            return Err(error);
+        }
+        let mut drawing = Self::default();
+        let glass = legend.glass;
+        let opaque = |color: u32, alpha: f64| {
+            (color & 0xffffff00) | (alpha.clamp(0., 1.) * 255.).round() as u32
+        };
+        for ((chip, name), (&color, &is_on)) in placed
+            .into_iter()
+            .zip(&names)
+            .zip(colors.iter().zip(&active))
+        {
+            let rect = Frame {
+                x: frame.x + chip.frame.x,
+                y: frame.y + chip.frame.y,
+                width: chip.frame.width,
+                height: chip.frame.height,
+            };
+            let radius = if glass {
+                (rect.height * 0.5) as f32
+            } else {
+                6.
+            }
+            .min((rect.width.min(rect.height).max(0.) * 0.5) as f32);
+            let border = if glass || !is_on { 1. } else { 0. };
+            let border_color = if glass {
+                if is_on {
+                    packed([1., 1., 1., if dark { 0.22 } else { 0.38 }], 1.)
+                } else {
+                    opaque(color, 0.55)
+                }
+            } else {
+                color
+            };
+            drawing.rect(rect, if is_on { color } else { 0 }, radius);
+            if let Some(quad) = drawing.quads.last_mut() {
+                quad.border = border;
+                quad.border_color = border_color;
+            }
+            if glass && is_on {
+                let sheen = Frame {
+                    x: rect.x + 1.,
+                    y: rect.y + 1.,
+                    width: (rect.width - 2.).max(0.),
+                    height: (rect.height - 2.).max(0.),
+                };
+                let sheen_radius = (((rect.height - 2.) * 0.5) as f32)
+                    .min((sheen.width.min(sheen.height).max(0.) * 0.5) as f32);
+                let start = drawing.stops.len() as u32;
+                drawing.stops.extend([
+                    ColorStop {
+                        at: 0.,
+                        color: packed([1., 1., 1., 0.24], 1.),
+                    },
+                    ColorStop {
+                        at: 0.6,
+                        color: 0xffffff00,
+                    },
+                    ColorStop {
+                        at: 1.,
+                        color: 0xffffff00,
+                    },
+                ]);
+                drawing.rect(sheen, 0, sheen_radius);
+                if let Some(quad) = drawing.quads.last_mut() {
+                    quad.gradient = Some(Gradient {
+                        angle: 180.,
+                        stops: TableRange { start, count: 3 },
+                    });
+                }
+            }
+            let shown = fitted_text(name, chip.shown);
+            let title = if is_on {
+                format!("✓ {shown}")
+            } else {
+                shown
+            };
+            if !title.is_empty() {
+                let label = line(&title, 14., 500.)?;
+                let width = (label.width + 2.).ceil();
+                let height = (label.height + (label.height * 0.12).floor() + 2.).ceil();
+                let x = rect.x + ((rect.width - width) * 0.5).floor() + 0.5;
+                let y = rect.y + ((rect.height - height) * 0.5).floor() + 0.5;
+                drawing.label(label, x, y, if is_on { 0xffffffff } else { color });
+            }
+        }
+        Ok(Some(drawing))
+    }
 }

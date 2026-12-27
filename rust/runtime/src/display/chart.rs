@@ -224,42 +224,8 @@ impl ChartSource<'_> {
             ),
         };
         let range = loom_charts::clamped_range(low.unwrap_or(0.), high.unwrap_or(1.), minimum);
-        let series = data.series();
-        let mut visible = vec![true; series.len()];
-        match self.visible {
-            Value::List(table) => {
-                let items = self.values.list(table)?;
-                if matches!(items.first(), Some(Value::Bool(_))) {
-                    for (slot, &value) in visible.iter_mut().zip(items) {
-                        *slot = self.values.truth(value)?;
-                    }
-                } else if !items.is_empty() {
-                    let mut ids = std::collections::HashSet::new();
-                    for &value in items {
-                        if let Some(id) = text(self.values, value)? {
-                            ids.insert(id);
-                        }
-                    }
-                    for (slot, s) in visible.iter_mut().zip(series) {
-                        *slot = ids.contains(s.name());
-                    }
-                    if !visible.contains(&true) {
-                        visible.fill(true);
-                    }
-                }
-            }
-            Value::Record(_) => {
-                for (slot, s) in visible.iter_mut().zip(series) {
-                    if let Some(value) = named(self.values, self.visible, s.name())? {
-                        *slot = self.values.truth(value)?;
-                    }
-                }
-                if !visible.contains(&true) {
-                    visible.fill(true);
-                }
-            }
-            _ => {}
-        }
+        let ids: Vec<_> = data.series().iter().map(|s| s.name()).collect();
+        let visible = self.visibility(&ids)?;
         Ok(ChartSelection {
             range,
             visible,
@@ -273,6 +239,45 @@ impl ChartSource<'_> {
                 ChartStage::Plot
             },
         })
+    }
+
+    pub(super) fn visibility(&self, ids: &[&str]) -> Result<Vec<bool>> {
+        let mut visible = vec![true; ids.len()];
+        match self.visible {
+            Value::List(table) => {
+                let items = self.values.list(table)?;
+                if matches!(items.first(), Some(Value::Bool(_))) {
+                    for (slot, &value) in visible.iter_mut().zip(items) {
+                        *slot = self.values.truth(value)?;
+                    }
+                } else if !items.is_empty() {
+                    let mut chosen = std::collections::HashSet::new();
+                    for &value in items {
+                        if let Some(id) = text(self.values, value)? {
+                            chosen.insert(id);
+                        }
+                    }
+                    for (slot, id) in visible.iter_mut().zip(ids) {
+                        *slot = chosen.contains(id);
+                    }
+                    if !visible.contains(&true) {
+                        visible.fill(true);
+                    }
+                }
+            }
+            Value::Record(_) => {
+                for (slot, id) in visible.iter_mut().zip(ids) {
+                    if let Some(value) = named(self.values, self.visible, id)? {
+                        *slot = self.values.truth(value)?;
+                    }
+                }
+                if !visible.contains(&true) {
+                    visible.fill(true);
+                }
+            }
+            _ => {}
+        }
+        Ok(visible)
     }
 }
 

@@ -43,7 +43,7 @@ fn styled_lines<'a>(
             kern: 0.,
             attachment: None,
         };
-        let row = if let Some(width) = width {
+        let row = if let Some(width) = width.filter(|w| w.is_finite()) {
             let (rows, _, _) = desktop_rows::rows(
                 paragraphs,
                 text,
@@ -109,7 +109,10 @@ pub(super) fn prepare(
             continue;
         }
         let loom_render::drawing::Step::Control {
-            kind: kind @ (loom_render::Kind::Chart | loom_render::Kind::ChartPreview),
+            kind:
+                kind @ (loom_render::Kind::Chart
+                | loom_render::Kind::ChartPreview
+                | loom_render::Kind::ChartLegend),
             frame,
         } = command.step
         else {
@@ -124,6 +127,41 @@ pub(super) fn prepare(
         else {
             continue;
         };
+        if kind == loom_render::Kind::ChartLegend {
+            if let Some(legend) = StepFills::chart_legend(
+                &source,
+                snapshot,
+                frame,
+                |text| {
+                    let source = if text.is_empty() { "\u{200b}" } else { text };
+                    let face = Face {
+                        family: ".SystemUIFont",
+                        size: 14.,
+                        weight: 500.,
+                        flags: 0,
+                        color: 255,
+                    };
+                    let bytes = TableRange {
+                        start: 0,
+                        count: u32::try_from(source.len()).map_err(|_| Error::Limit)?,
+                    };
+                    let row = Row { bytes, cut: None };
+                    let span = Span {
+                        bytes,
+                        face,
+                        gap: 0.,
+                        kern: 0.,
+                        attachment: None,
+                    };
+                    let block = ShapedText::prepare(source, face, &[span], &[row])?;
+                    Ok(block.measured_line(0, false)?.width.ceil())
+                },
+                |text, size, weight| line(text, size, weight, Some(f64::INFINITY), false),
+            )? {
+                steps.push((command.instance, legend));
+            }
+            continue;
+        }
         if kind == loom_render::Kind::ChartPreview {
             if let Some(preview) = StepFills::step_preview(&source, snapshot, frame)? {
                 steps.push((command.instance, preview));

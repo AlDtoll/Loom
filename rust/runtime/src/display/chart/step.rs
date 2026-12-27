@@ -99,7 +99,7 @@ fn number(value: f64, digits: usize, grouped: bool) -> String {
     if grouped {
         while index > 3 + usize::from(value < 0.) {
             index -= 3;
-            result.insert(index, ',');
+            result.insert(index, ' ');
         }
     }
     result
@@ -298,7 +298,49 @@ pub struct StepPreview {
     pub glass: bool,
 }
 
+pub struct LegendChip {
+    pub title: String,
+    pub color: String,
+    pub active: bool,
+}
+
+pub struct ChartLegend {
+    pub chips: Vec<LegendChip>,
+    pub glass: bool,
+}
+
 impl ChartSource<'_> {
+    pub fn chart_legend(&self, dark: bool) -> Result<Option<ChartLegend>> {
+        let mut styles = Vec::new();
+        for index in 0..self.series.len() {
+            if let Some(style) = self.series_style(index)? {
+                styles.push(style);
+            }
+        }
+        if styles.len() < 2 {
+            return Ok(None);
+        }
+        let ids: Vec<_> = styles.iter().map(|s| s.id.as_str()).collect();
+        let visible = self.visibility(&ids)?;
+        let mut chips = Vec::with_capacity(styles.len());
+        for (style, active) in styles.into_iter().zip(visible) {
+            let color = if dark && style.dark_color != Value::Null {
+                style.dark_color
+            } else {
+                style.color
+            };
+            chips.push(LegendChip {
+                title: style.name,
+                color: text(self.values, color)?.unwrap_or("").to_owned(),
+                active,
+            });
+        }
+        Ok(Some(ChartLegend {
+            chips,
+            glass: self.glass()?,
+        }))
+    }
+
     fn series_colors(&self, dark: bool) -> Result<Vec<String>> {
         let mut colors = Vec::new();
         for index in 0..self.series.len() {
@@ -374,5 +416,17 @@ impl ChartSource<'_> {
             upper: selection.range.upper,
             glass,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::number;
+
+    #[test]
+    fn grouped_axis_numbers_use_space_separators() {
+        assert_eq!(number(5000., 2, true), "5 000");
+        assert_eq!(number(-1234567.5, 2, true), "-1 234 567.5");
+        assert_eq!(number(5000., 2, false), "5000");
     }
 }

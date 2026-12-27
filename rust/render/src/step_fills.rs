@@ -24,6 +24,7 @@ pub struct StepFills {
     layers: Vec<crate::list::Layer>,
     paths: Vec<crate::list::Path>,
     shadows: Vec<crate::list::Shadow>,
+    stops: Vec<crate::list::ColorStop>,
     verbs: Vec<u8>,
     coordinates: Vec<f32>,
 }
@@ -44,6 +45,7 @@ impl StepFills {
             layers: &self.layers,
             paths: &self.paths,
             shadows: &self.shadows,
+            stops: &self.stops,
             verbs: &self.verbs,
             coordinates: &self.coordinates,
             ..Default::default()

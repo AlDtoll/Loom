@@ -1354,7 +1354,7 @@ impl Painter<'_> {
                 if batch.retrying && kind == Kind::Media && frame.width > 0. && frame.height > 0. {
                     batch.retried_media.push(self.layer(command.element, command.instance, frame));
                 }
-                if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart | Kind::ChartPreview | Kind::PieChart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
+                if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
                     return list(batch, canvas, fills, canvas.alpha);
                 }
                 if kind == Kind::Scene3D

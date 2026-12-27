@@ -785,3 +785,28 @@ fn line_chart_and_preview_share_the_series_and_use_rounded_strokes() {
     source.kind = loom_charts::ChartKind::Step;
     assert!(source.mitered_stroke());
 }
+
+#[test]
+fn chart_legend_and_grouped_axis_ticks_match_swift_rules() {
+    use loom_runtime::model::Frame;
+    let bytes = hex_bytes(include_str!("fixtures/chart-selection.txt"));
+    let page = Page::open(&bytes);
+    let mut source = page
+        .scene
+        .commands
+        .iter()
+        .find_map(|c| c.chart(&page.session, &page.layout).unwrap())
+        .unwrap();
+    let legend = source.chart_legend(false).unwrap().unwrap();
+    assert_eq!(legend.chips.len(), 2);
+    assert_eq!(
+        legend.chips.iter().map(|c| c.active).collect::<Vec<_>>(),
+        [false, true]
+    );
+    assert!(legend.chips.iter().all(|chip| !chip.title.is_empty()));
+    source.kind = loom_charts::ChartKind::Line;
+    let bounds = Frame { x: 0., y: 0., width: 412., height: 250. };
+    let chart = source.stroke_chart(bounds, 2., false).unwrap().unwrap();
+    assert!(!chart.vertical.is_empty());
+    assert!(chart.vertical.iter().all(|(_, label, _, _)| !label.contains(',')));
+}
