@@ -319,6 +319,14 @@ impl DocumentScene {
             emitters: vec![],
         }
     }
+    pub fn model_resource(
+        &mut self,
+        name: &str,
+        resource: Option<std::sync::Arc<ModelResource>>,
+    ) -> Result<(), loom_raster_3d::Error> {
+        let id = self.model_id(name)?;
+        self.driver.model_resource(id, resource)
+    }
     pub fn model_asset(
         &mut self,
         name: &str,

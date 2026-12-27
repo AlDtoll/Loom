@@ -166,6 +166,8 @@ mod emitter;
 pub use emitter::*;
 mod voxels;
 pub use voxels::*;
+mod assets;
+pub use assets::*;
 mod model;
 pub use model::*;
 mod terrain;

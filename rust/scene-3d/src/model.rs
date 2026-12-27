@@ -8,6 +8,8 @@ impl ModelPoses for Rest {
     fn evaluate(&mut self, _: f32, _: &[(Id, u32)], _: &mut Vec<(Id, Bounds)>) {}
 }
 pub struct ModelAsset<'a> {
+    pub clip_names: Vec<&'a str>,
+    pub joint_names: Vec<&'a str>,
     pub materials: Vec<ModelMaterial<'a>>,
     pub textures: Vec<(usize, usize, &'a [u8])>,
     skeleton: Skeleton<'a>,
@@ -71,7 +73,18 @@ impl<'a> ModelAsset<'a> {
             .map(ModelMaterial::from)
             .collect();
         let skeleton = Skeleton::new(payload.joints());
+        let mut clip_names = payload.clips().iter().map(|c| c.name).collect::<Vec<_>>();
+        let joint_clips: std::collections::HashSet<_> = clip_names.iter().copied().collect();
+        clip_names.extend(
+            payload
+                .morph_clips()
+                .iter()
+                .map(|c| c.name)
+                .filter(|n| !joint_clips.contains(n)),
+        );
         let mut out = Self {
+            clip_names,
+            joint_names: payload.joints().iter().map(|j| j.name).collect(),
             skeleton,
             textures,
             materials,

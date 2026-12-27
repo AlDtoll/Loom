@@ -61,16 +61,8 @@ impl Picture {
             self.reload.push(id);
         }
     }
-    pub fn model(
-        &mut self,
-        id: u32,
-        asset: Option<super::ModelAsset<'_>>,
-    ) -> Result<(), raster::Error> {
-        let parts = asset
-            .map(|asset| asset.into_instances(self.trust))
-            .transpose()?;
-        self.replace(Resource::Model(id), parts);
-        Ok(())
+    pub fn model(&mut self, id: u32, asset: Option<&super::ModelResource>) {
+        self.replace(Resource::Model(id), asset.map(|r| r.parts.clone()));
     }
     pub fn animating_sprites(&self, snapshot: &Snapshot<'_>) -> bool {
         snapshot
@@ -268,7 +260,10 @@ impl super::Submesh<'_> {
 }
 
 impl super::ModelAsset<'_> {
-    fn into_instances(self, trust: Trust) -> Result<Vec<raster::Instance>, raster::Error> {
+    pub(crate) fn into_instances(
+        self,
+        trust: Trust,
+    ) -> Result<Vec<raster::Instance>, raster::Error> {
         let limits = trust.payload_limits();
         if self.textures.len() > limits.textures
             || self.meshes.len() > limits.meshes

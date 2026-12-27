@@ -7,8 +7,19 @@ pub enum GameAnswer {
     Point([f64; 3]),
     Grid(GridAnswer),
     Time(f64),
+    Names(Vec<String>),
+    TickBudget {
+        budget_ms: f64,
+        last_ms: f64,
+        max_ms: f64,
+        frozen: bool,
+        diagnostic: String,
+    },
     Node(String),
-    Pick { id: String, point: [f64; 3] },
+    Pick {
+        id: String,
+        point: [f64; 3],
+    },
 }
 
 fn number(values: Values<'_>, value: Value) -> Option<f32> {
@@ -212,6 +223,32 @@ impl DocumentScene {
                 .filter(|v| v.is_finite())
         };
         match name {
+            "g3d.clips" | "g3d.joints" => {
+                let r = named(0)
+                    .and_then(|id| snapshot.model(id))
+                    .and_then(|m| self.driver.resources.get(&m));
+                return Some(GameAnswer::Names(
+                    r.map(|a| {
+                        if name == "g3d.clips" {
+                            &a.clips
+                        } else {
+                            &a.joints
+                        }
+                    })
+                    .cloned()
+                    .unwrap_or_default(),
+                ));
+            }
+            "g3d.tickBudget" => {
+                let b = &self.driver.budget;
+                return Some(GameAnswer::TickBudget {
+                    budget_ms: b.budget_ms,
+                    last_ms: b.last_ms,
+                    max_ms: b.max_ms,
+                    frozen: b.frozen,
+                    diagnostic: b.diagnostic.clone(),
+                });
+            }
             "g3d.time" => {
                 return Some(GameAnswer::Time(
                     (self.driver.time * 10000.).round() / 10000.,

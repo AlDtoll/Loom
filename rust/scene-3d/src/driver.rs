@@ -2,6 +2,8 @@ use super::*;
 use loom_raster_3d::Light;
 pub struct Driver {
     pub scene: Scene,
+    trust: Trust,
+    pub(crate) resources: std::collections::HashMap<u32, std::sync::Arc<ModelResource>>,
     pub camera: GameCamera,
     pub config: Config,
     pub budget: TickBudget,
@@ -37,6 +39,8 @@ impl Driver {
     pub fn new(trust: Trust) -> Self {
         Self {
             scene: Scene::new(trust),
+            trust,
+            resources: Default::default(),
             camera: GameCamera::default(),
             config: Config::default(),
             budget: TickBudget::new(trust, f64::NAN),
@@ -67,9 +71,32 @@ impl Driver {
         id: u32,
         asset: Option<ModelAsset<'_>>,
     ) -> Result<(), loom_raster_3d::Error> {
-        let bounds = asset.as_ref().and_then(|a| a.bounds);
-        self.picture.model(id, asset)?;
-        self.scene.install_bounds(id, bounds);
+        let resource = asset
+            .map(|a| ModelResource::prepare(a, self.trust))
+            .transpose()?;
+        self.model_resource(id, resource)
+    }
+    pub fn model_resource(
+        &mut self,
+        id: u32,
+        resource: Option<std::sync::Arc<ModelResource>>,
+    ) -> Result<(), loom_raster_3d::Error> {
+        if resource.as_ref().is_some_and(|r| r.trust != self.trust) {
+            return Err(loom_raster_3d::Error::Limit);
+        }
+        if let (Some(current), Some(new)) = (self.resources.get(&id), resource.as_ref()) {
+            if std::sync::Arc::ptr_eq(current, new) {
+                return Ok(());
+            }
+        }
+        self.picture.model(id, resource.as_deref());
+        self.scene
+            .install_bounds(id, resource.as_ref().and_then(|r| r.bounds));
+        if let Some(r) = resource {
+            self.resources.insert(id, r);
+        } else {
+            self.resources.remove(&id);
+        }
         Ok(())
     }
     pub fn mesh(&mut self, id: u32, asset: Option<&loom_raster_3d::Mesh>) -> bool {
