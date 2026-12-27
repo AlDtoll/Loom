@@ -3150,6 +3150,7 @@ name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
  "loom-charts",
+ "loom-game",
  "loom-motion",
  "loom-physics-ffi",
  "loom-pixels",
