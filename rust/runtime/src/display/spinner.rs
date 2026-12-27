@@ -54,7 +54,7 @@ pub(super) fn fins(frame: Frame, color: Rgba, time: f64, moving: bool, pen: &mut
         pen.round_stroke(frame, path, width, ink);
     }
     if moving {
-        pen.again(
+        pen.endless(
             ((time / STEP_INTERVAL).floor() * STEP_INTERVAL + STEP_INTERVAL - time).max(0.001),
         );
     }

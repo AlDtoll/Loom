@@ -42,10 +42,11 @@ impl Ring {
             return;
         }
         let (start, end, wake) = pen.ring(id).arc(self, time);
+        let shown = (end - start).abs() > 0.001;
         if let Some(seconds) = wake {
-            pen.again(seconds);
+            if shown && self.progress.is_none() { pen.endless(seconds) } else { pen.again(seconds) }
         }
-        if (end - start).abs() <= 0.001 {
+        if !shown {
             return;
         }
         let path = pen.trace(|tracer| arc_path(bounds, radius, start, end, tracer));

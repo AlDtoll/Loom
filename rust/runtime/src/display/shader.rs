@@ -117,7 +117,7 @@ impl Shader {
         let now = time.filter(|_| self.animated);
         let elapsed = pen.shader_clock(id).sample(now);
         if now.is_some() {
-            pen.again(FRAME);
+            pen.endless(FRAME);
         }
         let seconds = if self.still && !self.animated { 0.0 } else { (elapsed % LOOP) as f32 };
         pen.shader(SceneShader { name: self.name.clone(), arguments: self.arguments, seconds, moving: now.is_some(), blurs: self.blurs.clone() })

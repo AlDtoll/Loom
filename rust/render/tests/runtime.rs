@@ -1653,28 +1653,20 @@ ZStack(alignment: .topLeading) {
     assert_eq!(width, Some(120.));
 }
 
-#[test]
-fn pager_follows_the_finger_of_a_host_that_scrolls_by_itself() {
-    use loom_compiler::{Options, libraries::Libraries};
-    use loom_runtime::{layout::tree::Kind, page::{Page, Scroll, Surface}};
-    struct Host;
-    impl loom_runtime::access::AccessHost for Host {}
-    impl TextHost for Host {
-        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
-            TextAnswer { size: Size { width: 10., height: 16. }, reusable: true }
-        }
-        fn image(&mut self, _: &str) -> Size {
-            Size::default()
-        }
+struct Room;
+impl loom_runtime::access::AccessHost for Room {}
+impl TextHost for Room {
+    fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+        TextAnswer { size: Size { width: 10., height: 16. }, reusable: true }
     }
-    let source = r#"
-state page = 0
-Pager(selection: $page) {
-    Text("A").frame(width: 320, height: 80)
-    Text("B").frame(width: 320, height: 80)
-}.frame(width: 320, height: 80)
-"#;
-    let bytes = loom_compiler::compile(
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+
+fn compiled(source: &str) -> Vec<u8> {
+    use loom_compiler::{Options, libraries::Libraries};
+    loom_compiler::compile(
         source,
         &Options {
             trust: loom_compiler::Trust::App,
@@ -1685,16 +1677,29 @@ Pager(selection: $page) {
             lints: false,
             pixels: false,
         },
-    ).unwrap().document.encoded().unwrap();
+    ).unwrap().document.encoded().unwrap()
+}
+
+#[test]
+fn pager_follows_the_finger_of_a_host_that_scrolls_by_itself() {
+    use loom_runtime::{layout::tree::Kind, page::{Page, Scroll, Surface}};
+    let source = r#"
+state page = 0
+Pager(selection: $page) {
+    Text("A").frame(width: 320, height: 80)
+    Text("B").frame(width: 320, height: 80)
+}.frame(width: 320, height: 80)
+"#;
+    let bytes = compiled(source);
     let surface = |now| Surface { viewport: Size { width: 320., height: 80. }, now, ..Surface::default() };
-    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.), &mut Host).unwrap();
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.), &mut Room).unwrap();
     for at in 1..=6 {
-        let view = page.step(&[], &[], surface(at as f64 * 0.016), &mut Host).unwrap();
+        let view = page.step(&[], &[], surface(at as f64 * 0.016), &mut Room).unwrap();
         let tree = &view.layout.layout.tree;
         let pager = tree.nodes.iter().position(|n| n.kind == Kind::HScroll).unwrap() as u32;
         assert_eq!(tree.offset(pager).x, (at - 1) as f64 * 40.);
         let instance = view.layout.instance(pager).unwrap();
-        let moved = page.step(&[], &[Scroll { instance, distance: 40. }], surface(at as f64 * 0.016), &mut Host).unwrap();
+        let moved = page.step(&[], &[Scroll { instance, distance: 40. }], surface(at as f64 * 0.016), &mut Room).unwrap();
         assert_eq!(moved.layout.layout.tree.offset(pager).x, at as f64 * 40.);
     }
 }
@@ -1754,4 +1759,48 @@ HStack {
             .then(|| page.contains_blend(command.element))
     }).collect();
     assert_eq!(clips, [true, false]);
+}
+
+#[test]
+fn insets_of_the_host_move_the_first_scroll_and_a_refresh_keeps_them() {
+    use loom_runtime::{layout::tree::Kind, model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let source = r#"
+state title = "A"
+VStack {
+    ScrollView { Text(title).frame(width: 100, height: 400) }.id("page").opacity(title == "A" ? 1 : 0.5)
+    ScrollView { Text("B").frame(width: 100, height: 400) }
+}.frame(width: 100, height: 400)
+"#;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 100., height: 400. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let tops = |page: &Page<'_>| {
+        let layout = &page.snapshot().unwrap().layout.layout;
+        let scrolls: Vec<_> = (0..layout.tree.nodes.len() as u32).filter(|&e| layout.tree.n(e).kind == Kind::Scroll).collect();
+        scrolls.iter().map(|&e| (layout.tree.n(layout.tree.children(e)[0]).frame.y, layout.tree.content(e).height)).collect::<Vec<_>>()
+    };
+    assert_eq!(tops(&page), [(0., 400.), (0., 400.)]);
+    page.set_host_insets(Some([50., 20.])).unwrap();
+    page.step(&[], &[], surface, &mut Room).unwrap();
+    assert_eq!(tops(&page), [(50., 470.), (0., 400.)]);
+    page.step(&[Event::Set(SlotId(0), Input::Text("C"))], &[], surface, &mut Room).unwrap();
+    assert_eq!(tops(&page), [(50., 470.), (0., 400.)]);
+    page.set_host_insets(None).unwrap();
+    page.step(&[], &[], surface, &mut Room).unwrap();
+    assert_eq!(tops(&page), [(0., 400.), (0., 400.)]);
+    assert!(page.set_host_insets(Some([f64::NAN, 0.])).is_err());
+}
+
+#[test]
+fn a_spinner_wakes_the_page_only_when_the_display_does_not_turn_it() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled("VStack { Spinner().frame(width: 20, height: 20) Text(\"A\") }");
+    let surface = |now| Surface { viewport: Size { width: 100., height: 100. }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Room).unwrap();
+    assert!(page.step(&[], &[], surface(1.2), &mut Room).unwrap().moves_on);
+    page.set_native_loops();
+    page.set_host_insets(Some([1., 0.])).unwrap();
+    assert!(!page.step(&[], &[], surface(1.4), &mut Room).unwrap().moves_on);
+    let revision = page.snapshot().unwrap().revision;
+    assert_eq!(page.step(&[], &[], surface(9.), &mut Room).unwrap().revision, revision);
 }

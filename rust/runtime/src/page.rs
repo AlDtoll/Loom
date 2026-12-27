@@ -103,6 +103,7 @@ pub struct Page<'doc> {
     resources: u64,
     revision: u64,
     failed: bool,
+    inset: bool,
 }
 
 impl<'doc> Page<'doc> {
@@ -212,10 +213,23 @@ impl<'doc> Page<'doc> {
             resources: 0,
             revision: 0,
             failed: false,
+            inset: false,
         };
         catch_unwind(AssertUnwindSafe(|| page.present(surface, host, false)))
             .unwrap_or(Err(Error::PageFault))?;
         Ok(page)
+    }
+
+    pub fn set_native_loops(&mut self) {
+        self.layout.set_native_loops(true);
+    }
+
+    pub fn set_host_insets(&mut self, insets: Option<[f64; 2]>) -> Result<()> {
+        if insets.is_some_and(|all| all.iter().any(|n| !(0.0..=1e7).contains(n))) {
+            return Err(Error::InvalidReference);
+        }
+        self.inset = self.layout.set_host_insets(insets) || self.inset;
+        Ok(())
     }
 
     pub fn set_wallpaper(&mut self, wallpaper: crate::display::HostWallpaper, phase: i64) {
@@ -496,7 +510,8 @@ impl<'doc> Page<'doc> {
             self.session.advance_scene(surface.now)?;
         }
         self.pager_turns.clear();
-        let mut changed = prior != self.session.revision()
+        let mut changed = std::mem::take(&mut self.inset)
+            || prior != self.session.revision()
             || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
             || self.slides.moving() && self.surface.now != surface.now
             || self.layout.is_moving()

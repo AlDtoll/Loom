@@ -198,6 +198,7 @@ final class LoomRustPage {
     private(set) var isLive = false
     private var comparison: DispatchWorkItem?
     private weak var adopted: CALayer?
+    private var isTicking = false
 
     init(_ view: LoomView) {
         self.view = view
@@ -208,6 +209,9 @@ final class LoomRustPage {
         display = LoomMacDisplay(root: root)
         display.maskImage = { [weak view] name, use in
             if let image = view?.renderer.theme.images?(name) { use(image) }
+        }
+        display.wallpaperImage = { [weak view] _, use in
+            if case let .pattern(image, _, _, _, _)? = view?.renderer.theme.currentWallpaper.mode { use(image) }
         }
         display.shaderSource = { ($0.sublayers?.first as? LoomLayer)?.shader?.source }
         display.resourceLayer = { [weak self] kind, identity, instance, _, frame in self?.resource(kind, identity, instance, frame) }
@@ -317,8 +321,10 @@ final class LoomRustPage {
     private func surfaceValues() -> [Value] {
         let theme = view.renderer.theme
         let flags = (theme.isDark ? 1 : 0) | (view.isRightToLeftLayout ? 2 : 0)
+        let isInset = view.scrollInsets != nil || view.footerInset > 0
+        let insets: [Value] = isInset ? [.double(Double(view.scrollInsets?.top ?? 0)), .double(Double((view.scrollInsets?.bottom ?? 0) + view.footerInset))] : []
         return [.double(Double(view.bounds.width)), .double(Double(view.bounds.height)), .double(Date().timeIntervalSince1970), .double(1),
-                .double(Double(view.renderer.scale)), .int(flags), .null, .int(resources)]
+                .double(Double(view.renderer.scale)), .int(flags), .null, .int(resources)] + insets
     }
 
     private func open() -> Bool {
@@ -520,9 +526,12 @@ final class LoomRustPage {
     }
 
     private func compareLater() {
-        guard LoomRustCompare.folder != nil else { return }
+        guard LoomRustCompare.folder != nil, !isTicking || comparison == nil else { return }
         comparison?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.compare() }
+        let work = DispatchWorkItem { [weak self] in
+            self?.comparison = nil
+            self?.compare()
+        }
         comparison = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
@@ -548,6 +557,8 @@ final class LoomRustPage {
 
     private func tick() {
         guard isMoving || deadline <= Date().timeIntervalSince1970 else { return }
+        isTicking = true
+        defer { isTicking = false }
         sync(.motion)
     }
 }

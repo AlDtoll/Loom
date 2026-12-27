@@ -174,6 +174,9 @@ pub struct PageLayout {
     pub theme: Theme,
     pub(crate) defaults: Defaults,
     pub(crate) wallpaper: (HostWallpaper, i64),
+    pub(crate) native_loops: bool,
+    pub(super) host_insets: Option<[f64; 2]>,
+    pub(super) inset_scroll: u32,
     pub(crate) spaces: GradientSpaces,
     pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     worn: u64,
@@ -244,6 +247,9 @@ impl Default for PageLayout {
             theme: Theme::standard(false),
             defaults: Defaults::default(),
             wallpaper: Default::default(),
+            native_loops: false,
+            host_insets: None,
+            inset_scroll: NIL,
             spaces: Default::default(),
             outline: None,
             worn: 0,
@@ -714,6 +720,49 @@ impl PageLayout {
 
     pub(crate) fn serial(&self) -> u64 {
         self.serial
+    }
+
+    pub fn set_native_loops(&mut self, native: bool) {
+        self.native_loops = native;
+    }
+
+    pub fn set_host_insets(&mut self, insets: Option<[f64; 2]>) -> bool {
+        let moved = self.host_insets != insets;
+        if moved {
+            self.host_insets = insets;
+            self.laid = None;
+            self.rested = None;
+        }
+        moved
+    }
+
+    fn first_scroll(&self, e: u32) -> Option<u32> {
+        let tree = &self.layout.tree;
+        match tree.n(e).kind {
+            Kind::Scroll => Some(e),
+            Kind::Fits => Some(tree.chosen(e)).filter(|&c| c != NIL).and_then(|c| self.first_scroll(c)),
+            _ => tree.children(e).iter().find_map(|&c| self.first_scroll(c)),
+        }
+    }
+
+    fn apply_host_insets(&mut self, session: &Session<'_>) {
+        if self.root == NIL || self.host_insets.is_none() && self.inset_scroll == NIL {
+            return;
+        }
+        let first = self.first_scroll(self.root).filter(|&e| {
+            let index = self.bound[e as usize].instance as usize;
+            let props = session.instances().get(index).and_then(|i| i.properties.slice(session.properties()));
+            !props.unwrap_or_default().iter().any(|p| p.key == CONTENT_INSETS)
+        });
+        self.inset_scroll = first.unwrap_or(NIL);
+        let Some(e) = first else { return };
+        let [top, bottom] = self.host_insets.unwrap_or_default();
+        let tree = &mut self.layout.tree;
+        let scroll = tree.own_scroll(e);
+        if [scroll.inset_top, scroll.inset_bottom] != [top, bottom] {
+            [scroll.inset_top, scroll.inset_bottom] = [top, bottom];
+            tree.invalidate(e);
+        }
     }
 
     pub fn set_wallpaper(&mut self, wallpaper: HostWallpaper, phase: i64) {
@@ -1394,8 +1443,9 @@ impl PageLayout {
             scroll.value = next.value;
             scroll.elastic = next.elastic;
             scroll.target = next.target;
-            layout |= [scroll.inset_top, scroll.inset_bottom] != next.insets;
-            [scroll.inset_top, scroll.inset_bottom] = next.insets;
+            let insets = self.host_insets.filter(|_| e == self.inset_scroll && next.insets == [0.; 2]).unwrap_or(next.insets);
+            layout |= [scroll.inset_top, scroll.inset_bottom] != insets;
+            [scroll.inset_top, scroll.inset_bottom] = insets;
         }
         self.bound[e as usize].content = next.content;
         if layout {
@@ -1552,6 +1602,7 @@ impl PageLayout {
         if self.root == NIL {
             return Err(Error::InvalidReference);
         }
+        self.apply_host_insets(session);
         if self.layout.legends.values().any(|legend| legend.above == super::legend::CARD_HEIGHT && legend.letters.len() > 1) {
             self.chart_widths = crate::display::chart_loading::measure(host);
         }

@@ -146,6 +146,7 @@ pub struct Scene {
     reduced_transparency: bool,
     glass_tints: super::GlassTints,
     pub wake: Option<f64>,
+    pub(super) native_loops: bool,
     due: f64,
     drawn: f64,
     order: Vec<u32>,
@@ -280,6 +281,12 @@ impl Pen<'_> {
 
     pub(super) fn again(&mut self, seconds: f64) {
         self.into.wake = Some(self.into.wake.map_or(seconds, |wake| wake.min(seconds)));
+    }
+
+    pub(super) fn endless(&mut self, seconds: f64) {
+        if !self.into.native_loops {
+            self.again(seconds);
+        }
     }
 
     pub(super) fn stops(&mut self) -> &mut Vec<(f64, Rgba)> {
@@ -522,6 +529,7 @@ impl PageLayout {
             return false;
         }
         into.clear();
+        into.native_loops = self.native_loops;
         self.defaults = Defaults::of(&self.theme);
         self.movers.time = stage.map(|stage| stage.time);
         self.movers.is_calm = stage.is_some_and(|stage| stage.reduces_motion);
@@ -561,7 +569,7 @@ impl PageLayout {
             Traversal::Layout(self).compose(root, scope, grid, into);
             self.draw_outline(into);
         }
-        if let Some(stage) = stage && !into.sample_masks(stage.time).is_empty() {
+        if let Some(stage) = stage && !into.sample_masks(stage.time).is_empty() && !into.native_loops {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
         if !into.sprite_notes.is_empty() && self.sprite_notes.is_empty() {

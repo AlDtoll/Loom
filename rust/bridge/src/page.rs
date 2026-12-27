@@ -60,6 +60,7 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         flags,
         row_keep,
         resources,
+        ..,
     ] = list(value)?
     else {
         return None;
@@ -88,6 +89,14 @@ fn surface(value: Input<'_>) -> Option<Surface> {
         },
         resources: integer(resources)?,
     })
+}
+
+fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
+    match list(value)?.get(8..)? {
+        &[] => Some(None),
+        &[top, bottom] => Some(Some([number(top)?, number(bottom)?])),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -518,6 +527,7 @@ pub(crate) fn open_hosted(
                 let &[settings, bindings, slots, colors, backdrop] = list(root)? else {
                     return None;
                 };
+                let edges = insets(settings)?;
                 let surface = surface(settings)?;
                 let bindings = list(bindings)?
                     .iter()
@@ -568,7 +578,9 @@ pub(crate) fn open_hosted(
                     &mut metrics,
                 )
                 .and_then(|mut page| {
-                    if backdrop != loom_runtime::display::HostWallpaper::Plain {
+                    page.set_native_loops();
+                    page.set_host_insets(edges).map_err(loom_runtime::session::OpenError::Runtime)?;
+                    if edges.is_some() || backdrop != loom_runtime::display::HostWallpaper::Plain {
                         page.set_wallpaper(backdrop, phase);
                         page.step(&[], &[], surface, &mut metrics)
                             .map_err(loom_runtime::session::OpenError::Runtime)?;
@@ -927,6 +939,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                     return None;
                 };
                 let replies = library::Replies::read(extra)?;
+                live.page.set_host_insets(insets(*settings)?).ok()?;
                 let surface = surface(*settings)?;
                 let metrics = Measurements::new(*metrics)?;
                 let inputs = list(*events)?;
