@@ -2,8 +2,8 @@ use super::{ChartKind, ChartMark, ChartPlot, ChartSource, ChartStage, Value, Val
 use crate::model::Frame;
 use crate::values::{Arena, Error, Result};
 use loom_charts::{
-    DateStyle, Shape, TickLabel, XFormat, XTicks, range_title, resolved_x_format, vertical_scale,
-    vertical_ticks, x_label, x_tick_indices,
+    DateStyle, Shape, TickLabel, XFormat, XTicks, range_title, resolved_x_format, vertical_ticks,
+    x_label, x_tick_indices,
 };
 
 pub struct StepChart {
@@ -106,7 +106,7 @@ fn number(value: f64, digits: usize, grouped: bool) -> String {
 }
 
 impl ChartSource<'_> {
-    fn option_value(&self, key: &str) -> Result<Option<Value>> {
+    pub(super) fn option_value(&self, key: &str) -> Result<Option<Value>> {
         let mut base = self.options;
         for _ in 0..crate::values::VALUE_DEPTH {
             if !matches!(base, Value::Record(_)) {
@@ -187,16 +187,19 @@ impl ChartSource<'_> {
         let colors = self.series_colors(dark)?;
         let mut strokes = Vec::new();
         let mut plot = Frame::default();
-        ChartPlot::default()
-            .draw(&data, self.kind, &selection, bounds, scale, |area, mark| {
-                plot = area;
-                if let ChartMark::Series(series) = mark
-                    && let Shape::Line { points, .. } = series.shape
-                {
-                    strokes.push((series.series, points.to_vec()));
-                }
-            })
-            .map_err(|_| Error::InvalidReference)?;
+        ChartPlot {
+            shown: self.shown,
+            ..Default::default()
+        }
+        .draw(&data, self.kind, &selection, bounds, scale, |area, mark| {
+            plot = area;
+            if let ChartMark::Series(series) = mark
+                && let Shape::Line { points, .. } = series.shape
+            {
+                strokes.push((series.series, points.to_vec()));
+            }
+        })
+        .map_err(|_| Error::InvalidReference)?;
         if plot.width <= 0. {
             return Ok(None);
         }
@@ -227,25 +230,22 @@ impl ChartSource<'_> {
         let (left, right) = selection
             .y_range(&data, self.kind, None)
             .map_err(|_| Error::InvalidReference)?;
-        let left = vertical_scale(left, plot.height, false);
-        let (left, right) = if let Some(right) = right {
-            let (a, b) = loom_charts::align_scales(
-                left,
-                vertical_scale(right, plot.height, false),
-                selection.visible.first().copied().unwrap_or(true),
-                selection.visible.get(1).copied().unwrap_or(true),
-            );
-            (a, Some(b))
-        } else {
-            (left, None)
-        };
+        let visible = std::array::from_fn(|i| selection.visible.get(i).copied().unwrap_or(true));
+        let (left, right) = super::scale_motion::scales(left, right, plot.height, visible);
         let currency = self.option("currency")?.unwrap_or("");
         let mut vertical = Vec::new();
         for (index, s) in [Some(left), right].into_iter().enumerate() {
             let Some(s) = s else {
                 continue;
             };
-            let ticks = vertical_ticks(s, s.range(), currency, None);
+            let current = self.shown.and_then(|range| {
+                if index == 0 {
+                    Some(range.left)
+                } else {
+                    range.right
+                }
+            });
+            let ticks = vertical_ticks(s, current.unwrap_or_else(|| s.range()), currency, None);
             for tick in ticks.ticks {
                 let label = match tick.label {
                     TickLabel::Text(value) => value,

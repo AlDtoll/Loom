@@ -8,6 +8,7 @@ use crate::values::{Error, Result, Values};
 use loom_charts::{ChartData, ChartKind};
 
 pub struct ChartSource<'a> {
+    shown: Option<scale_motion::Shown>,
     values: Values<'a>,
     pub kind: ChartKind,
     pub axis: &'a [Value],
@@ -65,6 +66,14 @@ impl Command {
             .properties
             .slice(session.properties())
             .ok_or(Error::InvalidReference)?;
+        let mut source = ChartSource::read(session.values(), properties)?;
+        source.shown = layout.step_scales.shown(self.element);
+        Ok(Some(source))
+    }
+}
+
+impl<'a> ChartSource<'a> {
+    fn read(values: Values<'a>, properties: &[crate::session::EvaluatedProperty]) -> Result<Self> {
         let get = |key| {
             properties
                 .iter()
@@ -72,9 +81,9 @@ impl Command {
                 .find(|p| p.key == key)
                 .map_or(Value::Null, |p| p.value)
         };
-        let values = session.values();
         let series = list(values, get(207))?;
-        Ok(Some(ChartSource {
+        Ok(Self {
+            shown: None,
             values,
             kind: ChartKind::parse(text(values, get(206))?.unwrap_or("line")),
             axis: list(values, get(208))?,
@@ -82,7 +91,7 @@ impl Command {
             range: get(209),
             visible: get(210),
             options: get(211),
-        }))
+        })
     }
 }
 
@@ -297,6 +306,7 @@ pub enum ChartMark<'a> {
 
 #[derive(Default)]
 pub struct ChartPlot {
+    shown: Option<scale_motion::Shown>,
     layout: loom_charts::PlotLayout,
     weights: Vec<f64>,
 }
@@ -362,8 +372,8 @@ impl ChartPlot {
             },
             scale,
             range: selection.range,
-            left: left.range(),
-            right,
+            left: self.shown.map_or(left.range(), |s| s.left),
+            right: self.shown.map_or(right, |s| s.right),
             weights: &self.weights,
             hovered: None,
             preview: false,
@@ -374,3 +384,5 @@ impl ChartPlot {
 }
 
 mod step;
+mod scale_motion;
+pub(crate) use scale_motion::StepScales;

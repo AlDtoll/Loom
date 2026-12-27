@@ -192,6 +192,7 @@ pub struct PageLayout {
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
+    pub(crate) step_scales: crate::display::StepScales,
     pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
@@ -257,6 +258,7 @@ impl Default for PageLayout {
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
+            step_scales: Default::default(),
             counters: Default::default(),
             image_fades: Default::default(),
             text_morphs: Default::default(),
@@ -1092,6 +1094,7 @@ impl PageLayout {
             }
             self.matching.forget(e);
             self.counters.forget(e);
+            self.step_scales.forget(e);
             self.image_fades.forget(e);
             self.text_morphs.forget(e);
             if !self.watched.is_empty() {
@@ -1225,6 +1228,7 @@ impl PageLayout {
         let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         self.matching.name(e, id);
         self.entrances.style(e, transition);
+        if kind == Kind::Chart { self.step_scales.update(e, session.values(), props); }
         if kind == Kind::Image {
             self.image_fades.update(e, session.values(), last(props, &[127]), last(props, &[IMAGE]))?;
         }
