@@ -194,13 +194,9 @@ fn join(join: Join) -> u32 {
     }
 }
 
-fn parsed(data: &str) -> Option<Trace> {
+fn parsed(data: &str, offset: [f64; 2]) -> Option<Trace> {
     let path = loom_render::scene_strokes::path_prefix(data)?;
-    let points: Vec<f32> = path
-        .points
-        .iter()
-        .flat_map(|p| p.map(|v| v as f32))
-        .collect();
+    let points = loom_render::scene_strokes::placed_points(&path.points, offset);
     let bounds = path_bounds(&path.verbs, &points, Affine::IDENTITY, true).ok()??;
     Some(Trace {
         verbs: path.verbs,
@@ -855,7 +851,7 @@ impl Painter<'_> {
                     ..
                 },
             ) => {
-                let Some(found) = parsed(data) else {
+                let Some(found) = parsed(data, [0.; 2]) else {
                     return Ok(());
                 };
                 if batch.depth == 0
@@ -1143,10 +1139,11 @@ impl Painter<'_> {
                 stroke,
             } => {
                 let data = scene.paths.get(path as usize).ok_or(Error::Index)?;
-                let Some(trace) = parsed(data) else {
+                let frame = self.anchors.frame(at, frame);
+                let offset = if fits { [0.; 2] } else { [frame.x, frame.y] };
+                let Some(trace) = parsed(data, offset) else {
                     return Ok(());
                 };
-                let frame = self.anchors.frame(at, frame);
                 self.path(batch, canvas, frame, fits, fill, even_odd, stroke, &trace)
             }
             Step::Content(op) => {
@@ -1425,7 +1422,7 @@ impl Painter<'_> {
         let place = if fits {
             fitted(trace.bounds, frame)
         } else {
-            moved(frame.x, frame.y)
+            Affine::IDENTITY
         };
         let mut paint = |verbs: &[u8], points: &[f32], dashes: &[f32], style, color| {
             let path = Path {

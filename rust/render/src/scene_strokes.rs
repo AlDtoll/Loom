@@ -354,6 +354,22 @@ impl AnchoredPaths {
     }
 }
 
+pub fn placed_points(points: &[[f64; 2]], [dx, dy]: [f64; 2]) -> Vec<f32> {
+    points
+        .iter()
+        .flat_map(|&[x, y]| [(x + dx) as f32, (y + dy) as f32])
+        .collect()
+}
+
+#[test]
+fn place_progress_controls_before_rounding_their_paths() {
+    let local = [[3.0168, 12.5]];
+    let placed = placed_points(&local, [350., 32.]);
+    assert_eq!(placed, [353.0168_f32, 44.5]);
+    assert_ne!(placed[0], local[0][0] as f32 + 350.);
+    assert_eq!(placed_points(&local, [0.; 2]), [3.0168_f32, 12.5]);
+}
+
 pub fn path_prefix(data: &str) -> Option<loom_vectors::path::Path> {
     if data.len() > loom_vectors::path::MAX_BYTES {
         return None;
