@@ -353,6 +353,10 @@ final class LoomRustPage {
         if kind == .glass { return surface(id, rows, bytes, frame, theme) }
         guard let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true) else { return nil }
         let layer = CALayer()
+        if made.element.kind == .codeField || made.element.kind == .timePicker {
+            fieldPlaces.add(layer)
+            return layer
+        }
         if view.nativeKinds.contains(made.element.kind), view.renderer.hostedLayers?(made.element) == nil {
             if made.element.kind.isInkedField { fieldPlaces.add(layer) }
             return layer
@@ -570,14 +574,17 @@ final class LoomRustPage {
         let places = fieldPlaces.allObjects.filter { $0.superlayer != nil }
         guard !places.isEmpty else { return }
         for element in elements({ $0.isInkedField }).values.joined() {
-            guard let control = view.natives[ObjectIdentifier(element)], let own = element.renderObject as? CALayer else { continue }
+            guard let own = element.renderObject as? CALayer else { continue }
+            let control = view.natives[ObjectIdentifier(element)], inked = own as? LoomInkedField
+            guard control != nil || inked != nil else { continue }
             let frame = own.convert(own.bounds, to: view.content)
             let place = !inRust ? own : places.first { place in
                 let shown = place.convert(place.bounds, to: root)
                 return abs(shown.minX - frame.minX) < 1 && abs(shown.minY - frame.minY) < 1 && abs(shown.width - frame.width) < 1 && abs(shown.height - frame.height) < 1
             }
             guard let place else { continue }
-            let host = control.view.superview ?? view
+            inked?.inkPlace = inRust ? place : nil
+            let host = control?.view.superview ?? view
             (control as? LoomSearchFieldControl)?.search.attach(to: place, in: host)
             (control as? LoomTokenFieldControl)?.field.attach(to: place, in: host)
         }
@@ -665,6 +672,7 @@ final class LoomRustPage {
     }
 
     private func stop() {
+        placeFields(inRust: false)
         page = nil
         isLive = false
         hosted.indices.forEach(detachRoute)
@@ -902,7 +910,7 @@ extension CALayer {
 }
 
 extension NodeKind {
-    fileprivate var isInkedField: Bool { self == .searchField || self == .tokenField }
+    fileprivate var isInkedField: Bool { [.textField, .searchField, .tokenField, .codeField, .timePicker].contains(self) }
 }
 
 extension Document {

@@ -20,7 +20,7 @@ extension LoomView {
     }
 }
 
-final class CodeFieldLayer: LoomLayer {
+final class CodeFieldLayer: LoomLayer, LoomInkedField {
     struct Style: Equatable {
         var text: CGColor
         var locked: CGColor
@@ -36,6 +36,8 @@ final class CodeFieldLayer: LoomLayer {
     }
 
     weak var view: LoomView?
+    weak var inkPlace: CALayer? { didSet { gatherInk() } }
+    var inkLayers: [CALayer] { cells.map(\.layer) }
     let responder = LoomCodeFieldResponder()
     private(set) var palette = Style(.light)
     private(set) var label = ""
@@ -118,7 +120,7 @@ final class CodeFieldLayer: LoomLayer {
         while cells.count > count { cells.removeLast().layer.removeFromSuperlayer() }
         while cells.count < count {
             let cell = LoomCodeCell()
-            addSublayer(cell.layer)
+            ink.addSublayer(cell.layer)
             cells.append(cell)
         }
         entry.resize(to: count)
@@ -149,9 +151,7 @@ final class CodeFieldLayer: LoomLayer {
 
     override func layoutSublayers() {
         super.layoutSublayers()
-        if let last = cells.last, sublayers?.last !== last.layer {
-            for cell in cells { addSublayer(cell.layer) }
-        }
+        gatherInk()
         layoutCells()
     }
 
