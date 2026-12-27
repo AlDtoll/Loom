@@ -2617,6 +2617,20 @@ StepSlider(value: 1, steps: ["Off", "On", "Max"], markers: [11, 15]).offTint("#1
 
 #[test]
 fn hosted_media_exit_follows_ancestor_transition_when_ancestor_leaves() {
+    let picture = loom_render::list::Picture {
+        handle: 1,
+        time: 0.,
+        shape: Default::default(),
+        image: Default::default(),
+        tint: None,
+        opacity: 1.,
+        grows: 0.,
+    };
+    leaves_with_its_ancestor(None, &["anim"]);
+    leaves_with_its_ancestor(Some(picture), &[]);
+}
+
+fn leaves_with_its_ancestor(picture: Option<loom_render::list::Picture>, expected: &[&str]) {
     use loom_render::hosted_exit::{Exits, MediaFrame};
     use loom_runtime::{
         page::{Page, Surface},
@@ -2665,7 +2679,7 @@ ZStack {
                 current: 0xffffffff,
                 width: 48.,
                 height: 48.,
-                picture: None,
+                picture,
                 sinks,
                 followers: Vec::new(),
                 owner_parent,
@@ -2684,7 +2698,7 @@ ZStack {
             Ok::<_, ()>(())
         })
         .unwrap();
-    assert_eq!(seen, vec!["anim"]);
+    assert_eq!(seen, expected);
 }
 
 #[test]
