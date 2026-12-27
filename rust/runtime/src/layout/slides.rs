@@ -53,14 +53,21 @@ impl Slides {
             let pager = tree.is_pager(e);
             let rtl = node.has(bit::RTL);
             let width = node.frame.width;
+            let rest = if pager {
+                let page_width = (width - tree.style(e).padding.horizontal()).max(0.);
+                let count = tree.laid(e).len();
+                let selected = tree.selected_page(e);
+                let index = if rtl {
+                    count.saturating_sub(1).saturating_sub(selected)
+                } else {
+                    selected
+                };
+                index as f64 * page_width
+            } else {
+                0.
+            };
             let state = tree.own_scroll(e);
             let end = (state.content.width - width).max(0.);
-            let rest = state.offset.x
-                + if rtl {
-                    -state.pager_offset
-                } else {
-                    state.pager_offset
-                };
             let from = std::mem::replace(&mut state.reveal_from, f64::NAN);
             if from.is_finite() {
                 let distance = clamped(from, end) - state.offset.x;

@@ -1830,3 +1830,37 @@ VStack {
     }).collect();
     assert_eq!(radii, [20., 10.]);
 }
+
+#[test]
+fn active_pager_slide_targets_pager_rest_after_raw_scroll() {
+    use loom_runtime::display::Stage;
+    use loom_runtime::layout::{slides::Slides, tree::Kind};
+    use loom_runtime::model::SlotId;
+    use loom_runtime::session::{Event, Input};
+    let bytes = drawing_document(r#"
+state page = 1
+Pager(selection: page) {
+    Text("A").frame(width: 320, height: 80)
+    Text("B").frame(width: 320, height: 80)
+    Text("C").frame(width: 320, height: 80)
+}.frame(width: 320, height: 80)
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut slides = Slides::default();
+    let mut display = Display::default();
+    let size = Size { width: 320., height: 80. };
+    page.show(&mut session, &mut Lines, size).unwrap();
+    slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
+
+    session.step(&[Event::Set(SlotId(0), Input::Int(0))]).unwrap();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
+    let pager = page.layout.tree.nodes.iter().position(|n| n.kind == Kind::HScroll).unwrap() as u32;
+    assert_eq!(page.layout.offset(pager).x, 320.);
+
+    page.follow_scroll(pager, 240.);
+    assert_eq!(page.layout.offset(pager).x, 560.);
+    slides.display(&mut page, Stage::at(0.0), size, Grid::default(), &mut display);
+    assert_eq!(page.layout.offset(pager).x, 320.);
+}
