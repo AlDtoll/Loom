@@ -537,13 +537,22 @@ pub(crate) fn refresh_environment(id: u64, config: Option<&[u8]>) -> LoomBridgeA
     })
 }
 
-pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> LoomBridgeAnswer {
+#[derive(Clone, Copy)]
+pub(crate) enum Output {
+    Display,
+    Host,
+    Advance,
+}
+
+pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBridgeAnswer {
     let result = (|| {
         let data = commands?;
         let handle = find::<PageHandle>(id)?;
         let mut guard = handle.try_lock().ok()?;
         let live = guard.as_mut()?;
-        let result = if let Some(time) = data.strip_prefix(b"LPI0") {
+        let result = if data.is_empty() && matches!(output, Output::Host) {
+            frame::host(live.page.snapshot().ok()?).map(Some)
+        } else if let Some(time) = data.strip_prefix(b"LPI0") {
             let now = f64::from_le_bytes(time.try_into().ok()?);
             let surface = Surface {
                 now,
@@ -562,7 +571,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> Loom
                 surface,
                 if needs_clock { &clock } else { &[] },
                 &[],
-                encode_frame,
+                output,
             )
         } else {
             let result = packet(data, |root| {
@@ -593,7 +602,7 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, encode_frame: bool) -> Loom
                 let total = live.metrics.size_with(&metrics, reset)?;
                 live.library.replace(replies)?;
                 live.metrics.install(metrics, reset, total);
-                Some(perform(live, surface, &events, &scrolls, encode_frame))
+                Some(perform(live, surface, &events, &scrolls, output))
             })?;
             result
         };
@@ -617,7 +626,7 @@ fn perform(
     surface: Surface,
     events: &[Event<'_>],
     scrolls: &[Scroll],
-    encode_frame: bool,
+    output: Output,
 ) -> Option<Option<Vec<u8>>> {
     let before = live.page.snapshot().ok()?.revision;
     let snap = live
@@ -628,10 +637,14 @@ fn perform(
         return None;
     }
     live.surface = surface;
-    if !encode_frame || before == snap.revision && snap.session.effects().is_empty() {
+    if before == snap.revision && snap.session.effects().is_empty() {
         return Some(None);
     }
-    frame::encode(snap).map(Some)
+    match output {
+        Output::Advance => Some(None),
+        Output::Host => frame::host(snap).map(Some),
+        Output::Display => frame::encode(snap).map(Some),
+    }
 }
 
 #[cfg(test)]

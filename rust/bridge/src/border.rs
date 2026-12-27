@@ -336,16 +336,32 @@ extern "C" fn loom_page_input(id: u64, commands: *const u8, length: usize) -> Lo
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_turn(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        if length == 0 {
+            return crate::page::step(id, Some(&[]), crate::page::Output::Host);
+        }
+        lend(commands, length, |data| {
+            crate::page::step(id, data, crate::page::Output::Host)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_step(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(commands, length, |data| crate::page::step(id, data, true))
+        lend(commands, length, |data| {
+            crate::page::step(id, data, crate::page::Output::Display)
+        })
     })
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_advance(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(commands, length, |data| crate::page::step(id, data, false))
+        lend(commands, length, |data| {
+            crate::page::step(id, data, crate::page::Output::Advance)
+        })
     })
 }
 
@@ -870,6 +886,47 @@ mod page_tests {
             refresh.len(),
         ));
         assert_eq!(colors(), (revision + 1, [1., 0., 1., 1.], background));
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
+    fn a_host_turn_returns_only_scheduling_and_effects_and_reuses_an_idle_frame() {
+        let doc = [
+            76, 79, 79, 77, 4, 0, 4, 0, 5, 99, 111, 117, 110, 116, 12, 115, 99, 114, 101, 101, 110,
+            82, 101, 115, 117, 108, 116, 4, 115, 105, 122, 101, 0, 1, 1, 3, 40, 0, 2, 1, 1, 0, 1,
+            2, 0, 1, 2, 0, 0, 1, 4, 2, 1, 0, 1, 17, 0, 2, 10, 1, 0, 11, 0, 3, 40, 0, 0, 1, 3, 1, 0,
+            0, 7, 0,
+        ];
+        let cfg = packet(list(&[]), list(&[]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let read = |answer: LoomBridgeAnswer| {
+            assert_eq!(answer.state, DONE);
+            let mut bytes = vec![0; answer.length];
+            assert!(loom_bridge_read(answer.id, bytes.as_mut_ptr(), bytes.len()));
+            assert!(loom_bridge_free(answer.id));
+            bytes
+        };
+        let initial = read(loom_page_turn(page.id, std::ptr::null(), 0));
+        assert!(initial.starts_with(b"LPH1"));
+        assert_eq!(&initial[28..], &[0; 6]);
+        let mut handler = vec![5, 4, 0, 0, 0];
+        handler.extend(b"size");
+        let turn = packet(
+            list(&[list(&[int(1), handler, list(&[int(52)])])]),
+            list(&[]),
+        );
+        let next = read(loom_page_turn(page.id, turn.as_ptr(), turn.len()));
+        let mut effects = vec![1, 0, 0, 0, 3, 12, 0, 0, 0];
+        effects.extend(b"screenResult");
+        effects.extend(1u32.to_le_bytes());
+        effects.extend(int(52));
+        assert_eq!(&next[30..], effects);
+        let display = frame(loom_page_frame(page.id));
+        assert_eq!(&display[4..30], &next[4..30]);
+        let mut idle = b"LPI0".to_vec();
+        idle.extend(0f64.to_le_bytes());
+        let idle = loom_page_turn(page.id, idle.as_ptr(), idle.len());
+        assert_eq!((idle.id, idle.length, idle.state), (0, 0, DONE));
         assert!(loom_bridge_free(page.id));
     }
 

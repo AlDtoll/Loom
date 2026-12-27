@@ -4,6 +4,8 @@ Include loom_page.h. Open the compiled document and keep the returned id for the
 
 The host can read page metadata and its bound state slots in one batch after a changed frame. Pass an LPI1 list [includeMetadata, slotIndices] to loom_page_observe. The result starts with LPO1, the u64 frame revision, the typed document metadata or null, then a u32 slot count and one typed value per requested index in request order. Resolve names once with loom_page_schema. This covers host bindings such as widthState, heightState, ready and childPagesState. An observation leaves pending effects and the revision intact.
 
+For a presenter that draws directly from the page handle, use loom_page_turn. A zero-length request reads the current host effects, including opening subscriptions. A nonempty packet advances the page exactly as loom_page_step does. LPH1 carries the same session, revision, resources, motion flag and optional deadline as LPF1, followed immediately by its counted effects. An idle turn returns a successful zero-length answer. Dispatch each batch once, before the next turn.
+
 ## Input
 
 The four-byte magic LPI1 precedes one value. Integers, doubles, lengths and fixed fields use little endian. Each value starts with one byte. Tags 0, 1 and 2 are null, false and true. Tag 3 has a signed 64-bit integer, 4 a binary64 number, 5 a UTF-8 string preceded by its u32 byte length, 6 a u32 count and that many values, and 7 a u32 count and that many pairs of a length-prefixed UTF-8 key and a value. The packet limit is 16 MiB, 262,144 nodes, 64 levels and 1 MiB per string.
