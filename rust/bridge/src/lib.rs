@@ -128,5 +128,6 @@ mod tests {
 }
 
 mod picture;
+pub use picture::with_decoded_picture;
 
 mod picture_layer;

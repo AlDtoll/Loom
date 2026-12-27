@@ -89,3 +89,26 @@ pub(crate) fn draw(
         },
     )
 }
+
+pub fn with_decoded_picture<T>(id: u64, read: impl FnOnce(&PictureBitmap) -> T) -> Option<T> {
+    let bitmap = find::<PictureBitmap>(id)?;
+    Some(read(&bitmap))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_upload_pins_the_bitmap_for_the_duration_of_the_read() {
+        let pixels = [3, 4, 5, 255];
+        let handle = upload(1, 1, 4, Some(&pixels)).id;
+        let read = with_decoded_picture(handle, |bitmap| {
+            assert!(crate::free(handle));
+            assert_eq!(bitmap.bgra(), pixels);
+            bitmap.size()
+        });
+        assert_eq!(read, Some([1, 1]));
+        assert!(with_decoded_picture(handle, |_| ()).is_none());
+    }
+}
