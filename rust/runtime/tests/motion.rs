@@ -319,3 +319,54 @@ fn a_one_sided_element_is_drawn_only_from_its_front() {
     page.scene_at(Stage::at(1.1), VIEWPORT, Grid::default(), &mut scene);
     assert!(draws(&scene, "card") && draws(&scene, "back"));
 }
+
+#[test]
+fn an_animated_insertion_moves_its_neighbours() {
+    let data = bytes(include_str!("fixtures/animated-insert.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut list) = (PageLayout::default(), Display::default());
+    let mut draw = |session: &mut Session<'_>, time: f64| {
+        page.show(session, &mut Cells, VIEWPORT).unwrap();
+        page.display_at(Stage::at(time), VIEWPORT, Grid::default(), &mut list);
+        let scene = list.drawing().unwrap();
+        let last = scene.commands.iter().rev().find_map(|command| match command.step {
+            Step::Fill { shell, .. } => Some(shell.frame.y),
+            _ => None,
+        });
+        let fade = scene.commands.iter().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Opacity(value), .. } => Some(value),
+            _ => None,
+        });
+        (last, fade)
+    };
+    assert_eq!(draw(&mut session, 1.0), (Some(70.0), None));
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    assert_eq!(draw(&mut session, 1.1), (Some(70.0), None));
+    let (y, fade) = draw(&mut session, 1.2);
+    assert!(y.is_some_and(|y| y > 80.0 && y < 110.0));
+    assert!(fade.is_some_and(|fade| fade > 0.2 && fade < 0.8));
+    assert_eq!(draw(&mut session, 1.5), (Some(120.0), None));
+}
+
+#[test]
+fn an_animated_removal_fades_below_the_neighbour_that_follows_it() {
+    let data = bytes(include_str!("fixtures/animated-insert.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    let mut draw = |session: &mut Session<'_>, scene: &mut Scene, time: f64| {
+        page.show(session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), scene);
+    };
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    draw(&mut session, &mut scene, 1.0);
+    draw(&mut session, &mut scene, 2.0);
+    assert!(scene.exits.samples.is_empty() && !scene.exits.sources.is_empty());
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    draw(&mut session, &mut scene, 2.1);
+    draw(&mut session, &mut scene, 2.25);
+    let [leaving] = scene.exits.samples.as_slice() else { panic!("one element leaves") };
+    assert!((leaving.pose.opacity - 0.5).abs() < 1e-6);
+    assert_eq!(leaving.before, Some(scene.commands.len() - 1));
+    draw(&mut session, &mut scene, 2.5);
+    assert!(scene.exits.samples.is_empty());
+}

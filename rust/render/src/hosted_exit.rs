@@ -58,7 +58,7 @@ impl Exits {
             if current.contains(&departure.element.0) {
                 continue;
             }
-            if let Some(exit) = HostedExit::start(departure, frame, now) {
+            if let Some(exit) = HostedExit::start(departure.during(snapshot.layout.update_duration()), frame, now) {
                 if self.active.len() >= MAX_EXITS {
                     return Err(Error::Limit);
                 }

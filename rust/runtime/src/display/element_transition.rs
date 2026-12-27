@@ -26,6 +26,7 @@ pub(crate) struct Entrances {
     styled: Vec<u64>,
     time: f64,
     pub(crate) update_duration: f64,
+    running: f64,
     active: Map<u32, Moving>,
 }
 
@@ -120,6 +121,7 @@ impl PageLayout {
 
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
         let duration = std::mem::take(&mut self.entrances.update_duration);
+        self.entrances.running = duration;
         self.entrances.edits.clear();
         self.entrances.paths.clear();
         let root = self.root();
@@ -189,7 +191,7 @@ impl PageLayout {
 #[derive(Clone)]
 enum ExitStyle {
     Side(std::sync::Arc<str>, Context),
-    Fade(loom_motion::Curve),
+    Fade(Option<loom_motion::Curve>),
 }
 
 #[derive(Clone)]
@@ -220,6 +222,13 @@ impl Departure {
         }
     }
 
+    pub fn during(mut self, update: f64) -> Self {
+        if matches!(self.style, ExitStyle::Fade(None)) && update > 0. {
+            self.style = ExitStyle::Fade(Some(loom_motion::Curve::named("linear", update, 0.)));
+        }
+        self
+    }
+
     pub fn retain<T>(self, visual: T, now: f64) -> Option<loom_motion::retiring::Retired<T>> {
         use loom_motion::retiring::Retired;
         match self.style {
@@ -230,12 +239,16 @@ impl Departure {
                 context,
                 now,
             ),
-            ExitStyle::Fade(curve) => Retired::fading(visual, self.motion, curve, now),
+            ExitStyle::Fade(curve) => Retired::fading(visual, self.motion, curve?, now),
         }
     }
 }
 
 impl PageLayout {
+    pub fn update_duration(&self) -> f64 {
+        self.entrances.running
+    }
+
     pub fn departure(&self, instance: usize, removed_root: usize, animation: f64) -> Option<Departure> {
         let (e, root) = (self.element(instance)?, self.element(removed_root)?);
         let mut explicit = None;
@@ -285,7 +298,10 @@ impl PageLayout {
                 .and_then(|fx| fx.motions.as_ref())
                 .and_then(|m| m.curve)
                 .filter(|_| explicit_fade);
-            let curve = own.or_else(|| (animation > 0.).then(|| loom_motion::Curve::named("linear", animation, 0.)))?;
+            let curve = own.or_else(|| (animation > 0.).then(|| loom_motion::Curve::named("linear", animation, 0.)));
+            if curve.is_none() && !self.animates {
+                return None;
+            }
             (root, ExitStyle::Fade(curve), false, false)
         };
         Some(Departure {

@@ -139,7 +139,7 @@ pub(super) fn page(
         flat: false,
         mixing: false,
     };
-    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))?;
+    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), None, |batch, range| painter.walk(batch, range, canvas))?;
     if batch.hosted_depth == 0 {
         for (drawn, &(_, picture)) in painter.departing.iter().zip(frame.resources.departing_before()) {
             if !*drawn {

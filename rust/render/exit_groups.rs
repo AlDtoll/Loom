@@ -59,53 +59,58 @@ pub(super) fn walk(
     batch: &mut Batch<'_>,
     scene: &drawing::Scene,
     scope: Range<usize>,
+    host: Option<u32>,
     mut draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut cursor = scope.start;
-    if batch.hosted_depth == 0 {
-        for source in scene
-            .exits
-            .sources
-            .iter()
-            .filter(|s| s.scope == scope.start)
-        {
-            if source.start < cursor || source.start >= source.end || source.end > scope.end {
+    if batch.hosted_depth != 0 {
+        return draw(batch, scope);
+    }
+    let sources = || scene.exits.sources.iter().filter(|source| source.scope == scope.start);
+    let ghosts = batch.previous;
+    let mut cuts = vec![scope.start, scope.end];
+    for source in sources() {
+        if source.start < scope.start || source.start >= source.end || source.end > scope.end {
+            return Err(Error::Group);
+        }
+        cuts.extend([source.start, source.end]);
+        for (range, _) in &source.fades {
+            if range.start < source.start || range.end > source.end || range.is_empty() {
                 return Err(Error::Group);
             }
-            draw(batch, cursor..source.start)?;
-            let start = stage(|s| s.frame.items.len());
-            let base = batch.lenses.len();
-            let mut fades = Vec::new();
-            let mut at = source.start;
-            for (range, track) in &source.fades {
-                if range.start < at || range.end > source.end || range.is_empty() {
-                    return Err(Error::Group);
-                }
-                draw(batch, at..range.start)?;
-                let first = stage(|s| s.frame.items.len());
-                draw(batch, range.clone())?;
-                let last = stage(|s| s.frame.items.len());
-                fades.push((first..last, track.clone()));
-                at = range.end;
-            }
-            draw(batch, at..source.end)?;
-            let end = stage(|s| s.frame.items.len());
-            if end > start {
-                batch.sources.push(Source {
-                    lenses: batch.lenses[base..]
-                        .iter()
-                        .filter(|(idx, _)| *idx < end)
-                        .cloned()
-                        .collect(),
-                    id: source.id,
-                    items: start..end,
-                    fades,
-                });
-            }
-            cursor = source.end;
+            cuts.extend([range.start, range.end]);
         }
     }
-    draw(batch, cursor..scope.end)
+    if ghosts.is_some() {
+        let places = scene.exits.samples.iter().filter(|sample| sample.host == host);
+        cuts.extend(places.filter_map(|sample| sample.before).filter(|at| scope.contains(at)));
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let base = batch.lenses.len();
+    let mut items = Vec::with_capacity(cuts.len());
+    for (index, &cut) in cuts.iter().enumerate() {
+        if let Some(ghosts) = ghosts {
+            ghosts.draw(scene, batch, false, host, Some(cut))?;
+        }
+        items.push(stage(|s| s.frame.items.len()));
+        if let Some(&next) = cuts.get(index + 1) {
+            draw(batch, cut..next)?;
+        }
+    }
+    let item = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| items.get(at)).copied().ok_or(Error::Group);
+    for source in sources() {
+        let (start, end) = (item(source.start)?, item(source.end)?);
+        if end <= start {
+            continue;
+        }
+        let mut fades = Vec::with_capacity(source.fades.len());
+        for (range, track) in &source.fades {
+            fades.push((item(range.start)?..item(range.end)?, track.clone()));
+        }
+        let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
+        batch.sources.push(Source { lenses, id: source.id, items: start..end, fades });
+    }
+    Ok(())
 }
 
 pub(super) fn clipped(
@@ -116,11 +121,11 @@ pub(super) fn clipped(
     draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0) {
-        groups.draw(scene, batch, true, Some(element))?;
-        walk(batch, scene, body, draw)?;
-        groups.draw(scene, batch, false, Some(element))
+        groups.draw(scene, batch, true, Some(element), None)?;
+        walk(batch, scene, body, Some(element), draw)?;
+        groups.draw(scene, batch, false, Some(element), None)
     } else {
-        walk(batch, scene, body, draw)
+        walk(batch, scene, body, Some(element), draw)
     }
 }
 
@@ -149,9 +154,9 @@ impl Groups {
         let Some(scene) = frame.display.drawing() else {
             return runtime_batch::submit(frame, batch, clip);
         };
-        self.draw(scene, batch, true, None)?;
+        self.draw(scene, batch, true, None, None)?;
         runtime_batch::submit(frame, batch, clip)?;
-        self.draw(scene, batch, false, None)
+        self.draw(scene, batch, false, None, None)
     }
 
     fn draw(
@@ -160,12 +165,13 @@ impl Groups {
         batch: &mut Batch<'_>,
         sinks: bool,
         host: Option<u32>,
+        before: Option<usize>,
     ) -> Result<(), Error> {
         for sample in scene
             .exits
             .samples
             .iter()
-            .filter(|s| s.sinks == sinks && s.host == host)
+            .filter(|s| s.sinks == sinks && s.host == host && s.before == before)
         {
             let pose = sample.pose;
             let rect = sample.frame;

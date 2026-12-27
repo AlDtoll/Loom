@@ -205,6 +205,7 @@ pub struct PageLayout {
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
+    pub(crate) animates: bool,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
     pub(crate) game_queries: Option<crate::host::GameLink>,
     pub(crate) physics_trust: crate::model::Trust,
@@ -277,6 +278,7 @@ impl Default for PageLayout {
             entrances: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
+            animates: false,
             sprite_notes: Vec::new(),
             game_queries: None,
             physics_trust: crate::model::Trust::Untrusted,
@@ -1050,6 +1052,7 @@ impl PageLayout {
                 self.structural_animation = duration;
             }
             self.pictures = session.document().vectors().len();
+            self.animates = session.document().program.operations.iter().any(|op| matches!(op, crate::document::ActionOp::Animate(..)));
         }
         let instances = session.instances();
         let all = self.dirty.all;

@@ -14,8 +14,19 @@ use std::{ops::Range, sync::Arc};
 mod memory;
 
 const LIMIT: usize = 512;
+const TRAIL: usize = 64;
 
 type Host = Option<(u32, u64)>;
+
+type Followers = Arc<[(u32, u64)]>;
+
+struct Place {
+    scope: usize,
+    host: Option<u32>,
+    start: usize,
+    element: u32,
+    id: u64,
+}
 
 pub struct Source {
     pub scope: usize,
@@ -40,13 +51,16 @@ pub struct Sample {
     pub frame: Frame,
     pub pose: Pose,
     pub sinks: bool,
+    pub before: Option<usize>,
 }
 
 #[derive(Default)]
 pub struct ExitGroups {
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
-    active: Vec<HostedExit<(u32, Frame, bool, Host, Option<ExitScale>, Host)>>,
+    active: Vec<HostedExit<(u32, Frame, bool, Host, Option<ExitScale>, Host, Followers)>>,
+    places: Vec<Place>,
+    trails: Vec<Followers>,
     screen: Option<(InstanceId, Size, Grid)>,
     time: f64,
     memory: memory::Memory,
@@ -54,7 +68,7 @@ pub struct ExitGroups {
 
 impl PageLayout {
     pub(crate) fn has_exit_styles(&self) -> bool {
-        !self.entrances.styles.is_empty() || self.structural_animation > 0.
+        !self.entrances.styles.is_empty() || self.structural_animation > 0. || self.animates
     }
 
     fn exit_scale(&self, command: &Command, element: u32, time: f64) -> Option<ExitScale> {
@@ -111,22 +125,33 @@ impl PageLayout {
     }
 
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
-        let mut owner = None;
-        let mut conditional = None;
-        let mut child = None;
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
-            if self.entrances.has_style(e) {
-                owner = Some(e);
+            if self.entrances.has_style(e) || self.leaves_alone(e) {
+                return Some(e);
             }
-            let node = self.layout.tree.n(e);
-            if !node.kind.transparent() {
-                child = Some(e);
-            } else if node.kind == Kind::Conditional && self.structural_animation > 0. {
-                conditional = child;
-            }
-            e = node.parent;
+            e = self.layout.tree.n(e).parent;
         }
-        owner.or(conditional)
+        None
+    }
+
+    fn leaves_alone(&self, e: u32) -> bool {
+        let tree = &self.layout.tree;
+        if tree.n(e).kind.transparent() || self.structural_animation <= 0. && !self.animates {
+            return false;
+        }
+        let mut at = tree.n(e).parent;
+        let mut found = false;
+        while at != NIL {
+            let kind = tree.n(at).kind;
+            if !kind.transparent() {
+                let lists = matches!(kind, Kind::List | Kind::HList);
+                let swaps = matches!(self.watched.get(&at), Some(super::super::Watched::Children { .. }));
+                return found && !lists && !swaps;
+            }
+            found |= kind == Kind::Conditional || self.animates && kind == Kind::ForEach;
+            at = tree.n(at).parent;
+        }
+        found
     }
 
     fn shown_frame(&self, element: u32) -> Frame {
@@ -177,10 +202,12 @@ impl ExitGroups {
         wake: &mut Option<f64>,
     ) {
         self.samples.clear();
+        self.trails.clear();
         let Some(stage) =
             stage.filter(|s| s.time.is_finite() && !s.reduces_motion && page.root() != NIL)
         else {
             self.sources.clear();
+            self.places.clear();
             self.active.clear();
             self.screen = None;
             return;
@@ -194,6 +221,8 @@ impl ExitGroups {
         self.time = now;
         self.screen = screen;
         let changed = self.memory.begin(page, &mut self.sources);
+        let places = std::mem::take(&mut self.places);
+        let update = page.update_duration();
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             if self.active.len() >= LIMIT
                 || page.present(source.element, source.id)
@@ -208,8 +237,9 @@ impl ExitGroups {
                 source.host,
                 source.scale.take(),
                 source.parent,
+                followers(&places, source),
             );
-            if let Some(exit) = HostedExit::start(source.departure.as_ref().clone(), data, now) {
+            if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(update), data, now) {
                 self.active.push(exit);
             }
         }
@@ -218,7 +248,7 @@ impl ExitGroups {
             let mut gone = true;
             exit.sample(
                 now,
-                |&(element, frame, sinks, host, ref zoom, owner), pose| {
+                |&(element, frame, sinks, host, ref zoom, owner, ref trail), pose| {
                     gone = !page.present(element, id)
                         && owner.is_none_or(|(parent, key)| page.present(parent, key))
                         && host.is_none_or(|(parent, key)| page.present(parent, key));
@@ -231,7 +261,9 @@ impl ExitGroups {
                             frame,
                             pose,
                             sinks,
+                            before: None,
                         });
+                        self.trails.push(trail.clone());
                     }
                 },
             ) && gone
@@ -243,6 +275,7 @@ impl ExitGroups {
             return;
         }
         let mut pending = Vec::new();
+        let (mut chain, mut open) = (Vec::new(), Vec::<(u32, Option<usize>)>::new());
         let mut scope = (0, commands.len(), None);
         loop {
             let (first, end, host) = scope;
@@ -267,60 +300,90 @@ impl ExitGroups {
                     let parent = command.element;
                     pending.push((start + 1, at, Some((parent, page.identity(parent).0))));
                 }
-                let Some(element) = self.memory.owner(page, command.element, host) else {
+                if self.places.last().is_none_or(|last| last.scope != first || last.element != command.element) {
+                    let (element, id) = (command.element, page.identity(command.element).0);
+                    self.places.push(Place { scope: first, host: host.map(|(e, _)| e), start, element, id });
+                }
+                chain.clear();
+                let mut from = command.element;
+                while let Some(owner) = self.memory.owner(page, from, host) {
+                    chain.push(owner);
+                    from = page.layout.tree.n(owner).parent;
+                    if from == NIL {
+                        break;
+                    }
+                }
+                if chain.is_empty() {
+                    open.clear();
                     continue;
-                };
+                }
                 let fade = commands
                     .get(start..at)
                     .and_then(|steps| page.exit_fade(steps, now))
                     .map(|fade| (start..at, fade));
-                if let Some(last) = self.sources.last_mut()
-                    && last.scope == first
-                    && last.element == element
-                    && last.end == start
-                {
-                    last.end = at;
-                    last.fades.extend(fade);
-                    continue;
+                let kept = open.iter().zip(chain.iter().rev()).take_while(|((element, _), owner)| element == *owner).count();
+                open.truncate(kept);
+                for (_, source) in &open {
+                    if let Some(source) = source.and_then(|index| self.sources.get_mut(index)) {
+                        source.end = at;
+                        source.fades.extend(fade.clone());
+                    }
                 }
-                if self.sources.len() >= LIMIT {
-                    break;
-                }
-                let node = page.layout.tree.n(element);
-                let frame = page.shown_frame(element);
-                if matches!(node.kind, Kind::Media) {
-                    continue;
-                }
-                let Some(i) = page.instance(element).map(|i| i as usize) else {
-                    continue;
-                };
-                let duration = if page.entrances.has_style(element) {
-                    0.
-                } else {
-                    page.structural_animation
-                };
-                if let Some(departure) = self.memory.departure(page, element, i, duration, self.sources.len()) {
-                    self.sources.push(Source {
-                        scale: page.exit_scale(command, element, now),
-                        scope: first,
-                        host,
-                        parent: page
-                            .layout
-                            .tree
-                            .host(element)
-                            .map(|e| (e, page.identity(e).0)),
-                        fades: fade.into_iter().collect(),
-                        id: departure.element.0,
-                        start,
-                        end: at,
-                        element,
-                        frame,
-                        departure,
-                    });
+                for &element in chain.iter().rev().skip(kept) {
+                    let index = self.source(page, element, command, (first, host), start..at, now);
+                    if let Some(source) = index.and_then(|index| self.sources.get_mut(index)) {
+                        source.fades.extend(fade.clone());
+                    }
+                    open.push((element, index));
                 }
             }
+            open.clear();
             let Some(next) = pending.pop() else { break };
             scope = next;
         }
+        for (sample, trail) in self.samples.iter_mut().zip(&self.trails).filter(|(sample, _)| !sample.sinks) {
+            sample.before = trail.iter().find_map(|&(element, id)| {
+                let place = self.places.iter().find(|place| place.host == sample.host && place.element == element && place.id == id)?;
+                Some(place.start)
+            });
+        }
     }
+
+    fn source(
+        &mut self,
+        page: &PageLayout,
+        element: u32,
+        command: &Command,
+        (scope, host): (usize, Host),
+        range: Range<usize>,
+        now: f64,
+    ) -> Option<usize> {
+        let node = page.layout.tree.n(element);
+        if self.sources.len() >= LIMIT || matches!(node.kind, Kind::Media) {
+            return None;
+        }
+        let instance = page.instance(element)? as usize;
+        let duration = if page.entrances.has_style(element) { 0. } else { page.structural_animation };
+        let index = self.sources.len();
+        let departure = self.memory.departure(page, element, instance, duration, index)?;
+        self.sources.push(Source {
+            scale: page.exit_scale(command, element, now),
+            scope,
+            host,
+            parent: page.layout.tree.host(element).map(|e| (e, page.identity(e).0)),
+            fades: Vec::new(),
+            id: departure.element.0,
+            start: range.start,
+            end: range.end,
+            element,
+            frame: page.shown_frame(element),
+            departure,
+        });
+        Some(index)
+    }
+}
+
+fn followers(places: &[Place], source: &Source) -> Followers {
+    let after = places.iter().filter(|place| place.scope == source.scope && place.start >= source.end);
+    after.take(TRAIL).map(|place| (place.element, place.id)).collect()
 }
