@@ -512,3 +512,46 @@ Scene3D(shadows: false) {
         assert_eq!(instance.mesh.vertices()[0].normal, [0., 0., 1.]);
     }
 }
+
+#[test]
+fn terrain_tiles_keep_their_indices_and_centered_grid() {
+    let document = compile(
+        r##"
+Scene3D(shadows: false) {
+    Terrain(size: [40,40], cell: 0.5, height: .noise(seed: 11, amplitude: 0.8, scale: 3, octaves: 3), colors: [[0,"#304756"],[0.5,"#486b67"],[0.8,"#849475"]])
+}.frame(width: 64, height: 64)
+"##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let mesh = &frame.picture.instances[0].mesh;
+    assert_eq!(mesh.indices().len(), 40 * 40 * 6);
+    let points = mesh.vertices();
+    assert!(
+        points
+            .iter()
+            .any(|p| p.position[0] == -10. && p.position[2] == -10.)
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| p.position[0] == 10. && p.position[2] == 10.)
+    );
+    assert!(
+        points
+            .iter()
+            .any(|p| p.position[1] != 0. && p.color != u32::MAX)
+    );
+}

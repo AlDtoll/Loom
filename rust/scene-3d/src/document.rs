@@ -1,5 +1,6 @@
 mod geometry;
 mod navigation;
+mod terrain;
 use super::*;
 use loom_runtime::layout::style::key;
 use loom_runtime::model::Value;
@@ -491,7 +492,7 @@ impl DocumentScene {
         let color = r.color(r.get("color"), u32::MAX);
         let custom = r.text("kind") == Some("mesh")
             && !matches!(r.get("geometry"), None | Some(Value::Null));
-        if !custom && r.text("kind") != Some("voxels") {
+        if !custom && !matches!(r.text("kind"), Some("voxels" | "terrain")) {
             self.release_mesh(element.key);
         }
         match r.text("kind").unwrap_or("group") {
@@ -528,11 +529,19 @@ impl DocumentScene {
                     );
                 }
             }
-            kind @ ("voxels" | "mesh") => {
+            kind @ ("voxels" | "mesh" | "terrain") => {
                 let geometry = if kind == "voxels" {
                     self.voxel(
                         element.key,
                         Record::new(r.values, r.get("model").unwrap_or(Value::Null)),
+                    )
+                } else if kind == "terrain" {
+                    let terrain = Record::new(r.values, r.get("terrain").unwrap_or(Value::Null));
+                    let mesh = terrain::terrain(terrain, self.trust)
+                        .ok_or(DocumentError::InvalidGeometry)?;
+                    Some(
+                        self.upload(element.key, mesh)
+                            .ok_or(DocumentError::InvalidGeometry)?,
                     )
                 } else if custom {
                     geometry::custom(r).and_then(|data| self.upload(element.key, data))
