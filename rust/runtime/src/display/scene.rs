@@ -906,7 +906,7 @@ impl Traversal<'_> {
                 pen.open(Effect::Replicate { copies, frame });
                 next = all_source();
             }
-            if !transparent && self.holds_cut(e, 0) {
+            if !transparent && self.effects.has_cuts() && self.holds_cut(e, 0) {
                 pen.open(Effect::Composite(crossing(frame, clip)));
             }
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
@@ -1389,4 +1389,5 @@ fn stroke(effects: &Effects, width: f64, color: Rgba, dash: TableRange) -> Strok
     Stroke { width, color, dash, phase: line.phase, trim: line.trim, cap: line.cap, join: line.join }
 }
 
-pub(crate) type EffectTable = crate::hashing::Map<u32, Arc<Effects>>;
+mod effect_table;
+pub(crate) use effect_table::EffectTable;
