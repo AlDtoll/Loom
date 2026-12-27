@@ -49,7 +49,7 @@ extension LoomTextEditor {
             if let pending = pendingDrag {
                 pendingDrag = nil
                 pendingUpstream = hitIsUpstream(location(of: pending.event), pending.index)
-                moveHead(to: pending.index, extending: false)
+                move(pending.index, extending: false)
             }
             LoomDragScroll.timer = nil
             dragOrigin = nil
@@ -82,7 +82,7 @@ extension LoomTextEditor {
             }
             dragOrigin = NSRange(location: extending ? anchor : index, length: 0)
             if !extending { pendingUpstream = hitIsUpstream(point, index) }
-            moveHead(to: index, extending: extending)
+            move(index, extending: extending)
         }
     }
 
@@ -97,11 +97,7 @@ extension LoomTextEditor {
         let start = min(origin.location, target.location)
         let end = max(NSMaxRange(origin), NSMaxRange(target))
         (anchor, head) = target.location < origin.location ? (end, start) : (start, end)
-        applySelectionFilter(from: origin)
-        verticalGoal = nil
-        closeUndoGroup()
-        updateTypingAttributes()
-        selectionDidChange()
+        finishSelection(from: origin, user: true)
     }
 
     func setFocused(_ value: Bool) {
