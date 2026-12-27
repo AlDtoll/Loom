@@ -833,6 +833,11 @@ impl Report {
                                     return Err("invalid time".into());
                                 };
                                 host.advance(s, &reader, end * 1000.0, &pure)?;
+                                if capture.is_some() {
+                                    let prior = s.effects().len();
+                                    s.advance_scene(end).map_err(|e| format!("scene clock: {e:?}"))?;
+                                    host.collect_from(s, &reader, prior)?;
+                                }
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
                             _ => {}

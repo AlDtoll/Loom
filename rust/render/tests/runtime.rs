@@ -875,3 +875,71 @@ fn an_idle_parent_observes_child_frames_assets_replacement_and_removal() {
     let removed = clock.apply(moved, &[]).unwrap();
     assert_ne!(replaced.resources, removed.resources);
 }
+
+#[test]
+fn primary_scene_answers_world_queries_and_ticks_before_the_next_layout() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let libraries = Libraries::standard();
+    let source = r#"
+import g3d
+state x = 0
+state elapsed = 0
+state countTicks = 0
+on tick(dt) {
+    x = g3d.position("cube")[0]
+    elapsed = g3d.time()
+    countTicks += 1
+}
+Scene3D(shadows: false) {
+    Mesh(.box).position([2, 0, 0]).id("cube")
+}.frame(width: 64, height: 64)
+"#;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface {
+        viewport: Size {
+            width: 64.,
+            height: 64.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes
+        .prepare_frame(&page.snapshot().unwrap(), 1., true)
+        .unwrap();
+    assert_eq!(scenes.images().len(), 1);
+    for (now, ticks, time) in [
+        (0., 0., 0.),
+        (1. / 120., 0., 0.),
+        (1. / 60., 1., 0.0167),
+        (1. / 60., 1., 0.0167),
+        (2. / 60., 2., 0.0333),
+    ] {
+        let frame = page
+            .step(&[], &[], Surface { now, ..surface }, &mut Lines)
+            .unwrap();
+        let state = frame.session.state();
+        let number = |index: usize| frame.session.values().double(state[index]).unwrap();
+        assert_eq!(number(2), ticks);
+        assert_eq!(number(1), time);
+        assert_eq!(number(0), if ticks == 0. { 0. } else { 2. });
+        scenes.prepare_frame(&frame, 1., true).unwrap();
+    }
+}

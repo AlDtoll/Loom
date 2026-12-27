@@ -476,6 +476,9 @@ impl<'doc> Page<'doc> {
             .map(|state| state.controls.capture_instances(self.session.instances()));
         let prior = self.session.revision();
         self.session.step(events)?;
+        if surface.now > self.surface.now {
+            self.session.advance_scene(surface.now)?;
+        }
         self.pager_turns.clear();
         let mut changed = prior != self.session.revision()
             || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
