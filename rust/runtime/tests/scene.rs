@@ -440,3 +440,27 @@ fn visible_sweeps_follow_frame_time_and_stop_requesting_frames_after_removal() {
     assert_eq!(scene.wake,None);
     assert!(!render(&mut page,2.,&mut scene));
 }
+
+#[test]
+fn chart_plot_emits_series_paths_and_pie_sectors_in_the_chart_frame() {
+    use loom_runtime::display::{ChartMark, ChartPlot, ChartStage};
+    use loom_runtime::model::Frame;
+    let mut plot = ChartPlot::default();
+    for (fixture, pie) in [(include_str!("fixtures/chart-series.txt"), false), (include_str!("fixtures/chart-selection.txt"), true)] {
+        let bytes = hex_bytes(fixture);
+        let page = Page::open(&bytes);
+        let source=page.scene.commands.iter().find_map(|c|c.chart(&page.session,&page.layout).unwrap()).unwrap();
+        let data=source.data(9).unwrap();
+        let mut settings=source.selection(&data).unwrap();
+        let bounds=Frame{x:12.,y:10.,width:300.,height:200.};
+        let mut count=0;
+        plot.draw(&data,source.kind,&settings,bounds,2.,|frame,mark|{
+            count+=1;
+            assert_eq!(frame,Frame{x:28.,y:50.,width:268.,height:125.});
+            assert_eq!(matches!(mark,ChartMark::Pie(_)),pie);
+        }).unwrap();
+        assert_eq!(count,1);
+        settings.stage=ChartStage::Skeleton;
+        plot.draw(&data,source.kind,&settings,bounds,2.,|_,_|panic!("skeleton has no plot")).unwrap();
+    }
+}
