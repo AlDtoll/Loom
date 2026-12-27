@@ -5,6 +5,14 @@ use super::{
 use loom_render::geometry::Affine;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 
+struct TextClip;
+
+impl Drop for TextClip {
+    fn drop(&mut self) {
+        host::loom_clip_pop();
+    }
+}
+
 pub(super) fn submit(
     frame: RuntimeFrame<'_>,
     batch: &mut Batch<'_>,
@@ -228,6 +236,16 @@ pub(super) fn draw(
                 color,
                 align,
             } => {
+                let _text_clip = if let Some(clip) = resources.text_clip(layer)? {
+                    if clip.width <= 0. || clip.height <= 0. {
+                        continue;
+                    }
+                    let [x, y, w, h] = placement(exact.map_or(clip, |t| t.bounds(clip)));
+                    host::loom_clip_push(x, y, w, h);
+                    Some(TextClip)
+                } else {
+                    None
+                };
                 if let Some(quote) = resources.text_quote(layer)? {
                     batch.spend(3)?;
                     let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {

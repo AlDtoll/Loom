@@ -122,6 +122,11 @@ impl Bindings for Prepared<'_> {
         range.slice(self.lines).ok_or(Error::Index)
     }
 
+    fn text_clip(&self, layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(None) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.clip(layer)
+    }
     fn text_backgrounds(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
         if rows.revision() != Some(expected) { return Err(Error::Resource); }

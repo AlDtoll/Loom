@@ -52,6 +52,9 @@ pub trait Bindings {
     ) -> Result<&[TextLine], Error> {
         Err(Error::Resource)
     }
+    fn text_clip(&self, _layer: &DisplayLayer) -> Result<Option<crate::Frame>, Error> {
+        Ok(None)
+    }
     fn text_backgrounds(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
         Ok(&[])
     }
