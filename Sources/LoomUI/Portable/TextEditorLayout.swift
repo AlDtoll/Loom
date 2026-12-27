@@ -66,6 +66,8 @@ protocol TextEditorLayout: AnyObject {
 extension TextEditorLayout {
     var linePadding: CGFloat { 0 }
 
+    func boxes(of range: NSRange) -> [CGRect]? { nil }
+
     func emptyLine(_ attributes: [NSAttributedString.Key: Any]) -> LoomEmptyLine {
         let style = TextEditorParagraphStyle(attributes[.paragraphStyle])
         return LoomEmptyLine(edge: style.edge, indent: style.firstIndent, padding: linePadding, width: width)
@@ -89,8 +91,4 @@ extension TextEditorLayout {
         }
         return found
     }
-}
-
-extension TextEditorLayout {
-    func boxes(of range: NSRange) -> [CGRect]? { nil }
 }

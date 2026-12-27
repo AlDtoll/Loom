@@ -175,6 +175,8 @@ final class TextEditorTypesetLine {
         return (placed(caret.primary), placed(caret.secondary))
     }
 
+    var containsRightToLeft: Bool { shaped?.containsRightToLeft == true }
+
     var rightToLeftRuns: [NSRange] { shaped?.directionRuns.filter(\.isRightToLeft).map { $0.range.moved(-offset) } ?? [] }
 
     private static func place(_ x: CGFloat, shift: CGFloat, gaps: (starts: [CGFloat], width: CGFloat)) -> CGFloat {

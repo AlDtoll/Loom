@@ -256,13 +256,9 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     }
 
     func boxes(of range: NSRange) -> [CGRect]? {
-        var boxes: [CGRect] = []
-        enumerate(range) { place, part in
-            let (line, _, _, top) = place
-            let used = line.frame.used
-            boxes += line.cells.filter { NSIntersectionRange($0.range, part).length > 0 }.map { CGRect(x: $0.minX, y: used.minY + top, width: $0.maxX - $0.minX, height: used.height) }
-        }
-        return boxes
+        guard let (line, _, start, top) = place(at: range.location), line.containsRightToLeft else { return nil }
+        let used = line.frame.used.offsetBy(dx: 0, dy: top), part = range.moved(-start)
+        return line.cells.filter { NSIntersectionRange($0.range, part).length > 0 }.map { CGRect(x: $0.minX, y: used.minY, width: $0.maxX - $0.minX, height: used.height) }
     }
 
     func glyphOrigin(at character: Int) -> CGPoint {

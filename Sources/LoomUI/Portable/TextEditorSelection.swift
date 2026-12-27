@@ -331,14 +331,13 @@ extension LoomTextEditor {
         let text = characters
         var paragraphEnd = 0
         var rightToLeft = false
-        let mixes = text.substring(with: text.paragraphRange(for: range)).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript)
         var rects = lines.segments(of: range).flatMap { segment -> [CGRect] in
             let line = segment.line
             if segment.continues, segment.range.location >= paragraphEnd {
                 paragraphEnd = NSMaxRange(text.paragraphRange(for: NSRange(location: segment.range.location, length: 0)))
                 rightToLeft = isRightToLeftParagraph(at: segment.range.location)
             }
-            let boxes = mixes ? lines.boxes(of: segment.range) : nil
+            let boxes = lines.boxes(of: segment.range)
             var parts = boxes ?? [segment.bounds]
             if segment.continues {
                 let content = boxes == nil ? segment.bounds : lines.frame(of: lines.line(at: segment.range.location).range) ?? segment.bounds
