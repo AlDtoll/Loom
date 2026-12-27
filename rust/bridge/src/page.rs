@@ -472,6 +472,30 @@ pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
     })
 }
 
+pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
+    bytes(|| {
+        packet(request?, |input| {
+            let &[Input::Bool(metadata), slots] = list(input)? else {
+                return None;
+            };
+            let slots = list(slots)?;
+            with_page_snapshot(id, |snapshot| {
+                let session = snapshot.session;
+                let values = session.values();
+                let mut w = frame::Writer(b"LPO1".to_vec());
+                w.put(&snapshot.revision.to_le_bytes())?;
+                let meta = metadata.then_some(session.document().meta).flatten();
+                w.value(values, meta.unwrap_or(loom_runtime::model::Value::Null), 0)?;
+                w.count(slots.len())?;
+                for &slot in slots {
+                    w.value(values, *session.state().get(integer::<usize>(slot)?)?, 0)?;
+                }
+                Some(w.0)
+            })?
+        })
+    })
+}
+
 pub(crate) fn accessibility(id: u64) -> LoomBridgeAnswer {
     bytes(|| with_page_snapshot(id, |snapshot| frame::accessibility(snapshot)).flatten())
 }

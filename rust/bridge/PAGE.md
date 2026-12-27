@@ -2,6 +2,8 @@
 
 Include loom_page.h. Open the compiled document and keep the returned id for the window. Trust codes 0, 1 and 2 select untrusted, user and bundled app documents. The host chooses the trust level and grants library access. Use loom_page_frame to read the opening frame. Each loom_page_step applies the event batch in order, scrolls and returns the resulting frame. Copy a frame with loom_bridge_read and release its id with loom_bridge_free. Release the page id when the window closes. A successful step with id and length zero reuses the preceding frame. A malformed command packet returns REFUSED before the turn. A failed running turn retires the page.
 
+The host can read page metadata and its bound state slots in one batch after a changed frame. Pass an LPI1 list [includeMetadata, slotIndices] to loom_page_observe. The result starts with LPO1, the u64 frame revision, the typed document metadata or null, then a u32 slot count and one typed value per requested index in request order. Resolve names once with loom_page_schema. This covers host bindings such as widthState, heightState, ready and childPagesState. An observation leaves pending effects and the revision intact.
+
 ## Input
 
 The four-byte magic LPI1 precedes one value. Integers, doubles, lengths and fixed fields use little endian. Each value starts with one byte. Tags 0, 1 and 2 are null, false and true. Tag 3 has a signed 64-bit integer, 4 a binary64 number, 5 a UTF-8 string preceded by its u32 byte length, 6 a u32 count and that many values, and 7 a u32 count and that many pairs of a length-prefixed UTF-8 key and a value. The packet limit is 16 MiB, 262,144 nodes, 64 levels and 1 MiB per string.
