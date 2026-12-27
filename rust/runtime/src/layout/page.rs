@@ -71,6 +71,7 @@ pub(crate) fn input<'a>(values: Values<'a>, value: Value) -> Result<Input<'a>> {
 pub(super) struct Learned {
     pub facts: RowFacts,
     edit: Option<Edit>,
+    in_place: bool,
     revision: u64,
     version: u64,
 }
@@ -231,6 +232,7 @@ pub struct PageLayout {
     pub(crate) matching: crate::display::Matches,
     pub(crate) tilts: crate::display::pointer_tilt::Tilts,
     pub(crate) cubes: crate::display::Cubes,
+    pub(crate) tabs: crate::display::Tabs,
     pub(crate) step_scales: crate::display::StepScales,
     pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
@@ -316,6 +318,7 @@ impl Default for PageLayout {
             matching: Default::default(),
             tilts: Default::default(),
             cubes: Default::default(),
+            tabs: Default::default(),
             step_scales: Default::default(),
             counters: Default::default(),
             image_fades: Default::default(),
@@ -1124,6 +1127,7 @@ impl PageLayout {
             let mut known = self.facts.remove(&id);
             let edits = session.row_edits(id)?;
             let (edit, covering) = edits.unzip();
+            let in_place = session.is_edited_in_place(id);
             if let Some(edit) = edit
                 && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty() || session.animation_ms() > 0)
                 && self.entrances.observes()
@@ -1137,7 +1141,8 @@ impl PageLayout {
                 if changed || !edit.is_none_or(Edit::is_nothing) {
                     self.versions += 1;
                     self.relearned = true;
-                    (known.edit, known.version) = (edit, self.versions);
+                    (known.in_place, known.version) = (in_place, self.versions);
+                    known.edit = if in_place { covering } else { edit };
                 }
             }
             let learned = match known {
@@ -1145,7 +1150,7 @@ impl PageLayout {
                 None => {
                     self.versions += 1;
                     self.relearned = true;
-                    Learned { facts: session.row_facts(id)?, edit, revision, version: self.versions }
+                    Learned { facts: session.row_facts(id)?, edit, in_place: false, revision, version: self.versions }
                 }
             };
             self.facts.insert(id, learned);
@@ -1191,6 +1196,7 @@ impl PageLayout {
         let doc_tag = (doc.tree.nodes.len(), doc.tree.properties.len(), doc.vectors().len());
         if self.templates.sync_doc(&mut self.layout.tree, doc_tag) || self.revision == 0 {
             self.doc_has_targets = super::geometry::has_target_bindings(&doc.tree.properties);
+            self.matching.configure(&doc.tree.properties);
         }
         self.templates.sync_limits(&mut self.layout.tree, self.limits);
         if self.revision == 0 || self.const_inks_gen != self.theme.generation() {
@@ -1801,7 +1807,8 @@ impl PageLayout {
             }
             let tree = &mut self.layout.tree;
             let edit = learned.and_then(|learned| learned.edit);
-            tree.rows_mut(e).follow(known, keys, count, edit, hint);
+            let in_place = learned.is_some_and(|learned| learned.in_place);
+            tree.rows_mut(e).follow(known, keys, count, edit, in_place, hint);
             known.clear();
             known.extend_from_slice(keys);
         }
@@ -2001,8 +2008,9 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         if tree.n(e).kind == Kind::TextField {
             let (instance, props) = self.properties(e);
+            let (bound, _) = content(self.session.values(), Kind::TextField, props).ok()?;
             return crate::controls::field_label::measure_field(
-                self.session, instance, props, max_width, tree.style(e).padding, self.host,
+                self.session, instance, props, bound, max_width, tree.style(e).padding, self.host,
             );
         }
         let (_, props) = self.properties(e);

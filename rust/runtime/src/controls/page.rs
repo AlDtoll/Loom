@@ -324,7 +324,21 @@ impl ControlPage {
                 target.control.busy |= self.targets[parent as usize].control.busy;
             }
             let pose = page.pose(e);
-            if pose != crate::display::Pose::default() && !node.transparent {
+            let effects = (!node.transparent).then(|| page.effects.get(&e)).flatten();
+            let own_matrix = effects.and_then(|fx| fx.matrix.as_deref()).copied();
+            let look = effects
+                .and_then(|fx| fx.tilt.as_deref())
+                .map(|tilt| {
+                    page.tilts
+                        .look(e, tilt, [n.frame.width, n.frame.height], page.layout.scale.max(1.))
+                });
+            if look.as_ref().is_some_and(|look| !look.is_visible) {
+                node.hidden = true;
+            }
+            let leaning = look.and_then(|look| look.matrix);
+            if (pose != crate::display::Pose::default() || own_matrix.is_some() || leaning.is_some())
+                && !node.transparent
+            {
                 node.pose = Some(self.poses.len() as u32);
                 self.poses.push(super::pose::project(
                     session.values(),
@@ -334,6 +348,8 @@ impl ControlPage {
                     n.frame,
                     tree.style(e).padding,
                     pose,
+                    own_matrix,
+                    leaning,
                 )?);
             }
             if let Some(face) = page.resting_cube_side(e) {
@@ -453,11 +469,12 @@ impl ControlPage {
     }
 
     pub(crate) fn keeps(&self, session: &Session<'_>, page: &PageLayout) -> bool {
-        self.ready && self.read == Some((session.revision(), page.shape()))
+        self.ready && self.read == Some((session.revision(), page.shape())) && page.tilts.is_empty()
     }
 
     pub(crate) fn is_untouched(&self, session: &Session<'_>, page: &PageLayout) -> bool {
-        self.read.is_some_and(|(read, [serial, laid, shape])| {
+        page.tilts.is_empty()
+            && self.read.is_some_and(|(read, [serial, laid, shape])| {
             let now = session.revision();
             laid == read
                 && now == read + 1
@@ -512,12 +529,16 @@ impl ControlPage {
         self.row_dirty = false;
         let mut scene = self.scene().ok_or(Error::InvalidReference)?;
         let mut dirty = false;
-        if page.row_flights.is_empty() {
+        if page.row_flights.is_empty() && page.tabs.element().is_none() {
             controls.batch(&mut scene, inputs);
         } else {
             let mut failure = None;
             controls.batch_with(&mut scene, inputs, |walk, scene, input, changes| {
                 if failure.is_some() {
+                    return true;
+                }
+                if super::tab_press::route(page, scene, walk, input, changes) {
+                    dirty = true;
                     return true;
                 }
                 match super::row_press::route(page, session, scene, walk, input, reduces, changes) {
@@ -565,6 +586,7 @@ impl ControlPage {
         }
         let captured = controls.capture_instances(session.instances());
         actions.dispatch(session, scene.targets, controls.changes(), tap)?;
+        session.report_tabs(page)?;
         self.row_dirty = dirty;
         if self.revision != session.revision() {
             for flight in &mut page.row_flights {
