@@ -1,3 +1,5 @@
+#[path = "desktop_rows.rs"]
+mod desktop_rows;
 #[path = "desktop_text.rs"]
 mod desktop_text;
 use super::{Error, Presenter, Revision, Scene, Surface, TableRange, resources};
@@ -7,12 +9,13 @@ use loom_render::{
     page_paint::PagePaint,
     page_text::TextRequest,
     runtime::{HostedPage, Snapshot, packed},
-    text::{FirstLineIndent, LineGrid, Value},
+    text::Value,
 };
 
 #[derive(Default)]
 pub struct NativePage {
     reported: std::collections::HashSet<String>,
+    paragraphs: resources::Paragraphs,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
 }
@@ -74,7 +77,8 @@ impl NativePage {
     }
 
     fn prepare(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
-        self.prepare_resources(snapshot, false).map_err(|(_, error)| error)
+        self.prepare_resources(snapshot, false)
+            .map_err(|(_, error)| error)
     }
 
     pub fn proof_scene<'a>(&'a mut self, snapshot: &Snapshot<'a, '_>) -> Result<PageScene<'a>, String> {
@@ -90,7 +94,11 @@ impl NativePage {
         Ok(self.resources.scene(snapshot, Prepared::default()))
     }
 
-    fn prepare_resources(&mut self, snapshot: &Snapshot<'_, '_>, strict: bool) -> Result<(), (String, Error)> {
+    fn prepare_resources(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        strict: bool,
+    ) -> Result<(), (String, Error)> {
         if self.resources.text.revision() != Some(snapshot.into()) {
             for layer in snapshot
                 .display
@@ -115,41 +123,21 @@ impl NativePage {
                 }
             }
             self.blocks.clear();
-            self.resources.text.prepare(snapshot, |request, output| {
-                let font = face(&request)?;
-                let bytes = TableRange {
-                    start: 0,
-                    count: request.text.len().try_into().map_err(|_| Error::Limit)?,
-                };
-                if request.text.contains(['\r', '\n']) {
-                    return Err(Error::Resource);
-                }
-                let spans = desktop_text::spans(&request, font, bytes)?;
-                let metrics = font.metrics()?;
-                let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
-                let grid = LineGrid::new(height, (height * 0.12).floor(), 0.);
-                let block = resources::ShapedText::prepare(
-                    &request.text,
-                    font,
-                    &spans,
-                    &[resources::Row { bytes, cut: None }],
-                )?;
-                let mut widths = Vec::new();
-                block
-                    .layout(
-                        &mut widths,
-                        request.inner.width,
-                        grid,
-                        FirstLineIndent::new(0., request.inner.width, false),
-                        false,
-                    )?
-                    .paint(&request, output)?;
-                if widths.iter().any(|line| line.width > request.inner.width) {
-                    return Err(Error::Resource);
-                }
-                self.blocks.push(block);
-                Ok(())
-            }).map_err(|e| ("text rows".into(), e))?;
+            self.resources
+                .text
+                .prepare(snapshot, |request, output| {
+                    match desktop_rows::shape(&mut self.paragraphs, &request, output) {
+                        Ok(block) => self.blocks.push(block),
+                        Err(Error::Resource) if !strict => {
+                            if self.reported.insert("text rows".into()) {
+                                eprintln!("missing text rows in desktop page");
+                            }
+                        }
+                        Err(error) => return Err(error),
+                    }
+                    Ok(())
+                })
+                .map_err(|e| ("text rows".into(), e))?;
         }
         let mut missing = None;
         self.resources
@@ -168,7 +156,8 @@ impl NativePage {
                     }
                     Ok(None)
                 }
-            }).map_err(|e| (missing.unwrap_or_else(|| "picture placement".into()), e))?;
+            })
+            .map_err(|e| (missing.unwrap_or_else(|| "picture placement".into()), e))?;
         Ok(())
     }
 }
