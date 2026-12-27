@@ -1042,3 +1042,59 @@ fn textured_panel_uses_its_own_bounds_and_draws_into_the_world() {
     assert!(image.pixels[center] > 0);
     assert_eq!(&image.pixels[center + 1..center + 4], &[0, 0, 255]);
 }
+
+#[test]
+#[allow(non_snake_case)]
+fn testSectionsFollowTheVisibleItems() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::{display::Step, page::{Page, Surface}};
+    let source = r##"
+state items = [["id": 1, "count": 60, "color": "#3478F6"], ["id": 2, "count": 30, "color": "#FF9500"], ["id": 3, "count": 10, "color": "#34C759"], ["id": 4, "count": 0, "color": "#FF2D55"]]
+state picked = ""
+ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).color(.text).tint(.white).frame(width: 300, height: 200).id("c").onChange { picked = newValue } }
+"##;
+    let libraries = Libraries::standard();
+    for (count, expected) in [(60, vec!["60%", "30%", "10%"]), (5, vec![])] {
+        let input = if count == 5 {
+            source.replace(": 60,", ": 5,").replace(": 30,", ": 0,").replace(": 10,", ": 0,")
+        } else {
+            source.to_owned()
+        };
+        let bytes = loom_compiler::compile(
+            &input,
+            &Options {
+                trust: loom_compiler::Trust::App,
+                prelude: None,
+                libraries: &libraries,
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            },
+        ).unwrap().document.encoded().unwrap();
+        let surface = Surface {
+            viewport: Size { width: 300., height: 200. },
+            reduces_motion: true,
+            ..Surface::default()
+        };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        let labels = scene.commands.iter().find_map(|cmd| cmd.pie_labels(snapshot.layout, scene)).unwrap();
+        assert_eq!(labels.text, "1.2 GB");
+        assert_eq!(labels.percentages.iter().map(|label| label.0.as_str()).collect::<Vec<_>>(), expected);
+        let mut fills = Vec::new();
+        let mut strokes = 0;
+        for command in &scene.commands {
+            if let Step::Path { frame, fill, stroke, .. } = &command.step {
+                assert_eq!((frame.x, frame.y, frame.width, frame.height), (50., 0., 200., 200.));
+                fills.extend(*fill);
+                strokes += usize::from(stroke.is_some());
+            }
+        }
+        let sections = if count == 5 { 1 } else { 3 };
+        assert_eq!(strokes, sections * 3);
+        assert_eq!(fills.len(), sections * 8);
+        assert_ne!(fills.first(), fills.get(2));
+    }
+}

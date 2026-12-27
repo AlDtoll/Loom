@@ -121,6 +121,7 @@ pub struct Scene {
     spinners: Map<InstanceId, super::spinner::Spinner>,
     rings: Map<InstanceId, super::infinite::Motion>,
     pub(super) strips: Map<InstanceId, super::segments::Strip>,
+    pub(super) pies: Map<InstanceId, super::pie::Motion>,
     meters: Map<InstanceId, super::radial::Motion>,
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
@@ -499,6 +500,7 @@ impl PageLayout {
         into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
         into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
+        into.pies.retain(|_, p| std::mem::take(&mut p.drawn));
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
@@ -1393,6 +1395,11 @@ impl PageLayout {
         clip: Frame,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(pie) = self.effects.get(&e).and_then(|fx| fx.pie.as_ref()) {
+            let (sectors, running) = pen.into.pies.entry(self.identity(e)).or_default().sample(pie, frame, self.movers.loops());
+            if running { pen.again(FRAME); }
+            return pie.draw(sectors, frame, paint, &self.theme, pen);
+        }
         if kind == Kind::Chart
             && let Some(animated) = self.effects.get(&e).and_then(|fx| fx.loading_chart)
             && let Some(legend) = self.layout.legends.get(&e)
