@@ -397,7 +397,7 @@ class LoomLayer: LoomMotionLayer {
     var hasState: Bool { false }
 }
 
-final class FieldLayer: LoomLayer {
+final class FieldLayer: LoomLayer, LoomInkedField {
     struct Key: Equatable {
         let text: String
         let placeholder: String
@@ -407,6 +407,8 @@ final class FieldLayer: LoomLayer {
         let scale: CGFloat
     }
 
+    weak var inkPlace: CALayer? { didSet { gatherInk() } }
+    var inkLayers: [CALayer] { preview.map { [$0] } ?? [] }
     private(set) var preview: LoomLayer?
     var previewKey: Key?
 
@@ -418,7 +420,7 @@ final class FieldLayer: LoomLayer {
         } else {
             l = LoomLayer()
             l.anchorPoint = .zero
-            addSublayer(l)
+            ink.addSublayer(l)
             preview = l
         }
         l.contentsScale = key.scale

@@ -2,6 +2,7 @@ use loom_runtime::access::Unattended;
 use loom_runtime::display::{Display, Grid, Op, Pose, Rgba};
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::page::{PageLayout, TextHost};
+use loom_runtime::layout::tree::bit;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::session::Session;
 use loom_runtime::values::Values;
@@ -114,6 +115,29 @@ fn fields(values: Values<'_>, id: u32) -> Vec<(String, String)> {
         .collect()
 }
 
+fn corners_value(values: Values<'_>, v: Value, mirror: bool) -> String {
+    if !mirror {
+        return value(values, v);
+    }
+    let Value::Record(id) = v else {
+        return value(values, v);
+    };
+    let pairs = fields(values, id)
+        .into_iter()
+        .map(|(k, v)| {
+            let k = match k.as_str() {
+                "topLeading" => "topTrailing".into(),
+                "topTrailing" => "topLeading".into(),
+                "bottomLeading" => "bottomTrailing".into(),
+                "bottomTrailing" => "bottomLeading".into(),
+                _ => k,
+            };
+            (k, v)
+        })
+        .collect();
+    record(pairs)
+}
+
 fn paths(page: &PageLayout, e: u32, path: String, into: &mut HashMap<u32, String>) {
     for (i, &child) in page.layout.children(e).iter().enumerate() {
         paths(page, child, format!("{path}.{i}"), into);
@@ -159,12 +183,16 @@ pub fn rows(
                     color(c),
                     bits(radius),
                 ]),
-                Op::Corners { frame, color: c } => list(&[
-                    "corners".into(),
-                    rect(frame),
-                    color(c),
-                    value(values, last(&[CORNERS])),
-                ]),
+                Op::Corners { frame, color: c } => {
+                    let mirror = page.layout.tree.n(layer.element).has(bit::RTL)
+                        && !page.pose(layer.element).flips;
+                    list(&[
+                        "corners".into(),
+                        rect(frame),
+                        color(c),
+                        corners_value(values, last(&[CORNERS]), mirror),
+                    ])
+                }
                 Op::Stroke { frame, color: c, width, radius } => {
                     list(&["stroke".into(), rect(frame), color(c), bits(width), bits(radius)])
                 }
@@ -289,4 +317,59 @@ pub fn difference(want: &Shown, got: &Shown) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_runtime::binary::DecodeProfile;
+    use loom_runtime::document::decode;
+    use loom_runtime::layout::engine::TextAnswer;
+    use loom_runtime::layout::page::TextItem;
+    use loom_runtime::model::Trust;
+
+    struct Fixed;
+
+    impl TextHost for Fixed {
+        fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer {
+                size: Size { width: item.text.len() as f64 * 8.0, height: 16.0 },
+                reusable: true,
+            }
+        }
+
+        fn image(&mut self, _: &str) -> Size {
+            Size { width: 16.0, height: 16.0 }
+        }
+    }
+
+    #[test]
+    fn rtl_corners_swap_leading_and_trailing_unless_element_flips() {
+        let raw: Vec<u8> = "4c4f4f4d09000700016107233131323233330d626f74746f6d4c656164696e670e626f74746f6d547261696c696e6701620a746f704c656164696e6702020304010600000000000503000100000501000000040a0003500b000350110005026d00080003240308010003000100000505000000050a0003500b000350110005026d00080103200204020102000000020103040000070000"
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        let document = decode(&raw, DecodeProfile::Bundled).unwrap();
+        let mut session = Session::open(document, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.layout.right_to_left = true;
+        let viewport = Size { width: 200.0, height: 200.0 };
+        page.show(&mut session, &mut Fixed, viewport).unwrap();
+        let mut display = Display::default();
+        let shown = rows(&mut page, &session, viewport, &mut display, &mut Fixed);
+        let corner_rows: Vec<&String> = shown
+            .iter()
+            .filter(|[_, _, payload]| payload.starts_with("[corners,"))
+            .map(|[_, _, payload]| payload)
+            .collect();
+        assert_eq!(corner_rows.len(), 2);
+        let swapped = record(vec![
+            ("bottomLeading".into(), "i4".into()),
+            ("bottomTrailing".into(), "i18".into()),
+        ]);
+        let kept = record(vec![("topLeading".into(), "i16".into())]);
+        assert!(corner_rows[0].ends_with(&format!("{swapped}]")), "{}", corner_rows[0]);
+        assert!(corner_rows[1].ends_with(&format!("{kept}]")), "{}", corner_rows[1]);
+    }
 }

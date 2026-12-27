@@ -2809,3 +2809,85 @@ Path("M0 0L40 0L40 40L0 40Z")
     let done = page.step(&[], &[], surface, &mut Room).unwrap();
     assert!((alpha(&done) - (0x3d as f64 / 255.0)).abs() < 1e-6);
 }
+
+#[test]
+fn field_control_keeps_layout_size_while_frame_animates() {
+    use loom_render::drawing::Step;
+    use loom_runtime::model::SlotId;
+    use loom_runtime::page::{Page, Surface};
+    use loom_runtime::session::{Event, Input};
+    let source = r##"
+meta structuralAnimation = 0.2
+state wide = false
+state q = ""
+HStack(spacing: 0) {
+    if !wide {
+        Rect().frame(width: 40, height: 30)
+    }
+    SearchField(text: $q, placeholder: "Search").frame(height: 30).fillWidth()
+}.frame(width: 400, height: 30)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface {
+        viewport: Size { width: 400., height: 30. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+    surface.now = 0.05;
+    let mid = page
+        .step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    let drawing = mid.display.drawing().expect("drawing");
+    let control = drawing
+        .commands
+        .iter()
+        .find_map(|c| match c.step {
+            Step::Control { kind: loom_runtime::layout::tree::Kind::SearchField, frame } => Some(frame),
+            _ => None,
+        })
+        .expect("search field control");
+    assert!((control.x - 40.).abs() < 1e-6, "control={control:?}");
+    assert!((control.width - 400.).abs() < 1e-6, "control={control:?}");
+}
+
+#[test]
+fn exiting_child_inside_rounded_clip_stays_hosted_by_that_clip() {
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+meta structuralAnimation = 0
+state show = true
+ZStack(alignment: .topLeading) {
+    Rect().fill("#334466").frame(width: 100, height: 100)
+    if show {
+        Rect().fill("#ff4433").frame(width: 40, height: 40).transition("fade|fade")
+    }
+}.frame(width: 100, height: 100).cornerRadius(24).clip()
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface {
+        viewport: Size { width: 100., height: 100. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let clip = {
+        let first = page.snapshot().unwrap();
+        let drawing = first.display.drawing().expect("drawing");
+        assert!(!drawing.exits.sources.is_empty());
+        drawing.commands[0].element
+    };
+    surface.now = 0.05;
+    let next = page
+        .step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room)
+        .unwrap();
+    let samples = &next.display.drawing().expect("drawing").exits.samples;
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].host, Some(clip));
+    assert!((samples[0].pose.opacity - 1.).abs() < 1e-6);
+}

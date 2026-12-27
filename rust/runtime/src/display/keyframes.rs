@@ -1,3 +1,4 @@
+use super::letters::{self, Fall, Letters, Moment, ShownLetters, Timeline};
 use super::theme::{Ink, Rgba, Theme};
 use super::timing::{MOST_FRAMES, MotionLimits, field, fields, text, timing, truthy};
 use crate::layout::page::fingerprint;
@@ -31,7 +32,7 @@ const NAMES: [&str; 23] = [
     "maskX",
     "maskY",
 ];
-const LISTS: [&str; 7] = ["path", "gradientColors", "gradientStops", "text", "matrix", "maskRect", "fall"];
+const LISTS: [&str; 5] = ["path", "gradientColors", "gradientStops", "matrix", "maskRect"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -104,21 +105,47 @@ pub struct Keyframes {
     colors: Vec<Colors>,
     pub(super) path: Option<super::motion::path_motion::PathTrack>,
     rect_mask: Option<super::rect_mask::RectMask>,
+    round_mask: Option<super::rect_mask::RoundMask>,
     restart: u64,
     settle: f64,
+    letters: Option<Letters>,
+    pub(super) timeline: Option<Timeline>,
+    pub(super) is_sampled: bool,
+    follows: bool,
+    keeps_awake: bool,
     pub(crate) is_partial: bool,
+    pub(crate) drives_control: bool,
     only_numbers: bool,
 }
 
 impl Keyframes {
     pub(super) fn repeats(&self) -> bool {
-        self.options.repeat_count > 1.0 && !self.is_partial
+        self.options.repeat_count > 1.0 && !self.is_partial && !self.keeps_awake
+    }
+
+    pub(super) fn is_timed(&self) -> bool {
+        self.is_sampled || self.letters.is_some()
+    }
+
+    pub(super) fn follows_timeline(&self) -> bool {
+        self.follows
+    }
+
+    pub(super) fn only_drives_control(&self) -> bool {
+        let bends = |numbers: &Numbers| matches!(numbers.channel, Channel::LineWidth | Channel::DashPhase);
+        self.drives_control && !self.is_partial && !self.numbers.iter().any(bends)
+    }
+
+    pub(super) fn drop_letters(&mut self) {
+        self.letters = None;
     }
 
     pub(super) fn is_constant(&self) -> bool {
         !self.is_partial
+            && self.letters.is_none()
             && self.path.is_none()
             && self.rect_mask.is_none()
+            && self.round_mask.is_none()
             && self.numbers.iter().all(|n| {
                 n.values
                     .first()
@@ -170,17 +197,33 @@ impl Keyframes {
         let frames = |name| field(&found, name).map_or_else(|| list(alias(name)), |_| list(name));
         let mut count = 0;
         let mut numbers = Vec::new();
-        let mut is_partial = LISTS.iter().filter(|&&name| !matches!(name, "maskRect" | "path")).any(|name| list(name).is_some_and(|list| list.len() >= 2));
-        is_partial |= field(&found, "fall").is_some();
+        let mut masks = Vec::new();
+        let mut is_partial = false;
+        let mut fall = field(&found, "fall").and_then(|fall| Fall::read(values, fall));
+        let texts = match &mut fall {
+            Some(fall) => std::mem::take(&mut fall.texts),
+            None => list("text").map_or(Vec::new(), |items| letters::strings(values, items)),
+        };
+        if texts.len() >= 2 {
+            count = texts.len();
+        }
         for name in NAMES {
-            let Some(list) = frames(name) else { continue };
-            let played: Vec<f64> = list.iter().take(MOST_FRAMES).filter_map(|&v| values.double(v)).collect();
+            let given = || -> Option<Vec<f64>> {
+                Some(frames(name)?.iter().take(MOST_FRAMES).filter_map(|&v| values.double(v)).collect())
+            };
+            let fallen = fall.as_mut().and_then(|fall| match name {
+                "opacity" => Some(std::mem::take(&mut fall.opacity)),
+                "y" => Some(std::mem::take(&mut fall.y)),
+                _ => None,
+            });
+            let Some(played) = fallen.or_else(given) else { continue };
             if played.len() < 2 {
                 continue;
             }
             count = count.max(played.len());
             match Channel::named(name) {
                 Some(channel) => numbers.push((name, channel, played)),
+                None if name.starts_with("mask") => masks.push((name, played)),
                 None => is_partial = true,
             }
         }
@@ -195,17 +238,39 @@ impl Keyframes {
             }
         }
         for name in LISTS {
-            count = count.max(list(name).map_or(0, |list| list.len().min(MOST_FRAMES)));
+            let frames = list(name).unwrap_or_default().iter().take(MOST_FRAMES);
+            let kept = frames.filter(|&&frame| if name == "path" { text(values, frame).is_some() } else { matches!(frame, Value::List(_)) }).count();
+            if kept >= 2 {
+                count = count.max(kept);
+                is_partial |= !matches!(name, "maskRect" | "path");
+            }
         }
         let has = |name: &str| field(&found, name).is_some_and(|value| value != Value::Null);
-        let rich = has("params") || has("events") || has("copies") || has("timeline");
-        if count == 0 && !rich {
+        let mut drives_control = false;
+        if let Some(params) = field(&found, "params").and_then(|params| fields(values, params)) {
+            for (_, value) in params {
+                let frames = letters::list(values, Some(value)).unwrap_or_default().iter().take(MOST_FRAMES);
+                let kept = frames.filter_map(|&v| values.double(v)).filter(|v| v.is_finite()).count();
+                if kept >= 2 {
+                    count = count.max(kept);
+                    drives_control = true;
+                }
+            }
+        }
+        drives_control |= list("events").unwrap_or_default().iter().take(MOST_FRAMES).any(|&event| {
+            fields(values, event).is_some_and(|event| field(&event, "name").is_some_and(|name| text(values, name).is_some()))
+        });
+        let timeline = field(&found, "timeline").and_then(|timeline| Timeline::read(values, timeline));
+        if count == 0 && !drives_control && timeline.is_none() {
             return None;
         }
         let number = |name: &str| field(&found, name).and_then(|value| values.double(value));
         let finite = |name: &str| number(name).filter(|v| v.is_finite() && *v > 0.0);
         let curve = |name: &str| field(&found, name).and_then(|value| timing(values, value));
-        let times = list("times").map(|list| list.iter().filter_map(|&v| values.double(v)).collect::<Vec<_>>());
+        let times = fall
+            .as_mut()
+            .map(|fall| std::mem::take(&mut fall.times))
+            .or_else(|| list("times").map(|list| list.iter().filter_map(|&v| values.double(v)).collect::<Vec<_>>()));
         let since = finite("since");
         let phase = field(&found, "phase").and_then(|value| text(values, value));
         let bound = |v: f64, low: f64, high: f64| if v.is_nan() { high } else { v.clamp(low, high) };
@@ -230,7 +295,12 @@ impl Keyframes {
             is_global: since.is_none() && phase == Some("global"),
             offset: finite("offset").map_or(0.0, |offset| offset.min(3600.0)),
         };
-        let sampled = field(&found, "sampled").is_some_and(|value| truthy(values, value));
+        let settle = finite("settle").map_or(0.0, |settle| settle.min(60.0).min(limits.duration));
+        let is_sampled = limits.samples
+            && field(&found, "sampled").is_some_and(|value| truthy(values, value))
+            && (options.since.is_some() || options.delay == 0.0)
+            && !options.is_global
+            && settle == 0.0;
         limits.options(&mut options);
         let own_curve = |name: &'static str| {
             curve(&format!("{name}Curve")).or_else(|| match alias(name) {
@@ -277,15 +347,44 @@ impl Keyframes {
             let items = &items[..items.len().min(MOST_FRAMES)];
             super::rect_mask::RectMask::new(values, items, segments("maskRect", items.len()))
         });
+        let round_mask = (!masks.is_empty()).then(|| {
+            let curve = field(&found, "maskCurve").and_then(|value| text(values, value));
+            super::rect_mask::RoundMask::new(
+                masks.into_iter().map(|(name, values)| (name, segments(name, values.len()), values)),
+                curve.and_then(|curve| match curve {
+                    "continuous" => Some(true),
+                    "circular" => Some(false),
+                    _ => None,
+                }),
+                field(&found, "maskInvert").is_some_and(|value| truthy(values, value)),
+            )
+        });
+        is_partial |= round_mask.as_ref().is_some_and(super::rect_mask::RoundMask::is_partial);
         let restart = field(&found, "restart").map_or(0, |value| fingerprint(values, value).unwrap_or(1));
+        let mut letters = (texts.len() >= 2).then(|| Letters::new(texts, options.times.as_ref()));
+        if is_sampled
+            && let Some(letters) = &mut letters
+            && let Some(copies) = field(&found, "copies")
+            && let Some(y) = numbers.iter().find(|numbers| numbers.channel == Channel::Y)
+        {
+            letters.copy(values, copies, fall.as_ref(), y.values.len(), &y.segments, theme);
+        }
+        let plain = path.is_none() && rect_mask.is_none() && round_mask.is_none() && colors.is_empty() && !is_partial && !drives_control;
         Some(Self {
-            only_numbers: path.is_none() && rect_mask.is_none() && !sampled && !rich && colors.is_empty() && !is_partial,
-            is_partial: is_partial || rich || sampled,
-            settle: finite("settle").map_or(0.0, |settle| settle.min(60.0).min(limits.duration)),
+            only_numbers: plain && letters.is_none() && timeline.is_none() && !is_sampled,
+            follows: is_sampled && options.repeat_count == 0.0 && !options.autoreverse,
+            keeps_awake: ["params", "events", "copies", "timeline"].into_iter().any(has),
+            letters,
+            timeline,
+            is_sampled,
+            is_partial,
+            drives_control,
+            settle,
             options,
             numbers,
             colors,
             rect_mask,
+            round_mask,
             path,
             restart,
         })
@@ -296,16 +395,45 @@ impl Keyframes {
 pub(crate) struct Playing {
     pub source: Arc<Keyframes>,
     clock: KeyframeClock,
+    media_offset: f64,
+    is_over: bool,
 }
 
 impl Playing {
     pub fn new(source: &Arc<Keyframes>, now: f64, media_offset: f64) -> Self {
         let clock = KeyframeClock::new(&source.options, now, media_offset, |time| time);
-        Self { source: source.clone(), clock }
+        Self { source: source.clone(), clock, media_offset, is_over: false }
     }
 
     pub fn progress(&self, now: f64) -> Option<f64> {
         self.clock.progress(now)
+    }
+
+    pub fn moment(&mut self, timeline: Option<Timeline>, own: Option<f64>, now: f64) -> Option<Moment> {
+        let Some(timeline) = timeline else {
+            return own.filter(|_| !self.is_over).map(Moment::Own);
+        };
+        let moment = timeline.moment(self.clock.duration(), now, self.media_offset).filter(|_| !self.is_over);
+        self.is_over = moment.is_none();
+        moment
+    }
+
+    pub fn letters(&self, own: Option<f64>, moment: Option<Moment>, has_own_text: bool, opacity: f64) -> Option<ShownLetters> {
+        let is_sampled = self.source.is_sampled && !has_own_text;
+        let moment = if is_sampled { moment } else { own.map(Moment::Own) }?;
+        Some(self.source.letters.as_ref()?.shown(moment, is_sampled, opacity))
+    }
+
+    pub fn sampled(&self, channel: Channel, moment: Moment) -> Option<f64> {
+        let numbers = self.source.numbers.iter().find(|numbers| numbers.channel == channel)?;
+        moment.value(Track { values: &numbers.values, segments: &numbers.segments })
+    }
+
+    pub fn next_letter(&self, own: Option<f64>, now: f64) -> Option<f64> {
+        let source = &self.source;
+        let quiet = !source.follows && source.numbers.is_empty() && source.colors.is_empty();
+        let letters = source.letters.as_ref().filter(|_| quiet)?;
+        self.clock.wait(letters.next(own?), now)
     }
 
     pub fn value(&self, channel: Channel, progress: f64) -> Option<f64> {
@@ -314,8 +442,11 @@ impl Playing {
         value.is_finite().then_some(value)
     }
 
-    pub fn rect_mask(&self, progress: Option<f64>) -> Option<crate::model::Frame> {
-        self.source.rect_mask.as_ref()?.sample(progress)
+    pub fn window(&self, progress: Option<f64>, size: [f64; 2]) -> Option<super::rect_mask::Window> {
+        match &self.source.round_mask {
+            Some(mask) => Some(mask.sample(progress, size)),
+            None => self.source.rect_mask.as_ref()?.sample(progress),
+        }
     }
 
     pub fn has(&self, seen: impl Fn(Channel) -> bool) -> bool {
@@ -493,9 +624,16 @@ fn departure_track(channel: Channel) -> Playing {
         colors: Vec::new(),
         path: None,
         rect_mask: None,
+        round_mask: None,
         restart: 0,
         settle: 0.,
+        letters: None,
+        timeline: None,
+        is_sampled: false,
+        follows: false,
+        keeps_awake: false,
         is_partial: false,
+        drives_control: false,
         only_numbers: true,
     });
     Playing::new(&track, 10., 0.)

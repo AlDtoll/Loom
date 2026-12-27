@@ -1762,6 +1762,14 @@ extern "C" fn loom_page_element(id: u64, instance: u32) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_ca_route(handle: u64, page: u64, index: u32, node: u32, ordinal: u32) -> bool {
+    guard(false, || {
+        let element = (node != u32::MAX).then_some((node, ordinal));
+        crate::mac_display::route(handle, page, index as usize, element).is_some()
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::motion(id))
 }

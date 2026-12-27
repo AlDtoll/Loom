@@ -943,6 +943,7 @@ impl Report {
                                 if let Some(index) = doc.slots.iter().position(|slot| {
                                     doc.constants.string(slot.name) == Some("env.rtl")
                                 }) {
+                                    page.sync(s).map_err(|e| format!("sync: {e:?}"))?;
                                     s.step(&[Event::Set(
                                         super::SlotId(index as u32),
                                         Input::Bool(true),
