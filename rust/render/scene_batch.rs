@@ -486,15 +486,55 @@ impl Painter<'_> {
             let t = canvas.t;
             [x * t.a + y * t.c, x * t.b + y * t.d]
         };
-        let result = super::swap_groups::draw(batch, swap, [place.tx, place.ty], turn, |batch, offset, alpha| {
-            self.swap = index + 1;
-            let canvas = Canvas {
-                t: moved(offset[0], offset[1]).then(canvas.t),
-                alpha: canvas.alpha * alpha,
-                ..canvas
-            };
-            self.walk(batch, at..end, canvas)
-        });
+        let card = || {
+            let commands = &self.scene.commands[at..end];
+            let mut card = commands
+                .iter()
+                .take_while(|c| c.element == commands[0].element)
+                .find_map(|c| match c.step {
+                    Step::Fill { shell, .. }
+                    | Step::Shade { shell, .. }
+                    | Step::Group {
+                        effect: Effect::Clip(shell),
+                        ..
+                    } => Some(shape(shell)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| BoxShape {
+                    frame: self.bounds(at..end),
+                    ..Default::default()
+                });
+            card.frame = canvas.t.bounds(card.frame);
+            card.radii = card.radii.map(|r| r * canvas.t.magnitude() as f32);
+            card
+        };
+        let card = swap
+            .motion
+            .filter(|m| m.movement == loom_render::drawing::SwapMove::Flip)
+            .map(|_| card());
+        let result = super::swap_groups::draw(
+            batch,
+            swap,
+            [place.tx, place.ty],
+            turn,
+            card,
+            |batch, offset, alpha, size| {
+                self.swap = index + 1;
+                let canvas = Canvas {
+                    t: if size == 1. {
+                        moved(offset[0], offset[1]).then(canvas.t)
+                    } else {
+                        canvas
+                            .t
+                            .then(moved(offset[0], offset[1]))
+                            .then(scaled(size))
+                    },
+                    alpha: canvas.alpha * alpha,
+                    ..canvas
+                };
+                self.walk(batch, at..end, canvas)
+            },
+        );
         self.swap = outer;
         result.map(|()| Some(end))
     }

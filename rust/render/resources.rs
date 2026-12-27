@@ -195,7 +195,7 @@ pub struct DecodedPicture {
 }
 
 impl DecodedPicture {
-    fn create() -> Self {
+    pub(super) fn create() -> Self {
         Self {
             handle: media::loom_image_create(),
             session: media::loom_image_session(),
