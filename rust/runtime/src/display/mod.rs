@@ -30,6 +30,7 @@ pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
 mod slider;
+mod toggle;
 mod shader;
 mod shimmer;
 mod space;

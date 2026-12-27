@@ -167,6 +167,7 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(super) toggle: Option<super::toggle::Toggle>,
     pub(super) slider: Option<super::slider::Slider>,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
@@ -709,6 +710,7 @@ impl Effects {
         limits: &MotionLimits,
     ) -> Result<Option<Self>> {
         let mut found = Self::default();
+        if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
         if matches!(kind, Kind::Slider | Kind::Progress) {
             found.slider = super::slider::Slider::read(values, props, kind)?;
         }
@@ -719,6 +721,7 @@ impl Effects {
         let mut scrub = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
             let value = input(values, prop.value)?;
+            if let Some(toggle) = &mut found.toggle { toggle.apply(theme, prop.key, value); }
             if prop.key == key::CORNER_RADIUS {
                 radius = or(value.finite(), 0.0);
             }

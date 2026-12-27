@@ -3236,6 +3236,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-glass"
+version = "0.1.0"
+
+[[package]]
 name = "loom-motion"
 version = "0.1.0"
 dependencies = [
@@ -3282,6 +3286,7 @@ version = "0.1.0"
 dependencies = [
  "loom-animation-clock",
  "loom-charts",
+ "loom-glass",
  "loom-motion",
  "loom-regex",
  "loom-strings",

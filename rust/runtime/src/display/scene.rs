@@ -104,6 +104,7 @@ pub struct Scene {
     pub patterns: Vec<Pattern>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
+    toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
@@ -232,6 +233,13 @@ impl Pen<'_> {
         let clock = self.into.clocks.entry(id).or_default();
         clock.drawn = true;
         clock
+    }
+
+    pub(super) fn toggle_position(&mut self, id: InstanceId, on: bool, now: Option<f64>) -> f64 {
+        let position = self.into.toggle_positions.entry(id).or_insert_with(|| super::toggle::Position::new(on));
+        let (place, moving) = position.update(on, now);
+        if moving { self.again(FRAME); }
+        place
     }
 
     pub(super) fn screen(&self) -> [f64; 2] {
@@ -421,6 +429,7 @@ impl PageLayout {
         }
         into.shown = shown;
         into.begin_wallpapers();
+        into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
@@ -1115,6 +1124,10 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(toggle) = self.effects.get(&e).and_then(|fx| fx.toggle) {
+            let place = pen.toggle_position(self.identity(e), toggle.on, self.movers.loops());
+            return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
+        }
         if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider) {
             return slider.draw(super::list::inset(frame, self.insets(e)), grid, paint, &self.theme, pen);
         }
