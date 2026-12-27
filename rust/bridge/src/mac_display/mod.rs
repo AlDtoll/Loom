@@ -1364,7 +1364,26 @@ impl Presenter {
                     node.rgba = Some(picture.pixels.clone());
                 }
                 Step::Control { kind, frame } => {
-                    let frame = snap_frame(frame);
+                    let frame = if kind == Kind::StepSlider {
+                        let pad = s.layout.insets(cmd.element);
+                        let style_node = s.layout.layout.tree.style(cmd.element);
+                        let titled = style_node.has(loom_runtime::layout::style::flag::TITLED);
+                        let placed = Frame {
+                            x: frame.x + pad.leading,
+                            y: if titled { frame.y - pad.bottom } else { frame.y },
+                            width: (frame.width - pad.horizontal()).max(0.),
+                            height: frame.height,
+                        };
+                        if !s.layout.moves(cmd.element)
+                            && !style_node.has(loom_runtime::layout::style::flag::FRACTIONAL)
+                        {
+                            snapped(placed, scale)
+                        } else {
+                            placed
+                        }
+                    } else {
+                        snap_frame(frame)
+                    };
                     if kind == loom_runtime::layout::tree::Kind::Media {
                         let layer = loom_render::runtime::DisplayLayer {
                             instance: cmd.instance,
