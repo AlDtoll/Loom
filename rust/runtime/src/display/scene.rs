@@ -213,6 +213,7 @@ struct Scope {
     chosen: Option<u32>,
     origin: [f64; 2],
     stage: Option<Stage>,
+    presenting: bool,
 }
 
 pub(super) struct Pen<'a> {
@@ -485,7 +486,7 @@ impl PageLayout {
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
-            let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage };
+            let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage, presenting: stage.is_some() };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
         }
@@ -637,7 +638,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None };
+            let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None, presenting: display.presenting };
             Traversal::Displayed(self).compose(self.root(), scope, grid, into);
         }
         into.is_complete() && display.is_complete()
@@ -825,7 +826,7 @@ impl Traversal<'_> {
             height: frame.height + 2.0 * spread,
         };
         let seen = !transparent && !empty(wide)
-            && (!empty(crossing(wide, clip)) || self.layout.tree.media_in_range(e, wide, clip));
+            && (!empty(crossing(wide, clip)) || scope.presenting && self.layout.tree.media_in_range(e, wide, clip));
         let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
             if !bare {
@@ -886,6 +887,7 @@ impl Traversal<'_> {
                     (id,body::Container::new(content,cfg.scale))
                 }).or(scope.physics),
                 stage: scope.stage,
+                presenting: scope.presenting,
             };
             pen.into.depth += 1;
             self.show_children(e, inner, grid, pen.into);
@@ -923,7 +925,7 @@ impl Traversal<'_> {
     }
 
     fn show_children(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
-        let pages = self.layout.tree.attached_slides(e);
+        let pages = if scope.presenting { self.layout.tree.attached_slides(e) } else { None };
         let children = match &pages {
             Some((ids, len)) => &ids[..*len],
             None => self.layout.tree.children(e),

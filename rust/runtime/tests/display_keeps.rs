@@ -296,3 +296,47 @@ fn nothing_is_kept_while_an_element_flies_and_scrolling_keeps_again_afterwards()
         "{entered} {matched} {held}"
     );
 }
+
+#[test]
+fn first_realization_does_not_animate_but_appending_to_visible_rows_does() {
+    use loom_runtime::model::SlotId;
+
+    let bytes = page(FLIGHTS);
+    let mut shown = Shown::open(&bytes);
+    shown.act(Act::Do("enter"));
+    let mut update = |rows: &[Input<'_>], time| {
+        shown
+            .session
+            .step(&[Event::Set(SlotId(0), Input::List(rows))])
+            .unwrap();
+        shown
+            .session
+            .show(&mut shown.page, &mut Lines, shown.viewport)
+            .unwrap();
+        shown.page.display_at(
+            Stage::at(time),
+            shown.viewport,
+            shown.grid,
+            &mut shown.display,
+        );
+        assert!(shown.display.is_complete());
+        shown.page.has_entrances()
+    };
+    assert!(!update(&[], 1.0));
+    assert!(!update(&[Input::Int(0)], 1.1));
+    assert!(update(&[Input::Int(0), Input::Int(1)], 1.2));
+}
+
+#[test]
+fn live_host_attachments_do_not_share_the_static_layer_cache() {
+    let bytes = page(PAGE);
+    let mut shown = Shown::open(&bytes);
+    let viewport = shown.viewport;
+    let grid = shown.grid;
+    let page = &mut shown.page;
+    let display = &mut shown.display;
+    assert!(!page.display(viewport, grid, display));
+    assert!(page.display_at(Stage::at(1.), viewport, grid, display));
+    assert!(page.display(viewport, grid, display));
+    assert!(!page.display(viewport, grid, display));
+}

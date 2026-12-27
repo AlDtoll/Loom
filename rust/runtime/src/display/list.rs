@@ -155,6 +155,7 @@ pub struct Display {
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
     drawing: Option<Box<super::Scene>>,
+    pub(super) presenting: bool,
     places: Vec<Place>,
     seen: Vec<Seen>,
     last: Written,
@@ -451,7 +452,7 @@ impl PageLayout {
         if flights {
             into.shown = None;
         }
-        let flat = self.display(viewport, grid, into);
+        let flat = self.write_display(viewport, grid, into, true);
         self.matching.end();
         let transformed_container = self.poses.keys().any(|&e| {
             let node = self.layout.tree.n(e);
@@ -473,7 +474,15 @@ impl PageLayout {
     }
 
     pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) -> bool {
+        self.write_display(viewport, grid, into, false)
+    }
+
+    fn write_display(&mut self, viewport: Size, grid: Grid, into: &mut Display, presenting: bool) -> bool {
         into.drawing = None;
+        if into.presenting != presenting {
+            into.shown = None;
+            into.presenting = presenting;
+        }
         let stamp = self.stamp();
         let shown = Some((stamp, viewport, grid));
         if into.shown == shown {
@@ -744,7 +753,7 @@ impl PageLayout {
         let foreground = paint.foreground.or(scope.ink);
         let transparent = kind.transparent();
         if !transparent && !empty(frame)
-            && (!empty(crossing(frame, clip)) || self.layout.tree.media_in_range(e, frame, clip)) {
+            && (!empty(crossing(frame, clip)) || into.presenting && self.layout.tree.media_in_range(e, frame, clip)) {
             into.layers.push(DisplayLayer {
                 element: e,
                 instance: self.instance_of(e),
@@ -822,7 +831,7 @@ impl PageLayout {
         } else {
             (self.is_layered(e), false)
         };
-        let pages = self.layout.tree.attached_slides(e);
+        let pages = if into.presenting { self.layout.tree.attached_slides(e) } else { None };
         let first = into.order.len();
         if let Some((ids, len)) = pages {
             into.order.extend_from_slice(&ids[..len]);

@@ -803,7 +803,10 @@ impl PageLayout {
             }
             let edit = session.row_edit(id)?;
             let facts = session.row_facts(id)?;
-            if let Some(edit) = edit && known.is_some() && self.entrances.observes() {
+            if let Some(edit) = edit
+                && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty())
+                && self.entrances.observes()
+            {
                 self.entrances.edited(id, edit.start..edit.new_end);
             }
             if let Some(known) = known
