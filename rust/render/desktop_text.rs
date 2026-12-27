@@ -224,7 +224,9 @@ pub(super) fn spans<'a>(
         }
         face.weight = run_weight.unwrap_or(face.weight);
         if mono {
-            face.family = monospaced();
+            if !matches!(request.font.design, Some("rounded" | "serif")) {
+                face.family = monospaced();
+            }
             face.flags &= !8;
         }
         if !name.is_empty() && name.len() <= 128 {
