@@ -710,6 +710,13 @@ final class LoomRustPage {
         }
     }
 
+    func showRoutesAgain() {
+        guard isLive else { return }
+        let kept = Set(view.presentationRoutes.values.compactMap { $0.host.map(ObjectIdentifier.init) })
+        let hasLanded = hosted.contains { route in route.host.map { !kept.contains(ObjectIdentifier($0)) } ?? true }
+        if hasLanded, !isWorking, Thread.isMainThread, view.window != nil { show(.update, swift: 0) } else { sync(.update) }
+    }
+
     func enterWindow() {
         guard let waiting else { return }
         self.waiting = nil
