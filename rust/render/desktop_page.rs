@@ -288,7 +288,7 @@ impl NativePage {
                 .prepare(&mut self.resources.images, snapshot)
                 .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
-            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, snapshot).map_err(|e| ("step labels".into(), e))?;
+            desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, snapshot).map_err(|e| ("step labels".into(), e))?;
             let mut palette = snapshot.layout.theme.clone();
             let mut resource = None;
 

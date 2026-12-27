@@ -65,6 +65,16 @@ impl StepFills {
             tint: Some(tint),
         });
     }
+    pub fn chart_error(frame: Frame, label: Label, tint: u32) -> Self {
+        let mut drawing = Self::default();
+        let width = (label.width + 2.).ceil().min(frame.width - 32.);
+        let height = (label.height + 2.).ceil();
+        let x = frame.x + ((frame.width - width) / 2.).floor() + 0.5;
+        let y = frame.y + ((frame.height - height) / 2.).floor() + 0.5;
+        drawing.label(label, x, y, tint);
+        drawing
+    }
+
     pub fn prepare(
         items: &mut Vec<(u32, Self)>,
         page: &Snapshot<'_, '_>,
@@ -251,4 +261,14 @@ impl StepFills {
         }
         Ok(drawing)
     }
+}
+
+#[test]
+fn chart_error_centers_the_padded_line_on_half_points() {
+    let frame = Frame { x: 34., y: 406., width: 412., height: 338. };
+    let label = Label { block: 1, width: 245.25, height: 16., ascent: 12. };
+    let drawn = StepFills::chart_error(frame, label, 0x8e8e93ff);
+    assert_eq!(drawn.text.len(), 1);
+    assert_eq!((drawn.text[0].x, drawn.text[0].baseline), (116.5, 578.5));
+    assert_eq!(drawn.text[0].tint, Some(0x8e8e93ff));
 }
