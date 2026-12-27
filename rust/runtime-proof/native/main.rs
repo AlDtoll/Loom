@@ -40,7 +40,9 @@ fn main() -> Result<(), String> {
                 size.width as f32, size.height as f32, scale as f32, background,
             ).map_err(|e| format!("frame {step}: open: {e:?}"))?;
             let mut unbound = |name: &str| {
-                if !audit || name.starts_with("lottie:") || name.len() > 4096 {
+                let bundled_lottie =
+                    name.starts_with("lottie:") && !name.starts_with("lottie:data:");
+                if !audit || bundled_lottie || name.len() > 4096 {
                     return Err(format!("hosted slot {name}"));
                 }
                 out.write_all(b"SLT1")

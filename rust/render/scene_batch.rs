@@ -1438,6 +1438,7 @@ impl Painter<'_> {
                 return self.walk(batch, body, canvas);
             }
         }
+        let still = !self.layout.is_some_and(|p| p.moves(owner));
         let extent = match (kind, operand) {
             (MaskKind::Sweep | MaskKind::Shimmer, _) => {
                 return self.swept(batch, body, canvas, kind, bounds, operand);
@@ -1471,7 +1472,8 @@ impl Painter<'_> {
                 let Some(found) = parsed(drawing::Outline::Text(data), [0.; 2]) else {
                     return Ok(());
                 };
-                if batch.depth == 0
+                if still
+                    && batch.depth == 0
                     && *stroke == 0.
                     && outline.is_empty()
                     && let [command] = self.scene.commands[body.clone()]
@@ -1528,7 +1530,8 @@ impl Painter<'_> {
                 let Some(shell) = kind.shell(bounds) else {
                     return self.walk(batch, body, canvas);
                 };
-                if batch.depth == 0
+                if still
+                    && batch.depth == 0
                     && let [command] = self.scene.commands[body.clone()]
                     && bare(command.element)
                     && let Step::Fill { shell: own, color } = command.step
