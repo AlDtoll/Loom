@@ -31,6 +31,7 @@ mod paint;
 mod scene;
 mod slider;
 mod toggle;
+mod infinite;
 mod shader;
 mod shimmer;
 mod space;

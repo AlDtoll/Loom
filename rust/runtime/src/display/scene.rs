@@ -104,6 +104,7 @@ pub struct Scene {
     pub patterns: Vec<Pattern>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
+    rings: Map<InstanceId, super::infinite::Motion>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
     pub dashes: Vec<f64>,
@@ -237,6 +238,16 @@ impl Pen<'_> {
         let clock = self.into.clocks.entry(id).or_default();
         clock.drawn = true;
         clock
+    }
+
+    pub(super) fn ring(&mut self, id: InstanceId) -> &mut super::infinite::Motion {
+        self.into.rings.entry(id).or_default()
+    }
+
+    pub(super) fn store_path(&mut self, path: String) -> u32 {
+        let index = self.into.paths.len() as u32;
+        self.into.paths.push(path.into());
+        index
     }
 
     pub(super) fn toggle_position(&mut self, id: InstanceId, on: bool, now: Option<f64>) -> f64 {
@@ -433,6 +444,7 @@ impl PageLayout {
         }
         into.shown = shown;
         into.begin_wallpapers();
+        into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
@@ -1131,6 +1143,10 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(ring) = self.effects.get(&e).and_then(|fx| fx.ring) {
+            let color = self.theme.color(paint.foreground.or(paint.tint), "accent");
+            return ring.draw(self.identity(e), frame, color, self.movers.loops(), pen);
+        }
         if let Some(toggle) = self.effects.get(&e).and_then(|fx| fx.toggle) {
             let place = pen.toggle_position(self.identity(e), toggle.on, self.movers.loops());
             return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
