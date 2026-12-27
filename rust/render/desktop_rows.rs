@@ -329,6 +329,11 @@ pub(super) fn lay<'a>(
         &mut quote,
         missing,
     )?;
+    if let Some(dots) = field_lines.and_then(|field| field.dots(font.size.into(), font.weight.into())) {
+        for span in &mut spans {
+            span.kern = dots.kern as f32;
+        }
+    }
     let mut marks = Vec::new();
     if !inline.is_empty() {
         let (indices, requests): (Vec<_>, Vec<_>) = inline
@@ -539,7 +544,31 @@ pub(super) fn shape(
     } else if let Some(field) = field_lines.filter(|lines| lines.text_field()) {
         let mut origin = measured.origin(request);
         origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
-        measured.paint_at(origin, request.alignment, request.natural, output)?;
+        if let Some(font) = spans.first().map(|span| span.face)
+            && let Some(dots) = field.dots(font.size.into(), font.weight.into())
+        {
+            let radius = dots.diameter / 2.;
+            let id = block.handle();
+            for (line, row) in rows.iter().enumerate() {
+                let y = origin[1] + laid.grid.baseline(line) - dots.rise - radius;
+                let x = |byte| f64::from(crate::desktop::text::loom_text_x(id, line as u32, byte));
+                for byte in (0..row.bytes.count).step_by("•".len()) {
+                    let left = origin[0] + (x(byte) + x(byte + "•".len() as u32)) / 2. - radius;
+                    if left >= request.inner.x + request.inner.width {
+                        break;
+                    }
+                    output.background(loom_render::page_text::TextBackground {
+                        frame: loom_render::Frame {
+                            x: left, y, width: dots.diameter, height: dots.diameter,
+                        },
+                        radius: radius as f32,
+                        color: font.color,
+                    })?;
+                }
+            }
+        } else {
+            measured.paint_at(origin, request.alignment, request.natural, output)?;
+        }
     } else if quote.is_none() {
         measured.paint(request, output)?;
     }

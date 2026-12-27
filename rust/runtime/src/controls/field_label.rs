@@ -11,6 +11,8 @@ use crate::model::{Frame, Value};
 use crate::session::Session;
 use crate::values::{Error, Result};
 
+const TEXT: u16 = 0;
+const BINDING: u16 = 37;
 const LINE_LIMIT: u16 = 27;
 const PLACEHOLDER: u16 = 33;
 const DISABLED: u16 = 58;
@@ -20,6 +22,21 @@ const PREFIX: u16 = 166;
 const SUFFIX: u16 = 175;
 const SECRET_FIELD: u16 = 241;
 const SECRET_TEXT: u16 = 244;
+
+fn mask(text: &str) -> Result<String> {
+    let count = if let Ok(count) = crate::operations::character_count(text) {
+        count as usize
+    } else {
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        let count = loom_text_tools::clusters(&units, 0..units.len()).len();
+        units.fill(0);
+        count
+    };
+    if count > crate::values::STRING_BYTES / "•".len() {
+        return Err(Error::Limit("field mask"));
+    }
+    Ok("•".repeat(count))
+}
 
 fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
     if !multiple_lines && text.contains('\n') {
@@ -31,12 +48,22 @@ fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
 
 #[derive(Clone, Copy)]
 pub struct FieldLines {
+    masked: bool,
     search: bool,
     multiline: bool,
     placeholder_limit: Option<i64>,
 }
 
 impl FieldLines {
+    pub fn dots(self, size: f64, weight: f64) -> Option<DotMetrics> {
+        let boldness = (weight - 400.) / 300.;
+        self.masked.then_some(DotMetrics {
+            diameter: size * (0.426 + 0.065 * boldness),
+            kern: size * (0.159 + 0.03 * boldness),
+            rise: size * 0.3525,
+        })
+    }
+
     pub fn text_field(self) -> bool {
         !self.search
     }
@@ -79,6 +106,12 @@ impl FieldLines {
                 0.,
             )
     }
+}
+
+pub struct DotMetrics {
+    pub diameter: f64,
+    pub kern: f64,
+    pub rise: f64,
 }
 
 pub struct FieldLabel {
@@ -141,7 +174,8 @@ impl FieldLabel {
             Value::Null | Value::Bool(false) => false,
             _ => return Ok(None),
         };
-        if (!host_field && values.truth(get(SECURE))?) || values.truth(get(SECRET_TEXT))? {
+        let secure = values.truth(get(SECURE))?;
+        if values.truth(get(SECRET_TEXT))? {
             return Ok(None);
         }
         let text = |key| match get(key) {
@@ -150,11 +184,22 @@ impl FieldLabel {
         };
         let bound = if host_field {
             String::new()
+        } else if secure {
+            let value = props
+                .iter()
+                .rev()
+                .find(|p| matches!(p.key, TEXT | BINDING) && p.action.is_none())
+                .map_or(Value::Null, |p| p.value);
+            match value {
+                Value::Null => String::new(),
+                Value::String(id) => mask(values.string(id)?)?,
+                _ => return Ok(None),
+            }
         } else {
             layout.content(session, layer.instance)?.0
         };
         let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
-        let affixes = !search && !host_field;
+        let affixes = !search && !host_field && !secure;
         let prefix = affix(if affixes { text(PREFIX)? } else { "" }, limit > 1);
         let hint = prefix.is_empty() && bound.is_empty();
         let mut label = if hint {
@@ -238,6 +283,7 @@ impl FieldLabel {
         }
         Ok(Some(Self {
             lines: Some(FieldLines {
+                masked: secure && !hint,
                 search,
                 multiline: !search && limit > 1,
                 placeholder_limit: if !search && hint && style.placeholder_lines != 1 {
@@ -328,8 +374,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn masks_expose_only_one_dot_per_character() {
+        assert_eq!(mask("").unwrap(), "");
+        assert_eq!(mask("x\r\ny").unwrap(), "•••");
+        assert_eq!(mask("a\u{301}👨‍👩‍👧字").unwrap(), "•••");
+    }
+
+    #[test]
     fn only_wrapped_labels_break_at_the_available_width() {
         let mut lines = FieldLines {
+            masked: false,
             search: true,
             multiline: false,
             placeholder_limit: None,
@@ -355,6 +409,7 @@ mod tests {
             ..Default::default()
         };
         let mut lines = FieldLines {
+            masked: false,
             search: false,
             multiline: false,
             placeholder_limit: None,
