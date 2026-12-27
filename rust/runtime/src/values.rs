@@ -3,6 +3,9 @@ use crate::model::{StringId, TableRange, Value};
 use crate::number;
 use std::borrow::Cow;
 
+mod sweep;
+pub(crate) use sweep::Sweep;
+
 pub const STRING_BYTES: usize = 1 << 20;
 pub const VALUE_NODES: usize = 1 << 20;
 pub const VALUE_DEPTH: usize = 32;
@@ -980,6 +983,10 @@ pub(crate) struct ArenaMark {
 impl Arena {
     pub(crate) fn compaction_threshold(&self) -> usize {
         self.bytes + ((self.limit() - self.bytes) / 2).min(STATE_BYTES / 4)
+    }
+
+    pub(crate) fn sweep_threshold(&self) -> usize {
+        self.bytes + ((self.limit() - self.bytes) / 8).min(STATE_BYTES / 16)
     }
 
     pub(crate) fn used_bytes(&self) -> usize {
