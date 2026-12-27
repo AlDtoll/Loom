@@ -481,6 +481,7 @@ impl Presenter {
         let mut clip_borders = std::collections::HashSet::new();
         let mut toggle_shadow = None;
         let mut shimmer_done = std::collections::HashSet::new();
+        let mut native_controls = std::collections::HashSet::new();
         let page = PagePaint::new(s.session);
         let glass: HashMap<usize, usize> = scene
             .glass
@@ -690,6 +691,61 @@ impl Presenter {
                 }
                 Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
                     style.control(snap_frame(shell.frame), item.kind);
+                    node.resource = s.resources;
+                }
+                Step::Path { frame, .. }
+                | Step::Content(Op::Picture { frame, .. })
+                    if item.kind == Kind::RadialProgress as u8 =>
+                {
+                    if !native_controls.insert(cmd.element) {
+                        continue;
+                    }
+                    let control_frame = own_sizes.map_or(frame, |((ow, oh), _)| Frame {
+                        x: frame.x,
+                        y: frame.y,
+                        width: ow,
+                        height: oh,
+                    });
+                    let place = if !s.layout.moves(cmd.element)
+                        && !s.layout.layout.tree.style(cmd.element).has(loom_runtime::layout::style::flag::FRACTIONAL)
+                    {
+                        snapped(control_frame, scale)
+                    } else {
+                        control_frame
+                    };
+                    style.control(place, item.kind);
+                    node.resource = s.resources;
+                }
+                Step::Path { .. }
+                    if item.kind == Kind::PieChart as u8
+                        && scene.commands[i + 1..groups.last()?.0]
+                            .iter()
+                            .take_while(|next| next.instance == cmd.instance)
+                            .any(|next| matches!(next.step, Step::Control { kind: Kind::PieChart, .. })) =>
+                {
+                    continue;
+                }
+                Step::Shade { shell, .. } if item.kind == Kind::Chart as u8 => {
+                    if !native_controls.insert(cmd.element) {
+                        continue;
+                    }
+                    let Some(((ow, oh), _)) = own_sizes else {
+                        continue;
+                    };
+                    let control_frame = Frame {
+                        x: shell.frame.x - ((ow - 140.) * 0.5).floor(),
+                        y: shell.frame.y - 14.,
+                        width: ow,
+                        height: oh,
+                    };
+                    let place = if !s.layout.moves(cmd.element)
+                        && !s.layout.layout.tree.style(cmd.element).has(loom_runtime::layout::style::flag::FRACTIONAL)
+                    {
+                        snapped(control_frame, scale)
+                    } else {
+                        control_frame
+                    };
+                    style.control(place, item.kind);
                     node.resource = s.resources;
                 }
                 Step::Shade { .. } if outside_shimmers.contains(&cmd.element) => continue,
