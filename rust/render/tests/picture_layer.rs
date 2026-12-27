@@ -82,3 +82,53 @@ fn canvas_dimensions_are_checked_before_allocation() {
     assert!(PictureLayer::covering(frame(0.1, 0., 8192., 1.)).is_err());
     assert!(PictureLayer::covering(frame(1e9, 0., 1., 1.)).is_err());
 }
+
+#[test]
+fn transformed_masked_layers_match_swift_at_one_and_two_x() {
+    let src = PictureBitmap::from_bgra(
+        2,
+        2,
+        12,
+        vec![
+            5, 10, 20, 64, 3, 45, 7, 128, 245, 245, 245, 245, 200, 8, 16, 255, 23, 7, 0, 30, 245,
+            245, 245, 245,
+        ],
+    )
+    .unwrap();
+    let mut output = Vec::new();
+    for scale in [1., 2.] {
+        for nearest in [false, true] {
+            let rect = frame(-1.5, -0.25, 9.5, 7.);
+            let transform = Affine {
+                a: scale,
+                b: scale / 8.,
+                c: -scale / 4.,
+                d: scale,
+                tx: 0.5,
+                ty: 0.125,
+            };
+            let clip = CornerClip {
+                frame: rect,
+                radius: 3.5,
+                corners: [true, false, false, true],
+            };
+            let mut canvas =
+                PictureLayer::covering(frame(-2. * scale, -scale, 10. * scale, 9. * scale))
+                    .unwrap();
+            let mut mask = canvas.empty();
+            let mut result = canvas.empty();
+            canvas
+                .draw_image(&src, rect, transform, nearest, None, Some(clip))
+                .unwrap();
+            mask.draw_image(&src, rect, transform, !nearest, Some(0xff0000ff), None)
+                .unwrap();
+            mask.keep_corners(clip, transform).unwrap();
+            canvas.keep_alpha(&mask).unwrap();
+            result.composite(&canvas, 0.75).unwrap();
+            output.extend_from_slice(result.bgra());
+        }
+    }
+    let reference = include_bytes!("../proof/picture-layer/swift.bgra");
+    assert_eq!(output.len(), reference.len());
+    assert_eq!(output.iter().zip(reference).position(|(a, b)| a != b), None);
+}
