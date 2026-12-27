@@ -249,7 +249,8 @@ fn retained_plain_boxes_use_less_than_a_quarter_of_the_item_storage() {
     assert_eq!(packed.len(), 4096);
     let old_bytes = old.items.capacity() * std::mem::size_of::<Item>();
     let new_bytes =
-        new.items.capacity() * std::mem::size_of::<Item>() + std::mem::size_of_val(packed.as_ref());
+        new.items.capacity() * std::mem::size_of::<Item>()
+            + std::mem::size_of_val(packed.as_slice());
     println!("retained items bytes, bridge {old_bytes}, runtime {new_bytes}");
     assert!(new_bytes * 4 < old_bytes);
 }
@@ -840,5 +841,5 @@ fn masked_text_handles_are_retained_for_presenters_and_exits() {
     assert_eq!(text_handle(&text), Some(42));
     let masked = Shape::Masked(Box::new(text), std::sync::Arc::from([]));
     assert_eq!(text_handle(&masked), Some(42));
-    assert_eq!(text_handle(&Shape::Specks(Box::new([]))), None);
+    assert_eq!(text_handle(&Shape::Specks(Vec::new())), None);
 }

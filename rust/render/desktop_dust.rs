@@ -1,6 +1,6 @@
-use super::{Batch, BoxShape, Error, Frame, Quad, solids};
+use super::{Batch, BoxShape, Error, Frame, LoomSpeck, Quad, flush_specks, placement, rect, solids, stage};
 use loom_render::{
-    geometry::Affine,
+    geometry::{Affine, Edges},
     runtime::{Display, Rgba, Speck, packed},
 };
 
@@ -63,10 +63,13 @@ fn specks(
         let angle = random.unit() * std::f64::consts::TAU;
         let travel = (random.unit() * 2. - 1.) * 10. * age;
         let alpha = (random.unit() + 0.5 + twinkle(age)).min(1.);
-        let x = left + angle.cos() * travel - SIDE / 2.;
-        let y = top + angle.sin() * travel - SIDE / 2.;
-        if alpha > 0.
-            && x >= word.x
+        if alpha <= 0. {
+            continue;
+        }
+        let (sin, cos) = angle.sin_cos();
+        let x = left + cos * travel - SIDE / 2.;
+        let y = top + sin * travel - SIDE / 2.;
+        if x >= word.x
             && y >= word.y
             && x + SIDE <= word.x + word.width
             && y + SIDE <= word.y + word.height
@@ -83,6 +86,23 @@ fn specks(
         }
     }
     Ok(())
+}
+
+fn avoids_corners(batch: &Batch<'_>, area: Frame, scale: f64) -> bool {
+    if batch.depth == 0 {
+        return true;
+    }
+    let edges = Edges::frame(area).device(scale, false);
+    let padded = Edges {
+        left: edges.left - 1.,
+        top: edges.top - 1.,
+        right: edges.right + 1.,
+        bottom: edges.bottom + 1.,
+    };
+    batch.clips[..batch.depth].iter().all(|clip| {
+        let shared = padded.intersect(clip.rect);
+        !shared.positive() || !clip.reaches(shared)
+    })
 }
 
 pub(super) fn paint(
@@ -116,39 +136,54 @@ pub(super) fn paint(
     });
     let total: f64 = visible.clone().map(area).sum();
     let rate = (6000. / total.max(1.)).min(0.35);
-    let upright = transform.b == 0.
+    let straight = transform.b == 0.
         && transform.c == 0.
         && transform.a > 0.
-        && transform.d > 0.
-        && batch.depth == 0;
-    let mut dots = Vec::new();
-    for (index, word) in visible.enumerate() {
-        specks(word, index as u64 + 1, rate, time, |frame, alpha| {
-            batch.spend(1)?;
-            let ink = packed(color, alpha * opacity);
-            if upright {
-                dots.push((transform.bounds(frame), ink));
-                Ok(())
-            } else {
-                batch.exact_quad(
-                    Quad {
-                        shape: BoxShape {
-                            frame,
+        && transform.d > 0.;
+    let (scale, visible_clip) = stage(|s| (f64::from(s.scale), s.visible_clip(None)));
+    let mut dots = if straight && visible_clip.is_some() {
+        stage(|s| s.take_specks())
+    } else {
+        Vec::new()
+    };
+    let result = (|| {
+        for (index, word) in visible.enumerate() {
+            let fast = straight && avoids_corners(batch, transform.bounds(word), scale);
+            if !fast {
+                flush_specks(&mut dots);
+            }
+            specks(word, index as u64 + 1, rate, time, |frame, alpha| {
+                batch.spend(1)?;
+                let ink = packed(color, alpha * opacity);
+                if fast {
+                    if let Some(area) = visible_clip {
+                        let [x, y, w, h] = placement(transform.bounds(frame));
+                        if rect(x, y, w, h).intersects(&area) {
+                            dots.push(LoomSpeck { x, y, w, h, color: ink });
+                        }
+                    }
+                    Ok(())
+                } else {
+                    batch.exact_quad(
+                        Quad {
+                            shape: BoxShape {
+                                frame,
+                                ..Default::default()
+                            },
+                            color: ink,
                             ..Default::default()
                         },
-                        color: ink,
-                        ..Default::default()
-                    },
-                    transform,
-                    1.,
-                )
-            }
-        })?;
-    }
-    if !dots.is_empty() {
-        solids(None, dots.into_iter());
-    }
-    Ok(())
+                        transform,
+                        1.,
+                    )
+                }
+            })?;
+        }
+        flush_specks(&mut dots);
+        Ok(())
+    })();
+    stage(|s| s.return_specks(dots));
+    result
 }
 
 pub(super) fn media(
@@ -157,22 +192,50 @@ pub(super) fn media(
     transform: Affine,
     opacity: f64,
 ) -> Result<(), Error> {
-    let upright = transform.b == 0.
+    let straight = transform.b == 0.
         && transform.c == 0.
         && transform.a > 0.
-        && transform.d > 0.
-        && batch.depth == 0;
+        && transform.d > 0.;
     batch.spend(specks.len())?;
     let parts = specks.iter().map(|speck| {
         let frame = Frame { x: speck.x, y: speck.y, width: speck.side, height: speck.side };
         (frame, packed([1.; 4], speck.alpha * opacity))
     });
-    if upright {
+    if straight && batch.depth == 0 {
         let mut dots = parts.map(|(frame, ink)| (transform.bounds(frame), ink)).peekable();
         if dots.peek().is_some() {
             solids(None, dots);
         }
         return Ok(());
+    }
+    if straight {
+        let (scale, visible_clip) = stage(|s| (f64::from(s.scale), s.visible_clip(None)));
+        let mut dots = if visible_clip.is_some() {
+            stage(|s| s.take_specks())
+        } else {
+            Vec::new()
+        };
+        let result = (|| {
+            for (frame, color) in parts {
+                let area = transform.bounds(frame);
+                if avoids_corners(batch, area, scale) {
+                    if let Some(clip) = visible_clip {
+                        let [x, y, w, h] = placement(area);
+                        if rect(x, y, w, h).intersects(&clip) {
+                            dots.push(LoomSpeck { x, y, w, h, color });
+                        }
+                    }
+                } else {
+                    flush_specks(&mut dots);
+                    let quad = Quad { shape: BoxShape { frame, ..Default::default() }, color, ..Default::default() };
+                    batch.exact_quad(quad, transform, 1.)?;
+                }
+            }
+            flush_specks(&mut dots);
+            Ok(())
+        })();
+        stage(|s| s.return_specks(dots));
+        return result;
     }
     parts.into_iter().try_for_each(|(frame, color)| {
         let quad = Quad { shape: BoxShape { frame, ..Default::default() }, color, ..Default::default() };
