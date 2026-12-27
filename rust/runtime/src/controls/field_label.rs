@@ -16,6 +16,7 @@ const BINDING: u16 = 37;
 const LINE_LIMIT: u16 = 27;
 const PLACEHOLDER: u16 = 33;
 const DISABLED: u16 = 58;
+const STEPS: u16 = 65;
 const SECURE: u16 = 63;
 const PLACEHOLDER_LINES: u16 = 151;
 const PREFIX: u16 = 166;
@@ -49,7 +50,7 @@ fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
 #[derive(Clone, Copy)]
 pub struct FieldLines {
     masked: bool,
-    search: bool,
+    kind: Kind,
     multiline: bool,
     placeholder_limit: Option<i64>,
 }
@@ -112,7 +113,7 @@ impl FieldLines {
     }
 
     pub fn text_field(self) -> bool {
-        !self.search
+        self.kind == Kind::TextField
     }
 
     pub fn width(self, available: f64) -> f64 {
@@ -194,7 +195,9 @@ impl FieldLabel {
             .get(layer.element as usize)
             .ok_or(Error::InvalidReference)?;
         let search = node.kind == Kind::SearchField;
-        if !search && node.kind != Kind::TextField {
+        let token = node.kind == Kind::TokenField;
+        let plain = node.kind == Kind::TextField;
+        if !search && !token && !plain {
             return Ok(None);
         }
         let instance = session
@@ -216,6 +219,9 @@ impl FieldLabel {
                 .find(|p| p.key == key && p.action.is_none())
                 .map_or(Value::Null, |p| p.value)
         };
+        if token && super::tokens::read(values, get(STEPS))?.len() != 0 {
+            return Ok(None);
+        }
         let host_field = match get(SECRET_FIELD) {
             Value::String(id) => !values.string(id)?.is_empty(),
             Value::Null | Value::Bool(false) => false,
@@ -246,7 +252,7 @@ impl FieldLabel {
             layout.content(session, layer.instance)?.0
         };
         let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
-        let affixes = !search && !host_field && !secure;
+        let affixes = plain && !host_field && !secure;
         let prefix = affix(if affixes { text(PREFIX)? } else { "" }, limit > 1);
         let hint = prefix.is_empty() && bound.is_empty();
         let mut label = if hint {
@@ -293,6 +299,15 @@ impl FieldLabel {
         } else {
             Align::Start
         };
+        if token {
+            area = super::tokens::empty_input(
+                layer.frame.width,
+                padding.leading,
+                padding.trailing,
+                padding.top,
+                rtl,
+            );
+        }
         if search {
             let bare = layout
                 .layout
@@ -325,17 +340,17 @@ impl FieldLabel {
             }
             layout.theme.color(foreground, "text")
         };
-        if !search && !hint && values.truth(get(DISABLED))? {
+        if plain && !hint && values.truth(get(DISABLED))? {
             color[3] *= 0.5;
         }
         Ok(Some(Self {
             lines: Some(FieldLines {
                 masked: secure && !hint,
-                search,
-                multiline: !search && limit > 1,
-                placeholder_limit: if !search && hint && style.placeholder_lines != 1 {
+                kind: node.kind,
+                multiline: plain && limit > 1,
+                placeholder_limit: if plain && hint && style.placeholder_lines != 1 {
                     Some(style.placeholder_lines)
-                } else if !search && hint && limit > 1 {
+                } else if plain && hint && limit > 1 {
                     Some(limit)
                 } else {
                     None
@@ -440,12 +455,12 @@ mod tests {
     fn only_wrapped_labels_break_at_the_available_width() {
         let mut lines = FieldLines {
             masked: false,
-            search: true,
+            kind: Kind::SearchField,
             multiline: false,
             placeholder_limit: None,
         };
         assert_eq!(lines.width(176.), f64::INFINITY);
-        lines.search = false;
+        lines.kind = Kind::TextField;
         assert_eq!(lines.width(176.), f64::INFINITY);
         lines.placeholder_limit = Some(2);
         assert_eq!(lines.width(176.), 176.);
@@ -466,7 +481,7 @@ mod tests {
         };
         let mut lines = FieldLines {
             masked: false,
-            search: false,
+            kind: Kind::TextField,
             multiline: false,
             placeholder_limit: None,
         };

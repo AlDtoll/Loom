@@ -14,7 +14,7 @@ pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, fra
         Kind::SearchField if !images.is_empty() => Some(crate::search_field::SearchField::clip(
             layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), images,
         )),
-        Kind::TextField | Kind::SearchField => Some(frame),
+        Kind::TextField | Kind::SearchField | Kind::TokenField => Some(frame),
         _ => None,
     }
 }

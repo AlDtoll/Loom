@@ -874,7 +874,7 @@ impl PageLayout {
         grid: Grid,
         ops: &mut Vec<Op>,
     ) {
-        if kind == Kind::SearchField && self.layout.tree.style(e).has(flag::BARE_SEARCH) {
+        if matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH) {
             return;
         }
         let theme = &self.theme;
