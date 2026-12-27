@@ -246,7 +246,7 @@ impl Presenter {
                                 stencil_starts.insert(tree.nodes.len(), stencil as usize);
                             } else if let Some(loom_runtime::display::MaskOperand::Path {
                                 data, even_odd, outline, stroke, cap, join,
-                            }) = self.scene.masks.get(operand as usize) {
+                            }) = scene.masks.get(operand as usize) {
                                 if !outline.is_empty() {
                                     self.reason = format!("Unsupported outlined path mask at element {}", cmd.element);
                                     return None;
@@ -449,7 +449,7 @@ impl Presenter {
                     node.resource = s.resources;
                 }
                 Step::Path { path, frame, fits, fill, even_odd, stroke } => {
-                    let data = self.scene.paths.get(path as usize)?;
+                    let data = scene.paths.get(path as usize)?;
                     node.path = mac_path(data)?;
                     style.kind = 20;
                     style.rect(frame);
@@ -460,7 +460,7 @@ impl Presenter {
                         style.radii = line.color;
                         let [start, end] = line.trim.unwrap_or([0., 1.]);
                         style.args = [line.width, start, end, line.phase, 0., 0.];
-                        for &dash in line.dash.slice(&self.scene.dashes)? {
+                        for &dash in line.dash.slice(&scene.dashes)? {
                             node.path.push([5., dash, 0., 0., 0., 0., 0.]);
                         }
                     }
