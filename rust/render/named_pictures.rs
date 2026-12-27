@@ -18,6 +18,8 @@ pub struct HostPicture {
     pub height: f64,
     pub ticket: u64,
     pub template: bool,
+    pub has_tint: bool,
+    pub fallback_tint: u32,
 }
 
 type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32) -> HostPicture;
@@ -121,7 +123,7 @@ impl NamedPictures {
                     width: made.w.into(),
                     height: made.h.into(),
                     template: true,
-                    ticket: 0,
+                    ..Default::default()
                 };
             }
         }
@@ -135,7 +137,7 @@ impl NamedPictures {
         }
         let tint = request.tint_rgba.or_else(|| {
             (image.template && !request.original_colors).then_some(request.accent_rgba)
-        });
+        }).or(image.has_tint.then_some(image.fallback_tint));
         let mut id = image.id;
         if request.grayscale && tint.is_none() {
             id = self.samples.gray(id).unwrap_or(id);
