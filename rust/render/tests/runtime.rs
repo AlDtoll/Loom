@@ -1152,3 +1152,66 @@ ZStack { PieChart(items, text: "1.2 GB").borderColor(.background).lineWidth(1).c
         assert_ne!(fills.first(), fills.get(2));
     }
 }
+
+#[test]
+fn scene_body_query_reads_the_current_simulation() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    let libraries = Libraries::standard();
+    let source = r#"
+import g3d
+state height = 0
+state speed = 0
+state oriented = false
+state missing = false
+on tick(dt) {
+    let b = g3d.body("ball")
+    height = b.position[1]
+    speed = b.velocity[1]
+    oriented = b.forward[2] == -1 && b.up[1] == 1 && b.right[0] == 1 && b.rotation[3] == 1 && b.awake && b.mass > 0
+    missing = g3d.body("wall") == nil
+}
+Scene3D(gravity: [0,-10,0]) {
+    Mesh(.sphere).position([0, 2, 0]).body3d(.dynamic).id("ball")
+    Mesh(.box).id("wall")
+}.frame(width: 64, height: 64)
+"#;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface {
+        viewport: Size {
+            width: 64.,
+            height: 64.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes
+        .prepare_frame(&page.snapshot().unwrap(), 1., true)
+        .unwrap();
+    let frame = page
+        .step(&[], &[], Surface { now: 1. / 30., ..surface }, &mut Lines)
+        .unwrap();
+    let state = frame.session.state();
+    let values = frame.session.values();
+    assert!((1.98..2.).contains(&values.double(state[0]).unwrap()));
+    assert!((-0.34..-0.33).contains(&values.double(state[1]).unwrap()));
+    assert!(values.truth(state[2]).unwrap());
+    assert!(values.truth(state[3]).unwrap());
+}

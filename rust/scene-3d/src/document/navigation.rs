@@ -3,6 +3,7 @@ use loom_game::{NavShape, Point};
 
 #[derive(Debug, PartialEq)]
 pub enum GameAnswer {
+    Body(BodyState),
     Path(Vec<[f64; 3]>),
     Point([f64; 3]),
     Grid(GridAnswer),
@@ -335,6 +336,7 @@ impl DocumentScene {
             "g3d.time" => Some(GameAnswer::Time(
                 (self.driver.time * 10000.).round() / 10000.,
             )),
+            "g3d.body" => snapshot.body(named(0)?).map(GameAnswer::Body),
             "g3d.position" => Some(GameAnswer::Point(rounded(xyz(snapshot
                 .get(named(0)?)?
                 .world[3])))),

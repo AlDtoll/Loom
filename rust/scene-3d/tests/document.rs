@@ -849,3 +849,46 @@ fn deformable_meshes_are_drawn_in_world_space_and_keep_their_simulation() {
     assert_eq!(sample(&mut scene, 0.), moved);
     assert!(sample(&mut scene, 1. / 60.) < moved);
 }
+
+#[test]
+fn scene_clock_drives_bodies_and_retires_their_old_handles() {
+    let document = compile(
+        r#"state visible = true
+        Scene3D(gravity: [0, -10, 0]) {
+            Mesh(.plane).size([16, 1, 16]).body3d(.static)
+            if visible {
+                Mesh(.sphere).size(1).position([0, 2, 0]).body3d(.dynamic, velocity: [1, 0, 0])
+            }
+        }.frame(width: 96, height: 96)"#,
+    );
+    let mut session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let mut point = |session: &Session<'_>, dt| {
+        let frame = scene
+            .frame_session(session, 1, root, dt, [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        let mut changed = frame.snapshot.changed.to_vec();
+        changed.sort_unstable();
+        changed.dedup();
+        assert_eq!(changed.len(), frame.snapshot.changed.len());
+        assert_eq!(frame.picture.instances[0].transform[3], [0., 0., 0., 1.]);
+        frame.picture.instances.get(1).map(|instance| instance.transform[3])
+    };
+    assert_eq!(point(&session, 0.), Some([0., 2., 0., 1.]));
+    let moved = point(&session, 1. / 30.).unwrap();
+    assert!(moved[0] > 0. && moved[1] < 2.);
+    assert_eq!(point(&session, 0.), Some(moved));
+    for _ in 0..60 {
+        let p = point(&session, 1. / 30.).unwrap();
+        assert!(p[1] > 0.4);
+    }
+    session.step(&[Event::Set(SlotId(0), Input::Bool(false))]).unwrap();
+    assert_eq!(point(&session, 0.), None);
+    session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
+    assert_eq!(point(&session, 0.), Some([0., 2., 0., 1.]));
+}

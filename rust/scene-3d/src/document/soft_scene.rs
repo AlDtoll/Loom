@@ -1,9 +1,10 @@
 use super::*;
+use crate::tree::rigid::rotation;
 use loom_physics::deformables::{
-    ParticleBody, ParticleBodySpec, ParticleCollider, ParticleKind, ParticleObstacles,
-    ParticleSurface, ParticleSurfaces,
+    ParticleBody, ParticleBodySpec, ParticleKind, ParticleObstacles, ParticleSurface,
+    ParticleSurfaces,
 };
-use loom_physics::math::{Quat, V3};
+use loom_physics::math::V3;
 use loom_raster_3d::Mesh as ImageMesh;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -23,7 +24,6 @@ struct Live {
 #[derive(Default)]
 pub(crate) struct Deformables {
     specs: HashMap<u64, Definition>,
-    colliders: HashMap<u64, (V, u32, u32, bool)>,
     bodies: HashMap<u64, Live>,
     previous: Vec<usize>,
     time: f64,
@@ -31,19 +31,8 @@ pub(crate) struct Deformables {
     seed: u64,
 }
 
-fn rotation(world: Matrix) -> Quat {
-    let [x, y, z, w] = loom_terrain_particles::rig_math::rotation(world);
-    Quat::new(x, y, z, w)
-}
-
 fn dimensions(world: Matrix, size: V, trust: Trust) -> V {
-    use loom_physics::limits::Limits;
-    let max = match trust {
-        Trust::App => Limits::APP,
-        Trust::User => Limits::USER,
-        Trust::Untrusted => Limits::UNTRUSTED,
-    }
-    .max_extent;
+    let max = trust.body_limits().max_extent;
     std::array::from_fn(|i| (length(xyz(world[i])) * size[i].abs()).clamp(0.01, max))
 }
 
@@ -68,26 +57,8 @@ impl Deformables {
     pub(super) fn track(&mut self, key: u64, r: Record<'_>, props: &[EvaluatedProperty], size: V) {
         let body = Record::new(r.values, r.get("body").unwrap_or(Value::Null));
         let kind = body.text("type").unwrap_or("");
-        let bits = |name, fallback| {
-            body.get(name)
-                .and_then(|v| body.values.double(v))
-                .filter(|n| n.is_finite() && *n >= 0.)
-                .map_or(fallback, |n| n as u32)
-        };
-        let category = bits("category", 1);
-        let mask = if body.boolean("collide", true) {
-            bits("mask", u32::MAX)
-        } else {
-            0
-        };
-        self.colliders.remove(&key);
+        let (category, mask) = body.collision_bits();
         let mesh = r.text("kind") == Some("mesh");
-        if mesh && kind == "static" && !body.boolean("sensor", false) && mask != 0 {
-            self.colliders.insert(
-                key,
-                (size, category, mask, r.text("shape") == Some("sphere")),
-            );
-        }
         let Some(kind) = ParticleKind::from_raw(kind)
             .filter(|k| mesh && !matches!(k, ParticleKind::Fluid | ParticleKind::Particles))
         else {
@@ -134,7 +105,6 @@ impl Deformables {
 
     pub(super) fn retain(&mut self, next: &HashMap<u64, Option<u64>>) {
         self.specs.retain(|k, _| next.contains_key(k));
-        self.colliders.retain(|k, _| next.contains_key(k));
         self.bodies.retain(|k, _| next.contains_key(k));
     }
 
@@ -158,7 +128,7 @@ impl Deformables {
         let cap: usize = if trust == Trust::Untrusted { 96 } else { 384 };
         let mut left =
             cap.saturating_sub(self.bodies.values().map(|v| v.body.positions.len()).sum());
-        let mut obstacles = Vec::new();
+        let obstacles = snapshot.colliders();
         for &slot in &picture.slots {
             let Some((id, p)) = snapshot.at(slot) else {
                 continue;
@@ -167,31 +137,6 @@ impl Deformables {
                 continue;
             };
             let center = V3::from_array(xyz(p.world[3]));
-            if let Some(&(size, category, mask, sphere)) = self.colliders.get(&key) {
-                if obstacles.len() < 64 {
-                    let half = scale(dimensions(p.world, size, trust), 0.5);
-                    let rounded = if sphere {
-                        half.into_iter().fold(0., f32::max)
-                    } else {
-                        0.
-                    };
-                    obstacles.push(ParticleCollider {
-                        center,
-                        half: if sphere {
-                            V3::ZERO
-                        } else {
-                            V3::from_array(half)
-                        },
-                        rotation: rotation(p.world),
-                        rounded,
-                        category,
-                        mask,
-                        one_way: false,
-                        is_3d: true,
-                    });
-                }
-                continue;
-            }
             let Some(def) = self.specs.get(&key) else {
                 continue;
             };

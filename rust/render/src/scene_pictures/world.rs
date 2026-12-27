@@ -43,6 +43,7 @@ impl LibraryHost for World {
             name,
             "g3d.time"
                 | "g3d.position"
+                | "g3d.body"
                 | "g3d.hit"
                 | "g3d.pick"
                 | "g3d.joints"
@@ -54,6 +55,21 @@ impl LibraryHost for World {
         }
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
         match world.document.world_query(call.values(), name, args) {
+            Some(GameAnswer::Body(b)) => {
+                let number = |n| Input::Double(f64::from(n));
+                call.answer(Input::Record(&[
+                    ("position", Input::List(&b.position.map(number))),
+                    ("center", Input::List(&b.center.map(number))),
+                    ("rotation", Input::List(&b.rotation.map(number))),
+                    ("velocity", Input::List(&b.velocity.map(number))),
+                    ("spin", Input::List(&b.spin.map(number))),
+                    ("forward", Input::List(&b.forward.map(number))),
+                    ("up", Input::List(&b.up.map(number))),
+                    ("right", Input::List(&b.right.map(number))),
+                    ("mass", number(b.mass)),
+                    ("awake", Input::Bool(b.awake)),
+                ]))
+            }
             Some(GameAnswer::Path(path)) => {
                 let points: Vec<_> = path.into_iter().map(|p| p.map(Input::Double)).collect();
                 let items: Vec<_> = points.iter().map(|p| Input::List(p)).collect();

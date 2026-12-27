@@ -1,5 +1,6 @@
 mod deformed_mesh;
 mod geometry;
+mod rigid;
 pub(crate) mod soft_scene;
 pub(crate) mod material;
 mod navigation;
@@ -513,6 +514,11 @@ impl DocumentScene {
             self.release_mesh(element.key);
         }
         self.driver.deformables.track(element.key, r, props, item.node.size);
+        if let Some(spec) = r.rigid(item.node, self.trust) {
+            self.driver.scene.bodies().specs.insert(element.key, spec);
+        } else {
+            self.driver.scene.bodies().specs.remove(&element.key);
+        }
         self.driver.clouds.remove(&element.key);
         self.driver.materials.remove(&element.key);
         self.driver.sprites.remove(&element.key);
@@ -856,6 +862,7 @@ impl DocumentScene {
         });
         let record = Record::new(values, fields);
         self.driver.deformables.configure(record);
+        self.driver.scene.bodies().gravity = record.vector("gravity", [0., -9.81, 0.]);
         let camera = Record::new(values, record.get("camera").unwrap_or(Value::Null));
         let follow = camera.text("case") == Some("follow");
         let name = if follow {
@@ -972,6 +979,7 @@ impl DocumentScene {
                     changes.push(Command::Forget(e.key))
                 }
             }
+            self.driver.scene.bodies().specs.retain(|k, _| next.contains_key(k));
             self.driver.deformables.retain(&next);
             self.driver.materials.retain(|k, _| next.contains_key(k));
             self.driver.sprites.retain(|k, _| next.contains_key(k));
