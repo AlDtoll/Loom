@@ -1,3 +1,4 @@
+mod radial;
 mod checkmark;
 mod morphology;
 pub use morphology::{AlphaFilter, Morphology};

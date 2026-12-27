@@ -110,6 +110,7 @@ pub struct Scene {
     spinners: Map<InstanceId, super::spinner::Spinner>,
     rings: Map<InstanceId, super::infinite::Motion>,
     pub(super) strips: Map<InstanceId, super::segments::Strip>,
+    meters: Map<InstanceId, super::radial::Motion>,
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
@@ -475,6 +476,7 @@ impl PageLayout {
         into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
         into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
+        into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
@@ -1237,6 +1239,11 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if kind == Kind::RadialProgress && let Some(meter) = self.effects.get(&e).and_then(|fx| fx.radial) {
+            let now = self.movers.loops();
+            let model = pen.into.meters.entry(self.identity(e)).or_default().sample(meter, frame.width, grid, now);
+            return super::radial::draw(model, frame, paint, &self.theme, now, pen);
+        }
         if kind == Kind::Image && let Some(on) = self.effects.get(&e).and_then(|fx| fx.checkmark) {
             let mark = pen.into.checkmarks.entry(self.identity(e)).or_default();
             if mark.update(on, self.movers.loops()) { pen.again(FRAME); }

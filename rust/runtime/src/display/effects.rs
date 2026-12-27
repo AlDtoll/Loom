@@ -169,6 +169,7 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(super) radial: Option<super::radial::Meter>,
     pub(super) checkmark: Option<bool>,
     pub(super) physics_scale: Option<f32>,
     pub(super) body: bool,
@@ -726,6 +727,7 @@ impl Effects {
                 found.checkmark = Some(property(30).and_then(|v| values.double(v)).unwrap_or_default() != 0.);
             }
         }
+        if kind == Kind::RadialProgress { found.radial = Some(super::radial::Meter::read(values, props)?); }
         if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
         if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }
         if matches!(kind, Kind::Slider | Kind::Progress) {
