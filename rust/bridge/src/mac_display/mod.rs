@@ -1072,6 +1072,12 @@ impl Presenter {
                     if style.kind == 31 && box_edges()?.0 {
                         style.flags |= 2;
                     }
+                    if style.kind == 31
+                        && let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i)
+                    {
+                        style.flags |= 64;
+                        style.args[1] = a;
+                    }
                 }
                 Step::Shadow {
                     shell,
@@ -1224,8 +1230,17 @@ impl Presenter {
                                 && plain_box
                                 && let Some(fill_cmd) = scene.commands.get(i + 1)
                                 && fill_cmd.instance == cmd.instance
-                                && let Step::Fill { shell, .. } = fill_cmd.step
-                                && (drawn_corners || native_radius(shell).is_some())
+                                && match fill_cmd.step {
+                                    Step::Fill { shell, .. } => {
+                                        drawn_corners || native_radius(shell).is_some()
+                                    }
+                                    Step::Border { shell, stroke } => {
+                                        stroke.dash.count == 0
+                                            && stroke.trim.is_none()
+                                            && native_radius(snap_shell(shell)).is_some()
+                                    }
+                                    _ => false,
+                                }
                             {
                                 fill_opacity = Some((i + 1, a));
                                 continue;
