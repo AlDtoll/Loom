@@ -5,6 +5,13 @@ use crate::{
     stroke::{Stroke, StrokeOutlines, Trim},
 };
 
+impl BoxShape {
+    pub fn needs_contour(self) -> bool {
+        let limit = self.frame.width.min(self.frame.height) / 2. + 0.001;
+        self.radii.iter().any(|&r| f64::from(r) > limit)
+    }
+}
+
 pub fn fitted_corners(frame: Frame, values: [f64; 4], inset: f64, proportional: bool) -> [f64; 4] {
     let limit = frame.width.min(frame.height) / 2.;
     let mut corners = values.map(|r| (r - inset).max(0.));
@@ -364,4 +371,18 @@ impl BorderDrawing {
             ..Default::default()
         }
     }
+}
+
+#[test]
+fn asymmetric_corners_keep_the_short_edge_in_a_clip() {
+    let frame = Frame { x: 20., y: -1., width: 3., height: 38. };
+    let strip = |radius, proportional| BoxShape {
+        frame,
+        radii: fitted_corners(frame, [radius, 0., 0., radius], 0., proportional).map(|v| v as f32),
+        smooth: false,
+    };
+    assert!(strip(3., true).needs_contour());
+    assert!(!strip(3., false).needs_contour());
+    assert!(!strip(1.5009, true).needs_contour());
+    assert!(strip(1.5011, true).needs_contour());
 }

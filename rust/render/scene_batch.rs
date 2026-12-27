@@ -233,7 +233,8 @@ fn list(
     list: DisplayList<'_>,
     opacity: f64,
 ) -> Result<(), Error> {
-    let exact = (canvas.t != Affine::IDENTITY).then_some(canvas.t);
+    let exact = (canvas.t != Affine::IDENTITY || list.quads.iter().any(|q| q.shape.needs_contour()))
+        .then_some(canvas.t);
     runtime_batch::drawing(batch, list, opacity, exact)
 }
 
