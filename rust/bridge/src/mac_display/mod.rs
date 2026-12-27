@@ -389,18 +389,18 @@ impl Presenter {
                     {
                         continue;
                     }
-                    style.kind = 1;
-                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) && hard_edges()? {
-                        style.kind = 28;
-                    }
+                    let uniform = shell.radii.iter().all(|&r| r == shell.radii[0]);
+                    let hard = uniform && shell.radii[0] > 0. && hard_edges()?;
                     if scene.commands.get(i + 1).is_some_and(|next| {
                         next.instance == cmd.instance
                             && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
                     }) {
-                        clip_fill = Some((i + 1, color, style.kind == 28));
+                        clip_fill = Some((i + 1, color, hard));
                         continue;
                     }
+                    style.kind = if uniform { 28 } else { 1 };
                     style.shell(shell);
+                    style.flags |= u32::from(hard) << 1;
                     style.color = color;
                 }
                 Step::Border { shell, stroke } => {

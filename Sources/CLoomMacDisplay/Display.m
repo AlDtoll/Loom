@@ -197,18 +197,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     layer.position = frame.origin;
     CGColorRef color = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:s->color[3]].CGColor;
     switch (s->kind) {
-        case 31:
+        case 28: case 31:
             layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
-            layer.borderColor = color;
-            layer.borderWidth = s->args[0];
-            layer.cornerRadius = s->radii[0];
-            if (@available(macOS 10.15, *)) {
-                layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
+            if (s->kind == 31) {
+                layer.borderColor = color;
+                layer.borderWidth = s->args[0];
+            } else {
+                layer.backgroundColor = color;
             }
-            break;
-        case 28:
-            layer.edgeAntialiasingMask = 0;
-            layer.backgroundColor = color;
             layer.cornerRadius = s->radii[0];
             if (@available(macOS 10.15, *)) {
                 layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
