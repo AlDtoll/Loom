@@ -136,6 +136,18 @@ fn next(cs: &[Cluster], start: usize, width: f64) -> usize {
     cs.len()
 }
 
+fn held(line: &[Cluster]) -> f64 {
+    let mut x = 0.;
+    let mut held = 0_f64;
+    for cluster in line {
+        x = advance(x, cluster);
+        if !cluster.blank {
+            held = held.max(x);
+        }
+    }
+    held
+}
+
 fn balanced(cs: &[Cluster], width: f64) -> f64 {
     let lines = |w, limit| {
         let (mut start, mut count) = (0, 0usize);
@@ -172,7 +184,7 @@ pub(super) fn rows(
     width: f64,
     limit: usize,
     cut: Cut,
-) -> Result<(Vec<Row>, u32, Option<f64>), Error> {
+) -> Result<(Vec<Row>, u32, Option<f64>, f64), Error> {
     let cs = clusters(cache, text, spans)?;
     let byte = |i: usize| if i == 0 { 0 } else { cs[i - 1].end };
     let width = if cut == Cut::Balance && limit == usize::MAX {
@@ -182,6 +194,7 @@ pub(super) fn rows(
     };
     let mut rows = Vec::new();
     let mut cut_width = None;
+    let mut narrowest = 0_f64;
     let mut token_color = spans.first().map_or(face.color, |span| span.face.color);
     let mut start = 0;
     while start < cs.len() {
@@ -259,13 +272,16 @@ pub(super) fn rows(
                 };
             }
         }
+        if row.cut.is_none() {
+            narrowest = narrowest.max(held(&cs[start..end]).min(width));
+        }
         rows.push(row);
         if rows.len() == limit {
             break;
         }
         start = end;
     }
-    Ok((rows, token_color, cut_width))
+    Ok((rows, token_color, cut_width, narrowest))
 }
 
 pub(super) struct Laid<'a> {
@@ -279,6 +295,7 @@ pub(super) struct Laid<'a> {
     spoilers: Vec<TableRange>,
     quote: Option<super::desktop_quotes::Layout>,
     cut_width: Option<f64>,
+    narrowest: f64,
     height: f64,
     descent: f64,
 }
@@ -303,6 +320,9 @@ impl Laid<'_> {
                 ink = ink.max(self.block.measured_line(index as u32, false)?.width);
             }
             measured.size.width = ink.min(width).ceil();
+        }
+        if self.quote.is_none() {
+            measured.size.width = measured.size.width.max(self.narrowest.ceil().min(width));
         }
         Ok(measured)
     }
@@ -423,7 +443,7 @@ pub(super) fn lay<'a>(
         limit = field.limit();
         cut = if field.wraps() { Cut::End } else { Cut::Clip };
     }
-    let (rows, token_color, cut_width) = rows(
+    let (rows, token_color, cut_width, narrowest) = rows(
         cache,
         &request.text,
         &spans,
@@ -462,6 +482,7 @@ pub(super) fn lay<'a>(
         .transpose()?;
     Ok(Laid {
         cut_width,
+        narrowest,
         block,
         rows,
         grid,
@@ -649,7 +670,7 @@ mod tests {
         let mut cache = Paragraphs::default();
         for cut in [Cut::End, Cut::Middle, Cut::Start] {
             let (plan, ink, width) =
-                rows(&mut cache, source, &[span, colored], font, 90., 1, cut).unwrap();
+                rows(&mut cache, source, &[span, colored], font, 90., 1, cut).map(|r| (r.0, r.1, r.2)).unwrap();
             assert!(plan[0].cut.is_some());
             assert_eq!(ink, colored.face.color);
             let hidden = plan[0].cut.unwrap();
@@ -672,6 +693,40 @@ mod tests {
     }
 
     #[test]
+    fn a_text_with_several_faces_breaks_the_same_at_its_own_width() {
+        crate::desktop::text::tests::install_bundled();
+        let face = |weight, size| Face { family: ".SystemUIFont", size, weight, flags: 0, color: 255 };
+        let mut cache = Paragraphs::default();
+        for size in [11., 12., 13., 14.5] {
+            for (text, bold) in [
+                ("You will receive 90%.", 17..20),
+                ("Bob can see this link and use it to invite new members to Design Chat.", 58..69),
+            ] {
+                let span = |bytes: std::ops::Range<usize>, weight| Span {
+                    bytes: range(bytes.start as u32, bytes.end as u32),
+                    face: face(weight, size),
+                    gap: 0.,
+                    kern: 0.,
+                    attachment: None,
+                };
+                let spans = [span(0..bold.start, 400.), span(bold.clone(), 600.), span(bold.end..text.len(), 400.)];
+                for width in [f64::INFINITY, 286., 346.] {
+                    let mut plan = |width| {
+                        rows(&mut cache, text, &spans, face(400., size), width, usize::MAX, Cut::End).unwrap()
+                    };
+                    let (lines, _, _, narrowest) = plan(width);
+                    assert!(narrowest <= width);
+                    let (again, _, _, same) = plan(narrowest.ceil());
+                    assert_eq!(again.iter().map(|r| r.bytes).collect::<Vec<_>>(), lines.iter().map(|r| r.bytes).collect::<Vec<_>>());
+                    assert_eq!(same, narrowest);
+                    let (closer, ..) = plan(narrowest - 0.001);
+                    assert!(closer.len() > lines.len() || closer[0].bytes != lines[0].bytes || closer[1].bytes != lines[1].bytes);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rtl_newlines_and_cut_positions_use_utf8_boundaries() {
         crate::desktop::text::tests::install_bundled();
         let face = Face {
@@ -690,14 +745,14 @@ mod tests {
             attachment: None,
         }];
         let mut cache = Paragraphs::default();
-        let (plan, _, _) = rows(&mut cache, text, &spans, face, 500., 10, Cut::End).unwrap();
+        let (plan, ..) = rows(&mut cache, text, &spans, face, 500., 10, Cut::End).unwrap();
         let pieces: Vec<_> = plan
             .iter()
             .map(|r| std::str::from_utf8(r.bytes.slice(text.as_bytes()).unwrap()).unwrap())
             .collect();
         assert_eq!(pieces, ["אב", "", "abcdef xyz"]);
         for cut in [Cut::End, Cut::Start, Cut::Middle, Cut::Clip] {
-            let (plan, _, _) = rows(&mut cache, text, &spans, face, 36., 1, cut).unwrap();
+            let (plan, ..) = rows(&mut cache, text, &spans, face, 36., 1, cut).unwrap();
             assert_eq!(plan.len(), 1);
             assert_eq!(plan[0].cut.is_some(), cut != Cut::Clip);
             if let Some(hidden) = plan[0].cut {

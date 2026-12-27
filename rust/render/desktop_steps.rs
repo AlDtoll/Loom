@@ -44,7 +44,7 @@ fn styled_lines<'a>(
             attachment: None,
         };
         let row = if let Some(width) = width.filter(|w| w.is_finite()) {
-            let (rows, _, _) = desktop_rows::rows(
+            let (rows, ..) = desktop_rows::rows(
                 paragraphs,
                 text,
                 &[span],
