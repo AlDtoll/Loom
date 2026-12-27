@@ -1832,6 +1832,7 @@ dependencies = [
  "loom-spelling",
  "loom-text-tools",
  "loom-vectors",
+ "loom-wire-bytes",
 ]
 
 [[package]]
