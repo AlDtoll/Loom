@@ -383,3 +383,39 @@ fn plain_stacks_and_leaves_match_the_full_scene_during_scroll() {
         }
     }
 }
+
+#[test]
+fn changing_a_parent_font_remeasures_unchanged_child_text() {
+    use loom_runtime::model::SlotId;
+    struct Heading(f64);
+    impl TextHost for Heading {
+        fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+            let heading = item.text == "Heading";
+            let mut answer = Lines.text(item, width);
+            if heading {
+                answer.size.width = self.0;
+            }
+            answer
+        }
+
+        fn image(&mut self, name: &str) -> Size {
+            Lines.image(name)
+        }
+    }
+
+    let bytes = page(PAGE);
+    let mut document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let root = document.tree.nodes[document.root.0 as usize];
+    let range = root.properties;
+    let at = range.slice(&document.tree.properties).unwrap().iter().position(|p| p.key == 257).unwrap();
+    document.tree.properties[range.start as usize + at].key = 26;
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut layout = PageLayout::default();
+    let mut width = |weight, measured| {
+        session.step(&[Event::Set(SlotId(3), Input::Text(weight))]).unwrap();
+        layout.show(&mut session, &mut Heading(measured), TALL).unwrap();
+        let tree = &layout.layout.tree;
+        tree.n(tree.children(layout.root())[0]).frame.width
+    };
+    assert_eq!(width("semibold", 52.) - width("regular", 50.), 2.);
+}

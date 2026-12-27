@@ -122,6 +122,7 @@ pub(super) struct Bound {
     pub(super) node: u32,
     pub(super) instance: u32,
     pub(super) content: u64,
+    font: u64,
     new_for_drawing: bool,
 }
 
@@ -292,6 +293,7 @@ struct Described {
     style: LayoutStyle,
     style_touched: bool,
     content: u64,
+    font: u64,
     value: f64,
     elastic: bool,
     insets: [f64; 2],
@@ -343,10 +345,15 @@ fn describe(
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
     let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::Segments);
+    let mut font = WordHasher::default();
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
         if paint.apply_color(theme, const_inks, values, prop.key, prop.value)? {
             continue;
+        }
+        if matches!(prop.key, 24..=26 | 53 | 107 | 108 | 172 | 256) {
+            prop.key.hash(&mut font);
+            hash_value(values, prop.value, &mut font, 0)?;
         }
         let v = input(values, prop.value)?;
         has_effects |= Effects::triggers(kind, prop.key, prop.value, v);
@@ -450,6 +457,7 @@ fn describe(
         style,
         style_touched,
         content: hasher.finish(),
+        font: font.finish(),
         value,
         elastic,
         insets: edges,
@@ -986,6 +994,7 @@ impl PageLayout {
             node: instance.node.0,
             instance: 0,
             content: 0,
+            font: 0,
             new_for_drawing: self.entrances.observes(),
         };
         if e as usize == self.bound.len() {
@@ -1144,7 +1153,12 @@ impl PageLayout {
         };
         let mut hides = false;
         let rewritten = self.bound[e as usize].content != next.content;
-        let mut layout = restyled || rewritten;
+        let font = std::mem::replace(&mut self.bound[e as usize].font, next.font);
+        let font_changed = font != next.font;
+        if font_changed && tree.n(e).kids.count != 0 {
+            tree.invalidate_subtree(e);
+        }
+        let mut layout = restyled || rewritten || font_changed;
         let mut change = ParentChange::None;
         if restyled {
             let vertical = tree.host_kind(e) == Some(Kind::VStack);
