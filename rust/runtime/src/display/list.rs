@@ -1023,8 +1023,17 @@ impl PageLayout {
         let hidden = self.layout.tree.style(e).has(flag::HIDDEN);
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let transparent = kind.transparent();
-        let mut sides = if hidden || transparent || empty(frame) {
+        let linear_slider = !hidden
+            && !transparent
+            && self
+                .effects
+                .get(&e)
+                .and_then(|fx| fx.slider.as_ref())
+                .is_some_and(super::slider::Slider::is_linear);
+        let mut sides = if hidden || transparent || empty(frame) && !linear_slider {
             NOWHERE
+        } else if linear_slider && empty(frame) {
+            widened(around(frame), 60.0)
         } else {
             let margin = crate::layout::slides::ink_margin(kind, frame);
             margin.map_or(around(frame), |margin| widened(around(frame), margin))
