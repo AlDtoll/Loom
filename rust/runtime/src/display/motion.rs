@@ -688,6 +688,10 @@ impl PageLayout {
         let motion = movers.motions.get_mut(&e)?;
         if motion.paint != paint {
             movers.painted += 1;
+            if !is_new && motion.paint != paint.wrapping_sub(1) {
+                let playing = motion.playing.take();
+                **motion = Motion { playing, ..Motion::new(model, &traits) };
+            }
         }
         motion.paint = paint;
         let mut shown = *model;
