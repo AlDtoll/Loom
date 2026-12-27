@@ -711,7 +711,13 @@ impl<'doc> Page<'doc> {
                 .ok_or(Error::InvalidReference)?;
             self.layout.cancel_scroll(e);
             let mut distance = scroll.distance;
-            if let Some((_, target)) = self.slides.targets(&mut self.layout).into_iter().find(|(strip, _)| *strip == e) {
+            if self.slides.moving()
+                && let Some((_, target)) = self
+                    .slides
+                    .targets(&mut self.layout)
+                    .into_iter()
+                    .find(|(strip, _)| *strip == e)
+            {
                 self.slides.stop(self.layout.identity(e));
                 distance += target - self.layout.layout.tree.offset(e).x;
             }
