@@ -8,6 +8,7 @@ use loom_runtime::{
     layout::{box_model::Size, page::PageLayout, style::flag, tree::Kind as Element},
     session::Event,
 };
+use loom_runtime::page::Snapshot;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -572,7 +573,7 @@ impl<'a> Host<'a> {
     }
 }
 
-type Capture<'a> = dyn FnMut(usize, Size, &PageLayout, &Display) -> Result<()> + 'a;
+type Capture<'a> = dyn FnMut(usize, Size, &Snapshot<'_, '_>) -> Result<()> + 'a;
 
 #[derive(Default)]
 struct Report {
@@ -772,7 +773,17 @@ impl Report {
                     let s = session.as_ref().ok_or("missing session")?;
                     if let Some(capture) = capture {
                         page.display(size, loom_runtime::display::Grid { factor: 1., backing: scale }, &mut display);
-                        return capture(self.index, size, &page, &display);
+                        return capture(self.index, size, &Snapshot {
+                            session_id: (self.index - at as usize) as u64 + 1,
+                            revision: self.index as u64 + 1,
+                            resources: 1,
+                            moves_on: false,
+                            pager_turns: &[],
+                            session: s,
+                            layout: &page,
+                            display: &display,
+                            access: &[],
+                        });
                     }
                     let want = Reference::parse(&text, self.index)?;
                     let mut got = vec![];

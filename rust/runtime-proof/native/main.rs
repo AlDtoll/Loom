@@ -4,7 +4,8 @@
 #[path = "../session.rs"]
 mod session;
 
-use loom_gpui::runtime_render::{Capture, Revision, RuntimeFrame};
+use loom_gpui::runtime_render::Capture;
+use loom_render::bindings::{PageScene, Prepared};
 use std::{
     io::{self, Write},
     path::Path,
@@ -28,7 +29,7 @@ fn main() -> Result<(), String> {
         "project",
         Path::new(hosts),
         scale.into(),
-        Some(&mut |step, size, layout, display| {
+        Some(&mut |step, size, snapshot| {
             if viewport != Some(size) {
                 window = Some(
                     Capture::open(size.width as f32, size.height as f32, scale as f32)
@@ -37,22 +38,21 @@ fn main() -> Result<(), String> {
                 viewport = Some(size);
             }
             let capture = window.as_mut().ok_or("no capture surface")?;
-            let revision = Revision {
-                session: 1,
-                display: step as u64 + 1,
-                resources: 1,
-            };
-            let frame = RuntimeFrame {
-                display,
-                resources: layout,
-            };
+            let scene = PageScene::new(snapshot, Prepared::default());
             let picture = match capture
-                .render(revision, frame)
+                .render(scene.revision(), scene.frame())
                 .map_err(|e| format!("frame {step}: {e:?}"))?
             {
                 Some(image) => image,
                 None => capture.expose().map_err(|e| format!("expose: {e:?}"))?,
             };
+            let dimensions = [(size.width, picture.width()), (size.height, picture.height())];
+            for (points, pixels) in dimensions {
+                let extent = points * f64::from(scale);
+                if !(extent.floor()..=extent.ceil()).contains(&f64::from(pixels)) {
+                    return Err(format!("frame {step} dimensions differ from the requested viewport"));
+                }
+            }
             let mut header = Vec::from(*b"LPX1");
             for n in [
                 u32::try_from(step).map_err(|_| "too many steps")?,
