@@ -791,7 +791,7 @@ impl PageLayout {
         let foreground = paint.foreground.or(scope.ink);
         let transparent = kind.transparent();
         if !transparent && !empty(frame)
-            && (!empty(crossing(frame, clip)) || into.presenting && self.layout.tree.media_in_range(e, frame, clip)) {
+            && (!empty(crossing(frame, clip)) || into.presenting && self.layout.tree.ink_in_range(e, frame, clip)) {
             into.layers.push(DisplayLayer {
                 element: e,
                 instance: self.instance_of(e),
@@ -1023,10 +1023,9 @@ impl PageLayout {
         let transparent = kind.transparent();
         let mut sides = if hidden || transparent || empty(frame) {
             NOWHERE
-        } else if kind == Kind::Media {
-            around(crate::layout::slides::media_bounds(frame))
         } else {
-            around(frame)
+            let margin = crate::layout::slides::ink_margin(kind, frame);
+            margin.map_or(around(frame), |margin| widened(around(frame), margin))
         };
         let (mut roams, mut ordered) = (false, false);
         let mut still = if hidden || transparent { NOWHERE } else { joined(sides, around(frame)) };

@@ -1113,7 +1113,7 @@ impl Traversal<'_> {
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
             if leaf {
                 if matches!(kind, Kind::Text | Kind::Image) && !empty(frame)
-                    && (!empty(crossing(frame, scope.clip)) || scope.presenting && self.layout.tree.media_in_range(e, frame, scope.clip))
+                    && (!empty(crossing(frame, scope.clip)) || scope.presenting && self.layout.tree.ink_in_range(e, frame, scope.clip))
                 {
                     let mut pen = Pen { element: e, instance: self.instance_of(e), into };
                     self.put_content(e, kind, paint, frame, ink, grid, scope.clip, &mut pen);
@@ -1446,7 +1446,7 @@ impl Traversal<'_> {
             height: frame.height + 2.0 * spread,
         };
         let seen = !transparent && !empty(wide)
-            && (!empty(crossing(wide, clip)) || scope.presenting && self.layout.tree.media_in_range(e, wide, clip));
+            && (!empty(crossing(wide, clip)) || scope.presenting && self.layout.tree.ink_in_range(e, wide, clip));
         let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
             if !bare {
