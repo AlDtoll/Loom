@@ -5,6 +5,8 @@ mod desktop_measure;
 pub use desktop_measure::DesktopMeasurer;
 #[path = "desktop_quotes.rs"]
 mod desktop_quotes;
+#[path = "desktop_morph.rs"]
+mod desktop_morph;
 #[path = "desktop_rows.rs"]
 mod desktop_rows;
 #[path = "desktop_text.rs"]
@@ -34,6 +36,7 @@ pub struct NativePage {
     public: Option<loom_render::runtime::Display>,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
+    labels: desktop_morph::Labels,
     pictures: resources::NamedPictures,
     slots: Vec<(u32, super::Picture)>,
     exits: loom_render::hosted_exit::Exits,
@@ -288,6 +291,7 @@ impl NativePage {
                 .prepare(&mut self.resources.images, snapshot)
                 .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
+            self.labels.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, snapshot).map_err(|e| ("step labels".into(), e))?;
             let mut palette = snapshot.layout.theme.clone();
             let mut resource = None;
@@ -324,6 +328,16 @@ impl NativePage {
                             Ok(())
                         },
                     ) {
+                        Ok(block) if field_lines.is_none() && desktop_morph::Labels::tracked(&request) => {
+                            self.labels.prepare(
+                                &mut self.paragraphs,
+                                &request,
+                                layer.frame,
+                                snapshot.layout.text_morph(layer.element),
+                                block,
+                                output,
+                            )?;
+                        }
                         Ok(block) => self.blocks.push(block),
                         Err(Error::Resource) if !strict => {
                             if self.reported.insert("text rows".into()) {
@@ -335,6 +349,7 @@ impl NativePage {
                     Ok(())
                 })
                 .map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
+            self.labels.finish();
         }
         self.scenes
             .prepare(snapshot, &mut self.resources.scene_pictures)

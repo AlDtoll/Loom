@@ -133,6 +133,7 @@ pub struct QuoteBox {
 }
 
 pub struct TextOutput<'a> {
+    first_line: usize,
     view: Frame,
     clip: &'a mut Option<Frame>,
     first_background: usize,
@@ -166,6 +167,10 @@ fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>
 }
 
 impl TextOutput<'_> {
+    pub fn take_lines(&mut self) -> Vec<TextLine> {
+        self.lines.split_off(self.first_line)
+    }
+
     pub fn fit(&mut self, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>) {
         *self.clip = text_clip(self.view, bounds, lines, &self.backgrounds[self.first_background..]);
     }
@@ -348,6 +353,7 @@ impl PageText {
                 shape(
                     layer, field_lines, request,
                     &mut TextOutput {
+                        first_line: lines,
                         view: frame,
                         first_background: backgrounds,
                         clip: &mut clip,
