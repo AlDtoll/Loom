@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from corpus import uses_telegram
 from first_causes import first_cause, page_name, visible
 from picture_catalog import catalog_for
 from swift_frames import cache_path, default_store, populate
@@ -215,7 +216,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
     env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
     env["LOOM_PROOF_SLOT_AUDIT"] = "1"
     env["LOOM_CAPTURE_RETAIN_RESOURCES"] = "1"
-    if profile.parent in Path(row["page"]).parents or "/Devkit/desktop/fixtures/" in row["page"]:
+    if uses_telegram(Path(row["page"]), bundle, profile):
         env["LOOM_PROOF_PROFILE"] = str(profile)
         env["LOOM_PROOF_STRINGS"] = str(corpus / "projection/strings")
     if (directory / "clusters").is_file():

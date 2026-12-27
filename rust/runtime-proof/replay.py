@@ -8,13 +8,13 @@ import shutil
 import subprocess
 import tempfile
 
-from corpus import OUT, ROOT
+from corpus import OUT, uses_telegram
 
 
 def prepare(swift, row, directory, profile):
     env = dict(os.environ, TZ="UTC", LC_ALL="C")
     source = Path(row["page"])
-    if profile.parent in source.parents or ROOT / "Devkit/desktop/fixtures" in source.parents:
+    if uses_telegram(source, Path(row["bundle"]), profile):
         env["LOOM_PROOF_PROFILE"] = str(profile)
     hosts = directory / "hosts"
     hosts.write_bytes(b"")
@@ -100,7 +100,7 @@ def main():
                 prepare(args.swift, row, directory, folder / "telegram/profile")
             if not args.prepare_only:
                 source = Path(row["page"])
-                localized = profile.parent in source.parents or ROOT / "Devkit/desktop/fixtures" in source.parents
+                localized = uses_telegram(source, Path(row["bundle"]), profile)
                 env = host_environment(args.swift, Path(row["bundle"]), directory, strings if localized else None)
                 compare(args.rust, directory, result, env)
         except (subprocess.SubprocessError, OSError, ValueError) as error:

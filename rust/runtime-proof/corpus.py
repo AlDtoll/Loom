@@ -14,6 +14,30 @@ OUT = ROOT.parent / "out"
 DEMO = ROOT / "Tests/Fixtures/demos"
 
 
+def uses_telegram(source, bundle, profile):
+    return (profile.parent in source.parents or "/Devkit/desktop/fixtures/" in source.as_posix()
+            or (bundle / "telegram-profile").is_file())
+
+
+def prepare_fixture(swift, path, bundle, env, base):
+    marker = bundle / "telegram-profile"
+    marker.unlink(missing_ok=True)
+    command = [swift, "prepare", path, bundle]
+    try:
+        subprocess.run(command, env=env, capture_output=True, check=True, timeout=120)
+    except subprocess.CalledProcessError as error:
+        if base is None:
+            raise
+        profile = base / "telegram/profile"
+        if (base / "generated/gallery" not in path.parents or not profile.is_dir()
+                or "LOOM_PROOF_PROFILE" in env
+                or not re.match(rb"^\d+:\d+: unknown (library|view) ", error.stderr or b"")):
+            raise
+        env["LOOM_PROOF_PROFILE"] = str(profile)
+        subprocess.run(command, env=env, capture_output=True, check=True, timeout=120)
+        marker.touch()
+
+
 def smoke():
     yield from sorted(DEMO.glob("*.loom"))
     yield ROOT / "Devkit/Templates/widget/counter.loom"
@@ -185,7 +209,7 @@ def main():
                 shutil.copyfile(path, target)
                 shutil.copyfile(ROOT / "Tests/Fixtures/demos/message-finder.mock.json", target.with_suffix(".mock.json"))
                 path = target
-            subprocess.run([args.swift, "prepare", path, bundle], env=env, capture_output=True, check=True, timeout=120)
+            prepare_fixture(args.swift, path, bundle, env, base if args.telegram else None)
             if args.rust_decoder:
                 binary = str(bundle / "page.loomb")
                 decoded = subprocess.run([args.rust_decoder], input=binary + "\n", text=True, capture_output=True, timeout=30)
