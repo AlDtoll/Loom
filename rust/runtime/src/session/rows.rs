@@ -1,4 +1,5 @@
 use super::*;
+use crate::identity::Waiting;
 
 #[derive(Clone, Default)]
 pub(super) struct Window {
@@ -164,18 +165,18 @@ impl Turn<'_, '_> {
             self.values(),
             (count, items),
         );
-        let mut taken = HashMap::new();
-        let mut waits = |turn: &mut Self, taken: &mut HashMap<_, _>, row: u32| -> Result<bool> {
+        let mut waiting = self.ids.waiting(parent, id);
+        let mut waits = |turn: &mut Self, waiting: &mut Waiting, row: u32| -> Result<bool> {
             turn.state.reads.clear();
             let key = turn.row(node, items, row, &mut scope)?;
             turn.state.dependencies.require_rebuild(&turn.state.reads);
-            Ok(turn.ids.claims(taken, parent, id, key, turn.values()))
+            Ok(waiting.claims(&turn.ids, key, turn.values()))
         };
         let mut kept = Vec::with_capacity(built);
         let mut steady = true;
         for row in window.indices() {
             let Some(at) = edit.place(row as usize) else { continue };
-            steady = waits(self, &mut taken, at as u32)?;
+            steady = waits(self, &mut waiting, at as u32)?;
             if !steady {
                 break;
             }
@@ -184,7 +185,7 @@ impl Turn<'_, '_> {
         let among = if steady {
             edit.start as u32..edit.new_end as u32
         } else {
-            taken.clear();
+            waiting = self.ids.waiting(parent, id);
             kept.clear();
             0..count
         };
@@ -192,7 +193,7 @@ impl Turn<'_, '_> {
             if kept.len() == built {
                 break;
             }
-            if waits(self, &mut taken, row)? {
+            if waits(self, &mut waiting, row)? {
                 kept.push(row);
             }
         }

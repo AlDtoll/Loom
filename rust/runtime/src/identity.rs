@@ -91,29 +91,6 @@ fn encode(
     Ok(())
 }
 
-fn address(
-    instances: &[Instance],
-    index: usize,
-    values: Values<'_>,
-    left: &mut usize,
-) -> Result<Address> {
-    let i = &instances[index];
-    let parent = i.parent.map(|p| instances[p as usize].identity);
-    let row = i
-        .row_key
-        .map(|v| {
-            let mut bytes = Vec::new();
-            encode(values, v, &mut bytes, left, 0)?;
-            Ok(bytes)
-        })
-        .transpose()?;
-    Ok(Address {
-        parent,
-        node: i.node,
-        row,
-    })
-}
-
 #[derive(Default)]
 struct Occurrences {
     first: Option<InstanceId>,
@@ -133,8 +110,23 @@ impl Occurrences {
     }
 }
 
+struct Known {
+    parent: Option<(u32, InstanceId)>,
+    node: NodeId,
+    row: Option<(u32, u32)>,
+    identity: InstanceId,
+}
+
+pub(crate) struct Waiting {
+    rows: HashMap<Vec<u8>, usize>,
+    moved: Option<(InstanceId, NodeId)>,
+}
+
 pub(crate) struct Identities {
-    old: HashMap<Address, Occurrences>,
+    known: Vec<Known>,
+    keys: Vec<u8>,
+    matched: usize,
+    moved: Option<HashMap<Address, Occurrences>>,
     next: u64,
     left: usize,
 }
@@ -142,31 +134,34 @@ pub(crate) struct Identities {
 impl Identities {
     pub(crate) fn new(next: u64) -> Self {
         Self {
-            old: HashMap::new(),
+            known: Vec::new(),
+            keys: Vec::new(),
+            matched: 0,
+            moved: None,
             next,
             left: STATE_BYTES,
         }
     }
 
     pub(crate) fn resume(next: u64, prior: &[Instance], values: Values<'_>) -> Result<Self> {
-        Self::resume_indices(next, prior, values, 0..prior.len())
-    }
-
-    pub(crate) fn resume_indices(
-        next: u64,
-        prior: &[Instance],
-        values: Values<'_>,
-        indices: impl Iterator<Item = usize>,
-    ) -> Result<Self> {
         let mut ids = Self::new(next);
-        ids.old.reserve(indices.size_hint().0);
+        ids.known.reserve_exact(prior.len());
         let mut left = STATE_BYTES;
-        for index in indices {
-            let i = &prior[index];
-            ids.old
-                .entry(address(prior, index, values, &mut left)?)
-                .or_default()
-                .push(i.identity);
+        for i in prior {
+            let row = match i.row_key {
+                Some(key) => {
+                    let start = ids.keys.len() as u32;
+                    encode(values, key, &mut ids.keys, &mut left, 0)?;
+                    Some((start, ids.keys.len() as u32))
+                }
+                None => None,
+            };
+            ids.known.push(Known {
+                parent: i.parent.map(|p| (p, prior[p as usize].identity)),
+                node: i.node,
+                row,
+                identity: i.identity,
+            });
         }
         Ok(ids)
     }
@@ -175,32 +170,55 @@ impl Identities {
         self.next
     }
 
-    pub(crate) fn claims(
-        &self,
-        taken: &mut HashMap<Vec<u8>, usize>,
-        parent: InstanceId,
-        node: NodeId,
-        key: Value,
-        values: Values<'_>,
-    ) -> bool {
-        let (mut row, mut left) = (Vec::new(), STATE_BYTES);
-        if self.old.is_empty() || encode(values, key, &mut row, &mut left, 0).is_err() {
-            return false;
+    fn row(&self, known: &Known) -> Option<&[u8]> {
+        known
+            .row
+            .map(|(start, end)| &self.keys[start as usize..end as usize])
+    }
+
+    fn moved(&mut self) -> &mut HashMap<Address, Occurrences> {
+        if self.moved.is_none() {
+            let rest = &self.known[self.matched..];
+            let mut moved = HashMap::<_, Occurrences>::with_capacity(rest.len());
+            for known in rest {
+                let address = Address {
+                    parent: known.parent.map(|p| p.1),
+                    node: known.node,
+                    row: self.row(known).map(<[u8]>::to_vec),
+                };
+                moved.entry(address).or_default().push(known.identity);
+            }
+            self.moved = Some(moved);
         }
-        let address = Address {
-            parent: Some(parent),
-            node,
-            row: Some(row),
-        };
-        let waiting = self.old.get(&address).map_or(0, |o| {
-            usize::from(o.first.is_some()) + o.duplicates.len()
-        });
-        let used = match address.row {
-            Some(row) if waiting > 0 => taken.entry(row).or_default(),
-            _ => return false,
-        };
-        *used += 1;
-        *used <= waiting
+        self.moved.get_or_insert_default()
+    }
+
+    pub(crate) fn waiting(&self, parent: InstanceId, node: NodeId) -> Waiting {
+        let mut rows = HashMap::new();
+        if self.moved.is_some() {
+            return Waiting {
+                rows,
+                moved: Some((parent, node)),
+            };
+        }
+        if let Some(list) = self.matched.checked_sub(1)
+            && self.known[list].identity == parent
+        {
+            for known in &self.known[self.matched..] {
+                match known.parent {
+                    Some((at, _)) if at as usize >= list => {
+                        if at as usize == list
+                            && known.node == node
+                            && let Some(row) = self.row(known)
+                        {
+                            *rows.entry(row.to_vec()).or_default() += 1;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+        Waiting { rows, moved: None }
     }
 
     pub(crate) fn assign(
@@ -209,9 +227,32 @@ impl Identities {
         index: usize,
         values: Values<'_>,
     ) -> Result<InstanceId> {
-        if !self.old.is_empty() {
-            let address = address(instances, index, values, &mut self.left)?;
-            if let Some(id) = self.old.get_mut(&address).and_then(Occurrences::pop) {
+        if !self.known.is_empty() {
+            let i = &instances[index];
+            let parent = i.parent.map(|p| instances[p as usize].identity);
+            let start = self.keys.len();
+            if let Some(key) = i.row_key {
+                encode(values, key, &mut self.keys, &mut self.left, 0)?;
+            }
+            let row = i.row_key.map(|_| &self.keys[start..]);
+            let found = if self.moved.is_none()
+                && let Some(known) = self.known.get(self.matched)
+                && known.node == i.node
+                && known.parent.map(|p| p.1) == parent
+                && self.row(known) == row
+            {
+                self.matched += 1;
+                Some(known.identity)
+            } else {
+                let address = Address {
+                    parent,
+                    node: i.node,
+                    row: row.map(<[u8]>::to_vec),
+                };
+                self.moved().get_mut(&address).and_then(Occurrences::pop)
+            };
+            self.keys.truncate(start);
+            if let Some(id) = found {
                 return Ok(id);
             }
         }
@@ -221,5 +262,153 @@ impl Identities {
             .checked_add(1)
             .ok_or(Error::Limit("instance identities"))?;
         Ok(id)
+    }
+}
+
+impl Waiting {
+    pub(crate) fn claims(&mut self, ids: &Identities, key: Value, values: Values<'_>) -> bool {
+        let (mut row, mut left) = (Vec::new(), STATE_BYTES);
+        if self.moved.is_none() && self.rows.is_empty()
+            || encode(values, key, &mut row, &mut left, 0).is_err()
+        {
+            return false;
+        }
+        if let Some((parent, node)) = self.moved
+            && !self.rows.contains_key(&row)
+        {
+            let address = Address {
+                parent: Some(parent),
+                node,
+                row: Some(row.clone()),
+            };
+            let count = ids
+                .moved
+                .as_ref()
+                .and_then(|moved| moved.get(&address))
+                .map_or(0, |ids| {
+                    usize::from(ids.first.is_some()) + ids.duplicates.len()
+                });
+            self.rows.insert(row.clone(), count);
+        }
+        match self.rows.get_mut(&row) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{binary::Constants, values::Arena};
+
+    fn tree(seed: &mut u64) -> Vec<Instance> {
+        let mut next = |limit: u64| {
+            *seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (*seed >> 33) % limit
+        };
+        let mut all: Vec<Instance> = Vec::new();
+        let mut path: Vec<u32> = Vec::new();
+        for id in 0..next(40) as u32 {
+            path.truncate(if path.is_empty() {
+                0
+            } else {
+                1 + next(path.len() as u64) as usize
+            });
+            all.push(Instance {
+                identity: InstanceId(0),
+                row_key: (next(2) == 0).then(|| Value::Int(next(4) as i64)),
+                row_index: None,
+                node: NodeId(next(3) as u32),
+                kind: 0,
+                parent: path.last().copied(),
+                properties: Default::default(),
+                locals: Default::default(),
+            });
+            path.push(id);
+        }
+        all
+    }
+
+    #[test]
+    fn elements_keep_the_identity_of_the_first_waiting_one_at_their_place() {
+        type Place = (Option<u64>, u32, Option<i64>);
+        let place = |all: &[Instance], i: usize| -> Place {
+            let row = all[i].row_key.map(|key| match key {
+                Value::Int(key) => key,
+                _ => unreachable!(),
+            });
+            (
+                all[i].parent.map(|p| all[p as usize].identity.0),
+                all[i].node.0,
+                row,
+            )
+        };
+        let constants = Constants::default();
+        let arena = Arena::default();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let mut seed = 7;
+        let mut kept = 0;
+        for round in 0..4000 {
+            let mut old = tree(&mut seed);
+            let mut fresh = Identities::new(1);
+            for i in 0..old.len() {
+                old[i].identity = fresh.assign(&old, i, values).unwrap();
+            }
+            let mut new = tree(&mut seed);
+            if round % 2 == 0 {
+                let from = new.len().min(old.len()) / 2;
+                new = old.clone();
+                new.truncate(old.len() - from);
+                new.iter_mut()
+                    .skip(from)
+                    .step_by(5)
+                    .for_each(|i| i.row_key = Some(Value::Int(1)));
+            }
+            let mut waiting: HashMap<Place, VecDeque<u64>> = HashMap::new();
+            for i in 0..old.len() {
+                waiting
+                    .entry(place(&old, i))
+                    .or_default()
+                    .push_back(old[i].identity.0);
+            }
+            let mut ids = Identities::resume(fresh.next(), &old, values).unwrap();
+            let mut next = fresh.next();
+            for i in 0..new.len() {
+                new[i].identity = InstanceId(0);
+                let found = waiting
+                    .get_mut(&place(&new, i))
+                    .and_then(VecDeque::pop_front);
+                kept += usize::from(found.is_some());
+                let wanted = found.unwrap_or_else(|| {
+                    next += 1;
+                    next - 1
+                });
+                new[i].identity = ids.assign(&new, i, values).unwrap();
+                assert_eq!(new[i].identity.0, wanted);
+                for node in 0..3 {
+                    let mut rows = ids.waiting(new[i].identity, NodeId(node));
+                    let mut used = [0; 4];
+                    for key in [0, 1, 1, 2, 3, 3, 3] {
+                        let at = (Some(wanted), node, Some(key));
+                        let left = waiting.get(&at).map_or(0, VecDeque::len);
+                        let used = &mut used[key as usize];
+                        let claimed = rows.claims(&ids, Value::Int(key), values);
+                        assert_eq!(claimed, *used < left);
+                        *used += usize::from(claimed);
+                    }
+                }
+            }
+            assert_eq!(ids.next(), next);
+        }
+        assert!(kept > 10000);
     }
 }
