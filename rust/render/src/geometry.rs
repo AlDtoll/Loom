@@ -163,18 +163,37 @@ pub struct GradientPlacement {
 }
 
 impl crate::list::GradientPicture {
-    pub fn placement(self, transform: Affine, opacity: f64, clips: &[crate::clip::RoundedRect], scale: f64) -> Option<GradientPlacement> {
+    pub fn placement(self, transform: Affine, opacity: f64) -> Option<GradientPlacement> {
+        self.clipped_placement(transform, opacity, &[], 1.)
+    }
+
+    pub fn clipped_placement(
+        self,
+        transform: Affine,
+        opacity: f64,
+        clips: &[crate::clip::RoundedRect],
+        scale: f64,
+    ) -> Option<GradientPlacement> {
         let frame = self.shape.frame;
+        if frame.width <= 0. || frame.height <= 0. {
+            return None;
+        }
         let transformed = !transform.straight();
         let magnitude = transform.magnitude();
-        let shown = crate::list::BoxShape {
+        let shaped = crate::list::BoxShape {
             frame: transform.bounds(frame),
-            radii: self.shape.radii.map(|v| if transformed { 0. } else { (f64::from(v) * magnitude) as f32 }),
+            radii: if transformed {
+                [0.; 4]
+            } else {
+                self.shape
+                    .radii
+                    .map(|v| (f64::from(v) * magnitude) as f32)
+            },
             smooth: self.shape.smooth,
         }
         .clipped(clips, scale);
-        let area = shown.frame;
-        if frame.width <= 0. || frame.height <= 0. || area.width <= 0. || area.height <= 0. {
+        let area = shaped.frame;
+        if area.width <= 0. || area.height <= 0. {
             return None;
         }
         let local = Affine {
@@ -196,6 +215,7 @@ impl crate::list::GradientPicture {
             ..Affine::IDENTITY
         });
         let steady = |v: f64| ((v * 1_048_576.).round() / 1_048_576. + 0.) as f32;
+        let corners = if transformed { self.shape.radii } else { [0.; 4] };
         Some(GradientPlacement {
             area,
             center: self.center.map(steady),
@@ -205,8 +225,8 @@ impl crate::list::GradientPicture {
                 .unwrap_or([0.; 2]),
             local: [local.a, local.b, local.c, local.d, local.tx, local.ty].map(steady),
             size: [frame.width as f32, frame.height as f32],
-            corners: if transformed { self.shape.radii } else { [0.; 4] },
-            clip: shown.radii,
+            corners,
+            clip: shaped.radii,
             transformed,
             opacity: if self.radius.is_some() {
                 opacity as f32

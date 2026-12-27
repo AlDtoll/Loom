@@ -57,7 +57,7 @@ fn moving_growing_or_fading_a_gradient_keeps_its_picture() {
             center: [0.46 * width / width, 0.43],
             radius: Some([0.52 * width / width, 0.51]),
         }
-        .placement(t, alpha, &[], 2.)
+        .placement(t, alpha)
         .unwrap();
         assert_eq!(p.opacity, alpha as f32);
         assert!(!p.transformed);
@@ -151,25 +151,80 @@ fn slice_edges_lie_on_whole_pixels_of_the_screen() {
 }
 
 #[test]
-fn a_radial_gradient_under_a_round_clip_takes_the_corners_of_the_clip() {
+fn clipped_gradient_picture_intersects_rounded_clips_and_keeps_uv_mapping() {
     use loom_render::{
         TableRange,
         clip::RoundedRect,
         list::{BoxShape, Gradient, GradientPicture},
     };
-    let frame = Frame { x: 0., y: 0., width: 60., height: 60. };
     let picture = GradientPicture {
-        shape: BoxShape { frame, ..Default::default() },
-        gradient: Gradient { angle: 0., stops: TableRange { start: 0, count: 0 } },
-        center: [0.5; 2],
-        radius: Some([0.5; 2]),
+        shape: BoxShape {
+            frame: Frame {
+                x: 50.,
+                y: -20.,
+                width: 100.,
+                height: 100.,
+            },
+            ..Default::default()
+        },
+        gradient: Gradient {
+            angle: 0.,
+            stops: TableRange { start: 0, count: 0 },
+        },
+        center: [0.5, 0.5],
+        radius: Some([0.5, 0.5]),
     };
-    let round = RoundedRect::pixels(BoxShape { frame, radii: [30.; 4], ..Default::default() }, 2.);
-    let plain = picture.placement(Affine::IDENTITY, 1., &[], 2.).unwrap();
-    let clipped = picture.placement(Affine::IDENTITY, 1., &[round], 2.).unwrap();
-    assert_eq!((plain.clip, plain.area), ([0.; 4], frame));
-    assert_eq!((clipped.clip, clipped.area), ([30.; 4], frame));
-    let half = RoundedRect::pixels(BoxShape { frame: Frame { width: 30., ..frame }, radii: [10.; 4], ..Default::default() }, 2.);
-    let cut = picture.placement(Affine::IDENTITY, 1., &[half], 2.).unwrap();
-    assert_eq!((cut.area.width, cut.local[0], cut.clip), (30., 0.5, [10.; 4]));
+    let clip = RoundedRect::pixels(
+        BoxShape {
+            frame: Frame {
+                x: 0.,
+                y: 0.,
+                width: 120.,
+                height: 120.,
+            },
+            radii: [19.; 4],
+            smooth: false,
+        },
+        2.,
+    );
+    let placed = picture
+        .clipped_placement(Affine::IDENTITY, 1., &[clip], 2.)
+        .unwrap();
+    assert_eq!(
+        placed.area,
+        Frame {
+            x: 50.,
+            y: 0.,
+            width: 70.,
+            height: 80.,
+        }
+    );
+    assert_eq!(placed.clip, [0., 19., 0., 0.]);
+    assert_eq!(placed.corners, [0.; 4]);
+    assert_eq!(placed.size, [100., 100.]);
+    let [a, b, c, d, tx, ty] = placed.local;
+    assert!((a - 0.7).abs() < 1e-5);
+    assert_eq!(b, 0.);
+    assert_eq!(c, 0.);
+    assert!((d - 0.8).abs() < 1e-5);
+    assert_eq!(tx, 0.);
+    assert!((ty - 0.2).abs() < 1e-5);
+    let outside = RoundedRect::pixels(
+        BoxShape {
+            frame: Frame {
+                x: 200.,
+                y: 0.,
+                width: 40.,
+                height: 40.,
+            },
+            radii: [8.; 4],
+            smooth: false,
+        },
+        1.,
+    );
+    assert!(
+        picture
+            .clipped_placement(Affine::IDENTITY, 1., &[outside], 1.)
+            .is_none()
+    );
 }

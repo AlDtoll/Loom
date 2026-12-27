@@ -1650,6 +1650,60 @@ ZStack {{
 }
 
 #[test]
+fn a_swap_inside_a_rounded_clip_keeps_the_parts_of_its_old_side() {
+    use loom_runtime::page::{Page, Surface};
+    let surface = Surface {
+        viewport: Size {
+            width: 200.,
+            height: 200.,
+        },
+        ..Surface::default()
+    };
+    for (own, outer, live) in [
+        ("", "", false),
+        (".clip()", ".clip()", false),
+        (".cornerRadius(12).clip()", "", true),
+        ("", ".cornerRadius(12).clip()", true),
+        ("", ".opacity(0.5)", true),
+    ] {
+        let bytes = drawing_document(&format!(
+            r##"
+ZStack {{
+    ZStack {{
+        ZStack {{
+            Rect().fill("#4488cc").frame(width: 20, height: 25)
+            Rect().fill("#cc8844").frame(width: 10, height: 15).preventsCapture()
+        }}.frame(width: 100, height: 80){own}.contentTransition("flipOrFade")
+    }}.frame(width: 120, height: 100){outer}
+}}.fillWidth().fillHeight()
+"##
+        ));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert!(scene.guarded);
+        assert_eq!(scene.swaps().len(), 1);
+        let parts: Vec<_> = scene.swap_parts_of(0).map(|part| (part.guarded, part.range.count > 0)).collect();
+        assert_eq!(parts, [(false, true), (false, true), (true, true)]);
+        let bytes = drawing_document(&format!(
+            r##"
+ZStack {{
+    ZStack {{
+        ZStack {{
+            Rect().fill("#4488cc").frame(width: 20, height: 25)
+        }}.frame(width: 100, height: 80){own}.contentTransition("flipOrFade")
+    }}.frame(width: 120, height: 100){outer}
+}}.fillWidth().fillHeight()
+"##
+        ));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert_eq!((scene.swaps()[0].live, scene.swap_parts().len()), (live, usize::from(live)), "{own} {outer}");
+    }
+}
+
+#[test]
 fn changing_a_scaled_label_shapes_the_destination_text_before_the_move() {
     use loom_render::page_text::PageText;
     use loom_runtime::{
