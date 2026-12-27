@@ -15,7 +15,7 @@ Untrusted input is anything the host did not build itself:
 
 The property this page is about is **memory safety**: untrusted input must not cause an out-of-bounds read or write, a use after free or a type confusion in the host process. Resource limits (time, memory, element counts) are in [security.md](security.md#runtime-limits). A Swift runtime trap (a failed precondition, an integer overflow, an invalid numeric conversion) ends the process. That is a crash, not memory corruption: the admission checks on this page reject most malformed input before it reaches a trap, but availability is not part of the guarantee.
 
-Outside the engine's guarantee: the implementations of host library functions; Metal shader code (custom shaders need app trust, [shaders.md](shaders.md)); system frameworks that parse data themselves (Core Text, ImageIO, AVFoundation, the Security framework, Foundation's JSON and property-list parsers); and the C atomics in `LoomAtomic` and `Loom2DAtomics`, which operate only on engine-owned words.
+Outside the engine's guarantee: the implementations of host library functions; Metal shader code (custom shaders need app trust, [shaders.md](shaders.md)); system frameworks that parse data themselves (Core Text, ImageIO, AVFoundation, the Security framework, Foundation's JSON and property-list parsers); the C atomics in `LoomAtomic` and `Loom2DAtomics`, which operate only on engine-owned words; and the Objective-C in `CLoomMacDisplay`, the display step of the Mac.
 
 ## Guarantees
 
@@ -37,7 +37,9 @@ Lines of Swift in `Sources/` that use an unsafe API or touch a raw base address,
 | `LoomTools` | 1 | FSEvents path array. The queue owns the weak registry context. |
 | `LoomBenchSupport` | 2 | Debug and benchmark builds only: the thread instruction and cycle counters ([below](#benchmark-counters)) |
 
-All other Swift modules in `Sources/` have zero matches. The scan covers Swift; the only C in `Sources/` is the atomics in `LoomAtomic` and `Loom2DAtomics`, and `UnsafeInventoryTests` fails when another module adds C, C++ or Objective-C sources.
+All other Swift modules in `Sources/` have zero matches. The scan covers Swift; the only C in `Sources/` is the atomics in `LoomAtomic` and `Loom2DAtomics` and the display step of the Mac in `CLoomMacDisplay`, and `UnsafeInventoryTests` fails when another module adds C, C++ or Objective-C sources.
+
+`CLoomMacDisplay` puts the commands of a page that `rust/runtime` has already drawn onto Core Animation layers. It reads no document, picture file or other bytes of a stranger: pictures arrive decoded, with sizes the Rust side has checked, and paths, colors and matrices arrive as numbers. It must stay that way. Parsing, layout and rules belong in Rust.
 
 ### Benchmark counters
 
@@ -146,4 +148,4 @@ scripts/unsafe-inventory.sh
 swift test --filter UnsafeInventoryTests
 ```
 
-The script counts every line that matches `Unsafe*Pointer`, `withUnsafe`, `unsafeBitCast`, `unsafeDowncast`, `Unmanaged`, memory rebinding, `unsafeAddress`, `unsafelyUnwrapped`, `.allocate(`, `ManagedBuffer`, `nonisolated(unsafe)`, `@exclusivity(unchecked)`, `loadUnaligned`, `storeBytes`, `copyMemory`, `withContiguous(Mutable)StorageIfAvailable` and `.baseAddress`, then checks that no module uses unchecked exclusivity, `unsafeFlags` or `-Ounchecked`, and prints the line counts of C, C++ and Objective-C sources, which only `LoomAtomic` and `Loom2DAtomics` may have.
+The script counts every line that matches `Unsafe*Pointer`, `withUnsafe`, `unsafeBitCast`, `unsafeDowncast`, `Unmanaged`, memory rebinding, `unsafeAddress`, `unsafelyUnwrapped`, `.allocate(`, `ManagedBuffer`, `nonisolated(unsafe)`, `@exclusivity(unchecked)`, `loadUnaligned`, `storeBytes`, `copyMemory`, `withContiguous(Mutable)StorageIfAvailable` and `.baseAddress`, then checks that no module uses unchecked exclusivity, `unsafeFlags` or `-Ounchecked`, and prints the line counts of C, C++ and Objective-C sources, which only `LoomAtomic`, `Loom2DAtomics` and `CLoomMacDisplay` may have.
