@@ -339,6 +339,18 @@ impl Presenter {
         tree.nodes.push((0, Node::default()));
         let mut groups = vec![(scene.commands.len(), 0usize)];
         let mut occurrences = HashMap::new();
+        let mut reserve = |identity: u64, kind: u32| -> Option<(Key, u64)> {
+            let ordinal = occurrences.entry((identity, kind)).or_insert(0);
+            let key = (identity, kind, *ordinal);
+            *ordinal += 1;
+            let id = if let Some(id) = self.previous.keys.get(&key) {
+                *id
+            } else {
+                self.next = self.next.checked_add(1)?;
+                self.next
+            };
+            Some((key, id))
+        };
         let mut stencil_starts = HashMap::new();
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
         let mut first_child = HashMap::new();
@@ -406,6 +418,7 @@ impl Presenter {
             };
             let style = &mut node.style;
             style.rect(canvas);
+            let mut gradient_clip = None;
             let mut end = None;
             match cmd.step {
                 _ if panel.is_some() => {
@@ -497,6 +510,16 @@ impl Presenter {
                             [center[0] + angle.cos() / 2., center[1] + angle.sin() / 2.],
                         ),
                     };
+                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) {
+                        let (hard, clip) = box_edges()?;
+                        if clip {
+                            let mut panel = Style::default();
+                            panel.kind = 4;
+                            panel.shell(shell);
+                            panel.flags |= u32::from(hard) << 2;
+                            gradient_clip = Some(panel);
+                        }
+                    }
                     style.kind = kind;
                     if kind == 15 && s.layout.has_wallpaper(cmd.element) {
                         style.args[4] = 9.;
@@ -1026,15 +1049,20 @@ impl Presenter {
                 crate::page::host::element(s.session, cmd.instance).hash(&mut hasher);
                 node.look = hasher.finish();
             }
-            let ordinal = occurrences.entry((node.identity, style.kind)).or_insert(0);
-            let key = (node.identity, style.kind, *ordinal);
-            *ordinal += 1;
-            let id = if let Some(id) = self.previous.keys.get(&key) {
-                *id
-            } else {
-                self.next = self.next.checked_add(1)?;
-                self.next
-            };
+            if let Some(panel) = gradient_clip {
+                let (key, id) = reserve(node.identity, style.kind)?;
+                let wrapper = Node {
+                    identity: node.identity,
+                    instance: node.instance,
+                    style: panel,
+                    children: vec![id],
+                    ..Node::default()
+                };
+                tree.keys.insert(key, id);
+                tree.nodes.push((id, node));
+                node = wrapper;
+            }
+            let (key, id) = reserve(node.identity, node.style.kind)?;
             let owner = &mut tree.nodes.get_mut(parent)?.1;
             if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
                 owner.style.args[0] += 1.;
