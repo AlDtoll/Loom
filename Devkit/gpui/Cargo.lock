@@ -3293,6 +3293,7 @@ dependencies = [
  "loom-svg",
  "loom-terrain-particles",
  "loom-text-tools",
+ "loom-tiled-import",
  "loom-vectors",
  "loom-wire-bytes",
 ]
@@ -3516,6 +3517,13 @@ name = "loom-text-tools"
 version = "0.1.0"
 dependencies = [
  "loom-strings",
+]
+
+[[package]]
+name = "loom-tiled-import"
+version = "0.1.0"
+dependencies = [
+ "loom-wire-bytes",
 ]
 
 [[package]]
