@@ -212,7 +212,8 @@ impl Scene {
 }
 
 #[derive(Clone, Copy)]
-struct Scope {
+struct Scope<'a> {
+    pinned: &'a [u32],
     physics: Option<(InstanceId,body::Container)>,
     clip: Frame,
     ink: Ink,
@@ -494,7 +495,7 @@ impl PageLayout {
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
-            let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage, presenting: stage.is_some() };
+            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage, presenting: stage.is_some() };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
             self.draw_outline(into);
@@ -650,7 +651,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None, presenting: display.presenting };
+            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None, presenting: display.presenting };
             Traversal::Displayed(self).compose(self.root(), scope, grid, into);
         }
         into.is_complete() && display.is_complete()
@@ -902,6 +903,7 @@ impl Traversal<'_> {
             let outer = self.scrolled();
             let slide = if scrolls { self.enter(e, scope.stage, &mut pen.into.wake) } else { [0.0; 2] };
             let inner = Scope {
+                pinned: if transparent { scope.pinned } else { &[] },
                 clip: next,
                 ink,
                 chosen: match kind {
@@ -959,6 +961,12 @@ impl Traversal<'_> {
     }
 
     fn show_children(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
+        let pin = if scope.presenting && self.layout.tree.is_lazy(e) {
+            self.pinned_views(e)
+        } else {
+            None
+        };
+        let inner = Scope { pinned: pin.as_ref().map_or(scope.pinned, |(views, _)| views), ..scope };
         let pages = if scope.presenting { self.layout.tree.attached_slides(e) } else { None };
         let children = match &pages {
             Some((ids, len)) => &ids[..*len],
@@ -973,11 +981,17 @@ impl Traversal<'_> {
         for at in first..into.order.len() {
             let child = into.order[at];
             let is_mask = self.effects.get(&child).is_some_and(|effects| effects.is_mask);
-            if !is_mask && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
-                self.compose(child, scope, grid, into);
+            if !is_mask && !inner.pinned.contains(&child) && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+                self.compose(child, inner, grid, into);
             }
         }
         into.order.truncate(first);
+        if let Some((views, dy)) = pin {
+            let origin = [scope.origin[0], scope.origin[1] + dy];
+            for child in views {
+                self.compose(child, Scope { origin, ..scope }, grid, into);
+            }
+        }
     }
 
     fn show_stencil(&mut self, group: u32, mask: u32, scope: Scope, grid: Grid, into: &mut Scene) {

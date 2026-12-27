@@ -331,3 +331,48 @@ fn constant_ink_cache_invalidates_on_wear_and_theme_reset() {
     page.display(viewport, Grid::default(), &mut got);
     assert_eq!(got.ops, want.ops);
 }
+
+#[test]
+fn sticky_grid_headers_cover_hosted_cells_until_the_next_section_pushes_them_away() {
+    use loom_runtime::display::{Display, Grid, Scene, Stage, Step};
+
+    let data = bytes("4c4f4f4d0a00040008696e66696e697479037265640463656c6c00000000020102000702000003000605120c07020000030a060500081100050b0003280d00050111000502c600028800020013000001001700031d0005030a0003500b0003500013000001020f00012601010201031000022700060a03000302030403060308030a030c030e0310031228010001040d00032200030401000300c500035001050c00000106070000070000");
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let viewport = Size { width: 100.0, height: 80.0 };
+    let mut display = Display::default();
+    let mut host = Cells::default();
+    page.show(&mut session, &mut host, viewport).unwrap();
+    let scroll = scroll_of(&page, &session);
+    let mut scene = Scene::default();
+    let cases: &[(f64, &[f64])] = &[
+        (0.0, &[0.0]),
+        (40.0, &[60.0, 0.0]),
+        (50.0, &[10.0, -10.0]),
+        (20.0, &[0.0]),
+        (-110.0, &[0.0]),
+    ];
+    for &(delta, expected) in cases {
+        page.scroll_by(scroll, delta);
+        page.show(&mut session, &mut host, viewport).unwrap();
+        page.display_at(Stage::at(0.0), viewport, Grid::default(), &mut display);
+        let kind = |e| page.layout.n(e).kind;
+        let headers: Vec<_> = display.layers.iter()
+            .filter(|l| kind(l.element) == Kind::Rect)
+            .map(|l| l.frame.y)
+            .collect();
+        assert_eq!(headers, expected);
+        assert!(page.display_scene(&display, &mut scene));
+        let drawn: Vec<_> = scene.commands.iter().filter_map(|c| match c.step {
+            Step::Fill { shell, .. } if kind(c.element) == Kind::Rect => Some(shell.frame.y),
+            _ => None,
+        }).collect();
+        assert_eq!(drawn, expected);
+        if delta > 0.0 {
+            assert_eq!(kind(display.layers.last().unwrap().element), Kind::Rect);
+            let last = scene.commands.iter().rposition(|c| kind(c.element) == Kind::Rect).unwrap();
+            assert!(scene.commands[..last].iter().any(|c| kind(c.element) == Kind::Media));
+            assert!(!scene.commands[last..].iter().any(|c| kind(c.element) == Kind::Media));
+        }
+    }
+}

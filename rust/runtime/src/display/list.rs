@@ -385,7 +385,8 @@ impl Reach {
 }
 
 #[derive(Clone, Copy)]
-struct Scope {
+struct Scope<'a> {
+    pinned: &'a [u32],
     clip: Frame,
     ink: Ink,
     chosen: Option<u32>,
@@ -402,7 +403,7 @@ struct Scope {
     keeps: bool,
 }
 
-impl Scope {
+impl Scope<'_> {
     fn look(&mut self) {
         let x = self.clip.x - (self.outer[0] + self.local[0]);
         let y = self.clip.y - (self.outer[1] + self.local[1]);
@@ -517,6 +518,7 @@ impl PageLayout {
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
             let mut scope = Scope {
+                pinned: &[],
                 clip,
                 ink: Ink::NONE,
                 chosen: None,
@@ -543,7 +545,7 @@ impl PageLayout {
     }
 
     fn shows_everything(&mut self, scope: Scope, grid: Grid, shown: &Display) -> bool {
-        let mut all = Display::default();
+        let mut all = Display { presenting: shown.presenting, ..Default::default() };
         self.show_element(self.root(), &Scope { skips: false, keeps: false, ..scope }, grid, &mut all);
         all.overflow || all.layers == shown.layers && all.ops == shown.ops
     }
@@ -789,7 +791,17 @@ impl PageLayout {
         if empty(next) {
             return;
         }
+        let pin = if into.presenting && self.layout.tree.is_lazy(e) {
+            self.pinned_views(e)
+        } else {
+            None
+        };
         let mut inner = Scope {
+            pinned: match &pin {
+                Some((views, _)) => views,
+                None if transparent => scope.pinned,
+                None => &[],
+            },
             clip: next,
             ink: foreground,
             chosen: match kind {
@@ -855,11 +867,25 @@ impl PageLayout {
             } else {
                 self.layout.tree.children(e)[at]
             };
-            if inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
+            if !inner.pinned.contains(&child) && inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
                 self.show_element(child, &inner, grid, into);
             }
         }
         into.order.truncate(first);
+        if let Some((views, dy)) = &pin {
+            into.breaks += 1;
+            inner.pinned = &[];
+            inner.local[1] += dy;
+            inner.exact &= is_dyadic(*dy);
+            inner.chain[1] = linked(inner.chain[1], *dy);
+            inner.even[1] &= is_dyadic(*dy);
+            inner.look();
+            into.above.push([0.0, *dy]);
+            for &child in views {
+                self.show_element(child, &inner, grid, into);
+            }
+            into.above.pop();
+        }
         if !transparent {
             into.above.pop();
         }
