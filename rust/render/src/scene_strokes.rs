@@ -103,7 +103,7 @@ mod tests {
                 step,
             });
         }
-        let drawing = SceneDrawing::new(&scene, frame, &()).unwrap();
+        let drawing = SceneDrawing::new(&scene, frame, &(), &crate::runtime::Display::default()).unwrap();
         let list = drawing.list();
         assert!(matches!(
             list.commands,
