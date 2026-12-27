@@ -252,6 +252,23 @@ impl Theme {
         self
     }
 
+    pub(crate) fn with_tokens(&self, tokens: &[(String, String)]) -> Self {
+        let mut theme = self.clone();
+        for (name, color) in tokens {
+            if let Some(rgba) = self.resolve_color(color) {
+                theme.tokens.insert(name.clone(), rgba);
+            }
+        }
+        if let Some(track) = self.tokens.get("track")
+            && theme.tokens.get("toggleOff") == Some(track)
+        {
+            let track = theme.token("track");
+            theme.tokens.insert("toggleOff".into(), track);
+        }
+        theme.forget_inks();
+        theme
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
@@ -364,6 +381,27 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_colors_of_a_page_start_from_the_theme_and_the_toggle_follows_its_track() {
+        let theme = Theme::standard(false).with_desktop_defaults();
+        let mut own = theme.with_tokens(&[
+            ("listGray".into(), "secondary".into()),
+            ("track".into(), "secondary".into()),
+            ("secondary".into(), "red".into()),
+            ("highlight".into(), "background@0.25".into()),
+            ("accent".into(), "no such color".into()),
+        ]);
+        let gray = theme.token("secondary");
+        assert_eq!(own.token("listGray"), gray);
+        assert_eq!(own.token("toggleOff"), gray);
+        assert_eq!(own.token("secondary"), theme.token("red"));
+        assert_eq!(own.token("highlight"), [1., 1., 1., 0.25]);
+        assert_eq!(own.token("accent"), theme.token("accent"));
+        let ink = own.ink("listGray", false);
+        assert_eq!(own.rgba(ink), gray);
+        assert_ne!(own.generation(), theme.generation());
+    }
 
     #[test]
     fn hues_start_at_red_and_stay_below_one() {

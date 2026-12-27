@@ -235,6 +235,8 @@ pub struct PageLayout {
     versions: u64,
     relearned: bool,
     dirty: Dirty,
+    pub(super) dress: super::tokens::Dress,
+    pub without_tokens: bool,
     pub(super) revision: u64,
 }
 
@@ -308,6 +310,8 @@ impl Default for PageLayout {
             learned: 0,
             versions: 0,
             relearned: false,
+            dress: Default::default(),
+            without_tokens: false,
             dirty: Dirty::default(),
             revision: 0,
         }
@@ -707,6 +711,7 @@ impl PageLayout {
     }
 
     pub fn wear(&mut self, theme: Theme, session: &Session<'_>) -> Result<()> {
+        let theme = self.dressed(theme, session)?;
         self.defaults = Defaults::of(&theme);
         self.theme = theme;
         self.const_inks.clear();
@@ -1032,6 +1037,10 @@ impl PageLayout {
         self.note(session);
         if self.revision == session.revision() {
             return Ok(());
+        }
+        if self.redress(session)? {
+            self.defaults = Defaults::of(&self.theme);
+            self.dirty.all = true;
         }
         let doc = session.document();
         let doc_tag = (doc.tree.nodes.len(), doc.tree.properties.len(), doc.vectors().len());
