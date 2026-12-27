@@ -530,7 +530,8 @@ pub(super) fn shape(
 ) -> Result<resources::ShapedText, Error> {
     let laid = lay(cache, request, theme, field_lines, &mut resolve, missing)?;
     let mut widths = Vec::new();
-    let measured = laid.measured(&mut widths, request.inner.width)?;
+    let room = if search.is_some() { f64::INFINITY } else { request.inner.width };
+    let measured = laid.measured(&mut widths, room)?;
     let Laid {
         block,
         rows,
