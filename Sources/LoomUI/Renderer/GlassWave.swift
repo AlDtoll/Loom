@@ -49,26 +49,26 @@ final class GlassWave {
     private var drawn: Double?
     private(set) var colors = LoomGlassWaveColors<Ink, Ink>()
 
-    init(_ spec: LoomGlassWaveSpec) {
+    init(_ spec: LoomGlassWaveSpec, seeded: Bool = GlassHost.capturing) {
         self.spec = spec
-        _ = shapes.configure(Self.seeded(spec), after: LoomGlassWaveSpec())
+        _ = shapes.configure(Self.seeded(spec, seeded), after: LoomGlassWaveSpec())
     }
 
-    private static func seeded(_ spec: LoomGlassWaveSpec) -> LoomGlassWaveSpec {
+    private static func seeded(_ spec: LoomGlassWaveSpec, _ capturing: Bool) -> LoomGlassWaveSpec {
         var spec = spec
-        if spec.seed == nil, GlassHost.capturing { spec.seed = 1 }
+        if spec.seed == nil, capturing { spec.seed = 1 }
         return spec
     }
 
-    static func of(_ e: Element) -> GlassWave {
+    static func of(_ e: Element, capturing: Bool = GlassHost.capturing) -> GlassWave {
         let spec = LoomGlassWaveSpec(e.style.glassWave)
         if let known = e.renderObject as? GlassWave {
             let previous = known.spec
             known.spec = spec
-            _ = known.shapes.configure(seeded(spec), after: seeded(previous))
+            _ = known.shapes.configure(seeded(spec, capturing), after: seeded(previous, capturing))
             return known
         }
-        let made = GlassWave(spec)
+        let made = GlassWave(spec, seeded: capturing)
         e.renderObject = made
         return made
     }
@@ -210,12 +210,13 @@ final class GlassWave {
 extension Painter {
     func glassWave(_ e: Element, _ c: Canvas, _ bounds: CGRect) -> Bool {
         guard bounds.width > 0, bounds.height > 0 else { return false }
-        let wave = GlassWave.of(e)
+        let capturing = GlassHost.capturing || clock.usesRecordedTime
+        let wave = GlassWave.of(e, capturing: capturing)
         let ends = (0..<2).map { i in
             let value = wave.spec.color(at: i)
             return palette.ink(value == .null ? e.effectiveForeground : ColorRef(value), "accent")
         }
-        wave.update(e.style.value, ends, active: GlassHost.capturing || RenderWindows.isActive, still: reducesMotion, at: time)
+        wave.update(e.style.value, ends, active: capturing || RenderWindows.isActive, still: reducesMotion, at: time)
         wave.paint(c, bounds)
         return wave.isMoving
     }
