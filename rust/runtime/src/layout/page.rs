@@ -127,6 +127,28 @@ pub trait TextHost {
         self.text(item, width)
     }
     fn image(&mut self, name: &str) -> Size;
+    fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _spans: Value) -> TextAnswer {
+        self.styled_text(item, width, session.values(), props)
+    }
+    fn page_image(&mut self, item: ImageItem<'_>, _: &Session<'_>) -> Size {
+        self.image(item.name)
+    }
+    fn text_broke(&mut self, _: InstanceId) -> Option<bool> {
+        None
+    }
+    fn first_baseline(&mut self, _: InstanceId) -> Option<f64> {
+        None
+    }
+    fn field_baseline(&mut self, _: &Session<'_>, _instance: u32, _height: f64) -> Option<f64> {
+        None
+    }
+}
+
+pub struct ImageItem<'a> {
+    pub name: &'a str,
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    pub instance: u32,
 }
 
 pub struct PageLayout {
@@ -1150,19 +1172,24 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
         (index, props.unwrap_or_default())
     }
 
+    fn identity(&self, e: u32) -> Option<InstanceId> {
+        let index = self.bound[e as usize].instance;
+        self.session.instances().get(index as usize).map(|i| i.identity)
+    }
+
     fn answer(&mut self, e: u32, max_width: f64) -> Result<TextAnswer> {
         let (instance, props) = self.properties(e);
         let values = self.session.values();
         let line_limit = last(props, &[LINE_LIMIT]).and_then(|v| values.integer(v));
         let kind = Kind::from_code(self.session.instances()[instance as usize].kind);
-        let (text, _) = content(values, kind.unwrap_or(Kind::Group), props)?;
-        Ok(self.host.styled_text(
+        let (text, spans) = content(values, kind.unwrap_or(Kind::Group), props)?;
+        Ok(self.host.page_text(
             TextItem {
                 text: &text,
                 line_limit: line_limit.unwrap_or(0),
                 instance,
             },
-            max_width, values, props,
+            max_width, self.session, props, spans,
         ))
     }
 }
@@ -1178,11 +1205,33 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         })
     }
 
-    fn image(&mut self, _: &Tree, e: u32) -> Size {
-        let (_, props) = self.properties(e);
+    fn text_broke(&mut self, _: &Tree, e: u32) -> Option<bool> {
+        self.host.text_broke(self.identity(e)?)
+    }
+
+    fn first_baseline(&mut self, _: &Tree, e: u32) -> Option<f64> {
+        self.host.first_baseline(self.identity(e)?)
+    }
+
+    fn field_baseline(&mut self, _: &Tree, e: u32, height: f64) -> Option<f64> {
+        self.host.field_baseline(self.session, self.bound[e as usize].instance, height)
+    }
+
+    fn image(&mut self, tree: &Tree, e: u32) -> Size {
+        let (instance, props) = self.properties(e);
         let name = last(props, &[IMAGE]).map(|v| self.session.values().text(v));
+        let style = tree.style(e);
+        let given = |side: f64| side.is_finite().then_some(side);
         match name.transpose() {
-            Ok(name) => self.host.image(name.as_deref().unwrap_or("")),
+            Ok(name) => self.host.page_image(
+                ImageItem {
+                    name: name.as_deref().unwrap_or(""),
+                    width: given(style.width),
+                    height: given(style.height),
+                    instance,
+                },
+                self.session,
+            ),
             Err(error) => {
                 self.failure.get_or_insert(error);
                 Size::default()

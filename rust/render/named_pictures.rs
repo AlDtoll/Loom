@@ -79,6 +79,87 @@ impl NamedPictures {
         Ok(())
     }
 
+    pub fn answer_inline(&mut self, rows: &mut PageImages, scale: f64) -> Result<(), Error> {
+        self.settle();
+        rows.answer_inline(|request| self.resolve(request, scale))
+            .map(|_| ())
+    }
+
+    fn settle(&mut self) {
+        let session = loom_image_session();
+        if self.session != session || self.symbols.len() + self.owned.len() > 512 {
+            self.release();
+            self.catalog.clear();
+            self.session = session;
+        }
+    }
+
+    pub fn natural(&mut self, name: &str, symbol: Option<(f64, f32)>) -> Option<Size> {
+        let plain = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.');
+        self.settle();
+        let art = self.art(name);
+        let Some((points, weight)) = symbol.filter(|s| plain && s.0 > 0.) else {
+            return art;
+        };
+        if let Some(art) = art {
+            let side = art.width.max(art.height);
+            return (side > 0. && side.is_finite()).then(|| Size {
+                width: art.width * points / side,
+                height: art.height * points / side,
+            });
+        }
+        let named = char_p::Box::try_from(name.to_owned()).ok().filter(|_| name.len() <= 128)?;
+        let made = symbol::loom_image_symbol(
+            named.as_ref(),
+            ((points * 2.).round() / 2.).max(1.) as f32,
+            weight,
+            1.,
+            false,
+        );
+        (made.id != 0).then(|| {
+            symbol::loom_image_symbol_close(made.id);
+            Size {
+                width: made.w.into(),
+                height: made.h.into(),
+            }
+        })
+    }
+
+    fn art(&mut self, name: &str) -> Option<Size> {
+        let mut image = HostPicture::default();
+        if let Some(resolve) = RESOLVE.get() {
+            let named = char_p::Box::try_from(name.to_owned()).ok()?;
+            let mode = char_p::Box::try_from(String::new()).ok()?;
+            image = resolve(named.as_ref().into(), mode.as_ref().into(), 0., 0., 1., 0);
+            if image.ticket != 0 {
+                self.owned.push(still::DerivedImage {
+                    id: image.id,
+                    ticket: image.ticket,
+                });
+            }
+        }
+        if image.id == 0 && let Some(dark) = self.proof_appearance {
+            image = self.proof(name, dark);
+        }
+        (image.id != 0).then_some(Size {
+            width: image.width,
+            height: image.height,
+        })
+    }
+
+    fn proof(&mut self, name: &str, dark: bool) -> HostPicture {
+        *self.catalog.entry(name.to_owned()).or_insert_with(|| {
+            let picture = proof_pictures::picture(name, dark).unwrap_or_default();
+            if picture.ticket != 0 {
+                self.owned.push(still::DerivedImage { id: picture.id, ticket: picture.ticket });
+            }
+            picture
+        })
+    }
+
     fn resolve(
         &mut self,
         request: &ImageRequest<'_>,
@@ -112,14 +193,7 @@ impl NamedPictures {
             });
         }
         if image.id == 0 && let Some(dark) = self.proof_appearance {
-            let name = request.name.as_ref();
-            image = *self.catalog.entry(name.to_owned()).or_insert_with(|| {
-                let picture = proof_pictures::picture(name, dark).unwrap_or_default();
-                if picture.ticket != 0 {
-                    self.owned.push(still::DerivedImage { id: picture.id, ticket: picture.ticket });
-                }
-                picture
-            });
+            image = self.proof(request.name.as_ref(), dark);
         }
         if image.id == 0
             && let Some(name) = name.as_ref()

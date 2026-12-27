@@ -5,7 +5,7 @@ use crate::{
     runtime::{Align, DisplayLayer, Op, Rgba},
 };
 use loom_runtime::{
-    identity::InstanceId, model::Value, page::Snapshot, session::EvaluatedProperty, values::Values,
+    identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
 
 pub struct TextRequest<'a> {
@@ -21,6 +21,51 @@ pub struct TextRequest<'a> {
     pub color: Rgba,
     pub alignment: Align,
     pub natural: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct TextPlace {
+    pub inner: Frame,
+    pub color: Rgba,
+    pub alignment: Align,
+    pub natural: bool,
+}
+
+pub fn requested<T>(
+    session: &Session<'_>,
+    instance: u32,
+    properties: &[EvaluatedProperty],
+    text: String,
+    spans: Value,
+    place: TextPlace,
+    visit: impl FnOnce(TextRequest<'_>) -> T,
+) -> Result<T, Error> {
+    let item = session.instances().get(instance as usize).ok_or(Error::Index)?;
+    let style = properties
+        .iter()
+        .rev()
+        .find(|p| p.key == 67 && p.action.is_none())
+        .map_or(Value::Null, |p| p.value);
+    let font = crate::page_font::PageFont::read(session, instance)?;
+    session
+        .values()
+        .with_markdown_runs(style, text, spans, |text, spans, span_values| {
+            visit(TextRequest {
+                identity: item.identity,
+                instance,
+                text,
+                spans,
+                properties,
+                font,
+                span_values,
+                values: session.values(),
+                inner: place.inner,
+                color: place.color,
+                alignment: place.alignment,
+                natural: place.natural,
+            })
+        })
+        .map_err(|_| Error::Resource)
 }
 
 impl TextRequest<'_> {
@@ -205,28 +250,17 @@ impl PageText {
                     },
                 )
             };
-            let style = props.iter().rev().find(|p| p.key == 67 && p.action.is_none())
-                .map_or(Value::Null, |p| p.value);
             let lines = self.lines.len();
             let pictures = self.pictures.len();
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
-            let font = crate::page_font::PageFont::read(s.session, layer.instance)?;
-            s.session.values().with_markdown_runs(style, text, spans, |text, spans, span_values| {
-                let request = TextRequest {
-                    identity: item.identity,
-                    instance: layer.instance,
-                    text,
-                    spans,
-                    properties: props,
-                    font,
-                    span_values,
-                    values: s.session.values(),
-                    inner,
-                    color,
-                    alignment: align,
-                    natural: s.layout.paint(layer.element).natural,
-                };
+            let place = TextPlace {
+                inner,
+                color,
+                alignment: align,
+                natural: s.layout.paint(layer.element).natural,
+            };
+            requested(s.session, layer.instance, props, text, spans, place, |request| {
                 shape(
                     layer, field_lines, request,
                     &mut TextOutput {
@@ -236,7 +270,7 @@ impl PageText {
                         pictures: &mut self.pictures,
                     },
                 )
-            }).map_err(|_| Error::Resource)??;
+            })??;
             self.entries.push(Entry {
                 instance: layer.instance,
                 lines: appended(lines, self.lines.len())?,

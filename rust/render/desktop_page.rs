@@ -1,5 +1,8 @@
 #[path = "desktop_highlights.rs"]
 mod desktop_highlights;
+#[path = "desktop_measure.rs"]
+mod desktop_measure;
+pub use desktop_measure::DesktopMeasurer;
 #[path = "desktop_rows.rs"]
 mod desktop_rows;
 #[path = "desktop_text.rs"]

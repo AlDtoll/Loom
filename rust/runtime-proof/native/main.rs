@@ -4,7 +4,7 @@
 #[path = "../session.rs"]
 mod session;
 
-use loom_gpui::runtime_render::{Capture, NativePage};
+use loom_gpui::runtime_render::{Capture, DesktopMeasurer, NativePage};
 use std::{
     io::{self, Write},
     path::Path,
@@ -22,6 +22,9 @@ fn main() -> Result<(), String> {
         .ok_or("invalid scale")?;
     let mut window = None;
     let mut page = NativePage::default();
+    let _fonts = Capture::open(1., 1., scale as f32).map_err(|e| format!("open: {e:?}"))?;
+    let mut measure = DesktopMeasurer::new(scale.into());
+    measure.proof(false);
     let mut viewport = None;
     let mut out = io::stdout().lock();
     session::project::replay(
@@ -29,6 +32,7 @@ fn main() -> Result<(), String> {
         "project",
         Path::new(hosts),
         scale.into(),
+        &mut measure,
         Some(&mut |step, size, snapshot| {
             if viewport != Some(size) {
                 window = Some(

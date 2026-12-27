@@ -38,20 +38,30 @@ impl PageImages {
         Ok(batch.assets)
     }
 
+    pub fn answer_inline(
+        &mut self,
+        mut resolve: impl FnMut(&ImageRequest<'_>) -> Result<Option<ImageAsset>, Error>,
+    ) -> Result<bool, Error> {
+        let Some(requests) = &self.inline else {
+            return Ok(false);
+        };
+        if requests.len() > MAX_COMMANDS {
+            return Err(Error::Limit);
+        }
+        self.assets.clear();
+        for request in requests {
+            self.assets.push(resolve(request)?);
+        }
+        Ok(true)
+    }
+
     pub fn prepare(
         &mut self,
         snapshot: &Snapshot<'_, '_>,
         parent: Affine,
         mut resolve: impl FnMut(&ImageRequest<'_>) -> Result<Option<ImageAsset>, Error>,
     ) -> Result<bool, Error> {
-        if let Some(requests) = &self.inline {
-            if requests.len() > MAX_COMMANDS {
-                return Err(Error::Limit);
-            }
-            self.assets.clear();
-            for request in requests {
-                self.assets.push(resolve(request)?);
-            }
+        if self.answer_inline(&mut resolve)? {
             return Ok(true);
         }
         let stamp = (Revision::from(snapshot), parent);

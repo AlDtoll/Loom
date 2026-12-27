@@ -265,19 +265,44 @@ pub(super) fn rows(
     Ok((rows, token_color))
 }
 
-pub(super) fn shape(
+pub(super) struct Laid<'a> {
+    pub block: resources::ShapedText,
+    pub rows: Vec<Row>,
+    pub grid: loom_render::text::LineGrid,
+    fixed: Option<f64>,
+    spans: Vec<Span<'a>>,
+    marks: Vec<loom_render::inline::Mark>,
+    highlights: Vec<super::desktop_highlights::Highlight>,
+    spoilers: Vec<TableRange>,
+    height: f64,
+}
+
+impl Laid<'_> {
+    pub fn measured<'a>(
+        &'a self,
+        widths: &'a mut Vec<loom_render::text::MeasuredLine>,
+        width: f64,
+    ) -> Result<resources::Measured<'a>, Error> {
+        self.block.layout(
+            widths,
+            width,
+            self.grid,
+            loom_render::text::FirstLineIndent::new(0., width, false),
+            false,
+        )
+    }
+}
+
+pub(super) fn lay<'a>(
     cache: &mut Paragraphs,
-    request: &loom_render::page_text::TextRequest<'_>,
-    output: &mut loom_render::page_text::TextOutput<'_>,
+    request: &loom_render::page_text::TextRequest<'a>,
     theme: &mut loom_render::runtime::Theme,
     field_lines: Option<loom_render::page_text::FieldLines>,
-    search: Option<&loom_render::search_field::SearchField>,
-    scale: f64,
-    mut resolve: impl FnMut(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
+    resolve: impl FnOnce(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
     missing: impl FnMut(&str, &str) -> Result<(), Error>,
-) -> Result<resources::ShapedText, Error> {
+) -> Result<Laid<'a>, Error> {
     use super::{desktop_text, face};
-    use loom_render::text::{FirstLineIndent, LineGrid, Value};
+    use loom_render::text::{LineGrid, Value};
     let font = face(request)?;
     let bytes = TableRange {
         start: 0,
@@ -302,7 +327,7 @@ pub(super) fn shape(
             .into_iter()
             .map(|item| ((item.span, item.emoji), item.request))
             .unzip();
-        let assets = loom_render::page_images::PageImages::resolve_inline(requests, &mut resolve)?;
+        let assets = loom_render::page_images::PageImages::resolve_inline(requests, resolve)?;
         if assets.len() != indices.len() {
             return Err(Error::Index);
         }
@@ -408,14 +433,44 @@ pub(super) fn shape(
         &spans,
         &rows,
     )?;
-    let mut widths = Vec::new();
-    let measured = block.layout(
-        &mut widths,
-        request.inner.width,
+    Ok(Laid {
+        block,
+        rows,
         grid,
-        FirstLineIndent::new(0., request.inner.width, false),
-        false,
-    )?;
+        fixed,
+        spans,
+        marks,
+        highlights,
+        spoilers,
+        height,
+    })
+}
+
+pub(super) fn shape(
+    cache: &mut Paragraphs,
+    request: &loom_render::page_text::TextRequest<'_>,
+    output: &mut loom_render::page_text::TextOutput<'_>,
+    theme: &mut loom_render::runtime::Theme,
+    field_lines: Option<loom_render::page_text::FieldLines>,
+    search: Option<&loom_render::search_field::SearchField>,
+    scale: f64,
+    mut resolve: impl FnMut(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
+    missing: impl FnMut(&str, &str) -> Result<(), Error>,
+) -> Result<resources::ShapedText, Error> {
+    let laid = lay(cache, request, theme, field_lines, &mut resolve, missing)?;
+    let mut widths = Vec::new();
+    let measured = laid.measured(&mut widths, request.inner.width)?;
+    let Laid {
+        block,
+        rows,
+        fixed,
+        spans,
+        marks,
+        highlights,
+        spoilers,
+        height,
+        ..
+    } = &laid;
     if !marks.is_empty() || !highlights.is_empty() || !spoilers.is_empty() {
         let mut bands = Vec::new();
         measured.bands(
@@ -425,26 +480,26 @@ pub(super) fn shape(
             &mut bands,
         )?;
         super::desktop_highlights::paint(
-            &highlights,
+            highlights,
             block.handle(),
-            &rows,
-            &spans,
+            rows,
+            spans,
             &bands,
-            fixed,
+            *fixed,
             measured.origin(request)[0],
             output,
         )?;
         super::desktop_highlights::spoilers(
-            &spoilers,
+            spoilers,
             block.handle(),
-            &rows,
-            &spans,
+            rows,
+            spans,
             &bands,
-            fixed.unwrap_or(height),
+            fixed.unwrap_or(*height),
             output,
         )?;
         let mut pictures = Vec::new();
-        block.inline_pictures(&marks, &bands, &mut pictures)?;
+        block.inline_pictures(marks, &bands, &mut pictures)?;
         for picture in pictures {
             output.attachment(picture)?;
         }
@@ -461,7 +516,7 @@ pub(super) fn shape(
     } else {
         measured.paint(request, output)?;
     }
-    Ok(block)
+    Ok(laid.block)
 }
 
 #[cfg(all(test, feature = "capture"))]
