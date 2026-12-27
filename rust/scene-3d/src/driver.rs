@@ -6,6 +6,7 @@ pub struct Driver {
     pub config: Config,
     pub budget: TickBudget,
     pub pointer: Pointer,
+    panels: PagePanels,
     pub navigation: Navigation,
     walks: Vec<Walk>,
     pub phases: Phases,
@@ -28,6 +29,7 @@ pub struct Frame<'a> {
     pub picture: &'a loom_raster_3d::Scene,
     pub tick: Option<f64>,
     pub lively: bool,
+    pub panels: &'a [PanelView],
 }
 impl Driver {
     pub const MAX_SCENES: usize = 4;
@@ -38,6 +40,7 @@ impl Driver {
             config: Config::default(),
             budget: TickBudget::new(trust, f64::NAN),
             pointer: Pointer::default(),
+            panels: PagePanels::new(trust),
             navigation: Navigation::default(),
             walks: Vec::new(),
             phases: Phases::default(),
@@ -78,8 +81,26 @@ impl Driver {
             physics.walk(&self.walks);
         }
     }
+    pub fn panel_pictures(&mut self, pictures: &[(Id, Option<&loom_raster_3d::Texture>)]) {
+        for &(id, picture) in pictures {
+            if self.scene.is_panel(id) {
+                self.panels.install(id, picture);
+            }
+        }
+    }
     pub fn frame(
         &mut self,
+        elapsed: f64,
+        size: [f32; 2],
+        commands: &[Command],
+        physics: &mut impl Physics,
+        poses: &mut impl ModelPoses,
+    ) -> Frame<'_> {
+        self.frame_layout(None, elapsed, size, commands, physics, poses)
+    }
+    pub(crate) fn frame_layout(
+        &mut self,
+        layout: Option<&loom_runtime::layout::page::PageLayout>,
         elapsed: f64,
         size: [f32; 2],
         commands: &[Command],
@@ -180,7 +201,9 @@ impl Driver {
             None
         };
         let lively = snapshot.moving || snapshot.tweening || !self.camera.settled || sprites_active;
+        self.panels.compose(&snapshot, size, layout, picture);
         Frame {
+            panels: &self.panels.views,
             snapshot,
             light: &picture.view.light,
             picture,

@@ -225,6 +225,7 @@ struct Element {
     shown: bool,
     node: bool,
     target: bool,
+    panel: bool,
 }
 struct CachedVoxel {
     size: [usize; 3],
@@ -437,7 +438,12 @@ impl DocumentScene {
         self.driver.mesh(slot, Some(&asset.mesh));
         Some((slot, asset.bounds))
     }
-    fn read(&mut self, element: Element, r: Record<'_>) -> Result<AuthoredNode, DocumentError> {
+    fn read(
+        &mut self,
+        element: Element,
+        r: Record<'_>,
+        props: &[EvaluatedProperty],
+    ) -> Result<AuthoredNode, DocumentError> {
         let mut item = AuthoredNode {
             key: element.key,
             parent: element.parent,
@@ -454,6 +460,7 @@ impl DocumentScene {
             motion: None,
             surface: None,
             model: None,
+            panel: None,
             navigation_order: r.boolean("navmesh", false).then_some(element.index),
             emitter: r.text("kind") == Some("emitter"),
             light: None,
@@ -464,6 +471,26 @@ impl DocumentScene {
         }
         match r.text("kind").unwrap_or("group") {
             "group" | "navgrid" => (),
+            "panel" => {
+                let pr = Record::new(r.values, property(props, key::PANEL3D));
+                let mat = Record::new(r.values, r.get("material").unwrap_or(Value::Null));
+                item.panel = Some(PanelStyle {
+                    element: element.index,
+                    width: pr.float("width", 0.).clamp(0., 1000.),
+                    bevel: pr.float("bevel", 0.).clamp(0., 1000.),
+                    shade: pr.float("shade", 1.).clamp(0., 1.),
+                    depth: match pr.text("depth") {
+                        Some("front") => 1,
+                        Some("back") => 2,
+                        _ => 0,
+                    },
+                    texture: pr.text("mode") == Some("texture"),
+                    color: r.color(mat.get("_0").or_else(|| mat.get("color")), color),
+                    lit: mat.text("case").or_else(|| r.text("material")) != Some("unlit"),
+                    casts: r.boolean("castShadow", true),
+                    receives: r.boolean("receiveShadow", true),
+                });
+            }
             "emitter" => {
                 let r = Record::new(r.values, r.get("emitter").unwrap_or(Value::Null));
                 self.emitters.push((element.key, r.emitter()));
@@ -679,7 +706,8 @@ impl DocumentScene {
         physics: &mut impl Physics,
         poses: &mut impl ModelPoses,
     ) -> Result<Frame<'_>, DocumentError> {
-        self.frame_session(
+        self.frame_layout(
+            Some(page.layout),
             page.session,
             page.session_id,
             root,
@@ -691,6 +719,21 @@ impl DocumentScene {
     }
     pub fn frame_session(
         &mut self,
+        session: &Session<'_>,
+        session_id: u64,
+        root: usize,
+        elapsed: f64,
+        size: [f32; 2],
+        physics: &mut impl Physics,
+        poses: &mut impl ModelPoses,
+    ) -> Result<Frame<'_>, DocumentError> {
+        self.frame_layout(
+            None, session, session_id, root, elapsed, size, physics, poses,
+        )
+    }
+    fn frame_layout(
+        &mut self,
+        layout: Option<&loom_runtime::layout::page::PageLayout>,
         session: &Session<'_>,
         session_id: u64,
         root: usize,
@@ -717,7 +760,9 @@ impl DocumentScene {
         }
         let stamp = (session_id, owner.identity.0, session.revision());
         if self.stamp == Some(stamp) {
-            return Ok(self.driver.frame(elapsed, size, &[], physics, poses));
+            return Ok(self
+                .driver
+                .frame_layout(layout, elapsed, size, &[], physics, poses));
         }
         self.updates.clear();
         self.emitters.clear();
@@ -762,7 +807,8 @@ impl DocumentScene {
                 let props = properties(instance);
                 let value = property(props, key::NODE3D);
                 let hidden = values.truth(property(props, key::HIDDEN)).unwrap_or(false);
-                if element.target != target(props)
+                if element.panel != (property(props, key::PANEL3D) != Value::Null)
+                    || element.target != target(props)
                     || element.key != instance.identity.0
                     || hidden
                     || !element.shown
@@ -774,7 +820,7 @@ impl DocumentScene {
                 if element.node {
                     let r = Record::new(values, value);
                     self.grid_sources.track(i, props, r);
-                    let item = self.read(element, r)?;
+                    let item = self.read(element, r, props)?;
                     self.updates.push(item);
                 }
             }
@@ -796,7 +842,10 @@ impl DocumentScene {
                         .next
                         .get(i - root - 1)
                         .ok_or(DocumentError::MissingScene)?;
-                    (if e.node { Some(e.key) } else { e.parent }, e.shown)
+                    (
+                        if e.node { Some(e.key) } else { e.parent },
+                        e.shown && !e.panel,
+                    )
                 };
                 let props = properties(instance);
                 let value = property(props, key::NODE3D);
@@ -810,12 +859,13 @@ impl DocumentScene {
                     shown,
                     node: shown && value != Value::Null,
                     target: target(props),
+                    panel: property(props, key::PANEL3D) != Value::Null,
                 };
                 self.next.push(element);
                 if element.node {
                     let r = Record::new(values, value);
                     self.grid_sources.track(index, props, r);
-                    let item = self.read(element, r)?;
+                    let item = self.read(element, r, props)?;
                     self.updates.push(item)
                 }
             }
@@ -869,6 +919,8 @@ impl DocumentScene {
                 .map(|(key, spec)| Command::AuthoredEmitter(*key, spec)),
         );
         self.stamp = Some(stamp);
-        Ok(self.driver.frame(elapsed, size, &changes, physics, poses))
+        Ok(self
+            .driver
+            .frame_layout(layout, elapsed, size, &changes, physics, poses))
     }
 }

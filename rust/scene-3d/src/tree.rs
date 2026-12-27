@@ -103,6 +103,7 @@ pub struct AuthoredNode {
     pub surface: Option<Surface>,
     pub model: Option<u32>,
     pub emitter: bool,
+    pub panel: Option<PanelStyle>,
     pub navigation_order: Option<usize>,
     pub light: Option<Lamp>,
 }
@@ -196,6 +197,7 @@ struct Tables {
     changed: Vec<usize>,
     groups: Vec<usize>,
     stack: Vec<usize>,
+    panels: Vec<(Id, PanelStyle)>,
     navigation_faces: std::collections::HashMap<usize, usize>,
     navigation_dirty: bool,
     emitters: Vec<(Id, Emitter)>,
@@ -281,6 +283,9 @@ impl Snapshot<'_> {
         }
         best.map(|(t, id)| (id, add(o, scale(d, t))))
     }
+    pub fn panels(&self) -> &[(Id, PanelStyle)] {
+        &self.data.panels
+    }
     pub fn emitters(&self) -> impl Iterator<Item = (Id, &Emitter)> {
         self.data
             .emitters
@@ -308,6 +313,9 @@ impl Snapshot<'_> {
     }
 }
 impl Scene {
+    pub(crate) fn is_panel(&self, id: Id) -> bool {
+        self.data.panels.iter().any(|p| p.0 == id)
+    }
     pub(crate) fn update_navigation(&mut self, nav: &mut Navigation) {
         let d = &mut self.data;
         if !std::mem::take(&mut d.navigation_dirty) {
@@ -550,6 +558,15 @@ impl Tables {
                     self.authored.insert(authored.key, id);
                     id
                 };
+                if let Some(style) = authored.panel {
+                    if let Some((_, p)) = self.panels.iter_mut().find(|p| p.0 == id) {
+                        *p = style;
+                    } else {
+                        self.panels.push((id, style));
+                    }
+                } else if !self.panels.is_empty() {
+                    self.panels.retain(|p| p.0 != id);
+                }
                 let index = id.index as usize;
                 if let Some(order) = authored.navigation_order {
                     self.navigation_dirty |=
@@ -702,6 +719,8 @@ impl Tables {
                 self.models
                     .retain(|(id, _)| self.links[id.index as usize].alive);
                 self.lamps
+                    .retain(|(id, _)| self.links[id.index as usize].alive);
+                self.panels
                     .retain(|(id, _)| self.links[id.index as usize].alive);
                 self.emitters
                     .retain(|(id, _)| self.links[id.index as usize].alive);

@@ -329,3 +329,123 @@ Scene3D(camera: .ortho) {
         .unwrap();
     assert_eq!(scene.query(&session, 1, "g3d.navPath", &args, 0.), None);
 }
+
+fn render_panel(nodes: &str, width: usize, pixels: Vec<u8>) -> Vec<u8> {
+    use loom_runtime::{
+        access::AccessHost,
+        layout::{
+            box_model::Size,
+            engine::TextAnswer,
+            page::{TextHost, TextItem},
+        },
+        page::{Page, Surface},
+    };
+    struct Host;
+    impl AccessHost for Host {}
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer {
+                size: Size::default(),
+                reusable: true,
+            }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let bytes = compile(&format!(
+        r##"Scene3D(camera: .ortho(size: 4,position:[0,0,10],target:[0,0,0]),background:"#000000") {{
+        {nodes}
+        Panel3D(.texture, width:2) {{ Rect() }}.frame(width:100,height:100).material(.unlit)
+    }}.frame(width:100,height:100)"##
+    ));
+    let session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 4)[0];
+    let page = Page::open(
+        session,
+        Surface {
+            viewport: Size {
+                width: 100.,
+                height: 100.,
+            },
+            ..Default::default()
+        },
+        &mut Host,
+    )
+    .unwrap();
+    let view = page.snapshot().unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let f = scene
+        .frame(&view, root, 0., [100.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(f.panels.len(), 1);
+    assert_eq!(f.panels[0].pixels, Some([100, 100]));
+    let id = f.panels[0].id;
+    let img = loom_raster_3d::Texture::new(width, pixels.len() / (4 * width), pixels).unwrap();
+    scene.driver.panel_pictures(&[(id, Some(&img))]);
+    let f = scene
+        .frame(&view, root, 0., [100.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(f.picture.detail.panels.len(), 1);
+    loom_raster_3d::Renderer::default()
+        .draw(f.picture, 100, 100)
+        .unwrap()
+        .pixels
+        .to_vec()
+}
+#[test]
+#[allow(non_snake_case)]
+fn testAMeshHidesAPanelAndAPanelHidesAMesh() {
+    let pixels = render_panel(
+        r##"Mesh(.box).size([1,1,0.2]).material(.unlit("#00ff00")).position([-0.5,0,1])
+    Mesh(.box).size([1,1,0.2]).material(.unlit("#00ff00")).position([0.5,0,-1])"##,
+        1,
+        vec![255, 0, 0, 255],
+    );
+    for (x, color) in [(40, [0, 255, 0, 255]), (60, [255, 0, 0, 255])] {
+        let i = (50 * 100 + x) * 4;
+        assert_eq!(pixels[i..i + 4], color);
+    }
+}
+#[test]
+#[allow(non_snake_case)]
+fn testAClearPartShowsWhatIsBehindAndAThinOneMixesWithIt() {
+    let pixels = render_panel(
+        r##"Mesh(.box).size([4,4,0.2]).position([0,0,-1]).material(.unlit("#0000ff"))"##,
+        2,
+        vec![0, 0, 0, 0, 128, 0, 0, 128],
+    );
+    for (x, color) in [(28, [0, 0, 255, 255]), (71, [128, 0, 127, 255])] {
+        let i = (50 * 100 + x) * 4;
+        assert_eq!(pixels[i..i + 4], color);
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn testAPanelIsDrawnAtItsWidthAndTheRightWayUp() {
+    let colors = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 255, 255],
+    ];
+    let pixels = render_panel("", 2, colors.concat());
+    let read = |x: usize, y: usize| {
+        let i = (y * 100 + x) * 4;
+        &pixels[i..i + 4]
+    };
+    for ((x, y), color) in [(28, 28), (71, 28), (28, 71), (71, 71)]
+        .into_iter()
+        .zip(colors)
+    {
+        assert_eq!(read(x, y), color);
+    }
+    for (x, y) in [(24, 50), (75, 50), (50, 24), (50, 75)] {
+        assert_eq!(read(x, y), [0, 0, 0, 255]);
+    }
+}
