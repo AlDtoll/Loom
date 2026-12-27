@@ -407,7 +407,10 @@ pub(super) fn lay<'a>(
         &request.text,
         &spans,
         font,
-        (request.inner.width - quote.as_ref().map_or(0., |q| q.inset())).max(0.),
+        field_lines.map_or_else(
+            || (request.inner.width - quote.as_ref().map_or(0., |q| q.inset())).max(0.),
+            |lines| lines.width(request.inner.width),
+        ),
         limit,
         cut,
     )?;
@@ -415,7 +418,7 @@ pub(super) fn lay<'a>(
     let ascent = f64::from(metrics.ascent);
     let descent = f64::from(metrics.descent);
     let height = (ascent + descent).floor();
-    let grid = if field_lines.is_some() {
+    let grid = if field_lines.is_some_and(|lines| lines.text_field()) {
         loom_render::page_text::FieldLines::grid(ascent, descent)
     } else {
         fixed.map_or_else(
@@ -528,7 +531,7 @@ pub(super) fn shape(
         let size = measured.answer(true).size;
         let origin = search.paint([size.width, size.height], scale, &assets, output)?;
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
-    } else if let Some(field) = field_lines {
+    } else if let Some(field) = field_lines.filter(|lines| lines.text_field()) {
         let mut origin = measured.origin(request);
         origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
         measured.paint_at(origin, request.alignment, request.natural, output)?;

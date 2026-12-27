@@ -31,11 +31,24 @@ fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
 
 #[derive(Clone, Copy)]
 pub struct FieldLines {
+    search: bool,
     multiline: bool,
     placeholder_limit: Option<i64>,
 }
 
 impl FieldLines {
+    pub fn text_field(self) -> bool {
+        !self.search
+    }
+
+    pub fn width(self, available: f64) -> f64 {
+        if self.wraps() {
+            available.max(1.)
+        } else {
+            f64::INFINITY
+        }
+    }
+
     pub fn wraps(self) -> bool {
         self.multiline || self.placeholder_limit.is_some()
     }
@@ -224,11 +237,12 @@ impl FieldLabel {
             color[3] *= 0.5;
         }
         Ok(Some(Self {
-            lines: (!search).then_some(FieldLines {
-                multiline: limit > 1,
-                placeholder_limit: if hint && style.placeholder_lines != 1 {
+            lines: Some(FieldLines {
+                search,
+                multiline: !search && limit > 1,
+                placeholder_limit: if !search && hint && style.placeholder_lines != 1 {
                     Some(style.placeholder_lines)
-                } else if hint && limit > 1 {
+                } else if !search && hint && limit > 1 {
                     Some(limit)
                 } else {
                     None
@@ -314,6 +328,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_wrapped_labels_break_at_the_available_width() {
+        let mut lines = FieldLines {
+            search: true,
+            multiline: false,
+            placeholder_limit: None,
+        };
+        assert_eq!(lines.width(176.), f64::INFINITY);
+        lines.search = false;
+        assert_eq!(lines.width(176.), f64::INFINITY);
+        lines.placeholder_limit = Some(2);
+        assert_eq!(lines.width(176.), 176.);
+        lines.placeholder_limit = None;
+        lines.multiline = true;
+        assert_eq!(lines.width(0.), 1.);
+    }
+
+    #[test]
     fn field_lines_round_baseline_and_descent_individually() {
         let grid = FieldLines::grid(14.502, 3.164);
         assert_eq!(grid.baseline(0), 15.);
@@ -324,6 +355,7 @@ mod tests {
             ..Default::default()
         };
         let mut lines = FieldLines {
+            search: false,
             multiline: false,
             placeholder_limit: None,
         };
