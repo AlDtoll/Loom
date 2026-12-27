@@ -4,7 +4,7 @@ mod body;
 pub(super) mod camera_view;
 pub(super) mod game_art;
 pub(crate) mod sprite;
-pub(super) mod physics;
+pub(crate) mod physics;
 use super::mask::MaskOperand;
 use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
@@ -1420,7 +1420,7 @@ impl Traversal<'_> {
             container.pose(frame, turn, base, |position,angle| {
                 let id = self.identity(e);
                 let item = physics::Item {
-                    body: *body,
+                    body: body.clone(),
                     links: effects.and_then(|fx| fx.links.clone()),
                     name: self.layout.tree.n(e).name,
                     label: effects.and_then(|fx| fx.body_id.clone()),
@@ -1669,7 +1669,8 @@ impl Traversal<'_> {
                     if let Some(stage) = scope.stage {
                         pen.into.game.begin(id, content);
                         if let Ok(mut sims) = pen.into.simulations.lock() {
-                            sims.begin(id, content, *cfg, self.physics_trust, stage.time);
+                            sims.heard = self.physics_heard;
+                            sims.begin(id, content, cfg.clone(), self.physics_trust, stage.time);
                         }
                     }
                     (id,body::Container::new(content,cfg.scale))
@@ -2107,13 +2108,20 @@ impl PageLayout {
             }
             return;
         }
+        let shader = effects.and_then(|effects| effects.shader.as_ref());
+        let mut filled = false;
         if let Some(glass) = effects.and_then(|e| e.glass) {
             let mut panel = glass.shell(shell);
-            let start = pen.into.commands.len() as u32;
             let baked = glass.baked && !pen.into.reduced_transparency;
             if baked && empty(panel.frame) {
                 return;
             }
+            let plain = effects.is_some_and(|fx| fx.gradient.is_none()) && shader.is_none();
+            if glass.lens && shader.is_none() || baked && plain {
+                self.surface_fill(kind, paint, effects, shell, moved, pen);
+                filled = true;
+            }
+            let start = pen.into.commands.len() as u32;
             let fill = if baked {
                 let limit = panel.frame.width.min(panel.frame.height) / 2.;
                 let radius = panel.radii[0].round().min(limit).max(0.);
@@ -2162,7 +2170,6 @@ impl PageLayout {
                 pen.put(Step::Backdrop { shell, filter });
             }
         }
-        let shader = effects.and_then(|effects| effects.shader.as_ref());
         let shader_frame = ShaderFrame {
             time: self.movers.time,
             media_offset: self.movers.media_offset,
@@ -2172,7 +2179,9 @@ impl PageLayout {
         if let Some(shader) = shader.filter(|shader| shader.replaces_fill()) {
             return shader.fill(self.identity(pen.element), shell, shader_frame, pen);
         }
-        self.surface_fill(kind, paint, effects, shell, moved, pen);
+        if !filled {
+            self.surface_fill(kind, paint, effects, shell, moved, pen);
+        }
         if let Some(shader) = shader {
             shader.fill(self.identity(pen.element), shell, shader_frame, pen);
         }

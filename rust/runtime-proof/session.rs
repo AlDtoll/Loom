@@ -337,7 +337,25 @@ pub fn step_with<'a>(
     scrolls: bool,
     settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
 ) -> Result<bool> {
-    run_step(session, bytes, frame, strings, scrolls, None, &[], false, settle)
+    run_step(session, bytes, frame, strings, scrolls, None, &[], false, false, settle)
+}
+
+fn key_modifiers<'a>(fields: &[(&str, Input<'a>)]) -> Vec<Input<'a>> {
+    let has = |key| fields.iter().any(|&(name, value)| name == key && matches!(value, Input::Bool(true)));
+    let mut names = Vec::with_capacity(4);
+    if has("shift") {
+        names.push(Input::Text("shift"));
+    }
+    if has("command") {
+        names.push(Input::Text("cmd"));
+    }
+    if has("option") {
+        names.push(Input::Text("option"));
+    }
+    if has("control") {
+        names.push(Input::Text("ctrl"));
+    }
+    names
 }
 
 fn run_step<'a>(
@@ -349,6 +367,7 @@ fn run_step<'a>(
     bindings: Option<(&[Binding<'a>], Environment<'a>)>,
     asked: &[String],
     skip_handle: bool,
+    pixel_keys: bool,
     settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
 ) -> Result<bool> {
     let mut bindings = bindings;
@@ -420,7 +439,22 @@ fn run_step<'a>(
                         };
                         let ids: Vec<_> = asked.iter().map(|id| [Input::Text(id)]).collect();
                         let more = ids.iter().map(|id| Event::Handler("loadMore", id));
-                        let events: Vec<_> = more.chain([Event::Handler(name, args)]).collect();
+                        let modifier_names = (pixel_keys && *name == "key")
+                            .then(|| args.get(1))
+                            .flatten()
+                            .and_then(|value| match value {
+                                Input::Record(fields) => Some(key_modifiers(fields)),
+                                _ => None,
+                            });
+                        let mut adjusted = Vec::new();
+                        let handler_args = if let Some(names) = modifier_names.as_deref() {
+                            adjusted.extend_from_slice(args);
+                            adjusted[1] = Input::List(names);
+                            adjusted.as_slice()
+                        } else {
+                            args
+                        };
+                        let events: Vec<_> = more.chain([Event::Handler(name, handler_args)]).collect();
                         s.step(&events).map_err(err)?;
                     }
                     "observe" | "idle" => s.step(&[]).map_err(err)?,
