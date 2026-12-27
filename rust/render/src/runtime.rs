@@ -2,6 +2,7 @@ use crate::{
     Frame,
     list::{BoxShape, DisplayList, Error, MAX_COMMANDS, Picture, Quad, TextLine, frame_ok},
 };
+pub use loom_runtime::controls::field_capture::empty_host_slot;
 pub use loom_runtime::{
     access::AccessHost,
     display::{Display, DisplayLayer, FlightGroup, Grid, Op, Pose, Rgba, Theme},

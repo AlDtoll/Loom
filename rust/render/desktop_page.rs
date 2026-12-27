@@ -21,6 +21,7 @@ pub struct NativePage {
     scenes: desktop_scenes::DesktopScenes,
     reported: std::collections::HashSet<String>,
     paragraphs: resources::Paragraphs,
+    empty_secret_host: bool,
     public: Option<loom_render::runtime::Display>,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
@@ -111,9 +112,15 @@ impl NativePage {
         snapshot: &Snapshot<'_, '_>,
         strict: bool,
     ) -> Result<(), (String, Error)> {
+        if self.empty_secret_host != strict {
+            *self = Self {
+                empty_secret_host: strict,
+                ..Self::default()
+            };
+        }
         if self.resources.text.revision() != Some(snapshot.into()) {
-            self.public =
-                protection::filtered(snapshot).map_err(|e| ("capture protection".into(), e))?;
+            self.public = protection::filtered(snapshot, self.empty_secret_host)
+                .map_err(|e| ("capture protection".into(), e))?;
             if self.public.is_some() {
                 if strict {
                     return Err(("protected capture".into(), Error::Resource));

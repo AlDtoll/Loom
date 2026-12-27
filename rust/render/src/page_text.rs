@@ -108,6 +108,21 @@ impl PageText {
             if s.layout.element(layer.instance as usize) != Some(layer.element) {
                 return Err(Error::Index);
             }
+            let props = item
+                .properties
+                .slice(s.session.properties())
+                .ok_or(Error::Index)?;
+            if loom_runtime::controls::field_capture::uses_host_text(
+                item.kind,
+                props,
+                s.session.values(),
+            )
+            .map_err(|_| Error::Resource)?
+            {
+                let empty = TableRange { start: 0, count: 0 };
+                self.entries.push((layer.instance, empty, empty));
+                return Ok(());
+            }
             let field =
                 loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
                     .map_err(|_| Error::Resource)?;
@@ -134,8 +149,7 @@ impl PageText {
                     },
                 )
             };
-            let properties = item.properties.slice(s.session.properties()).ok_or(Error::Index)?;
-            let style = properties.iter().rev().find(|p| p.key == 67 && p.action.is_none())
+            let style = props.iter().rev().find(|p| p.key == 67 && p.action.is_none())
                 .map_or(Value::Null, |p| p.value);
             let lines = self.lines.len();
             let pictures = self.pictures.len();
@@ -146,7 +160,7 @@ impl PageText {
                     instance: layer.instance,
                     text,
                     spans,
-                    properties,
+                    properties: props,
                     font,
                     span_values,
                     values: s.session.values(),
