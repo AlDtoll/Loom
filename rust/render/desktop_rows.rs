@@ -28,10 +28,9 @@ fn range(start: u32, end: u32) -> TableRange {
 }
 
 fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Vec<Cluster>, Error> {
-    let mut breaks = Vec::new();
-    resources::line_breaks(text, &mut breaks)?;
+    let breaks = resources::line_breaks_rc(text)?;
     let mut result = Vec::new();
-    let mut ends = breaks.into_iter().peekable();
+    let mut end_idx = 0usize;
     let mut utf16 = 0;
     let mut left = spans;
     let has_tabs = text.contains('\t');
@@ -47,8 +46,8 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
         let part = std::str::from_utf8(part).map_err(|_| Error::Index)?;
         if let Some(advance) = first.attachment {
             utf16 += part.encode_utf16().count() as u32;
-            while ends.peek().is_some_and(|&n| n < utf16) {
-                ends.next();
+            while breaks.get(end_idx).is_some_and(|&n| n < utf16) {
+                end_idx += 1;
             }
             if !part.is_empty() {
                 result.push(Cluster {
@@ -58,7 +57,7 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
                     whitespace: false,
                     blank: false,
                     tab: false,
-                    allowed: ends.peek() == Some(&utf16),
+                    allowed: breaks.get(end_idx) == Some(&utf16),
                 });
             }
             continue;
@@ -68,41 +67,66 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
         } else {
             cache.joined(part, group)?
         };
-        let mut chars = part.char_indices();
-        let mut offset = 0;
-        let mut gaps = group.iter().peekable();
+        result.reserve(shaped.len());
+        let part_bytes = part.as_bytes();
+        let mut offset = 0usize;
+        let mut gap_idx = 0usize;
         for c in shaped.iter() {
             let start = offset;
-            let mut units = 0;
-            while units < c.length {
-                let (byte, ch) = chars.next().ok_or(Error::Index)?;
-                units += ch.len_utf16() as u32;
-                offset = byte + ch.len_utf8();
-            }
-            if units != c.length || start == offset {
-                return Err(Error::Index);
-            }
-            let piece = &part[start..offset];
+            let (hard, whitespace, blank, tab) = if c.length == 1
+                && let Some(&b) = part_bytes.get(offset)
+                && b < 0x80
+            {
+                offset += 1;
+                match b {
+                    b' ' => (false, true, true, false),
+                    b'\t' => (false, true, true, true),
+                    b'\n' | b'\r' | 0x0b | 0x0c => (true, true, true, false),
+                    _ => (false, false, false, false),
+                }
+            } else {
+                let mut units = 0;
+                while units < c.length {
+                    let ch = part[offset..].chars().next().ok_or(Error::Index)?;
+                    units += ch.len_utf16() as u32;
+                    offset += ch.len_utf8();
+                }
+                if units != c.length || start == offset {
+                    return Err(Error::Index);
+                }
+                let piece = &part[start..offset];
+                let whitespace = piece.chars().all(char::is_whitespace);
+                (
+                    piece.contains([
+                        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+                    ]),
+                    whitespace,
+                    whitespace && !piece.contains(['\u{a0}', '\u{2007}', '\u{202f}']),
+                    piece == "\t",
+                )
+            };
             let end = bytes.start + offset as u32;
-            let whitespace = piece.chars().all(char::is_whitespace);
-            utf16 += units;
-            while ends.peek().is_some_and(|&n| n < utf16) {
-                ends.next();
+            utf16 += c.length;
+            while breaks.get(end_idx).is_some_and(|&n| n < utf16) {
+                end_idx += 1;
             }
             let mut advance = f64::from(c.advance);
-            while let Some(span) = gaps.next_if(|span| span.bytes.start + span.bytes.count <= end) {
-                advance += f64::from(span.gap);
+            while let Some(span) = group.get(gap_idx) {
+                if span.bytes.start + span.bytes.count <= end {
+                    advance += f64::from(span.gap);
+                    gap_idx += 1;
+                } else {
+                    break;
+                }
             }
             result.push(Cluster {
                 end,
                 advance,
-                hard: piece.contains([
-                    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-                ]),
+                hard,
                 whitespace,
-                blank: whitespace && !piece.contains(['\u{a0}', '\u{2007}', '\u{202f}']),
-                tab: piece == "\t",
-                allowed: ends.peek() == Some(&utf16),
+                blank,
+                tab,
+                allowed: breaks.get(end_idx) == Some(&utf16),
             });
         }
         if offset != part.len() {

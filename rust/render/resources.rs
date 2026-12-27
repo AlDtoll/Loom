@@ -352,7 +352,7 @@ pub use media::runtime_samples::{Samples, Sampling};
 #[path = "glyph.rs"]
 mod glyph;
 pub use glyph::{
-    GlyphMask, GlyphMasks, InkMask, Level, Metrics, line_breaks, reading_parts, set_features,
+    GlyphMask, GlyphMasks, InkMask, Level, Metrics, line_breaks, line_breaks_rc, reading_parts, set_features,
 };
 
 #[path = "measured.rs"]

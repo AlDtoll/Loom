@@ -93,7 +93,11 @@ pub(super) fn spans<'a>(
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
     let values = request.span_values;
-    let mut result: Vec<resources::Span> = Vec::new();
+    let mut result: Vec<resources::Span> = Vec::with_capacity(match request.spans {
+        Value::List(range) => range.count as usize,
+        Value::Spans(id) => values.spans(id).map_or(1, |s| s.runs.len().max(1)),
+        _ => 1,
+    });
     let prop = |key| {
         request
             .properties
@@ -102,6 +106,8 @@ pub(super) fn spans<'a>(
             .find(|p| p.key == key && p.action.is_none())
             .map_or(Value::Null, |p| p.value)
     };
+    let has_markdown = matches!(request.spans, Value::Spans(_))
+        && !matches!(prop(67), Value::Null | Value::Bool(false));
     let base_kern = request
         .values
         .double(prop(271))
@@ -172,9 +178,7 @@ pub(super) fn spans<'a>(
                         "badge" => badge = values.truth(value).map_err(|_| Error::Index)?,
                         "block" => block = values.truth(value).map_err(|_| Error::Index)?,
                         "link" => {
-                            link = !named(value, values)?.is_empty()
-                                || (matches!(request.spans, Value::Spans(_))
-                                    && !matches!(prop(67), Value::Null | Value::Bool(false)));
+                            link = !named(value, values)?.is_empty() || has_markdown;
                         }
                         "quote" => {
                             if let Some(style) = super::desktop_quotes::Quote::read(

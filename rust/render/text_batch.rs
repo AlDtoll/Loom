@@ -35,7 +35,7 @@ pub(in crate::desktop) fn base(face: Face<'_>) {
 
 fn hash_single_clusters(source: &str, family: &str, size: u32, weight: u32, flags: u32, kern: u32) -> u64 {
     use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = super::FastHash::default();
     1usize.hash(&mut hasher);
     source.hash(&mut hasher);
     family.hash(&mut hasher);
@@ -45,7 +45,7 @@ fn hash_single_clusters(source: &str, family: &str, size: u32, weight: u32, flag
 
 fn hash_joined_clusters(source: &str, spans: &[Span<'_>]) -> u64 {
     use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = super::FastHash::default();
     spans.len().hash(&mut hasher);
     source.hash(&mut hasher);
     let mut start = 0usize;
@@ -477,39 +477,53 @@ impl ShapedText {
     }
 }
 
-pub(in crate::desktop) fn breaks(source: &str, out: &mut Vec<u32>) {
-    out.clear();
+fn hash_str(source: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = super::FastHash::default();
+    source.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(in crate::desktop) fn breaks_rc(source: &str) -> std::rc::Rc<[u32]> {
     if source.is_empty() {
-        return;
+        return std::rc::Rc::default();
     }
     if source.len() <= super::MAX_CACHED_TEXT {
+        let hash = hash_str(source);
         let hit = super::STATE.with_borrow(|s| {
-            let cached = s.break_cache.get(source)?;
-            out.extend_from_slice(cached);
-            Some(())
+            let (text, cached) = s.break_cache.get(&hash)?;
+            (text.as_ref() == source).then(|| cached.clone())
         });
-        if hit.is_some() {
-            return;
+        if let Some(hit) = hit {
+            return hit;
         }
+        let mut out = Vec::new();
         super::line_breaks(source, 0, |_, units| out.push(units));
+        let cached: std::rc::Rc<[u32]> = std::rc::Rc::from(out);
         super::STATE.with_borrow_mut(|s| {
-            if !s.break_cache.contains_key(source) {
+            if !s.break_cache.contains_key(&hash) {
                 while s.break_order.len() >= super::RECENT_BREAKS {
                     if let Some(old) = s.break_order.pop_front() {
                         s.break_cache.remove(&old);
                     }
                 }
-                let key: Box<str> = source.into();
-                s.break_order.push_back(key.clone());
-                s.break_cache.insert(key, out.as_slice().into());
+                s.break_order.push_back(hash);
             }
+            s.break_cache.insert(hash, (source.into(), cached.clone()));
         });
-        return;
+        return cached;
     }
     super::measure_breaks(source);
-    super::STATE.with_borrow(|s| {
-        out.extend(s.breaks.iter().map(|v| v.1));
-    });
+    super::STATE.with_borrow(|s| s.breaks.iter().map(|v| v.1).collect())
+}
+
+pub(in crate::desktop) fn breaks(source: &str, out: &mut Vec<u32>) {
+    out.clear();
+    if source.is_empty() {
+        return;
+    }
+    let cached = breaks_rc(source);
+    out.extend_from_slice(&cached);
 }
 
 pub(in crate::desktop) fn levels(source: &str, out: &mut Vec<super::LoomTextLevel>) {
