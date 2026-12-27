@@ -665,6 +665,15 @@ impl Painter<'_> {
         let last = last as usize;
         let body = first + 1..last;
         match effect {
+            Effect::Composite(frame) => {
+                let area = canvas.t.bounds(frame);
+                if area.width > 0. && area.height > 0. && grouped(batch, area, true).is_some() {
+                    self.walk(batch, body, canvas)?;
+                    if !host::loom_group_end(1, 1.) {
+                        return Err(Error::Effect);
+                    }
+                }
+            }
             Effect::Clip(shell) => {
                 clipped(batch, canvas, shape(shell), |batch| {
                     self.walk(batch, body, canvas)

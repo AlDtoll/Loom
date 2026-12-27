@@ -406,6 +406,10 @@ impl Presenter {
                                 style.color = color;
                             }
                         }
+                        Effect::Composite(_) => {
+                            style.kind = 5;
+                            style.args[0] = 1.;
+                        }
                         Effect::Opacity(a) => {
                             style.kind = 5;
                             style.args[0] = a;

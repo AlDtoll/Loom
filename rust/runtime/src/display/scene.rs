@@ -56,6 +56,7 @@ pub enum Effect {
     Project { matrix: u32, anchor: [f64; 2] },
     AlphaFilter(u32),
     Replicate { copies: super::Replicas, frame: Frame },
+    Composite(Frame),
     Mix(Mixing),
     Opacity(f64),
     Blur(f64),
@@ -826,6 +827,9 @@ impl Traversal<'_> {
                 pen.open(Effect::Replicate { copies, frame });
                 next = all_source();
             }
+            if !transparent && self.holds_cut(e, 0) {
+                pen.open(Effect::Composite(crossing(frame, clip)));
+            }
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
             let outer = self.scrolled();
@@ -864,6 +868,14 @@ impl Traversal<'_> {
         {
             pen.into.moving_masks.push(group);
         }
+    }
+
+    fn holds_cut(&self, e: u32, depth: usize) -> bool {
+        depth < MAX_DEPTH && self.layout.tree.children(e).iter().any(|&child| {
+            let mixing = self.effects.get(&child).and_then(|fx| fx.mixing);
+            matches!(mixing, Some(Mixing::Copy | Mixing::SourceOut | Mixing::DestinationOut))
+                || self.layout.tree.n(child).kind.transparent() && self.holds_cut(child, depth + 1)
+        })
     }
 
     fn show_children(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
