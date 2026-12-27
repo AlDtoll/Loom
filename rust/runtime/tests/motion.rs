@@ -370,3 +370,25 @@ fn an_animated_removal_fades_below_the_neighbour_that_follows_it() {
     draw(&mut session, &mut scene, 2.5);
     assert!(scene.exits.samples.is_empty());
 }
+
+#[test]
+fn a_removed_row_fades_out_and_a_row_out_of_sight_does_not() {
+    let data = bytes(include_str!("fixtures/leaving-rows.txt").trim_end());
+    for (handler, leaving) in [("clear", 1), ("grow", 0)] {
+        let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+        let mut draw = |session: &mut Session<'_>, scene: &mut Scene, time: f64| {
+            page.show(session, &mut Cells, VIEWPORT).unwrap();
+            page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), scene);
+        };
+        draw(&mut session, &mut scene, 1.0);
+        assert!(!scene.exits.sources.is_empty());
+        session.step(&[Event::Handler(handler, &[])]).unwrap();
+        draw(&mut session, &mut scene, 2.0);
+        assert_eq!(scene.exits.samples.len(), leaving, "{handler}");
+        draw(&mut session, &mut scene, 2.1);
+        assert!(scene.exits.samples.iter().all(|row| (row.pose.opacity - 0.5).abs() < 1e-6));
+        draw(&mut session, &mut scene, 2.3);
+        assert!(scene.exits.samples.is_empty());
+    }
+}

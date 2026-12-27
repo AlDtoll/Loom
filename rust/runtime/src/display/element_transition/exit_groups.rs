@@ -18,6 +18,13 @@ const TRAIL: usize = 64;
 
 type Host = Option<(u32, u64)>;
 
+#[derive(Clone, Copy)]
+struct Row {
+    list: (u32, u64),
+    child: (u32, u64),
+    key: u64,
+}
+
 type Followers = Arc<[(u32, u64)]>;
 
 struct Place {
@@ -41,6 +48,7 @@ pub struct Source {
     element: u32,
     frame: Frame,
     departure: Arc<Departure>,
+    row: Option<Row>,
 }
 
 #[derive(Clone, Copy)]
@@ -145,11 +153,10 @@ impl PageLayout {
         while at != NIL {
             let kind = tree.n(at).kind;
             if !kind.transparent() {
-                let lists = matches!(kind, Kind::List | Kind::HList);
                 let swaps = matches!(self.watched.get(&at), Some(super::super::Watched::Children { .. }));
-                return found && !lists && !swaps;
+                return found && !swaps;
             }
-            found |= kind == Kind::Conditional || self.animates && kind == Kind::ForEach;
+            found |= kind == Kind::Conditional || kind == Kind::ForEach && (self.animates || tree.is_lazy(at));
             at = tree.n(at).parent;
         }
         found
@@ -215,6 +222,27 @@ impl PageLayout {
         frame
     }
 
+    fn row_around(&self, mut e: u32) -> Option<Row> {
+        let tree = &self.layout.tree;
+        loop {
+            let parent = tree.n(e).parent;
+            if parent == NIL {
+                return None;
+            }
+            if tree.is_lazy(parent) {
+                let key = self.row_key(parent, tree.n(e).row)?;
+                let id = |e| (e, self.identity(e).0);
+                return Some(Row { list: id(parent), child: id(e), key });
+            }
+            e = parent;
+        }
+    }
+
+    fn only_out_of_sight(&self, row: &Row) -> bool {
+        let there = |(element, id)| self.present(element, id);
+        there(row.list) && !there(row.child) && self.holds_row_key(row.list.0, row.key)
+    }
+
     fn present(&self, element: u32, id: u64) -> bool {
         self.instance(element)
             .and_then(|n| self.element(n as usize))
@@ -267,6 +295,7 @@ impl ExitGroups {
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             if self.active.len() >= LIMIT
                 || page.present(source.element, source.id)
+                || source.row.is_some_and(|row| page.only_out_of_sight(&row))
                 || self.active.iter().any(|exit| exit.id() == source.id)
             {
                 continue;
@@ -427,6 +456,7 @@ impl ExitGroups {
             end: range.end,
             element,
             frame: page.shown_frame(element),
+            row: page.row_around(element),
             departure,
         });
         Some(index)

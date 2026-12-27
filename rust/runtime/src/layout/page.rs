@@ -901,6 +901,14 @@ impl PageLayout {
         self.bound[element as usize].node
     }
 
+    pub(crate) fn row_key(&self, list: u32, row: u32) -> Option<u64> {
+        self.keys.get(&list)?.1.get(row as usize).copied()
+    }
+
+    pub(crate) fn holds_row_key(&self, list: u32, key: u64) -> bool {
+        self.keys.get(&list).is_some_and(|(_, keys)| keys.contains(&key))
+    }
+
     pub(crate) fn identity(&self, element: u32) -> InstanceId {
         self.bound[element as usize].identity
     }
