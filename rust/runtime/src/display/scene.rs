@@ -1385,6 +1385,7 @@ impl Traversal<'_> {
             leaning = look.matrix;
         }
         let effects = effects.as_deref();
+        let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
         if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
             if !unseen && entrance.is_some() && self.movers.lending {
                 let inner = Scope { origin: [frame.x, frame.y], ..*scope };
