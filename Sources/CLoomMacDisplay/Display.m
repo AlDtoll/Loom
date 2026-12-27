@@ -171,6 +171,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (!content) {
                 CATextLayer *text = CATextLayer.layer;
                 text.contentsScale = s->args[5];
+                text.allowsFontSubpixelQuantization = YES;
                 text.font = (__bridge CFTypeRef)[NSFont systemFontOfSize:s->args[0] weight:s->args[1]];
                 text.fontSize = s->args[0];
                 text.foregroundColor = color;
