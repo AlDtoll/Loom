@@ -43,11 +43,14 @@ def capture(command, timeout, env, source=None):
             if code != 0:
                 raise ValueError(f"{command[0].name} capture failed")
         except (ValueError, OSError) as exc:
-            if process.poll() is not None:
-                errors.seek(0)
-                detail = errors.read(1024).decode(errors="replace").strip()
-                if detail:
-                    raise ValueError(f"{exc}: {detail}") from exc
+            try:
+                process.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                raise exc
+            errors.seek(0)
+            detail = errors.read(1024).decode(errors="replace").strip()
+            if detail:
+                raise ValueError(f"{exc}: {detail}") from exc
             raise
         finally:
             timer.cancel()
