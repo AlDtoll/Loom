@@ -1654,6 +1654,45 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn a_played_bar_follows_the_clock_and_asks_for_a_frame_per_pixel() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = drawing_document(
+        r##"
+state clock = ["duration": 100, "begin": 1000, "offset": 20, "speed": 2]
+Slider(0.7, lineWidth: 4).linear(["align": "center"]).background("#00ff00").tint("#ff0000")
+    .playback(clock).frame(width: 200, height: 10)
+"##,
+    );
+    let surface = |now| Surface {
+        viewport: Size { width: 200., height: 10. },
+        now,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(900.), &mut Lines).unwrap();
+    let mut shown = |events: &[Event<'_>], now| {
+        let snapshot = page.step(events, &[], surface(now), &mut Lines).unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        let red = scene.commands.iter().filter_map(|command| match command.step {
+            Step::Fill { shell, color } if color == [1., 0., 0., 1.] => Some(shell.frame.width),
+            _ => None,
+        });
+        (red.last(), scene.wake)
+    };
+    assert_eq!(shown(&[], 900.), (None, Some(90.)));
+    assert_eq!(shown(&[], 1000.), (Some(40.), Some(0.25)));
+    assert_eq!(shown(&[], 1010.), (Some(80.), Some(0.25)));
+    assert_eq!(shown(&[], 1040.), (Some(200.), None));
+    let paused = [("duration", Input::Int(100)), ("begin", Input::Int(0)), ("offset", Input::Int(25)), ("speed", Input::Int(0))];
+    assert_eq!(shown(&[Event::Set(SlotId(0), Input::Record(&paused))], 1041.), (Some(50.), None));
+    assert_eq!(shown(&[Event::Set(SlotId(0), Input::Null)], 1042.), (Some(140.), None));
+}
+
+#[test]
 fn baked_glass_without_a_size_draws_no_outline() {
     use loom_runtime::page::{Page, Surface};
     for (width, count) in [(0., 0), (20., 2)] {

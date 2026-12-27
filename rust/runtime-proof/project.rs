@@ -855,7 +855,7 @@ impl Report {
             let mut slides = loom_runtime::layout::slides::Slides::default();
             let mut outline = keyboard_outline::KeyboardOutline::default();
             for at in 0..*n {
-                let mut command = packet(stream)?;
+                let command = packet(stream)?;
                 let text = packet(stream)?;
                 if at > 0 && session.is_none() {
                     self.index += 1;
@@ -863,7 +863,7 @@ impl Report {
                 }
                 let result = (|| {
                     let mut asked = Vec::new();
-                    let mut answered = false;
+                    let mut consumed = false;
                     if let Some(s) = session.as_mut() {
                         let mut input = Reader {
                             bytes: &command,
@@ -878,8 +878,9 @@ impl Report {
                         }
                         if capture.is_some() {
                             let before = s.revision();
-                            answered = outline.record(s, &mut page, &mut input, op, host.now / 1000.)?;
-                            if s.revision() != before {
+                            let prior = s.effects().len();
+                            consumed = outline.record(s, &mut page, &mut input, op, host.now / 1000.)?;
+                            if s.revision() != before || s.effects().len() != prior {
                                 host.collect(s, &reader)?;
                             }
                         }
@@ -904,9 +905,6 @@ impl Report {
                             _ => {}
                         }
                     }
-                    if answered {
-                        command = observed(&command)?;
-                    }
                     let mut shown = false;
                     let mut pager_turns = Vec::new();
                     let state = run_step(
@@ -917,6 +915,7 @@ impl Report {
                         true,
                         Some((&bindings, environment.take().unwrap_or_default())),
                         &asked,
+                        consumed,
                         |s| {
                             host.collect(s, &reader)?;
                             if at == 0 && *rtl {
@@ -1100,15 +1099,6 @@ struct Resources<'a> {
     locale: Option<locale::LocaleHost>,
     strings: std::sync::Arc<loom_runtime::environment::Translations>,
     initials: Vec<([Input<'a>; 3], Vec<(u32, u32, bool)>)>,
-}
-
-fn observed(command: &[u8]) -> Result<Vec<u8>> {
-    let length = command.get(1..5).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes).ok_or("short command")?;
-    let arguments = command.get(5 + length as usize..).ok_or("short command")?;
-    let mut observed = vec![5, 7, 0, 0, 0];
-    observed.extend(b"observe");
-    observed.extend(arguments);
-    Ok(observed)
 }
 
 impl<'a> Resources<'a> {

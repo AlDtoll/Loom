@@ -2,6 +2,7 @@ mod appearance;
 mod view_size;
 mod changes;
 mod edits;
+mod kept_rows;
 mod list_ops;
 mod locals;
 mod row_edit;
@@ -268,6 +269,7 @@ struct FrameState {
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
+    altered: Option<Vec<u32>>,
     rearranged: Option<Rearranged>,
     leaving: usize,
     reused: Vec<Range<u32>>,
@@ -375,6 +377,7 @@ pub struct Session<'a> {
     spare: Tables,
     revision: u64,
     next_identity: u64,
+    row_plans: kept_rows::RowPlans,
 }
 
 enum Rebuilt {
@@ -397,6 +400,7 @@ struct Turn<'a, 'd> {
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
     target: Option<crate::identity::InstanceId>,
     prior: Option<Values<'a>>,
+    before: Option<kept_rows::Before<'a>>,
     doc: &'a Document<'d>,
     hosts: &'a Hosts<'d>,
     trust: Trust,
@@ -1179,6 +1183,7 @@ impl<'a> Session<'a> {
             exclusive: None,
             prior: None,
             target: None,
+            before: None,
             doc: &document,
             hosts: &hosts,
             trust,
@@ -1215,6 +1220,7 @@ impl<'a> Session<'a> {
             frame,
             spare: Tables::default(),
             revision: 1,
+            row_plans: Default::default(),
         })
     }
 
@@ -1336,6 +1342,10 @@ impl<'a> Session<'a> {
         self.frame.changed.as_deref()
     }
 
+    pub(crate) fn altered(&self) -> Option<&[u32]> {
+        self.frame.altered.as_deref()
+    }
+
     pub fn rearranged(&self) -> Option<&Rearranged> {
         self.frame.rearranged.as_ref()
     }
@@ -1375,6 +1385,7 @@ impl<'a> Session<'a> {
                 exclusive: None,
                 prior: None,
                 target: None,
+                before: None,
                 doc: &self.document,
                 hosts: &self.hosts,
                 trust: self.trust,
@@ -1604,6 +1615,7 @@ impl<'a> Session<'a> {
                 self.rebuild(events, leaving, &mut next, prior)
             }))
             .unwrap_or(Err(Error::PageFault));
+            let known = self.next_identity;
             let update = match rebuilt {
                 Ok(Rebuilt::Tree(next_identity)) => {
                     self.next_identity = next_identity;
@@ -1623,7 +1635,7 @@ impl<'a> Session<'a> {
                 }
             };
             if reuse && update.is_none() {
-                next.compare_tree(&mut self.frame, &self.document.constants);
+                next.compare_tree(&mut self.frame, &self.document.constants, known);
             }
             if events.iter().any(|e| matches!(e, Event::Move { .. })) {
                 self.environment_revision = revision;
@@ -1723,6 +1735,7 @@ impl<'a> Session<'a> {
             exclusive: None,
             prior,
             target: None,
+            before: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,
@@ -1922,6 +1935,10 @@ impl<'a> Session<'a> {
         let values = prior.unwrap_or_else(|| turn.values());
         turn.ids = Identities::resume(self.next_identity, self.instances(), values)?;
         turn.state.reads.clear();
+        turn.before = (prior.is_none() && turn.state.orders.is_empty()).then_some(kept_rows::Before {
+            frame: &self.frame,
+            plans: &self.row_plans,
+        });
         turn.build(self.document.root, None, &[], 0)?;
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
