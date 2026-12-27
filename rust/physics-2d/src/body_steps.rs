@@ -3,7 +3,7 @@ use std::array::from_fn;
 use crate::lanes::{F4, LANES, M4, transpose};
 use crate::math::V2;
 use crate::physics_world::body_flags::DYNAMIC;
-use crate::shared_state::SharedState;
+use crate::shared_state::{LocalState, SharedState};
 use crate::types::BodySim;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -43,28 +43,72 @@ pub(crate) fn run(stage: BodyStage, bodies: &[i32], speeds: &[Speeds], states: &
     }
 }
 
-#[inline(always)]
-fn each_four(
+pub(crate) fn run_local(
+    stage: BodyStage,
     bodies: &[i32],
-    states: &[SharedState],
-    mut next: impl FnMut([F4; LANES], [F4; LANES]) -> [F4; LANES],
-    set: impl Fn(&SharedState, F4),
+    speeds: &[Speeds],
+    shared: &[SharedState],
+    local: &mut [LocalState],
 ) {
-    for bodies in bodies.chunks(LANES) {
-        let held: [Option<&SharedState>; LANES] = from_fn(|lane| bodies.get(lane).map(|&i| &states[i as usize]));
-        let motion = transpose(held.map(|state| state.map_or(F4::ZERO, SharedState::motion)));
-        let place = transpose(held.map(|state| state.map_or(F4::ZERO, SharedState::place)));
-        for (state, row) in held.into_iter().flatten().zip(transpose(next(motion, place))) {
-            set(state, row);
+    match stage {
+        BodyStage::Velocities { most_linear, most_angular } => {
+            let (most, most_turn) = (F4::splat(most_linear), F4::splat(most_angular));
+            for (chunk, step) in bodies.chunks(LANES).zip(speeds) {
+                let mut motions = [F4::ZERO; LANES];
+                let mut flags = [0u32; LANES];
+                for (lane, &i) in chunk.iter().enumerate() {
+                    motions[lane] = local[i as usize].motion;
+                    flags[lane] = shared[i as usize].flags();
+                }
+                let [vx, vy, w, _] = transpose(motions);
+                let (x, y) = (vx * step.damping + step.x, vy * step.damping + step.y);
+                let turn = w * step.turn_damping + step.turn;
+                let limit = M4::above(turn, F4::ZERO).pick(most_turn, most_turn.flipped());
+                let turn = M4::above(turn * turn, most_turn * most_turn).pick(limit, turn);
+                let squared = x * x + y * y;
+                let less = M4::above(squared, most * most).pick(most / squared.sqrt(), F4::ONE);
+                let moves = M4::any_bit(flags, DYNAMIC);
+                let out = transpose([moves.pick(x * less, vx), moves.pick(y * less, vy), moves.pick(turn, w), F4::ZERO]);
+                for (lane, &i) in chunk.iter().enumerate() {
+                    local[i as usize].motion = out[lane];
+                }
+            }
+        }
+        BodyStage::Places { h } => {
+            let h = F4::splat(h);
+            for chunk in bodies.chunks(LANES) {
+                let mut motions = [F4::ZERO; LANES];
+                let mut places = [F4::ZERO; LANES];
+                for (lane, &i) in chunk.iter().enumerate() {
+                    let s = local[i as usize];
+                    motions[lane] = s.motion;
+                    places[lane] = s.place;
+                }
+                let [vx, vy, w, _] = transpose(motions);
+                let [px, py, qx, qy] = transpose(places);
+                let turn = h * w;
+                let (x, y) = (qx - turn * qy, qy + turn * qx);
+                let length = (x * x + y * y).sqrt();
+                let turns = M4::above(length, F4::ZERO);
+                let out = transpose([
+                    px + h * vx,
+                    py + h * vy,
+                    turns.pick(x / length, F4::ONE),
+                    turns.pick(y / length, F4::ZERO),
+                ]);
+                for (lane, &i) in chunk.iter().enumerate() {
+                    local[i as usize].place = out[lane];
+                }
+            }
         }
     }
 }
 
 fn velocities(most_linear: f32, most_angular: f32, bodies: &[i32], speeds: &[Speeds], states: &[SharedState]) {
     let (most, most_turn) = (F4::splat(most_linear), F4::splat(most_angular));
-    let mut speeds = speeds.iter();
-    let next = |[vx, vy, w, flags]: [F4; LANES], _| {
-        let step = speeds.next().copied().unwrap_or_default();
+    for (chunk, step) in bodies.chunks(LANES).zip(speeds) {
+        let held: [Option<&SharedState>; LANES] = from_fn(|lane| chunk.get(lane).map(|&i| &states[i as usize]));
+        let [vx, vy, w, flags] = transpose(held.map(|state| state.map_or(F4::ZERO, SharedState::motion)));
         let (x, y) = (vx * step.damping + step.x, vy * step.damping + step.y);
         let turn = w * step.turn_damping + step.turn;
         let limit = M4::above(turn, F4::ZERO).pick(most_turn, most_turn.flipped());
@@ -72,21 +116,43 @@ fn velocities(most_linear: f32, most_angular: f32, bodies: &[i32], speeds: &[Spe
         let squared = x * x + y * y;
         let less = M4::above(squared, most * most).pick(most / squared.sqrt(), F4::ONE);
         let moves = M4::any_bit(flags.0.map(f32::to_bits), DYNAMIC);
-        [moves.pick(x * less, vx), moves.pick(y * less, vy), moves.pick(turn, w), flags]
-    };
-    each_four(bodies, states, next, SharedState::set_motion);
+        let out = transpose([moves.pick(x * less, vx), moves.pick(y * less, vy), moves.pick(turn, w), F4::ZERO]);
+        for (state, F4([vx, vy, w, _])) in held.into_iter().flatten().zip(out) {
+            state.set_velocity_row(vx, vy, w);
+        }
+    }
 }
 
 fn places(h: f32, bodies: &[i32], states: &[SharedState]) {
     let h = F4::splat(h);
-    let next = |[vx, vy, w, _]: [F4; LANES], [px, py, qx, qy]: [F4; LANES]| {
+    for chunk in bodies.chunks(LANES) {
+        let held: [Option<&SharedState>; LANES] = from_fn(|lane| chunk.get(lane).map(|&i| &states[i as usize]));
+        let mut vx = F4::ZERO;
+        let mut vy = F4::ZERO;
+        let mut w = F4::ZERO;
+        for (lane, state) in held.into_iter().enumerate() {
+            if let Some(state) = state {
+                let [x, y, turn] = state.velocity_row();
+                vx.0[lane] = x;
+                vy.0[lane] = y;
+                w.0[lane] = turn;
+            }
+        }
+        let [px, py, qx, qy] = transpose(held.map(|state| state.map_or(F4::ZERO, SharedState::place)));
         let turn = h * w;
         let (x, y) = (qx - turn * qy, qy + turn * qx);
         let length = (x * x + y * y).sqrt();
         let turns = M4::above(length, F4::ZERO);
-        [px + h * vx, py + h * vy, turns.pick(x / length, F4::ONE), turns.pick(y / length, F4::ZERO)]
-    };
-    each_four(bodies, states, next, SharedState::set_place_row);
+        let out = transpose([
+            px + h * vx,
+            py + h * vy,
+            turns.pick(x / length, F4::ONE),
+            turns.pick(y / length, F4::ZERO),
+        ]);
+        for (state, row) in held.into_iter().flatten().zip(out) {
+            state.set_place_row(row);
+        }
+    }
 }
 
 #[cfg(test)]
