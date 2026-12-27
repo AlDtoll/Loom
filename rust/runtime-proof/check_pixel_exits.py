@@ -9,15 +9,30 @@ from replay import prepare
 
 
 def check(swift, native):
-    replay_exit(swift, native, "", '.transition("fade/0.2/linear|fade/0.2/linear")')
-    replay_exit(swift, native, "meta structuralAnimation = 0.2", "")
+    replay_exit(swift, native, "explicit exit", group("", '.transition("fade/0.2/linear|fade/0.2/linear")'))
+    replay_exit(swift, native, "timed exit", group("meta structuralAnimation = 0.2", ""))
+    replay_exit(swift, native, "first push", '''state visible = true
+state direction = ""
+on hide() {
+    direction = "pushFromLeft"
+    visible = false
+}
+
+ZStack {
+    Rect().fill("#242424").frame(width: 120, height: 60)
+    ZStack {
+        if visible {
+            Rect().fill("#cc6633").frame(width: 50, height: 24)
+        } else {
+            Rect().fill("#003399").frame(width: 20, height: 10)
+        }
+    }.frame(width: 90, height: 40).contentTransition(direction).clip()
+}.frame(width: 160, height: 80)
+''')
 
 
-def replay_exit(swift, native, header, transition):
-    with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
-        source = root / "exit.loom"
-        source.write_text(header + '''
+def group(header, transition):
+    return header + '''
 state visible = true
 on hide() { visible = false }
 
@@ -30,7 +45,14 @@ ZStack {
         }.frame(width: 50, height: 24)''' + transition + '''
     }
 }.frame(width: 160, height: 80)
-''')
+'''
+
+
+def replay_exit(swift, native, name, body):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / "exit.loom"
+        source.write_text(body)
         source.with_suffix(".mock.json").write_text(json.dumps(dict(
             width=160, height=80,
             actions=[{"advance": 300}, {"handle": {"name": "hide", "args": []}},
@@ -46,7 +68,7 @@ ZStack {
             frame = results[scale]
             if (frame["status"] != "equal" or frame.get("unboundMedia")
                     or frame["nonuniformFrames"] != frame["steps"] or frame["steps"] < 7):
-                raise ValueError(f"departing group {header or transition} at {scale}x: {frame}")
+                raise ValueError(f"{name} at {scale}x: {frame}")
 
 
 if __name__ == "__main__":

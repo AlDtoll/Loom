@@ -620,7 +620,7 @@ fn watched(
         Some(value) if value != Value::Null => values.text(value)?,
         _ => return Ok(None),
     };
-    if style.is_empty() {
+    if style.is_empty() && kind == Kind::Text {
         return Ok(None);
     }
     Ok(match kind {
