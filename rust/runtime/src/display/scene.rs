@@ -139,6 +139,10 @@ impl Scene {
         &self.mask_bands
     }
 
+    pub fn glass_tint(&self, style: super::GlassStyle) -> Option<Rgba> {
+        style.shown_tint(self.glass_tints)
+    }
+
     pub fn set_glass_tints(&mut self, tints: super::GlassTints) {
         if self.glass_tints != tints {
             self.glass_tints = tints;

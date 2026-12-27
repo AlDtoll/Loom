@@ -82,6 +82,19 @@ pub enum Op {
     },
 }
 
+impl Op {
+    pub fn frame(&self) -> Frame {
+        match *self {
+            Self::Fill { frame, .. }
+            | Self::Corners { frame, .. }
+            | Self::Stroke { frame, .. }
+            | Self::Text { frame, .. }
+            | Self::Picture { frame, .. }
+            | Self::Vector { frame, .. } => frame,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DisplayLayer {
     pub element: u32,

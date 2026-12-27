@@ -9,7 +9,7 @@ use loom_runtime::{
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub(crate) struct FieldLabels(HashMap<u32, Op>);
+pub struct FieldLabels(HashMap<u32, Op>);
 
 impl FieldLabels {
     pub fn read(scene: &Scene, display: &Display) -> Result<Self, Error> {
