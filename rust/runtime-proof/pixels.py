@@ -1,4 +1,5 @@
 import argparse
+import base64
 import functools
 import gzip
 import json
@@ -159,14 +160,16 @@ def animation_defaults(root):
 
 
 def projected_ink(source):
-    paint = re.compile(rb"\tdisplay\.\d+\t\[(?:text|fill|ellipse|corners|stroke|vector|image),")
+    containers = (b"spacer", b"vstack", b"hstack", b"zstack", b"group", b"conditional", b"forEach")
+    empty = {b"s" + base64.b64encode(name) for name in containers}
+    operation = re.compile(rb"\tdisplay\.\d+\t\[([^,\]]+)[,\]]")
     with gzip.open(source, "rb") as stream:
         while length := stream.read(4):
             stream.seek(struct.unpack("<I", length)[0], 1)
             size, = struct.unpack("<I", stream.read(4))
             if size > 64 << 20:
                 return True
-            if paint.search(stream.read(size)):
+            if any(op[1] not in empty for op in operation.finditer(stream.read(size))):
                 return True
     return False
 

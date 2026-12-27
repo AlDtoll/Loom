@@ -9,7 +9,7 @@ from replay import prepare
 
 
 def sample_state(source):
-    if not re.search(r"^[A-Z]\w+\s*[(\{]", source, re.M):
+    if not re.search(r"^(?:[A-Z]\w+\s*[(\{]|if |for )", source, re.M):
         return {}
     if re.search(r"^(?:Spacer\(|(?:Group|[HVZ]Stack)\s*\{\s*\})", source, re.M):
         return {}
@@ -21,8 +21,25 @@ def sample_state(source):
         "false": {"visible": True, "shown": True},
         "[]": {"letters": ["L"]},
     }
-    if "spans: content" in source:
-        samples["[]"]["content"] = [{"text": "Loom"}]
+    for key in defaults:
+        if re.search(r"\bspans:\s*" + re.escape(key) + r"\b", source):
+            samples["[]"][key] = [{"text": "12" if key == "counterSpans" else "Loom"}]
+    rect = dict(x=10, y=4, width=64, height=16)
+    if "in cover key" in source:
+        samples["[]"]["cover"] = [rect]
+    if "for row in rows key row.key" in source and "row.background" in source:
+        samples["[]"]["rows"] = [
+            dict(key=0, height=44, background="grayBackground"),
+            dict(key=1, height=44, background="background"),
+        ]
+    if "facts.frame" in source and "beat" in source:
+        samples["nil"] = {"facts": dict(beat=0, focused=True, anchor=0, head=0, tableSelected=False,
+                                        frame=dict(rect, width=2))}
+    facts = defaults.get("facts", "").strip()
+    if '"segments": []' in facts and "facts.viewport" in source:
+        samples[facts] = {"facts": dict(segments=[rect], viewport=dict(x=0, y=0, width=160, height=44))}
+    if all(f'"{key}": []' in facts for key in ("columns", "rows", "cells")):
+        samples[facts] = {"facts": dict(over=False, border=1, columns=[120, 120], rows=[32, 32], cells=[])}
     result = {}
     for key, value in defaults.items():
         options = samples.get(value.strip(), {})

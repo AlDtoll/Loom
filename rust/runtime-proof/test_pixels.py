@@ -38,6 +38,14 @@ class PixelComparison(unittest.TestCase):
         self.assertEqual(sample_state(states + "Text(label)"),
                          {"label": "Loom", "size": [160, 44], "visible": True})
 
+    def test_content_scenario_exercises_rows_and_formatted_text(self):
+        source = 'state rows = []\nif visible { for row in rows key row.key { Row(fill: row.background) } }'
+        rows = sample_state(source)["rows"]
+        self.assertEqual([r["key"] for r in rows], [0, 1])
+        self.assertNotEqual(rows[0]["background"], rows[1]["background"])
+        source = 'state runs = []\nMeasuredText(spans: runs)'
+        self.assertEqual(sample_state(source), {"runs": [{"text": "Loom"}]})
+
     def test_second_host_checks_ink_and_requires_both_recorders(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "steps.gz"
@@ -46,6 +54,8 @@ class PixelComparison(unittest.TestCase):
             spacer = packet(b"open") + packet(b"0\t@0\tdisplay.0\t[sc3BhY2Vy]")
             source.write_bytes(gzip.compress(spacer))
             self.assertFalse(projected_ink(source))
+            source.write_bytes(gzip.compress(packet(b"open") + packet(b"0\t@0\tdisplay.0\t[scmVjdA==,[]]")))
+            self.assertTrue(projected_ink(source))
             source.write_bytes(gzip.compress(spacer + packet(b"set") + packet(b"1\t@0\tdisplay.1\t[text,[]]")))
             self.assertTrue(projected_ink(source))
         plain = frame(0, 1, 2, 1, bytes(8))
