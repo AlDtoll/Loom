@@ -7,6 +7,7 @@ pub use page::with_page_snapshot;
 mod radial;
 mod regex;
 mod spelling;
+mod vectors;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};
