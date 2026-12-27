@@ -155,6 +155,44 @@ class PixelComparison(unittest.TestCase):
     def test_live_tile_actions_still_require_every_call_and_pixel(self):
         self.check_scene_arguments("p2d.setTile")
 
+    def test_unbound_function_retries_with_drawing_hosts_and_checks_every_pixel(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            recordings = []
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                scale = int(command[3])
+                if command[0] == "swift" and len(command) == 5:
+                    self.assertEqual(command[:3], ["swift", "pixels", bundle])
+                    recordings.append(scale)
+                    command[4].write_bytes(bytes([scale]))
+                if command[0] == "rust":
+                    if command[2] == bundle / "hosts":
+                        raise ValueError("handle: UnboundFunction(20)")
+                    self.assertEqual(command[2].read_bytes(), bytes([scale]))
+                    self.assertEqual(env.get("LOOM_PROOF_DRAWING_HOSTS"), "1")
+                data = bytearray()
+                for i in range(2):
+                    pixels = bytes([1, 2, 3, 255, 5, 6, 7, 255]) * scale ** 2
+                    data.extend(frame(i, scale, 2 * scale, scale, pixels))
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                result = page(row, "swift", "rust", 5, bundle)
+            self.assertEqual(recordings, [1, 2])
+            self.assertEqual(result["status"], "equal")
+            for scale in ("1", "2"):
+                self.assertIn("UnboundFunction(20)", result[scale]["projectionError"])
+                self.assertEqual(result[scale]["nonuniformFrames"], 2)
+
     def check_scene_arguments(self, action):
         from contextlib import contextmanager
         from unittest.mock import patch

@@ -1334,6 +1334,10 @@ impl<'a> Session<'a> {
     pub fn properties(&self) -> &[EvaluatedProperty] {
         &self.frame.properties
     }
+    pub(crate) fn environment_revision(&self) -> u64 {
+        self.environment_revision
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }

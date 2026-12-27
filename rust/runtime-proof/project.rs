@@ -916,6 +916,7 @@ impl Report {
                         Some((&bindings, environment.take().unwrap_or_default())),
                         &asked,
                         consumed,
+                        capture.is_some(),
                         |s| {
                             host.collect(s, &reader)?;
                             if at == 0 && *rtl {
