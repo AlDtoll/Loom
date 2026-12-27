@@ -45,6 +45,7 @@ pub mod step_slider;
 pub mod stretch;
 pub mod submenu;
 pub mod swipe;
+pub mod swipe_drawing;
 pub mod swipe_wheel;
 pub mod text_drop;
 pub mod tab_elements;

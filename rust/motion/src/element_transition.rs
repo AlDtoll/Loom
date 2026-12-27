@@ -2,13 +2,9 @@ use crate::number::{max, min};
 use crate::{Curve, CurveKind, Point, Preset, Rect, Timing, directional_slide::DirectionalSlide};
 
 fn played(mut curve: Curve) -> Curve {
-    if let CurveKind::Spring { mass, stiffness, damping, spring_duration: 0. } = curve.kind
-        && curve.duration > 0.
-    {
-        let length = loom_animation_clock::Timing::settling_duration(mass, stiffness, damping);
-        if length < f32::MAX as f64 {
-            curve.duration = length
-        }
+    let duration = curve.playing_duration();
+    if duration < f32::MAX as f64 {
+        curve.duration = duration;
     }
     curve
 }

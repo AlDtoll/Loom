@@ -3,6 +3,8 @@ mod chart;
 pub use chart::{ChartSeriesStyle, ChartSource};
 mod affine;
 mod effects;
+mod element_transition;
+pub(crate) use element_transition::Entrances;
 mod keyframes;
 mod list;
 mod motion;

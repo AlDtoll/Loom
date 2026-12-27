@@ -284,6 +284,7 @@ impl PageLayout {
             return false;
         }
         into.clear();
+        self.begin_entrances(stage, viewport, grid, &mut into.wake);
         if stage.is_some() {
             self.begin_motion([viewport.width, viewport.height]);
         }
@@ -466,7 +467,7 @@ impl Traversal<'_> {
             return;
         }
         let mut clip = scope.clip;
-        if !self.reaches_into(e, clip, scope.origin) {
+        if !self.entrances.active() && !self.reaches_into(e, clip, scope.origin) {
             return;
         }
         let transparent = kind.transparent();
@@ -476,6 +477,10 @@ impl Traversal<'_> {
         if let (Some(shown), Some(effects)) = (&shown, &mut effects) {
             (paint.opacity, paint.border) = (shown.opacity, shown.border);
             Arc::make_mut(effects).follow(shown);
+        }
+        let entrance = self.entrances.pose(e);
+        if let Some(p) = entrance {
+            paint.opacity *= p.opacity;
         }
         let own = shown.map_or(own, |shown| shown.frame);
         let [x, y] = scope.origin;
@@ -495,6 +500,14 @@ impl Traversal<'_> {
             None if transparent => None,
             None => self.posed(e, frame),
         };
+        let pose = match entrance {
+            Some(p) if p.scale != 1. || p.offset.x != 0. || p.offset.y != 0. => {
+                let scale = self.turned(e, Turn { scale: [p.scale; 2], ..Turn::STILL }, frame);
+                let shifted = Affine::moved(p.offset.x, p.offset.y);
+                Some(pose.map_or(scale, |model| scale.then(model)).then(shifted))
+            }
+            _ => pose,
+        };
         if let Some(pose) = pose {
             match pose.inverse() {
                 Some(back) => clip = back.bounds(clip),
@@ -506,10 +519,11 @@ impl Traversal<'_> {
         let shell = self.shell(e, kind, &paint, effects, shown.map(|shown| shown.radii), frame);
         let mut stencil = None;
         if !transparent {
-            stencil = self.open_effects(e, &paint, effects, shell, &mut pen);
+            stencil = self.open_effects(e, &paint, effects, shell, entrance, &mut pen);
         }
         let ink = paint.foreground.or(scope.ink);
         let spread = effects.map_or(0.0, Effects::spread);
+        let spread = entrance.map_or(spread, |p| spread.max(3. * p.blur(0., self.limits.blur)));
         let wide = Frame {
             x: frame.x - spread,
             y: frame.y - spread,
@@ -654,6 +668,7 @@ impl PageLayout {
         paint: &Paint,
         effects: Option<&Effects>,
         shell: Shell,
+        entrance: Option<loom_motion::element_transition::Pose>,
         pen: &mut Pen<'_>,
     ) -> Option<(u32, u32)> {
         if let Some(mixing) = effects.and_then(|effects| effects.mixing) {
@@ -662,10 +677,10 @@ impl PageLayout {
         if paint.opacity != 1.0 {
             pen.open(Effect::Opacity(paint.opacity));
         }
+        let base = effects.map_or(0., |effects| effects.blur);
+        let blur = entrance.map_or(base, |p| p.blur(base, self.limits.blur));
+        if blur > 0. { pen.open(Effect::Blur(blur)); }
         let effects = effects?;
-        if effects.blur > 0.0 {
-            pen.open(Effect::Blur(effects.blur));
-        }
         if let Some(shadow) = effects.shadow.filter(|shadow| shadow.follows_content) {
             let color = faded(self.theme.color(shadow.ink, "black"), shadow.opacity);
             if color[3] > 0.0 {
