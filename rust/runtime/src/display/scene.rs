@@ -658,6 +658,27 @@ impl PageLayout {
         self.movers.shown(element).is_some()
     }
 
+    pub(super) fn panel_scene(&self, root: u32, grid: Grid) -> Option<(Size, Scene)> {
+        if !self.layout.tree.is_live(root) || !self.layout.tree.style(root).has(flag::PANEL3D) {
+            return None;
+        }
+        let frame = self.layout.tree.n(root).frame;
+        let size = Size { width: frame.width, height: frame.height };
+        let mut drawing = Scene::default();
+        let scope = Scope {
+            pinned: &[],
+            physics: None,
+            clip: Frame { x: 0., y: 0., ..frame },
+            ink: Ink::NONE,
+            chosen: None,
+            origin: [-frame.x, -frame.y],
+            stage: None,
+            presenting: false,
+        };
+        Traversal::Displayed(self).compose(root, scope, grid, &mut drawing);
+        drawing.is_complete().then_some((size, drawing))
+    }
+
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();

@@ -356,7 +356,7 @@ impl NativePage {
             self.labels.finish();
         }
         self.scenes
-            .prepare(snapshot, &mut self.resources.scene_pictures)
+            .prepare(strict, snapshot, &mut self.resources.scene_pictures)
             .map_err(|e| ("3D scene picture".into(), e))?;
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));

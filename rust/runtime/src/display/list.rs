@@ -175,6 +175,16 @@ pub struct Display {
 }
 
 impl Display {
+    pub fn panel(layout: &PageLayout, instance: usize, grid: Grid) -> Option<Self> {
+        let root = layout.element(instance)?;
+        let (size, drawing) = layout.panel_scene(root, grid)?;
+        Some(Self {
+            drawing: Some(Box::new(drawing)),
+            shown: Some(([0; 5], size, grid)),
+            ..Self::default()
+        })
+    }
+
     pub fn drawing(&self) -> Option<&super::Scene> {
         self.drawing.as_deref()
     }

@@ -986,3 +986,59 @@ Scene3D(shadows: false) {
         scenes.prepare_frame(&frame, 1., true).unwrap();
     }
 }
+
+#[test]
+fn textured_panel_uses_its_own_bounds_and_draws_into_the_world() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::{PanelTexture, ScenePictures};
+    use loom_runtime::{
+        display::{Display, Grid, Step},
+        page::{Page, Surface},
+    };
+    let source = r##"Scene3D(camera: .ortho(size: 4, position: [0,0,10]), shadows: false) {
+        Panel3D(.texture, width: 2, depth: .front) {
+            VStack { Text("Inside") }.frame(width: 80, height: 32).background("#ff0000")
+        }
+    }.frame(width: 128, height: 128)"##;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface {
+        viewport: Size {
+            width: 128.,
+            height: 128.,
+        },
+        ..Default::default()
+    };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let mut scenes = ScenePictures::default();
+    let mut called = 0;
+    scenes.prepare_panels(&snapshot, 1., true, |instance, backing| {
+        called += 1;
+        let panel = Display::panel(snapshot.layout, instance, Grid {factor:1.,backing}).unwrap();
+        assert_eq!(panel.surface().unwrap().0, Size {width:80.,height:32.});
+        let commands = &panel.drawing().unwrap().commands;
+        assert!(commands.iter().any(|c| matches!(c.step, Step::Fill { shell, .. } if shell.frame.x == 0. && shell.frame.y == 0. && shell.frame.width == 80.)));
+        assert!(commands.iter().any(|c| matches!(c.step, Step::Content(loom_runtime::display::Op::Text { .. }))));
+        Ok(Some(PanelTexture::new(1,1,vec![255,0,0,255]).unwrap()))
+    }).unwrap();
+    assert_eq!(called, 1);
+    let image = &scenes.images()[0];
+    let center = 4 * (image.width * (image.height / 2) + image.width / 2);
+    assert!(image.pixels[center] > 0);
+    assert_eq!(&image.pixels[center + 1..center + 4], &[0, 0, 255]);
+}
