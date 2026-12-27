@@ -414,12 +414,22 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.shadowOpacity = s->args[3];
             break;
         case 3: case 7:
-            layer.shadowColor = color;
-            layer.shadowOpacity = 1;
+            layer.shadowColor = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:1].CGColor;
+            layer.shadowOpacity = s->color[3];
             layer.shadowOffset = CGSizeMake(s->args[0],s->args[1]);
             layer.shadowRadius = s->args[2];
             if (s->kind == 3) {
-                CGPathRef path = shape(bounds,s->radii,0);
+                CGPathRef path;
+                double radius = 0;
+                CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+                CACornerMask mask = all;
+                if (!(s->flags & 2) && CGRectGetWidth(bounds) > 0 && CGRectGetHeight(bounds) > 0
+                    && uniformCorners(s->radii, &radius, &mask) && mask == all) {
+                    CGFloat r = MAX(0, MIN(radius, MIN(CGRectGetWidth(bounds), CGRectGetHeight(bounds)) / 2));
+                    path = CGPathCreateWithRoundedRect(bounds, r, r, NULL);
+                } else {
+                    path = shape(bounds,s->radii,0);
+                }
                 layer.shadowPath = path; CGPathRelease(path);
             }
             break;
@@ -444,7 +454,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
                 layer.mask = nil;
                 applyCorners(layer, radius, mask, (s->flags & 1) != 0);
-                layer.masksToBounds = YES;
+                layer.masksToBounds = (s->flags & 32) == 0;
             } else {
                 CAShapeLayer *shapeMask = CAShapeLayer.layer;
                 shapeMask.frame = bounds;

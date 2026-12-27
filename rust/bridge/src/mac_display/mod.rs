@@ -621,6 +621,12 @@ impl Presenter {
                     .flatten()
                     .filter(|&r| !(path_corners && r > 0.))
             };
+            let has_shadow = s
+                .session
+                .values()
+                .double(prop_value(23))
+                .is_some_and(|v| v.is_finite() && v > 0.)
+                || matches!(prop_value(76), Value::Record(_));
             let box_edges = || -> Option<(bool, bool)> {
                 let props = item.properties.slice(s.session.properties())?;
                 let last = |key| {
@@ -630,8 +636,7 @@ impl Presenter {
                 let press = s.session.values().double(last(81));
                 let hard = s.session.values().truth(last(150)).ok()?
                     || press.is_some_and(|v| v.is_finite() && v != 1.);
-                let clip = s.session.values().truth(last(42)).ok()?
-                    && s.session.values().double(last(23)).unwrap_or(0.) == 0.;
+                let clip = s.session.values().truth(last(42)).ok()? && !has_shadow;
                 Some((hard, clip))
             };
             let mut clipped_fill = |style: &mut Style, shell: Shell, color, hard: bool, edge: usize| {
@@ -946,6 +951,9 @@ impl Presenter {
                     }
                     style.kind = 3;
                     style.shell(snap_shell(shell));
+                    if matches!(corners_prop, Value::Record(_)) && item.kind != Kind::Circle as u8 {
+                        style.flags |= 2;
+                    }
                     style.color = color;
                     style.args[..3].copy_from_slice(&[offset[0], offset[1], radius]);
                     let stop = shadow_group_end(
@@ -1018,6 +1026,9 @@ impl Presenter {
                             }
                             if path_corners {
                                 style.flags |= 8;
+                            }
+                            if has_shadow && native_radius(placed).is_some() && !drawn_corners {
+                                style.flags |= 32;
                             }
                         }
                         Effect::Composite(_) => {
