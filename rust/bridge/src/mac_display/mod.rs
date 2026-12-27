@@ -1,4 +1,6 @@
 mod border;
+mod places;
+use places::Change;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
 use loom_runtime::display::{AlphaFilter, Effect, MaskKind, MaskOperand, Mixing, Op, Outline, Scene, Shell, Step};
@@ -16,31 +18,14 @@ pub(super) struct Style {
     color: [f64; 4],
     radii: [f64; 4],
     args: [f64; 6],
-}
-
-enum Change {
-    Same,
-    Place,
-    Look,
+    shift: [f64; 2],
+    inner: [f64; 2],
 }
 
 impl Style {
     fn rect(&mut self, r: Frame) {
         self.frame = [r.x, r.y, r.width, r.height];
     }
-    fn change(&self, next: &Self) -> Change {
-        if self == next {
-            return Change::Same;
-        }
-        let mut moved = self.clone();
-        moved.frame[..2].copy_from_slice(&next.frame[..2]);
-        if moved == *next && matches!(self.kind, 1 | 2 | 9..=13 | 15..=17 | 28 | 30 | 31 | 40) {
-            Change::Place
-        } else {
-            Change::Look
-        }
-    }
-
     fn control(&mut self, frame: Frame, kind: u8) {
         self.kind = 13;
         self.rect(frame);
@@ -1913,20 +1898,24 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         send(sink, ctx, 7, 0, &Node { name, ..Node::default() });
         return None;
     };
-    let Some(next) = next else { return Some(0) };
+    let Some(mut next) = next else { return Some(0) };
     let old: HashMap<_, _> = state
         .previous
         .nodes
         .iter()
         .map(|(id, n)| (*id, n))
         .collect();
+    places::follow(&old, &mut next);
     let renewed = state.stamp.is_some_and(|old| old.0 != stamp.0);
     let mut changes = Vec::new();
     let mut moves = Vec::new();
     let mut orders = Vec::new();
+    let mut slides = false;
     for (id, n) in &next.nodes {
         let before = old.get(id);
-        if *id != 0 {
+        if *id == 0 {
+            slides = before.map_or([0.; 2], |o| o.style.inner) != n.style.inner;
+        } else {
             match before {
                 Some(o) if o.pixels == n.pixels
                     && o.path == n.path
@@ -1958,7 +1947,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         .filter(|(k, _)| !next.keys.contains_key(k))
         .map(|(_, id)| *id)
         .collect();
-    let changed = !(changes.is_empty() && moves.is_empty() && orders.is_empty() && gone.is_empty());
+    let changed = slides || !(changes.is_empty() && moves.is_empty() && orders.is_empty() && gone.is_empty());
     let empty = Node::default();
     if changed {
         for &(id, n) in &changes {
@@ -1970,6 +1959,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         send(sink, ctx, 1, 0, &empty);
         for (id, n) in changes {
             send(sink, ctx, 2, id, n);
+        }
+        if slides {
+            send(sink, ctx, 9, 0, &next.nodes[0].1);
         }
         for (id, n) in moves {
             send(sink, ctx, 8, id, n);
@@ -2097,20 +2089,4 @@ fn uniform_radius_accepts_masked_corners_and_rejects_mixed_radii() {
     assert_eq!(uniform_radius([0., 4., 4., 0.]), Some(4.));
     assert_eq!(uniform_radius([10., 10., 0., 0.]), Some(10.));
     assert_eq!(uniform_radius([12., 12., 4., 12.]), None);
-}
-
-#[test]
-fn a_layer_that_only_moved_keeps_its_picture() {
-    let at = |kind, x, width| Style {
-        kind,
-        frame: [x, 5., width, 9.],
-        ..Style::default()
-    };
-    assert!(matches!(at(9, 1., 4.).change(&at(9, 1., 4.)), Change::Same));
-    assert!(matches!(at(9, 1., 4.).change(&at(9, 2., 4.)), Change::Place));
-    assert!(matches!(at(9, 1., 4.).change(&at(9, 1., 5.)), Change::Look));
-    assert!(matches!(at(9, 1., 4.).change(&at(28, 2., 4.)), Change::Look));
-    for group in [3, 4, 5, 6, 7, 8, 14, 18, 19, 21, 24, 25, 33] {
-        assert!(matches!(at(group, 1., 4.).change(&at(group, 2., 4.)), Change::Look));
-    }
 }

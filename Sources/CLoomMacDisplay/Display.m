@@ -4,7 +4,7 @@
 #import <CoreImage/CoreImage.h>
 
 typedef struct { uint64_t id; size_t length; uint32_t state; } Answer;
-typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args[6]; } LayerStyle;
+typedef struct { uint32_t kind, flags; double frame[4], color[4], radii[4], args[6], shift[2], inner[2]; } LayerStyle;
 typedef bool (*Sink)(uintptr_t,uint32_t,uint64_t,uint64_t,uint32_t,const LayerStyle *,const uint8_t *,size_t,const uint64_t *,size_t);
 extern Answer loom_ca_open(void) __attribute__((weak_import));
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
@@ -252,7 +252,7 @@ static BOOL beganFrame;
 @implementation LoomMacDisplay {
     uint64_t _handle, _presentingPage;
     BOOL _enabled;
-    CALayer *_root;
+    CALayer *_root, *_content;
     NSMutableDictionary<NSNumber *,CALayer *> *_layers;
     NSMutableDictionary<NSNumber *,CALayer *> *_prepared;
     NSMutableDictionary<NSNumber *,CALayer *> *_preparedSources;
@@ -279,6 +279,9 @@ static BOOL beganFrame;
         NSDictionary *env = NSProcessInfo.processInfo.environment;
         _enabled = [env[@"TG_RUST_UI"] isEqual:@"1"] && [env[@"TG_ISOLATED_PROFILE"] length];
         _root = root;
+        _content = CALayer.layer;
+        _content.anchorPoint = CGPointZero;
+        [_root addSublayer:_content];
         _layers = [NSMutableDictionary new];
         _prepared = [NSMutableDictionary new];
         _missingPictures = [NSMutableSet new];
@@ -310,7 +313,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                   const LayerStyle *s, const uint8_t *bytes, size_t length, const uint64_t *children, size_t count) {
     LoomMacDisplay *display = (__bridge LoomMacDisplay *)(void *)context;
     NSNumber *key = @(identifier);
-    CGRect frame = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
+    CGRect frame = CGRectMake(s->frame[0] + s->shift[0],s->frame[1] + s->shift[1],s->frame[2],s->frame[3]);
     switch (event) {
         case 0: {
             if (s->kind == wallpaperPattern) {
@@ -380,7 +383,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 3: {
             NSMutableArray *order = [NSMutableArray arrayWithCapacity:count];
             for (size_t i=0;i<count;i++) [order addObject:display->_layers[@(children[i])]];
-            CALayer *parent = identifier ? display->_layers[key] : display->_root;
+            CALayer *parent = identifier ? display->_layers[key] : display->_content;
             if (s->kind == shaderGroup) parent = display->_inputs[key];
             if (s->kind == 19) {
                 NSUInteger split = (NSUInteger)s->args[0];
@@ -391,6 +394,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             return true;
         }
+        case 9: display->_content.bounds = CGRectMake(s->inner[0],s->inner[1],0,0); return true;
         case 4: [display->_inputs removeObjectForKey:key]; [display->_layers[key] removeFromSuperlayer]; [display->_layers removeObjectForKey:key]; return true;
         case 5: if (!frameDepth) { [CATransaction commit]; beganFrame = NO; } [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
         case 6: [display->_prepared removeAllObjects]; [display->_preparedSources removeAllObjects]; return true;
@@ -399,8 +403,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
     }
     CALayer *layer = display->_layers[key];
+    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 33 || (s->kind >= 25 && s->kind <= 27);
+    CGRect bounds = (CGRect){group ? CGPointMake(s->frame[0] + s->inner[0],s->frame[1] + s->inner[1]) : CGPointZero,frame.size};
     if (event == 8) {
         layer.position = frame.origin;
+        if (group) layer.bounds = bounds;
         return true;
     }
     if (!layer) {
@@ -410,8 +417,6 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 3 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 33 || (s->kind >= 25 && s->kind <= 27);
-    CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
     CGColorRef color = srgb(s->color);
@@ -600,7 +605,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             const double *m = (const double *)bytes;
             CGPoint pivot = CGPointMake(s->args[0],s->args[1]);
             layer.bounds = (CGRect){pivot,bounds.size};
-            layer.position = pivot;
+            layer.position = CGPointMake(pivot.x + s->shift[0],pivot.y + s->shift[1]);
             layer.transform = (CATransform3D){
                 m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7],
                 m[8],m[9],m[10],m[11], m[12],m[13],m[14],m[15]
@@ -902,7 +907,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (!display->_inputs) display->_inputs = NSMutableDictionary.dictionary;
                 CALayer *input = display->_inputs[key] ?: CALayer.layer;
                 input.anchorPoint = CGPointZero;
-                input.bounds = frame;
+                input.bounds = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
                 input.position = CGPointZero;
                 CALayer *source = display->_preparedSources[key];
                 if (input.superlayer != source) [source addSublayer:input];
