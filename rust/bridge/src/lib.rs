@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 
+mod ascii_3d;
 mod border;
 mod charts;
 mod grid_path;
