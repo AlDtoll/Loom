@@ -51,7 +51,7 @@ pub struct ExitGroups {
 
 impl PageLayout {
     pub(crate) fn has_exit_styles(&self) -> bool {
-        !self.entrances.styles.is_empty()
+        !self.entrances.styles.is_empty() || self.structural_animation > 0.
     }
 
     fn exit_scale(&self, command: &Command, element: u32, time: f64) -> Option<ExitScale> {
@@ -109,13 +109,21 @@ impl PageLayout {
 
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         let mut owner = None;
+        let mut conditional = None;
+        let mut child = None;
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
             if self.entrances.has_style(e) {
                 owner = Some(e);
             }
-            e = self.layout.tree.n(e).parent;
+            let node = self.layout.tree.n(e);
+            if !node.kind.transparent() {
+                child = Some(e);
+            } else if node.kind == Kind::Conditional && self.structural_animation > 0. {
+                conditional = child;
+            }
+            e = node.parent;
         }
-        owner
+        owner.or(conditional)
     }
 
     fn present(&self, element: u32, id: u64) -> bool {
@@ -256,7 +264,12 @@ impl ExitGroups {
                 let Some(i) = page.instance(element).map(|i| i as usize) else {
                     continue;
                 };
-                if let Some(departure) = page.departure(i, i, 0.) {
+                let duration = if page.entrances.has_style(element) {
+                    0.
+                } else {
+                    page.structural_animation
+                };
+                if let Some(departure) = page.departure(i, i, duration) {
                     self.sources.push(Source {
                         scale: page.exit_scale(command, element, now),
                         scope: first,

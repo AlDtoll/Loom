@@ -9,10 +9,16 @@ from replay import prepare
 
 
 def check(swift, native):
+    replay_exit(swift, native, "", '.transition("fade/0.2/linear|fade/0.2/linear")')
+    replay_exit(swift, native, "meta structuralAnimation = 0.2", "")
+
+
+def replay_exit(swift, native, header, transition):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         source = root / "exit.loom"
-        source.write_text('''state visible = true
+        source.write_text(header + '''
+state visible = true
 on hide() { visible = false }
 
 ZStack {
@@ -21,7 +27,7 @@ ZStack {
         ZStack {
             Rect().fill("#cc6633").frame(width: 50, height: 24)
             Rect().fill("#003399").frame(width: 20, height: 10)
-        }.frame(width: 50, height: 24).transition("fade/0.2/linear|fade/0.2/linear")
+        }.frame(width: 50, height: 24)''' + transition + '''
     }
 }.frame(width: 160, height: 80)
 ''')
@@ -40,7 +46,7 @@ ZStack {
             frame = results[scale]
             if (frame["status"] != "equal" or frame.get("unboundMedia")
                     or frame["nonuniformFrames"] != frame["steps"] or frame["steps"] < 7):
-                raise ValueError(f"departing group at {scale}x: {frame}")
+                raise ValueError(f"departing group {header or transition} at {scale}x: {frame}")
 
 
 if __name__ == "__main__":
