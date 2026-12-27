@@ -292,6 +292,7 @@ struct FrameState {
     rearranged: Option<Rearranged>,
     leaving: usize,
     reused: Vec<Range<u32>>,
+    kept: Vec<kept_rows::Kept>,
     lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
     pending: pending::Pending,

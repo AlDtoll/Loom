@@ -114,6 +114,12 @@ fn is_strict(kind: u8, key: u16) -> bool {
     kind == 28 || matches!(key, 39 | 40 | 276 | 290)
 }
 
+pub(super) struct Kept {
+    pub(super) start: usize,
+    pub(super) from: usize,
+    pub(super) count: usize,
+}
+
 struct Checked {
     instance: u32,
     source: PropertyValue,
@@ -306,6 +312,13 @@ impl<'a> Turn<'a, '_> {
                 properties: shifted(instance.properties, property_shift),
                 locals,
                 ..*instance
+            });
+        }
+        if checked.iter().all(|next| old.properties[next.property].value == next.value) {
+            self.state.kept.push(Kept {
+                start: row as usize + 1,
+                from: rows.start + 1,
+                count: inner.len(),
             });
         }
         let mut checked = checked.into_iter().peekable();
