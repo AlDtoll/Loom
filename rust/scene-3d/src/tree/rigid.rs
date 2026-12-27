@@ -5,7 +5,7 @@ use loom_game::FixedClock;
 use loom_physics::{
     deformables::ParticleCollider,
     limits::Limits as BodyLimits,
-    math::{M3, Quat, Transform, V3},
+    math::{Quat, Transform, V3},
     shapes::Geometry,
     world::World,
     world_types::{BodyDef, BodyType, ShapeDef, WorldDef},
@@ -64,10 +64,29 @@ pub(crate) fn rotation(world: Matrix) -> Quat {
     Quat::new(x, y, z, w)
 }
 
+fn interpolated_pose(world: &World, handle: i32, alpha: f32) -> Transform {
+    #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+    if let Some(body) = world.sims.get(handle as usize) {
+        let components = |q: Quat| [q.x, q.y, q.z, q.w];
+        let [x, y, z, w] =
+            crate::apple_math::interpolate_rotation(components(body.q0), components(body.q), alpha);
+        let q = Quat::new(x, y, z, w);
+        let center = body.c0 + (body.c - body.c0) * alpha;
+        return Transform::new(center - loom_physics::math::rotate(q, body.local_center), q);
+    }
+    world.interpolated_transform(handle, alpha)
+}
+
 fn matrix(pose: Transform, size: V) -> Matrix {
     let mut m = IDENTITY;
-    for ((col, axis), s) in m.iter_mut().zip(M3::from_quat(pose.q).cols).zip(size) {
-        col[..3].copy_from_slice(&scale(axis.to_array(), s));
+    #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+    let axes = crate::apple_math::rotation_axes([pose.q.x, pose.q.y, pose.q.z, pose.q.w]);
+    #[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
+    let axes = loom_physics::math::M3::from_quat(pose.q)
+        .cols
+        .map(V3::to_array);
+    for ((col, axis), s) in m.iter_mut().zip(axes).zip(size) {
+        col[..3].copy_from_slice(&scale(axis, s));
     }
     m[3][..3].copy_from_slice(&pose.p.to_array());
     m
@@ -510,8 +529,7 @@ impl Bodies {
                 continue;
             }
             let awake = world.is_awake(item.handle);
-            let xf =
-                world.interpolated_transform(item.handle, if awake { clock.alpha() } else { 1. });
+            let xf = interpolated_pose(world, item.handle, if awake { clock.alpha() } else { 1. });
             if dt > 0.
                 && let Some(v) = self.vehicles.get(&item.handle)
             {
