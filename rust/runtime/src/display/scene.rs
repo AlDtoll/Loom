@@ -1157,20 +1157,14 @@ impl Traversal<'_> {
         };
         let inner = Scope { pinned: pin.as_ref().map_or(scope.pinned, |(views, _)| views), ..scope };
         let pages = if scope.presenting { self.layout.tree.attached_slides(e) } else { None };
-        let children = match &pages {
-            Some((ids, len)) => &ids[..*len],
-            None => self.layout.tree.children(e),
+        let first = into.order.len();
+        let copied = pages.is_some() || self.is_layered(e);
+        let count = if copied {
+            self.stack_children(e, pages.as_ref().map(|(ids, len)| &ids[..*len]), &mut into.order);
+            into.order.len() - first
+        } else {
+            self.layout.tree.children(e).len()
         };
-        let depth = |e: u32| self.paints[e as usize].depth;
-        let (first, count) = (into.order.len(), children.len());
-        let layered = children.iter().any(|&child| depth(child) != 0.0);
-        let copied = layered || pages.is_some();
-        if copied {
-            into.order.extend_from_slice(children);
-        }
-        if layered {
-            into.order[first..].sort_by(|&a, &b| depth(a).total_cmp(&depth(b)));
-        }
         for at in 0..count {
             let child =
                 if copied { into.order[first + at] } else { self.layout.tree.children(e)[at] };
