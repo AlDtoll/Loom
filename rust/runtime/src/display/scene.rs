@@ -2038,7 +2038,7 @@ impl Traversal<'_> {
 impl PageLayout {
     pub(crate) fn clips_children(&self, e: u32, kind: Kind) -> bool {
         let effects = self.effects.get(&e);
-        if effects.is_some_and(|fx| fx.backdrop.is_some() || fx.glass.is_some_and(|g| g.clip)) {
+        if effects.is_some_and(|fx| fx.glass.is_some_and(|g| g.clip)) {
             return true;
         }
         let is_glass = effects.is_some_and(|fx| fx.glass.is_some_and(|g| g.lens || g.baked));
