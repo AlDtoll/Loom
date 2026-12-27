@@ -1120,3 +1120,27 @@ Scene3D(background: "black") {
         assert_eq!(order, if shown { vec![1., 2.] } else { vec![2.] });
     }
 }
+
+#[test]
+fn follow_camera_leads_a_moving_body_between_fixed_steps() {
+    let bytes = compile(r#"
+Scene3D(gravity: [0, 0, 0], camera: .follow("ball", offset: [0, 5, 7], smoothing: 0, lookAhead: 0.25)) {
+    Mesh(.sphere).size(0.8).body3d(.dynamic, velocity: [4, 0, 0]).id("ball")
+}.frame(width: 128, height: 128)
+"#);
+    let session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let initial = scene.frame_session(&session, 1, root, 0., [128.; 2], &mut NoPhysics, &mut Rest).unwrap();
+    assert_eq!(initial.picture.view.eye, [0., 5., 7.]);
+    let dt = 1. / 240.;
+    let mut expected = scene.driver.camera.rig.clone();
+    expected.step([0.; 3], [4., 0., 0.], dt as f32);
+    assert!(expected.position()[0] > 0.);
+    let next = scene.frame_session(&session, 1, root, dt, [128.; 2], &mut NoPhysics, &mut Rest).unwrap();
+    assert_eq!(next.picture.view.eye, [expected.position()[0], 5., 7.]);
+}

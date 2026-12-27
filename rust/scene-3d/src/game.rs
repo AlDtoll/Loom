@@ -188,6 +188,7 @@ impl GameCamera {
                         self.rig.reset(want);
                         self.last_want = None
                     }
+                    let velocity = velocity.or_else(|| scene.body(f.id).map(|body| body.velocity));
                     let velocity = velocity.unwrap_or_else(|| {
                         self.last_want
                             .filter(|_| dt > 0.)
