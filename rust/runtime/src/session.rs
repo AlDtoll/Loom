@@ -1657,6 +1657,7 @@ impl<'a> Session<'a> {
             .as_deref()
             .and_then(|env| env.forms.clone())
             .or_else(|| self.frame.arena.forms.clone());
+        next.arena.share_copies_of(&self.frame.arena);
         if self.projecting {
             next.animation_ms = self.frame.animation_ms;
             for effect in self.effects() {

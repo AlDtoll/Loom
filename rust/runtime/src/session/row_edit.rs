@@ -162,16 +162,17 @@ impl FrameState {
                 list.seen = Some((seen, count));
                 continue;
             };
-            let now = Values {
+            let mark = self.arena.mark();
+            let copy = prior.transfer(seen, &mut self.arena, 0)?;
+            let values = Values {
                 constants,
                 arena: &self.arena,
             };
-            list.seen = if count == list.count && same(prior, seen, now, list.items, 0) == Some(true)
-            {
-                Some((list.items, count))
-            } else {
-                Some((prior.transfer(seen, &mut self.arena, 0)?, count))
-            };
+            let unchanged = count == list.count && items(values, copy) == items(values, list.items);
+            list.seen = Some((if unchanged { list.items } else { copy }, count));
+            if unchanged {
+                self.arena.rewind(mark);
+            }
         }
         Ok(())
     }

@@ -151,11 +151,20 @@ impl StepFills {
                 .unwrap_or(0.);
 
             budget = budget
-                .checked_sub(titles.len().saturating_mul(2) + 1)
+                .checked_sub(titles.len().saturating_mul(2) + 3)
                 .ok_or(Error::Limit)?;
             items.push((
                 cmd.instance,
-                Self::steps(page, cmd.element, frame, prop(65), value, &mut line)?,
+                Self::steps(
+                    page,
+                    cmd.element,
+                    frame,
+                    prop(65),
+                    prop(66),
+                    prop(154),
+                    value,
+                    &mut line,
+                )?,
             ));
         }
         Ok(())
@@ -167,6 +176,8 @@ impl StepFills {
         element: u32,
         frame: Frame,
         choices: Value,
+        markers: Value,
+        off_tint: Value,
         value: f64,
         line: &mut impl FnMut(&str, f32, f32) -> Result<Label, Error>,
     ) -> Result<Self, Error> {
@@ -180,12 +191,30 @@ impl StepFills {
         let theme = &page.layout.theme;
         let paint = page.layout.paint(element);
         let accent = packed(theme.color(paint.tint, "accent"), 1.);
-        let gray = packed(theme.token("secondary"), 1.);
+        let off = match off_tint {
+            Value::String(id) => values
+                .string(id)
+                .ok()
+                .and_then(|name| theme.resolve_color(name)),
+            _ => None,
+        };
+        let gray = packed(off.unwrap_or_else(|| theme.token("secondary")), 1.);
+        let text_ink = packed(theme.token("text"), 1.);
+        let secondary = packed(theme.token("secondary"), 1.);
         let card = packed(theme.token("card"), 1.);
         let border = packed(theme.token("separator"), 1.);
         let layout = &page.layout.layout;
         let style = layout.tree.style(element);
         let titled = style.has(flag::TITLED);
+        let mut marker_labels = Vec::new();
+        let mut marker_widths = Vec::new();
+        if let Some(sizes) = step_slider::markers(values, markers).map_err(|_| Error::Index)? {
+            for size in sizes {
+                let label = line("A", size as f32, 400.)?;
+                marker_widths.push(label.width.ceil());
+                marker_labels.push(label);
+            }
+        }
         let track = Geometry::new(
             Size {
                 width: frame.width,
@@ -194,7 +223,7 @@ impl StepFills {
             count,
             style.padding,
             titled,
-            &[],
+            &marker_widths,
             layout.scale,
         );
         let rtl = layout.tree.n(element).has(bit::MIRRORED);
@@ -242,6 +271,14 @@ impl StepFills {
                 },
             );
         }
+        for (index, label) in marker_labels.into_iter().enumerate() {
+            let size = Size {
+                width: label.width.ceil(),
+                height: label.height,
+            };
+            let target = place(track.marker(index, size));
+            drawing.label(label, target.x, target.y, text_ink);
+        }
         if titled && track.per > 0. {
             let mut next = 0;
             for (i, option) in options.enumerate() {
@@ -267,7 +304,7 @@ impl StepFills {
                 } else {
                     track.title(i, size, None).0
                 });
-                drawing.label(label, target.x, target.y, gray);
+                drawing.label(label, target.x, target.y, secondary);
             }
         }
         drawing.pill(place(knob), 0xffffffff);
