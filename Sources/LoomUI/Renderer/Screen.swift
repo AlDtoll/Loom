@@ -397,6 +397,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.runtime.delegate = self
         made.flushed = { [weak self, weak made, transitions = painter.transitions] in
             transitions.flushed($0, animation: $1)
+            #if LOOM_PORTABLE
+            if !$0.formerChildren.isEmpty { self?.keepLeavingVideos($0) }
+            #endif
             if let self, let made, self.type.spoilers.cover(outside: made.runtime.root) { self.spoilersChanged?() }
         }
         made.willMoveRows = { [weak self] rows in for row in rows { self?.painter.rowMoves.pictures[ObjectIdentifier(row)] = self.flatMap { FlightPicture.taken(of: row, in: $0) } } }
