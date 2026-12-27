@@ -251,6 +251,46 @@ fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
     Some(rows)
 }
 
+fn within_instance(
+    instances: &[loom_runtime::session::Instance],
+    mut child: u32,
+    ancestor: u32,
+) -> bool {
+    let mut depth = 0;
+    while depth <= instances.len() {
+        if child == ancestor {
+            return true;
+        }
+        let Some(parent) = instances.get(child as usize).and_then(|item| item.parent) else {
+            return false;
+        };
+        child = parent;
+        depth += 1;
+    }
+    false
+}
+
+fn shadow_group_end(
+    commands: &[loom_runtime::display::Command],
+    instances: &[loom_runtime::session::Instance],
+    start: usize,
+    limit: usize,
+    ancestor: u32,
+) -> usize {
+    let mut at = start;
+    while at < limit {
+        let cmd = &commands[at];
+        if !within_instance(instances, cmd.instance, ancestor) {
+            break;
+        }
+        at = match cmd.step {
+            Step::Group { end, .. } => (end as usize).min(limit).max(at + 1),
+            _ => at + 1,
+        };
+    }
+    at
+}
+
 impl Presenter {
     fn collect(
         &mut self,
@@ -646,6 +686,16 @@ impl Presenter {
                     style.shell(shell);
                     style.color = color;
                     style.args[..3].copy_from_slice(&[offset[0], offset[1], radius]);
+                    let stop = shadow_group_end(
+                        &scene.commands,
+                        s.session.instances(),
+                        i + 1,
+                        groups.last()?.0,
+                        cmd.instance,
+                    );
+                    if stop > i + 1 {
+                        end = Some(stop);
+                    }
                 }
                 Step::Shader { shell, shader }
                 | Step::Group { effect: Effect::Shader { shell, shader }, .. } => {
@@ -1261,4 +1311,40 @@ fn static_content_rounds_opposite_edges_at_the_backing_scale() {
     assert_eq!([one.x, one.y, one.width, one.height], [-2., 2., 4., 3.]);
     let two = snapped(frame, 2.);
     assert_eq!([two.x, two.y, two.width, two.height], [-1.5, 2.5, 4., 2.]);
+}
+
+#[test]
+fn shadow_group_wraps_element_fill_nested_groups_and_children_only() {
+    use loom_runtime::display::Command;
+    use loom_runtime::identity::InstanceId;
+    use loom_runtime::model::TableRange;
+    use loom_runtime::session::Instance;
+    let make_instance = |id: u64, parent: Option<u32>| Instance {
+        identity: InstanceId(id),
+        row_key: None,
+        row_index: None,
+        node: loom_runtime::model::NodeId(0),
+        kind: Kind::VStack as u8,
+        parent,
+        properties: TableRange::default(),
+        locals: TableRange::default(),
+    };
+    let instances = [
+        make_instance(1, None),
+        make_instance(2, Some(0)),
+        make_instance(3, Some(1)),
+        make_instance(4, Some(0)),
+    ];
+    let shell = Shell { frame: Frame { x: 0., y: 0., width: 40., height: 40. }, radii: [8.; 4], smooth: false };
+    let fill = Step::Fill { shell, color: [1.; 4] };
+    let commands = [
+        Command { element: 1, instance: 1, step: Step::Shadow { shell, offset: [0., 1.], radius: 3., color: [0., 0., 0., 0.18] } },
+        Command { element: 1, instance: 1, step: fill },
+        Command { element: 2, instance: 2, step: Step::Group { effect: Effect::Opacity(0.5), end: 4 } },
+        Command { element: 2, instance: 2, step: fill },
+        Command { element: 3, instance: 3, step: fill },
+    ];
+    assert_eq!(shadow_group_end(&commands, &instances, 1, commands.len(), 1), 4);
+    assert_eq!(shadow_group_end(&commands, &instances, 1, 3, 1), 3);
+    assert_eq!(shadow_group_end(&commands, &instances, 4, commands.len(), 1), 4);
 }
