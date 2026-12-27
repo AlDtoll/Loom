@@ -30,6 +30,10 @@ pub struct NamedBinding<'name, 'a> {
 pub type Binding<'a> = NamedBinding<'a, 'a>;
 
 pub trait PureHost: Sync {
+    fn image_size(&self, _name: &str) -> Option<[f64; 2]> {
+        None
+    }
+
     fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
 }
 

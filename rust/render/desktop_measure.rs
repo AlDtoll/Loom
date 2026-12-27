@@ -40,6 +40,12 @@ impl DesktopMeasurer {
         }
     }
 
+    pub fn proof_image_size(name: &str, dark: bool) -> Option<Size> {
+        let mut pictures = resources::NamedPictures::default();
+        pictures.proof_appearance = Some(dark);
+        pictures.natural(name, None)
+    }
+
     pub fn proof(&mut self, dark: bool) {
         self.pictures.proof_appearance = Some(dark);
     }

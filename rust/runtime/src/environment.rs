@@ -260,9 +260,13 @@ impl<'a> Environment<'a> {
         if values.string(name)?.is_empty() {
             return Ok(Value::Null);
         }
-        let Some(Input::List(&[width, height])) = host.reply("image.size", values, &args[..1])?
-        else {
-            return Ok(Value::Null);
+        let (width, height) = match host.reply("image.size", values, &args[..1])? {
+            Some(Input::List(&[width, height])) => (width, height),
+            None => match host.image_size(values.string(name)?) {
+                Some([w, h]) => (Input::Double(w), Input::Double(h)),
+                None => return Ok(Value::Null),
+            },
+            _ => return Ok(Value::Null),
         };
         let side = |input| match input {
             Input::Int(side) if side >= 0 => Some(Value::Int(side)),
@@ -565,5 +569,59 @@ impl Host for &Environment<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod image_size_tests {
+    use super::*;
+    use crate::host::PureHost;
+
+    struct Pictures;
+
+    impl PureHost for Pictures {
+        fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>> {
+            assert_eq!(name, "image.size");
+            Ok(match values.text(args[0])?.as_str() {
+                "recorded" => Some(Input::List(&[Input::Int(6), Input::Double(2.5)])),
+                "empty" => Some(Input::Null),
+                _ => None,
+            })
+        }
+
+        fn image_size(&self, name: &str) -> Option<[f64; 2]> {
+            match name {
+                "catalog" => Some([24., 36.5]),
+                "invalid" => Some([f64::NAN, 30.]),
+                "negative" => Some([40., -1.]),
+                "recorded" | "empty" => unreachable!(),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn only_unscripted_image_sizes_use_valid_catalog_dimensions() {
+        let c = Constants::default();
+        let mut arena = Arena::default();
+        let env = Environment::default().with_pure_host(&Pictures);
+        for (key, expected) in [
+            ("recorded", Some([Value::Int(6), Value::Double(2.5)])),
+            ("catalog", Some([Value::Int(24), Value::Double(36.5)])),
+            ("invalid", None),
+            ("negative", None),
+            ("missing", None),
+            ("empty", None),
+        ] {
+            let name = Input::Text(key).value(&c, &mut arena).unwrap();
+            let value = env.image_size(&c, &mut arena, &[name]).unwrap();
+            if let Some(sides) = expected {
+                let Value::List(range) = value else { panic!() };
+                let values = Values { constants: &c, arena: &arena };
+                assert_eq!(values.list(range).unwrap(), sides);
+            } else {
+                assert_eq!(value, Value::Null);
+            }
+        }
     }
 }
