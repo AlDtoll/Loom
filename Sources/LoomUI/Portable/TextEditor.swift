@@ -376,7 +376,7 @@ public class LoomTextEditor: NSObject {
             } else if name.hasPrefix("deleteWord"), lines is TextEditorTypesetterLayout {
                 var start = 0, end = 0, contents = 0
                 characters.getLineStart(&start, end: &end, contentsEnd: &contents, for: NSRange(location: edge > caret ? caret : caret - 1, length: 0))
-                if edge > caret { edge = caret == contents ? end : min(contents, edge) }
+                if edge > caret { edge = caret >= contents ? end : min(contents, edge) }
                 else { edge = caret > contents ? contents : max(start, edge) }
             }
             range = NSRange(location: min(edge, caret), length: abs(edge - caret))

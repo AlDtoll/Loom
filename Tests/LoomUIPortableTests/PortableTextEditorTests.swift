@@ -95,7 +95,7 @@ final class PortableTextEditorTests: XCTestCase {
 
     func testWordDeletionStopsAtTheLineBreak() {
         for (text, caret, command, result) in [("one\r\ntwo", 5, "backspace", "onetwo"), ("one\ntwo", 3, "delete", "onetwo"),
-                                               ("one\n\ntwo", 5, "backspace", "one\ntwo"), ("one\n  two", 6, "backspace", "one\ntwo")] {
+                                               ("one\n\ntwo", 5, "backspace", "one\ntwo"), ("one\n  two", 6, "backspace", "one\ntwo"), ("one\r\ntwo", 4, "delete", "one\rtwo")] {
             editor.setAttributedText(NSAttributedString(string: text))
             editor.select(NSRange(caret))
             XCTAssertTrue(key(command, word, expecting: .string(result)))
