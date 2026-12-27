@@ -38,6 +38,7 @@ struct Node {
     children: Vec<u64>,
     rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
+    operands: Vec<f64>,
     path: Vec<[f64; 7]>,
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
 }
@@ -70,6 +71,8 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
         (rgb.as_ptr(), rgb.len())
     } else if let Some(image) = node.pixels.as_ref().filter(|_| event == 2) {
         (image.bgra.as_ptr(), image.bgra.len())
+    } else if event == 2 && !node.operands.is_empty() {
+        (node.operands.as_ptr().cast(), node.operands.len() * size_of::<f64>())
     } else if event == 2 && !node.stops.is_empty() {
         (node.stops.as_ptr().cast(), node.stops.len() * size_of::<[f64; 5]>())
     } else if event == 2 && matches!(node.style.kind, 20 | 21) {
@@ -230,6 +233,24 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
+                Step::Backdrop { shell, filter } => {
+                    style.kind = 23;
+                    style.shell(shell);
+                    style.args[..3].copy_from_slice(&[
+                        filter.blur,
+                        filter.saturation,
+                        filter.brightness,
+                    ]);
+                    if let Some(fade) = filter.fade {
+                        let edge = fade.edge.min(shell.frame.height).max(0.);
+                        style.args[3] = if fade.rises { -edge } else { edge };
+                    }
+                    if filter.plate.is_some() {
+                        node.operands.extend(filter.tone);
+                        node.operands.extend(filter.darken);
+                        node.operands.extend(filter.tint);
+                    }
+                }
                 Step::Shade { shell, gradient } => {
                     use loom_runtime::display::{GradientShape, Shape};
                     let source = scene.gradients.get(gradient as usize)?;
@@ -621,7 +642,6 @@ impl Presenter {
                 }
                 step => {
                     let kind = match step {
-                        Step::Backdrop { .. } => "backdrop",
                         Step::Pattern { .. } => "wallpaper pattern",
                         Step::Shader { .. } => "shader",
                         _ => "drawing command",
@@ -636,6 +656,7 @@ impl Presenter {
                 .chain(&style.args)
                 .chain(&style.radii)
                 .chain(&style.color)
+                .chain(&node.operands)
                 .all(|v| v.is_finite())
             {
                 return None;
@@ -713,6 +734,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     || o.path != n.path
                     || o.rgba != n.rgba
                     || o.stops != n.stops
+                    || o.operands != n.operands
                     || o.name != n.name
                     || o.resource != n.resource
                     || o.instance != n.instance
