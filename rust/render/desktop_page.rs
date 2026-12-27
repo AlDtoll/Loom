@@ -30,16 +30,10 @@ pub struct NativePage {
 
 fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
     let font = request.font;
-    let (size, weight) = match font.style.unwrap_or("body") {
-        "largeTitle" => (26., 700.),
-        "title" => (20., 600.),
-        "title2" => (17., 600.),
-        "headline" => (15., 600.),
-        "callout" | "subheadline" => (12., 400.),
-        "caption" => (11., 400.),
-        "footnote" => (10., 400.),
-        _ => (13., 400.),
-    };
+    let (size, weight) = font
+        .style
+        .and_then(desktop_text::style)
+        .unwrap_or((13., 400.));
     let family = match font.design {
         Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
         Some("serif") if cfg!(target_os = "macos") => ".AppleSystemUIFontSerif",
@@ -57,7 +51,7 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
     }
     Ok(resources::Face {
         family,
-        size: font.size.unwrap_or(size).clamp(1., 200.) as f32,
+        size: font.size.unwrap_or(f64::from(size)).clamp(1., 200.) as f32,
         weight: font
             .weight
             .map_or(weight, |w| desktop_text::weight(w).unwrap_or(400.)),

@@ -17,6 +17,20 @@ pub(super) fn weight(name: &str) -> Option<f32> {
     })
 }
 
+pub(super) fn style(name: &str) -> Option<(f32, f32)> {
+    Some(match name {
+        "largeTitle" => (26., 700.),
+        "title" => (20., 600.),
+        "title2" => (17., 600.),
+        "headline" => (15., 600.),
+        "body" => (13., 400.),
+        "callout" | "subheadline" => (12., 400.),
+        "caption" => (11., 400.),
+        "footnote" => (10., 400.),
+        _ => return None,
+    })
+}
+
 pub(super) fn monospaced() -> &'static str {
     if cfg!(target_os = "windows") {
         "Consolas"
@@ -58,7 +72,8 @@ pub(super) fn spans<'a>(
             .find(|p| p.key == key && p.action.is_none())
             .map_or(Value::Null, |p| p.value)
     };
-    let base_kern = request.values
+    let base_kern = request
+        .values
         .double(prop(271))
         .filter(|x| x.is_finite())
         .unwrap_or(0.)
@@ -73,6 +88,8 @@ pub(super) fn spans<'a>(
         let mut code = false;
         let mut name = "";
         let mut size = None;
+        let mut role = None;
+        let mut run_weight = None;
         let (mut image, mut emoji) = ("", "");
         match attrs {
             Value::Null | Value::String(_) => {}
@@ -86,6 +103,7 @@ pub(super) fn spans<'a>(
                         "text" => {}
                         "image" => image = named(value, values)?,
                         "emoji" => emoji = named(value, values)?,
+                        "style" => role = style(named(value, values)?),
                         "name" => name = named(value, values)?,
                         "kern" => {
                             if let Some(n) = values.double(value).filter(|n| n.is_finite()) {
@@ -111,8 +129,10 @@ pub(super) fn spans<'a>(
                             let Value::String(id) = value else {
                                 return Err(Error::Resource);
                             };
-                            face.weight = weight(values.string(id).map_err(|_| Error::Index)?)
-                                .ok_or(Error::Resource)?;
+                            run_weight = Some(
+                                weight(values.string(id).map_err(|_| Error::Index)?)
+                                    .unwrap_or(400.),
+                            );
                         }
                         attr @ ("italic" | "strike" | "underline") => {
                             if values.truth(value).map_err(|_| Error::Resource)? {
@@ -129,6 +149,11 @@ pub(super) fn spans<'a>(
             }
             _ => return Err(Error::Resource),
         }
+        if let Some((size, weight)) = role {
+            face.size = size;
+            face.weight = weight;
+        }
+        face.weight = run_weight.unwrap_or(face.weight);
         if mono {
             face.family = monospaced();
             face.flags &= !8;
