@@ -633,6 +633,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (input.superlayer != source) [source addSublayer:input];
                 display->_inputs[key] = input;
             }
+            if (s->kind == LoomMacResourceControl && s->flags == 9) {
+                CALayer *field = content.sublayers.firstObject;
+                field.backgroundColor = NULL;
+                field.cornerRadius = 0;
+            }
             content.frame = bounds;
             layer.sublayers = @[content];
             layer.cornerRadius = s->radii[0]; layer.masksToBounds = s->radii[0] > 0;

@@ -617,16 +617,6 @@ impl Presenter {
                     {
                         continue;
                     }
-                    if item.kind == Kind::TextField as u8
-                        && color == s.layout.theme.token("surface")
-                        && shell.radii == [6.; 4]
-                        && scene.commands.get(i + 1).is_some_and(|next| {
-                            next.instance == cmd.instance
-                                && matches!(next.step, Step::Control { kind: Kind::TextField, frame } if frame == shell.frame)
-                        })
-                    {
-                        continue;
-                    }
                     let uniform = shell.radii.iter().all(|&r| r == shell.radii[0]);
                     let (hard, clip) = if uniform && shell.radii[0] > 0. {
                         box_edges()?
