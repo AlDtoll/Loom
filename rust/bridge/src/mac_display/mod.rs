@@ -1,4 +1,6 @@
 mod border;
+#[cfg(test)]
+mod card_tests;
 mod places;
 use places::Change;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
@@ -633,8 +635,7 @@ impl Presenter {
                 .session
                 .values()
                 .double(prop_value(23))
-                .is_some_and(|v| v.is_finite() && v > 0.)
-                || matches!(prop_value(76), Value::Record(_));
+                .is_some_and(|v| v.is_finite() && v > 0.);
             let box_edges = || -> Option<(bool, bool)> {
                 let props = item.properties.slice(s.session.properties())?;
                 let last = |key| {

@@ -959,6 +959,59 @@ extern "C" fn loom_charts_data(
     })
 }
 
+use charts::LoomChartRun;
+
+numbers!(LoomChartRun);
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_runs(
+    data: u64,
+    x: *const f64,
+    length: usize,
+    first: usize,
+    end: usize,
+    lower: f64,
+    upper: f64,
+    columns: usize,
+    runs: *mut LoomChartRun,
+    capacity: usize,
+) -> usize {
+    guard(0, || {
+        let mut count = 0;
+        fill(x, length, runs, capacity, |x, out| {
+            count = charts::runs(data, x, first..end, lower, upper, columns, out);
+            true
+        });
+        count
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_charts_samples(
+    series: u64,
+    y: *const f64,
+    length: usize,
+    runs: *const LoomChartRun,
+    count: usize,
+    endpoints: bool,
+    samples: *mut usize,
+    capacity: usize,
+) -> usize {
+    guard(0, || {
+        let mut written = 0;
+        fill_from_two(
+            (y, length),
+            (runs, count),
+            (samples, capacity),
+            |y, runs, out| {
+                written = charts::samples(series, y, runs, endpoints, out);
+                true
+            },
+        );
+        written
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_charts_limits(
     data: u64,
@@ -1034,6 +1087,43 @@ extern "C" fn loom_charts_spreads(
             if is_done { DONE } else { REFUSED }
         })
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_window(
+    old: *const u16,
+    old_count: usize,
+    new: *const u16,
+    new_count: usize,
+    spaces: bool,
+) -> text_tools::LoomTextWindow {
+    guard(text_tools::LoomTextWindow::default(), || {
+        lend(old, old_count, |old| {
+            lend(new, new_count, |new| match (old, new) {
+                (Some(a), Some(b)) => text_tools::window(a, b, spaces),
+                _ => text_tools::LoomTextWindow::default(),
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_text_pairs(
+    old: *const u16,
+    old_count: usize,
+    new: *const u16,
+    new_count: usize,
+    window: text_tools::LoomTextWindow,
+    whole: bool,
+    matches: *mut u32,
+    count: usize,
+) -> u32 {
+    fill_from_two(
+        (old, old_count),
+        (new, new_count),
+        (matches, count),
+        |a, b, out| text_tools::pairs(a, b, window, whole, out),
+    )
 }
 
 #[unsafe(no_mangle)]

@@ -762,7 +762,8 @@ impl Report {
                     Input::List([name, kind, args, ..]) => format!("{name:?} {kind:?} {args:?}"),
                     _ => String::new(),
                 };
-                let asked: Vec<_> = calls.iter().map(asked).collect();
+                let source = |id: &&usize| matches!(items[**id], Input::List([_, Input::Text("source"), ..]));
+                let asked: Vec<_> = calls.iter().take_while(source).map(asked).collect();
                 (1..=asked.len() / 2).rev().find(|&n| asked[..n] == asked[n..2 * n]).unwrap_or(0)
             } else {
                 0
