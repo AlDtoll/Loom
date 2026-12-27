@@ -4,6 +4,46 @@ use loom_render::text::{Value, for_each_run};
 
 pub(super) use loom_render::page_font::weight;
 
+pub(super) fn feature_flags(request: &TextRequest<'_>) -> Result<u32, Error> {
+    let Some(features) = request.font.features else {
+        return Ok(0);
+    };
+    let mut tags = Vec::new();
+    let mut add = |tag| {
+        if tags.len() < 64 && !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    };
+    let valid = |tag: &&str| tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_alphanumeric());
+    let values = request.values;
+    match features {
+        Value::String(id) => {
+            for tag in values
+                .string(id)
+                .map_err(|_| Error::Index)?
+                .split(',')
+                .map(str::trim)
+                .filter(valid)
+            {
+                add(tag);
+            }
+        }
+        Value::List(range) => {
+            for &value in values.list(range).map_err(|_| Error::Index)? {
+                let tag = named(value, values)?;
+                if valid(&tag) {
+                    add(tag);
+                }
+            }
+        }
+        _ => {}
+    }
+    if tags.is_empty() {
+        return Ok(0);
+    }
+    Ok(crate::desktop::text::batch::feature_set(&tags) << 16)
+}
+
 pub(super) fn style(name: &str) -> Option<(f32, f32)> {
     Some(match name {
         "largeTitle" => (26., 700.),
@@ -125,7 +165,11 @@ pub(super) fn spans<'a>(
                         "pill" => pill = values.truth(value).map_err(|_| Error::Index)?,
                         "badge" => badge = values.truth(value).map_err(|_| Error::Index)?,
                         "block" => block = values.truth(value).map_err(|_| Error::Index)?,
-                        "link" => link = !named(value, values)?.is_empty(),
+                        "link" => {
+                            link = !named(value, values)?.is_empty()
+                                || (matches!(request.spans, Value::Spans(_))
+                                    && !matches!(prop(67), Value::Null | Value::Bool(false)));
+                        }
                         "quote" => {
                             if let Some(style) = super::desktop_quotes::Quote::read(
                                 values,

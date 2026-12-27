@@ -369,7 +369,7 @@ pub(super) fn lay<'a>(
     }
     let mut limit = 0;
     let mut cut = Cut::End;
-    let mut fixed = None;
+    let fixed = request.font.line_height.map(|height| height.points(f64::from(font.size)));
     for p in request.properties.iter().filter(|p| p.action.is_none()) {
         let n = request
             .values
@@ -377,11 +377,6 @@ pub(super) fn lay<'a>(
             .filter(|x| x.is_finite() && *x > 0.);
         match p.key {
             27 => limit = n.unwrap_or(0.) as usize,
-            107 => {
-                fixed =
-                    n.map(|x| (x * 1000.).round().clamp(1., 32767.) / 1000. * f64::from(font.size))
-            }
-            108 => fixed = n.map(|x| (x * 16.).round().clamp(1., 32767.) / 16.),
             139 => {
                 if let Value::String(id) = p.value {
                     cut = match request.values.string(id).map_err(|_| Error::Index)? {

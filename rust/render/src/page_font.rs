@@ -46,6 +46,21 @@ pub fn symbol(values: Values<'_>, value: Value) -> Option<(f64, Option<f32>)> {
     Some((size, weight))
 }
 
+#[derive(Clone, Copy)]
+pub enum LineHeight {
+    Multiple(f64),
+    Points(f64),
+}
+
+impl LineHeight {
+    pub fn points(self, size: f64) -> f64 {
+        match self {
+            Self::Multiple(multiple) => multiple * size,
+            Self::Points(points) => points,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct PageFont<'a> {
     pub style: Option<&'a str>,
@@ -54,6 +69,8 @@ pub struct PageFont<'a> {
     pub monospaced: Option<bool>,
     pub digits: bool,
     pub design: Option<&'a str>,
+    pub line_height: Option<LineHeight>,
+    pub features: Option<Value>,
 }
 
 impl<'a> PageFont<'a> {
@@ -77,6 +94,24 @@ impl<'a> PageFont<'a> {
                         Value::Null => None,
                         _ if font.digits => Some(false),
                         _ => Some(values.truth(p.value).map_err(|_| Error::Index)?),
+                    };
+                }
+                107 | 108 => {
+                    font.line_height = values
+                        .double(p.value)
+                        .filter(|n| n.is_finite() && *n > 0.)
+                        .map(|n| {
+                            if p.key == 107 {
+                                LineHeight::Multiple((n * 1000.).round().clamp(1., 32767.) / 1000.)
+                            } else {
+                                LineHeight::Points((n * 16.).round().clamp(1., 32767.) / 16.)
+                            }
+                        });
+                }
+                256 => {
+                    font.features = match p.value {
+                        Value::String(_) | Value::List(_) => Some(p.value),
+                        _ => None,
                     };
                 }
                 172 => {
@@ -105,6 +140,8 @@ impl<'a> PageFont<'a> {
             self.digits = parent.digits;
         }
         self.design = self.design.or(parent.design);
+        self.line_height = self.line_height.or(parent.line_height);
+        self.features = self.features.or(parent.features);
     }
 
     pub fn read(session: &'a Session<'_>, index: u32) -> Result<Self, Error> {
@@ -137,6 +174,7 @@ mod tests {
     fn a_local_style_resets_size_and_weight_but_inherits_design() {
         let parent = PageFont {
             size: Some(30.),
+            line_height: Some(LineHeight::Multiple(1.5)),
             weight: Some("heavy"),
             design: Some("rounded"),
             monospaced: Some(false),
@@ -149,6 +187,7 @@ mod tests {
         };
         font.inherit(parent);
         assert_eq!((font.size, font.weight), (None, None));
+        assert_eq!(font.line_height.unwrap().points(11.), 16.5);
         assert_eq!((font.design, font.digits), (Some("rounded"), true));
         let mut child = PageFont {
             size: Some(15.),
