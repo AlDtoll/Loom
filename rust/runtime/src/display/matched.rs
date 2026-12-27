@@ -137,7 +137,7 @@ impl Matches {
         let mut shown = frame;
         if let Some(t) = self.moving.get(&e) {
             let elapsed = now - t.began;
-            if elapsed >= t.curve.playing_duration() || frame.width <= 0. || frame.height <= 0. {
+            if elapsed >= t.curve.playing_duration() {
                 self.moving.remove(&e);
                 self.sampled.remove(&e);
             } else {
@@ -153,8 +153,8 @@ impl Matches {
                     e,
                     Affine::moved(-frame.x, -frame.y)
                         .then(Affine::scaled(
-                            shown.width / frame.width,
-                            shown.height / frame.height,
+                            if frame.width > 0. { shown.width / frame.width } else { 1. },
+                            if frame.height > 0. { shown.height / frame.height } else { 1. },
                         ))
                         .then(Affine::moved(shown.x, shown.y)),
                 );
@@ -219,5 +219,30 @@ mod tests {
         assert!(!matched.moving());
         assert!(matched.transform(3).is_none());
         assert!(matched.arriving_frame(3).is_none());
+    }
+
+    #[test]
+    fn a_view_that_arrives_without_a_size_shrinks_from_the_place_left() {
+        let size = Size { width: 400., height: 200. };
+        let left = Frame { x: 20., y: 10., width: 40., height: 40. };
+        let empty = Frame { x: 60., width: 0., ..left };
+        let curve = Some(Curve::named("linear", 1., 0.));
+        let mut matched = Matches::default();
+        matched.begin(Stage::at(0.), size, Grid::default());
+        matched.name(1, "pill");
+        matched.sample(1, left, curve);
+        matched.end();
+        matched.forget(1);
+        matched.name(2, "pill");
+        for (time, x, width) in [(1., 20., 40.), (1.5, 40., 20.)] {
+            matched.begin(Stage::at(time), size, Grid::default());
+            matched.sample(2, empty, curve);
+            assert_eq!(matched.arriving_frame(2), Some(Frame { x, width, ..left }));
+            assert_eq!(matched.transform(2).unwrap().bounds(empty).x, x);
+            matched.end();
+        }
+        matched.begin(Stage::at(2.), size, Grid::default());
+        matched.sample(2, empty, curve);
+        assert!(matched.arriving_frame(2).is_none());
     }
 }
