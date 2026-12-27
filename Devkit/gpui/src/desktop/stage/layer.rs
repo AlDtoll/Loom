@@ -87,6 +87,7 @@ fn covered(items: &[Item]) -> Option<(Bounds<Pixels>, bool)> {
     whole.map(|whole| (whole, overlaps))
 }
 
+#[derive(Clone, Copy)]
 struct Corner {
     square: Bounds<Pixels>,
     center: Point<Pixels>,
@@ -134,12 +135,46 @@ impl Round {
     pub(super) fn cuts(&self, item: &Item, scale: f32) -> bool {
         sticks_out(item, &self.clip, &self.radii, self.curve, scale.max(1.))
     }
+
+    fn cuts_any(&self, items: &[Item], scale: f32) -> bool {
+        let scale = scale.max(1.);
+        let mut active = [None; 4];
+        let mut count = 0usize;
+        for corner in Corner::all(&self.clip, &self.radii) {
+            active[count] = Some(corner);
+            count += 1;
+        }
+        if count == 0 {
+            return false;
+        }
+        let edge = EDGE_PIXELS / scale;
+        items.iter().any(|item| {
+            let ink = match &item.shape {
+                Shape::Quad(..) | Shape::Specks(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
+                Shape::Turned(turned) if !turned.clips.is_empty() => return false,
+                Shape::Text(id, line, x, baseline, text_scale, ..) => {
+                    text::ink(*id, *line as usize, *x, *baseline, *text_scale).map(|ink| ink.intersect(&item.clip))
+                }
+                Shape::Glass(glass) => glass.painted(scale).map(|painted| painted.intersect(&item.clip)),
+                _ => reach(item).map(|reach| reach.ink),
+            };
+            let Some(ink) = ink else { return false };
+            active[..count].iter().flatten().any(|corner| {
+                corner.square.intersects(&ink)
+                    && !(self.curve == CornerCurve::Circular && corner.holds(&ink, edge))
+                    && !matches!(&item.shape, Shape::Image(draw) if corner.rounds(draw, edge / 4.))
+            })
+        })
+    }
 }
 
 fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, scale: f32) -> bool {
     let ink = match &item.shape {
         Shape::Quad(..) | Shape::Specks(_) | Shape::Blend(..) | Shape::Backdrop(_) | Shape::Pattern(_) | Shape::Group(..) => return false,
         Shape::Turned(turned) if !turned.clips.is_empty() => return false,
+        Shape::Text(id, line, x, baseline, text_scale, ..) => {
+            text::ink(*id, *line as usize, *x, *baseline, *text_scale).map(|ink| ink.intersect(&item.clip))
+        }
         Shape::Glass(glass) => glass.painted(scale).map(|painted| painted.intersect(&item.clip)),
         _ => reach(item).map(|reach| reach.ink),
     };
@@ -344,7 +379,7 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
         let (clip, radii) = (rect(x, y, w, h), corners(a, b, c, d));
         let curve = if smooth { CornerCurve::Continuous } else { CornerCurve::Circular };
         let round = Round { clip, radii, curve };
-        if s.depth() >= MAX_DEPTH || !s.frame.items[start.min(s.frame.items.len())..].iter().any(|item| round.cuts(item, s.scale)) {
+        if s.depth() >= MAX_DEPTH || !round.cuts_any(&s.frame.items[start.min(s.frame.items.len())..], s.scale) {
             return s.parts.round(start, round);
         }
         s.parts.lose(start);

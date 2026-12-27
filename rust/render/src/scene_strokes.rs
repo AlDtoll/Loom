@@ -333,6 +333,9 @@ impl AnchoredPaths {
             return adjusted;
         }
         let layout = frame.resources.layout();
+        if !layout.is_some_and(|l| l.layout.tree.styles.has_fractional()) {
+            return adjusted;
+        }
         let mut anchors = PathAnchors::default();
         for (at, item) in scene.commands.iter().enumerate() {
             if let Step::Path { frame: placed, .. } = anchors.place(at, item, layout, frame.display)
