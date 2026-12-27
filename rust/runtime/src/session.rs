@@ -1154,7 +1154,8 @@ impl<'a> Session<'a> {
                     rebuild = true;
                     return Ok(None);
                 }
-                patches.push((id, property, value, turn.state.reads.clone()));
+                let reads = turn.state.dependencies.updated_reads(id, &mut turn.state.reads);
+                patches.push((id, property, value, reads));
                 if turn.state.instances[owner as usize].kind == 28 && value != prior.value {
                     if local_update.is_some() {
                         rebuild = true;
@@ -1190,7 +1191,9 @@ impl<'a> Session<'a> {
                         changed.push(self.frame.dependencies.consumer(id).instance);
                     }
                     self.frame.properties[property].value = value;
-                    self.frame.dependencies.replace(id, reads);
+                    if let Some(reads) = reads {
+                        self.frame.dependencies.replace(id, reads);
+                    }
                 }
                 changed.sort_unstable();
                 changed.dedup();
