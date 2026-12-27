@@ -171,6 +171,8 @@ pub struct ImageItem<'a> {
 pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
+    pub builds_rows_later: bool,
+    pub(super) openings: Vec<super::opening::Opening>,
     pub theme: Theme,
     pub(crate) defaults: Defaults,
     pub(crate) wallpaper: (HostWallpaper, i64),
@@ -247,6 +249,8 @@ impl Default for PageLayout {
         Self {
             layout: Layout::default(),
             row_keep: None,
+            builds_rows_later: false,
+            openings: Vec::new(),
             theme: Theme::standard(false),
             defaults: Defaults::default(),
             wallpaper: Default::default(),

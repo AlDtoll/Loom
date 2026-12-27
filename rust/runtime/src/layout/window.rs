@@ -55,7 +55,7 @@ pub(super) struct Window {
     pub top: f64,
     pub length: f64,
     moved: f64,
-    pub scrolled: bool,
+    pub scroll: Option<u32>,
     pub across: bool,
 }
 
@@ -147,19 +147,21 @@ fn first_row(tree: &Tree, rows: u32, from: f64) -> usize {
     if is_grid(tree, rows) { state.row_start(row) } else { row }
 }
 
+pub(super) fn rests_at_start(tree: &Tree, e: u32) -> bool {
+    if tree.anchors_bottom(e) {
+        return tree.sticks_to_bottom(e);
+    }
+    let offset = tree.offset(e);
+    if starts_right(tree, e) {
+        offset.x >= tree.content(e).width - tree.n(e).frame.width
+    } else {
+        offset.x == 0.0 && offset.y == 0.0
+    }
+}
+
 fn holds_scrolled(tree: &Tree, e: u32) -> bool {
     let scrolls = matches!(tree.n(e).kind, Kind::Scroll | Kind::HScroll);
-    let rests = if tree.anchors_bottom(e) {
-        tree.sticks_to_bottom(e)
-    } else {
-        let offset = tree.offset(e);
-        if starts_right(tree, e) {
-            offset.x >= tree.content(e).width - tree.n(e).frame.width
-        } else {
-            offset.x == 0.0 && offset.y == 0.0
-        }
-    };
-    scrolls && !rests || tree.children(e).iter().any(|&c| holds_scrolled(tree, c))
+    scrolls && !rests_at_start(tree, e) || tree.children(e).iter().any(|&c| holds_scrolled(tree, c))
 }
 
 fn first_kept(tree: &Tree, rows: u32, from: f64, asked: Option<f64>) -> usize {
@@ -230,20 +232,21 @@ fn wanted(
     rows: u32,
     seen: Option<&Window>,
     empty: bool,
-    margins: Margins,
+    margin: f64,
+    ahead: f64,
 ) -> Range<u32> {
     let state = tree.rows(rows);
     let count = state.count();
     let Some(seen) = seen else {
         return 0..count as u32;
     };
-    let ahead = margins.ahead(is_grid(tree, rows));
-    let first = first_row(tree, rows, seen.top - seen.length * ahead);
     let limit = seen.top + seen.length * (1.0 + ahead);
     if state.estimate == 0.0 && empty {
+        let first = first_row(tree, rows, seen.top - seen.length * margin);
         let shown = state.offsets.get(first).is_some_and(|&o| o <= limit);
         return first as u32..first as u32 + u32::from(shown);
     }
+    let first = first_row(tree, rows, seen.top - seen.length * ahead);
     let end = state.offsets.partition_point(|&o| o <= limit);
     first as u32..end.max(first) as u32
 }
@@ -353,7 +356,7 @@ impl PageLayout {
             top,
             length: if distorted { f64::INFINITY } else { shown },
             moved,
-            scrolled: scroll.is_some(),
+            scroll,
             across,
         })
     }
@@ -584,7 +587,23 @@ impl PageLayout {
         true
     }
 
+    pub(super) fn ahead(&self, rows: u32) -> f64 {
+        self.margins.ahead(is_grid(&self.layout.tree, rows))
+    }
+
+    pub(super) fn shown_rows(&self, rows: u32, seen: &Window) -> Range<u32> {
+        let tree = &self.layout.tree;
+        let first = first_row(tree, rows, seen.top);
+        let end = tree.rows(rows).offsets.partition_point(|&o| o < seen.top + seen.length);
+        first as u32..end.max(first) as u32
+    }
+
+    pub(super) fn rows_within(&self, rows: u32, seen: &Window, ahead: f64) -> Range<u32> {
+        wanted(&self.layout.tree, rows, Some(seen), false, ahead, ahead)
+    }
+
     fn ask_into(&mut self, session: &Session<'_>, viewport: Size, releases: bool) {
+        self.plan_openings(session, viewport);
         let mut asked = std::mem::take(&mut self.scratch.asked);
         let mut kept = std::mem::take(&mut self.scratch.kept);
         let mut built = std::mem::take(&mut self.scratch.built);
@@ -601,7 +620,12 @@ impl PageLayout {
             let before = now.len() + retained.len();
             let seen = self.window(rows, viewport);
             let header = seen.as_ref().and_then(|seen| self.header(rows, seen));
-            let next = wanted(tree, rows, seen.as_ref(), before == 0, self.margins);
+            let margin = self.ahead(rows);
+            let opening = self.openings.iter().find(|opening| opening.rows == id);
+            let ahead = opening.zip(seen.as_ref()).map_or(margin, |(opening, seen)| opening.reach(margin, seen.length));
+            let next = opening
+                .and_then(|opening| opening.next.clone())
+                .unwrap_or_else(|| wanted(tree, rows, seen.as_ref(), before == 0, margin, ahead));
             let low = match (retained.first().copied(), (!now.is_empty()).then_some(now.start)) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -658,7 +682,7 @@ impl PageLayout {
                     );
                 }
                 if built.is_empty() && before != 0 {
-                    next = wanted(tree, rows, seen.as_ref(), true, self.margins);
+                    next = wanted(tree, rows, seen.as_ref(), true, margin, ahead);
                 }
             }
             let released = built.len() != before;
@@ -728,8 +752,10 @@ impl PageLayout {
             && self.layout.tree.n(self.root()).kind != Kind::HScroll
             && !self.has_unbuilt_reveal();
         if calm {
+            self.begin_openings(session, viewport);
             self.ask_into(session, viewport, true);
             if self.scratch.asked.is_empty() {
+                self.finish_openings(session, viewport);
                 return Ok(());
             }
         }
@@ -762,6 +788,9 @@ impl PageLayout {
                     false
                 }
             });
+            if !calm {
+                self.begin_openings(session, viewport);
+            }
             let mut releases = !calm;
             let mut has_asked = calm;
             for _ in 0..SETTLING_ROUNDS {
@@ -771,6 +800,7 @@ impl PageLayout {
                 }
                 has_asked = false;
                 if self.scratch.asked.is_empty() {
+                    self.finish_openings(session, viewport);
                     return Ok(());
                 }
                 let mut batch = std::mem::take(&mut self.scratch.asked);

@@ -289,6 +289,7 @@ struct FrameState {
 pub struct Session<'a> {
     published_size: Option<crate::layout::box_model::Size>,
     has_appearance: bool,
+    loads_more: bool,
     appeared: Option<(u64, u64, usize, usize)>,
     compact_at: usize,
     projecting: bool,
@@ -1072,6 +1073,7 @@ impl<'a> Session<'a> {
                 .properties
                 .iter()
                 .any(|p| matches!(p.key, 267 | 268)),
+            loads_more: document.tree.properties.iter().any(|p| p.key == 217),
             appeared: None,
             published_size: None,
             compact_at: frame.arena.compaction_threshold(),

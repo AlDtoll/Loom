@@ -122,7 +122,7 @@ impl PageLayout {
         let facts = &self.facts.get(&self.identity(rows))?.facts;
         let tree = &self.layout.tree;
         let list = tree.host(rows)?;
-        if facts.sticky.is_empty() || !seen.scrolled || seen.across || !seen.length.is_finite() {
+        if facts.sticky.is_empty() || seen.scroll.is_none() || seen.across || !seen.length.is_finite() {
             return None;
         }
         let state = tree.rows(rows);

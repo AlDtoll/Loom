@@ -301,6 +301,13 @@ impl Session<'_> {
             .map(|l| (l.count, l.window.range.clone()))
     }
 
+    pub(crate) fn builds_rows_later(&self, id: InstanceId, at_end: bool) -> bool {
+        (!self.loads_more || at_end)
+            && self.list_node(id).is_some_and(|node| {
+                !self.has_appearance || !self.document.tree.holds(NodeId(node), |key| matches!(key, 267 | 268))
+            })
+    }
+
     pub fn retained_rows(&self, id: InstanceId) -> Option<&[u32]> {
         self.frame
             .lists

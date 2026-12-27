@@ -9,6 +9,7 @@ pub mod legend;
 mod lists;
 mod focus_outline;
 pub mod page;
+mod opening;
 pub mod request;
 pub mod rows;
 mod scrolls;

@@ -405,3 +405,45 @@ fn a_distant_header_still_triggers_release_at_the_inner_boundary() {
         assert_eq!(session.retained_rows(id), Some(*retained));
     }
 }
+
+fn built(page: &PageLayout, session: &Session<'_>) -> usize {
+    (0..session.instances().len()).filter(|&i| page.element(i).is_some()).count()
+}
+
+#[test]
+fn a_chat_opens_with_the_rows_in_sight_and_builds_the_rest_in_the_next_frame() {
+    let data = bytes(CHAT);
+    let viewport = Size { width: 300.0, height: 400.0 };
+    let open = |later: bool| {
+        let session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        page.layout.scale = 2.0;
+        page.row_keep = Some(4.0);
+        page.builds_rows_later = later;
+        (session, page)
+    };
+    let (mut now, mut whole) = open(false);
+    whole.show(&mut now, &mut Cells::default(), viewport).unwrap();
+    assert!(!whole.awaits_rows());
+    for scrolls in [false, true] {
+        let (mut later, mut page) = open(true);
+        page.show(&mut later, &mut Cells::default(), viewport).unwrap();
+        let first = built(&page, &later);
+        assert!(page.awaits_rows());
+        assert!(first < built(&whole, &now));
+        page.show(&mut later, &mut Cells::default(), viewport).unwrap();
+        assert_eq!(built(&page, &later), first);
+        if scrolls {
+            let list = scroll_of(&page, &later);
+            assert!(page.scroll_by(list, -10.0));
+        }
+        page.build_more_rows();
+        page.show(&mut later, &mut Cells::default(), viewport).unwrap();
+        assert!(!page.awaits_rows());
+        if !scrolls {
+            assert_eq!(frames(&page, &later), frames(&whole, &now));
+            let (a, b) = (scroll_of(&page, &later), scroll_of(&whole, &now));
+            assert_eq!(page.layout.offset(a), whole.layout.offset(b));
+        }
+    }
+}

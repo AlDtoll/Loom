@@ -98,6 +98,22 @@ impl NodeTable {
     pub fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(id.0 as usize)
     }
+
+    pub fn holds(&self, root: NodeId, finds: impl Fn(u16) -> bool) -> bool {
+        let mut seen = vec![false; self.nodes.len()];
+        let mut left = vec![root];
+        while let Some(id) = left.pop() {
+            let Some(node) = self.node(id) else { continue };
+            if std::mem::replace(&mut seen[id.0 as usize], true) {
+                continue;
+            }
+            if id != root && node.properties.slice(&self.properties).is_some_and(|all| all.iter().any(|p| finds(p.key))) {
+                return true;
+            }
+            left.extend(node.children.slice(&self.children).unwrap_or_default());
+        }
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

@@ -824,6 +824,7 @@ impl Report {
             page.layout.scale = if capture.is_some() { scale } else { 2.0 };
             page.layout.right_to_left = *rtl;
             page.row_keep = Some(4.0);
+            page.builds_rows_later = capture.is_some();
             page.theme = Theme::standard(*dark);
             page.without_tokens = capture.is_none();
             if capture.is_some() { page.theme = page.theme.with_desktop_defaults(); }
@@ -899,6 +900,7 @@ impl Report {
                                 }
                             }
                             host.advance(s, &reader, host.now, &pure)?;
+                            page.build_more_rows();
                             for pass in 0..16 {
                                 let prior = s.effects().len();
                                 if capture.is_some() {

@@ -243,7 +243,7 @@ impl<'doc> Page<'doc> {
         Ok(Snapshot {
             session_id: self.session_id,
             seconds: self.surface.now,
-            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.has_entrances() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
+            moves_on: self.layout.content_moving() || self.slides.moving() || self.layout.is_moving() || self.layout.awaits_rows() || self.layout.has_entrances() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -515,6 +515,7 @@ impl<'doc> Page<'doc> {
             || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
             || self.slides.moving() && self.surface.now != surface.now
             || self.layout.is_moving()
+            || self.layout.awaits_rows()
             || (self.layout.has_entrances() || self.layout.content_moving()) && self.surface.now != surface.now
             || Surface {
                 now: surface.now,
@@ -559,6 +560,7 @@ impl<'doc> Page<'doc> {
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
         self.layout.layout.right_to_left = surface.right_to_left;
         self.layout.row_keep = surface.row_keep;
+        self.layout.builds_rows_later = true;
         let theme_changed = surface.dark != self.surface.dark;
         if self.revision == 0 {
             self.layout.theme = self.session.theme(surface.dark);
@@ -583,6 +585,7 @@ impl<'doc> Page<'doc> {
                 self.layout.layout.tree.invalidate_subtree(root);
             }
         }
+        self.layout.build_more_rows();
         self.session
             .show(&mut self.layout, host, surface.viewport)?;
         self.session.dispatch_scrolls(&mut self.layout)?;

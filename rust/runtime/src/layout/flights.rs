@@ -387,6 +387,10 @@ impl<H: TextHost> Mover<'_, '_, H> {
     }
 
     fn answer(&mut self, page: &mut PageLayout) -> Result<()> {
+        if !page.flights.pending.is_empty() && page.awaits_rows() {
+            page.open_rows(f64::INFINITY);
+            self.lay_out(page)?;
+        }
         for (request, keyed) in std::mem::take(&mut page.flights.pending) {
             let Some(e) = self.resolve(page, &request.id, keyed)? else { continue };
             let target = page.identity(e);
