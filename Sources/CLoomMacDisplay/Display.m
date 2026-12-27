@@ -73,6 +73,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     switch (event) {
         case 0: {
             if (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl) return true;
+            if (s->kind == LoomMacResourceText && s->args[2]) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             CALayer *content = display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
             if (!content && s->kind == LoomMacResourcePicture && !length) content = CALayer.layer;
@@ -177,7 +178,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 text.foregroundColor = color;
                 text.string = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
                 text.alignmentMode = s->flags == 2 ? kCAAlignmentRight : s->flags == 1 ? kCAAlignmentCenter : kCAAlignmentLeft;
-                text.wrapped = YES;
+                text.wrapped = !s->args[2];
+                if (s->args[2]) text.truncationMode = kCATruncationEnd;
                 content = text;
             }
             content.frame = bounds;

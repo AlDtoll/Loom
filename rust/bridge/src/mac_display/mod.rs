@@ -197,11 +197,6 @@ impl Presenter {
                                 format!("Unsupported {mode:?} blend at element {}", cmd.element);
                             return None;
                         }
-                        other => {
-                            self.reason =
-                                format!("Unsupported effect {other:?} at element {}", cmd.element);
-                            return None;
-                        }
                     }
                 }
                 Step::Content(op) => {
@@ -245,6 +240,15 @@ impl Presenter {
                                 Value::String(i) => values.string(i).unwrap_or(""),
                                 _ => "",
                             };
+                            let single_line = values.integer(last(27)) == Some(1)
+                                && !node.name.contains(['\r', '\n'])
+                                && props.iter().all(|p| {
+                                    p.action.is_some()
+                                        || matches!(p.key, 0..=28 | 38..=48 | 57 | 111)
+                                        || p.key == 145
+                                            && matches!(p.value, Value::Null | Value::Bool(false))
+                                });
+                            style.args[2] = f64::from(single_line);
                             let (base, weight) = match text(24) {
                                 "largeTitle" => (26., 0.4),
                                 "title" => (20., 0.3),
