@@ -1222,7 +1222,7 @@ impl Painter<'_> {
             area.height as f32,
             reach as f32,
         );
-        let result = unclipped(batch, |batch| self.inner(batch, body.start, body.end, canvas));
+        let result = self.inner(batch, body.start, body.end, canvas);
         let [gain, bias] = filter.threshold.unwrap_or([1., 0.]);
         let [r, g, b, a] = filter.tint;
         let arguments = [
@@ -1316,7 +1316,7 @@ impl Painter<'_> {
             area.height as f32,
             reach as f32,
         );
-        let result = unclipped(batch, |batch| self.inner(batch, body.start, body.end, canvas));
+        let result = self.inner(batch, body.start, body.end, canvas);
         for v in arguments {
             crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
         }
