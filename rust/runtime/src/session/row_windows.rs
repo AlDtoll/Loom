@@ -51,6 +51,8 @@ impl Edit {
                     at += 1;
                 }
             }
+            let inside = |i: &Instance| i.parent.is_some_and(|p| p > list.instance);
+            debug_assert!(frame.instances[start + 1..at].iter().all(inside) && !frame.instances.get(at).is_some_and(inside));
             while let Some(new) = wanted.next_if(|&new| new < index) {
                 edit.added.push((start as u32, new));
             }
