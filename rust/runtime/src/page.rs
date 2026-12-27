@@ -546,8 +546,10 @@ impl<'doc> Page<'doc> {
             },
         )?;
         self.pager_turns.extend(moved.turns);
-        self.layout
-            .display_at(crate::display::Stage { reduces_motion: surface.reduces_motion, ..crate::display::Stage::at(surface.now) }, surface.viewport, surface.grid, &mut self.display);
+        if self.layout
+            .display_at(crate::display::Stage { reduces_motion: surface.reduces_motion, ..crate::display::Stage::at(surface.now) }, surface.viewport, surface.grid, &mut self.display) {
+            self.display.append_field_labels(&self.layout, &self.session)?;
+        }
         if !self.display.is_complete() {
             return Err(Error::Limit("display layers"));
         }
