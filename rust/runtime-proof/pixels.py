@@ -14,6 +14,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from first_causes import first_cause, page_name, visible
+from picture_catalog import catalog_for
 
 
 @contextmanager
@@ -176,6 +177,9 @@ def page(row, swift, rust, timeout, corpus):
     source = directory / "steps.gz"
 
     def replay(scale, sizes, environment):
+        if catalog := environment.get("LOOM_PROOF_PICTURE_CATALOG"):
+            folder = catalog_for(Path(catalog), bundle, scale)
+            environment = dict(environment, LOOM_PROOF_PICTURE_CATALOG=str(folder))
         try:
             with ExitStack() as stack:
                 right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, environment, source))
