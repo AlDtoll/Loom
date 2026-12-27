@@ -28,48 +28,38 @@ pub struct NativePage {
 }
 
 fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
-    let mut size = 13.;
-    let mut weight = 400.;
-    let mut family = ".SystemUIFont";
-    let mut flags = 0;
-    let mut explicit_size = None;
-    let mut explicit_weight = None;
-    for property in request.properties.iter().filter(|p| p.action.is_none()) {
-        let value = property.value;
-        let text = if let Value::String(id) = value {
-            request.values.string(id).map_err(|_| Error::Resource)?
-        } else {
-            ""
-        };
-        match property.key {
-            24 if matches!(value, Value::String(_)) => {
-                (size, weight) = match text {
-                    "largeTitle" => (26., 700.),
-                    "title" => (20., 600.),
-                    "title2" => (17., 600.),
-                    "headline" => (15., 600.),
-                    "callout" | "subheadline" => (12., 400.),
-                    "caption" => (11., 400.),
-                    "footnote" => (10., 400.),
-                    _ => (13., 400.),
-                };
-            }
-            24 => size = request.values.double(value).unwrap_or(size),
-            25 => explicit_size = request.values.double(value),
-            26 if !text.is_empty() => {
-                explicit_weight = Some(desktop_text::weight(text).ok_or(Error::Resource)?)
-            }
-            53 if text == "digits" => flags |= 8,
-            53 if value == Value::Bool(true) => family = desktop_text::monospaced(),
-            54 if value == Value::Bool(true) => flags |= 4,
-            55 if value == Value::Bool(true) => flags |= 2,
-            _ => {}
+    let font = request.font;
+    let (size, weight) = match font.style.unwrap_or("body") {
+        "largeTitle" => (26., 700.),
+        "title" => (20., 600.),
+        "title2" => (17., 600.),
+        "headline" => (15., 600.),
+        "callout" | "subheadline" => (12., 400.),
+        "caption" => (11., 400.),
+        "footnote" => (10., 400.),
+        _ => (13., 400.),
+    };
+    let family = match font.design {
+        Some("rounded") if cfg!(target_os = "macos") => ".AppleSystemUIFontRounded",
+        Some("serif") if cfg!(target_os = "macos") => ".AppleSystemUIFontSerif",
+        Some("serif") if cfg!(target_os = "windows") => "Georgia",
+        Some("serif") => "DejaVu Serif",
+        Some("monospaced") => desktop_text::monospaced(),
+        _ if font.monospaced == Some(true) => desktop_text::monospaced(),
+        _ => ".SystemUIFont",
+    };
+    let mut flags = if font.digits { 8 } else { 0 };
+    for p in request.properties.iter().filter(|p| p.action.is_none()) {
+        if matches!(p.key, 54 | 55) && request.values.truth(p.value).map_err(|_| Error::Index)? {
+            flags |= if p.key == 54 { 4 } else { 2 };
         }
     }
     Ok(resources::Face {
         family,
-        size: explicit_size.unwrap_or(size).clamp(1., 200.) as f32,
-        weight: explicit_weight.unwrap_or(weight),
+        size: font.size.unwrap_or(size).clamp(1., 200.) as f32,
+        weight: font
+            .weight
+            .map_or(weight, |w| desktop_text::weight(w).unwrap_or(400.)),
         flags,
         color: packed(request.color, 1.),
     })
@@ -179,7 +169,9 @@ impl NativePage {
                 })
                 .map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
         }
-        self.scenes.prepare(snapshot, &mut self.resources.scene_pictures).map_err(|e| ("3D scene picture".into(),e))?;
+        self.scenes
+            .prepare(snapshot, &mut self.resources.scene_pictures)
+            .map_err(|e| ("3D scene picture".into(), e))?;
         if strict && let Some(name) = self.pictures.missing.first() {
             return Err((format!("picture {name}"), Error::Resource));
         }

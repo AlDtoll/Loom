@@ -10,6 +10,7 @@ mod extent;
 pub mod glass;
 pub mod inline;
 pub mod list;
+pub mod page_font;
 pub mod page_images;
 pub mod page_paint;
 pub mod page_text;

@@ -13,6 +13,7 @@ pub struct TextRequest<'a> {
     pub text: String,
     pub spans: Value,
     pub properties: &'a [EvaluatedProperty],
+    pub font: crate::page_font::PageFont<'a>,
     pub span_values: Values<'a>,
     pub values: Values<'a>,
     pub inner: Frame,
@@ -138,6 +139,7 @@ impl PageText {
                 .map_or(Value::Null, |p| p.value);
             let lines = self.lines.len();
             let pictures = self.pictures.len();
+            let font = crate::page_font::PageFont::read(s.session, layer.instance)?;
             s.session.values().with_markdown_runs(style, text, spans, |text, spans, span_values| {
                 let request = TextRequest {
                     identity: item.identity,
@@ -145,6 +147,7 @@ impl PageText {
                     text,
                     spans,
                     properties,
+                    font,
                     span_values,
                     values: s.session.values(),
                     inner,
