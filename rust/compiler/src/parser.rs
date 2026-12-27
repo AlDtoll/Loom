@@ -77,6 +77,7 @@ pub struct Parser {
     tokens: Vec<Token>,
     p: usize,
     records_view_spans: bool,
+    compact_lists: bool,
     spans: BTreeMap<u64, u64>,
     imports: BTreeSet<String>,
     module_aliases: BTreeSet<String>,
@@ -103,11 +104,24 @@ fn record_key(first: Expr, parser: &Parser) -> Result<String> {
 }
 
 impl Parser {
+    pub(crate) fn with_compact_lists(mut self, compact: bool) -> Self {
+        self.compact_lists = compact;
+        self
+    }
+
+    fn finished_list<T>(&self, mut list: Vec<T>) -> Vec<T> {
+        if self.compact_lists {
+            list.shrink_to_fit();
+        }
+        list
+    }
+
     pub fn new(tokens: Vec<Token>, records_view_spans: bool) -> Self {
         Parser {
             tokens,
             p: 0,
             records_view_spans,
+            compact_lists: false,
             spans: BTreeMap::new(),
             imports: BTreeSet::new(),
             module_aliases: BTreeSet::new(),
@@ -827,7 +841,7 @@ impl Parser {
             }
         }
         self.next();
-        Ok(out)
+        Ok(self.finished_list(out))
     }
 
     fn view(&mut self) -> Result<View> {
@@ -989,7 +1003,7 @@ impl Parser {
             }
             modifiers.push(Modifier { name, args, loc: ml, views: None });
         }
-        Ok(modifiers)
+        Ok(self.finished_list(modifiers))
     }
 
     fn arg_list(&mut self) -> Result<Vec<Arg>> {
@@ -1004,7 +1018,7 @@ impl Parser {
             self.comma_or(")")?;
         }
         self.next();
-        Ok(args)
+        Ok(self.finished_list(args))
     }
 
     fn action_block(&mut self) -> Result<Vec<Stmt>> {
@@ -1019,7 +1033,7 @@ impl Parser {
             }
         }
         self.next();
-        Ok(out)
+        Ok(self.finished_list(out))
     }
 
     fn call_args(&mut self) -> Result<Vec<Expr>> {
@@ -1699,7 +1713,7 @@ impl Parser {
             self.comma_or(")")?;
         }
         self.next();
-        Ok(Expr::Record(fields))
+        Ok(Expr::Record(self.finished_list(fields)))
     }
 
     #[inline(never)]
@@ -1755,7 +1769,7 @@ impl Parser {
             return Ok(Expr::Call("mergeRecord".into(), spread_parts, l));
         }
         if !fields.is_empty() && items.is_empty() {
-            return Ok(Expr::Record(fields));
+            return Ok(Expr::Record(self.finished_list(fields)));
         }
         Ok(Expr::List(items))
     }
