@@ -5,16 +5,17 @@ mod charts;
 mod grid_path;
 mod mac_display;
 mod nav_grid;
+mod markdown;
 mod page;
 pub use page::with_page_snapshot;
 mod pixels;
 mod radial;
 mod regex;
 mod spelling;
-mod vectors;
 mod text_tools;
 mod wire_bytes;
 mod svg;
+mod vectors;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};
