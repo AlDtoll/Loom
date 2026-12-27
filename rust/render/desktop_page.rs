@@ -1,3 +1,5 @@
+#[path = "desktop_highlights.rs"]
+mod desktop_highlights;
 #[path = "desktop_rows.rs"]
 mod desktop_rows;
 #[path = "desktop_text.rs"]

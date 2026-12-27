@@ -241,6 +241,15 @@ fn draw(
                 color,
                 align,
             } => {
+                let backgrounds = resources.text_backgrounds(layer)?;
+                batch.spend(backgrounds.len())?;
+                for &background in backgrounds {
+                    if !background.valid() { return Err(Error::Geometry); }
+                    quad(batch, Quad {
+                        shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
+                        color: super::faded(background.color, opacity), ..Default::default()
+                    })?;
+                }
                 let lines = resources.text(layer, frame, color, align)?;
                 batch.spend(lines.len())?;
                 for mut line in lines.iter().copied() {

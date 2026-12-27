@@ -44,7 +44,7 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
             if !part.is_empty() {
                 result.push(Cluster {
                     end: span.bytes.start + span.bytes.count,
-                    advance: advance.into(),
+                    advance: f64::from(advance) + f64::from(span.gap),
                     hard: false,
                     whitespace: false,
                     blank: false,
@@ -76,7 +76,12 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
             }
             result.push(Cluster {
                 end: span.bytes.start + offset as u32,
-                advance: f64::from(c.advance),
+                advance: f64::from(c.advance)
+                    + if offset == part.len() {
+                        f64::from(span.gap)
+                    } else {
+                        0.
+                    },
                 hard: piece.contains([
                     '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
                 ]),
@@ -276,7 +281,16 @@ pub(super) fn shape(
         count: request.text.len().try_into().map_err(|_| Error::Limit)?,
     };
     let mut inline = Vec::new();
-    let mut spans = desktop_text::spans(request, font, bytes, theme, &mut inline, missing)?;
+    let mut highlights = Vec::new();
+    let mut spans = desktop_text::spans(
+        request,
+        font,
+        bytes,
+        theme,
+        &mut inline,
+        &mut highlights,
+        missing,
+    )?;
     let mut marks = Vec::new();
     if !inline.is_empty() {
         let (indices, requests): (Vec<_>, Vec<_>) = inline
@@ -389,13 +403,21 @@ pub(super) fn shape(
         FirstLineIndent::new(0., request.inner.width, false),
         false,
     )?;
-    if !marks.is_empty() {
+    if !marks.is_empty() || !highlights.is_empty() {
         let mut bands = Vec::new();
         measured.bands(
             measured.origin(request),
             request.alignment,
             request.natural,
             &mut bands,
+        )?;
+        super::desktop_highlights::paint(
+            &highlights,
+            block.handle(),
+            &rows,
+            &bands,
+            measured.origin(request)[0],
+            output,
         )?;
         let mut pictures = Vec::new();
         block.inline_pictures(&marks, &bands, &mut pictures)?;

@@ -117,6 +117,11 @@ impl Bindings for Prepared<'_> {
         range.slice(self.lines).ok_or(Error::Index)
     }
 
+    fn text_backgrounds(&self, layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
+        let Some((rows, expected)) = self.text_rows else { return Ok(&[]) };
+        if rows.revision() != Some(expected) { return Err(Error::Resource); }
+        rows.backgrounds(layer)
+    }
     fn attachments(&self, layer: &DisplayLayer) -> Result<&[Picture], Error> {
         if let Some((rows, expected)) = self.text_rows {
             if rows.revision() != Some(expected) {

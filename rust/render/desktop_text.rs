@@ -60,10 +60,11 @@ pub(super) fn spans<'a>(
     whole: TableRange,
     theme: &mut loom_render::runtime::Theme,
     inline: &mut Vec<Inline>,
+    highlights: &mut Vec<super::desktop_highlights::Highlight>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
     let values = request.span_values;
-    let mut result = Vec::new();
+    let mut result: Vec<resources::Span> = Vec::new();
     let prop = |key| {
         request
             .properties
@@ -82,6 +83,10 @@ pub(super) fn spans<'a>(
         let mut face = base;
         let mut kern = base_kern;
         let mut ink = "";
+        let mut background = "";
+        let mut padding = 4.;
+        let mut decorated = false;
+        let mut concealed = false;
         let mut link = false;
         let mut mono = false;
         let mut rounded = false;
@@ -120,8 +125,19 @@ pub(super) fn spans<'a>(
                         "rounded" => rounded = values.truth(value).map_err(|_| Error::Index)?,
                         "code" => code = values.truth(value).map_err(|_| Error::Index)?,
                         "color" => ink = named(value, values)?,
+                        "background" => background = named(value, values)?,
+                        "backgroundPadding" => {
+                            padding = values.double(value).unwrap_or(4.).clamp(0., 16.)
+                        }
+                        shape @ ("pill" | "badge" | "block")
+                            if values.truth(value).map_err(|_| Error::Index)? =>
+                        {
+                            decorated = true;
+                            missing("span", shape)?;
+                        }
                         "link" => link = !named(value, values)?.is_empty(),
                         "spoiler" if values.truth(value).map_err(|_| Error::Index)? => {
+                            concealed = true;
                             missing("span", "spoiler")?;
                             face.color &= 0xffffff00;
                         }
@@ -230,10 +246,29 @@ pub(super) fn spans<'a>(
                 },
             });
         }
+        let mut gap = 0.;
+        if !background.is_empty() && !decorated && !concealed {
+            let token = theme.ink(background, false);
+            let color = loom_render::runtime::packed(theme.color(token, "surface"), 1.);
+            if color & 255 != 0 {
+                let metrics = face.metrics()?;
+                gap = padding as f32;
+                if let Some(previous) = result.last_mut() {
+                    previous.gap += gap;
+                }
+                highlights.push(super::desktop_highlights::Highlight {
+                    bytes: range,
+                    color,
+                    padding,
+                    ascent: metrics.ascent.into(),
+                    descent: metrics.descent.into(),
+                });
+            }
+        }
         result.push(resources::Span {
             bytes: range,
             face,
-            gap: 0.,
+            gap,
             kern,
             attachment: None,
         });

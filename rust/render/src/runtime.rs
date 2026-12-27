@@ -50,6 +50,9 @@ pub trait Bindings {
     ) -> Result<&[TextLine], Error> {
         Err(Error::Resource)
     }
+    fn text_backgrounds(&self, _layer: &DisplayLayer) -> Result<&[crate::page_text::TextBackground], Error> {
+        Ok(&[])
+    }
     fn attachments(&self, _layer: &DisplayLayer) -> Result<&[Picture], Error> {
         Ok(&[])
     }
