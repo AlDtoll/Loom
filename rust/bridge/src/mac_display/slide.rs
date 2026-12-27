@@ -1,6 +1,6 @@
-use super::{Presenter, Sink, Style, Tree, find, is_root, send_style};
+use super::{Presenter, Sink, Style, Tree, find, is_root, send, send_style};
 use loom_runtime::{hashing::Map, page::Snapshot};
-use std::sync::Mutex;
+use std::{collections::HashSet, sync::Mutex};
 
 const FIXED: usize = 24;
 
@@ -103,4 +103,51 @@ pub(crate) fn slide(handle: u64, page: u64, scroll: u32, distance: f64, scale: f
     }
     send_style(sink, ctx, 5, 0, &empty);
     Some(true)
+}
+
+pub(crate) fn inside(handle: u64, page: u64, node: u32, ordinal: u32, ctx: usize, sink: Sink) -> Option<()> {
+    let state = find::<Mutex<Presenter>>(handle)?;
+    let state = state.try_lock().ok()?;
+    let stamp = state.stamp?;
+    let top = crate::with_page_snapshot(page, |s| {
+        if (s.session_id, s.revision) != (stamp.0, stamp.1) {
+            return None;
+        }
+        let list = s.session.instances();
+        let is_scroll = node == u32::MAX;
+        let at = if is_scroll {
+            ordinal as usize
+        } else {
+            (0..list.len()).filter(|&at| list[at].node.0 == node).find(|&at| super::name(list, at) == ordinal)?
+        };
+        let element = s.layout.element(at)?;
+        let pinned = s.display.surface().and_then(|surface| s.layout.slides_freely(s.session, element, surface.0));
+        let pinned = pinned.map(|(views, _)| views).filter(|_| is_scroll).unwrap_or_default();
+        Some(state.previous.topmost(|id, instance| {
+            !is_root(id)
+                && s.layout.element(instance as usize).is_some_and(|e| {
+                    (!is_scroll && e == element || s.layout.is_inside(e, element))
+                        && !pinned.iter().any(|&view| e == view || s.layout.is_inside(e, view))
+                })
+        }))
+    })??;
+    send(sink, ctx, 10, 0, &super::Node { children: top, ..super::Node::default() });
+    Some(())
+}
+
+impl Tree {
+    fn topmost(&self, is_inside: impl Fn(u64, u32) -> bool) -> Vec<u64> {
+        let inside: HashSet<u64> = self.nodes.iter().filter(|(id, node)| is_inside(*id, node.instance)).map(|(id, _)| *id).collect();
+        let holders = self.nodes.iter().filter(|(id, _)| !inside.contains(id));
+        holders.flat_map(|(_, node)| &node.children).copied().filter(|child| inside.contains(child)).collect()
+    }
+}
+
+#[test]
+fn only_the_outermost_layers_of_a_row_are_named() {
+    let node = |instance, children: &[u64]| super::Node { instance, children: children.to_vec(), ..super::Node::default() };
+    let mut tree = Tree::default();
+    tree.nodes = vec![(0, node(0, &[1, 4])), (1, node(1, &[2, 5])), (2, node(2, &[3])), (3, node(2, &[])), (4, node(2, &[])), (5, node(3, &[]))];
+    assert_eq!(tree.topmost(|_, instance| instance == 2), [4, 2]);
+    assert!(tree.topmost(|_, instance| instance == 9).is_empty());
 }

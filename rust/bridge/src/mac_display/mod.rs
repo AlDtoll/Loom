@@ -8,7 +8,7 @@ mod shader_tests;
 mod places;
 mod slide;
 mod tree;
-pub(crate) use slide::slide;
+pub(crate) use slide::{inside, slide};
 use places::Change;
 use tree::{Place, Tree};
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
