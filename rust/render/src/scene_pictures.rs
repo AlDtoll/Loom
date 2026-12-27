@@ -244,7 +244,8 @@ impl ScenePictures {
                             document: DocumentScene::new(trust),
                             clock: SceneClock { last: now, interval: 0. },
                             size: [0.; 2],
-                            advanced: false,
+                            moved: false,
+                            lively: false,
                         }))),
                     });
                     self.retained.len() - 1
@@ -256,9 +257,9 @@ impl ScenePictures {
                 let mut world = state.world.0.lock().map_err(|_| Error::Resource)?;
                 let size = [frame.width as f32, frame.height as f32];
                 let elapsed = world.clock.tick(now);
-                let refine = !std::mem::take(&mut world.advanced)
+                let refine = !std::mem::take(&mut world.moved)
                     && !state.inputs.0.is_empty()
-                    && elapsed == 0.
+                    && (elapsed == 0. || !world.lively)
                     && size == world.size
                     && world.document.driver.raster_size == Some([width, height])
                     && self.scratch.capture(snapshot, cmd.instance as usize).is_some()
@@ -280,14 +281,17 @@ impl ScenePictures {
                     return Err(Error::Resource);
                 }
                 let start = std::time::Instant::now();
+                let lively = drawn.lively;
+                let refine = refine && (elapsed == 0. || !lively);
                 let image = if refine {
-                    state.raster.refine()
+                    state.raster.refine_with_sprites(drawn.picture)
                 } else {
                     state.raster.draw_progressive(drawn.picture, width, height)
                 }
                 .map_err(|_| Error::Resource)?;
                 let duration = start.elapsed().as_secs_f64();
                 let pixels = Arc::from(image.pixels);
+                world.lively = lively;
                 if !refine || state.raster.refining() {
                     world.clock.painted(now, duration, capture);
                 }

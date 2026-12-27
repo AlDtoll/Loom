@@ -14,7 +14,8 @@ pub(super) struct Live {
     pub document: DocumentScene,
     pub clock: SceneClock,
     pub size: [f32; 2],
-    pub advanced: bool,
+    pub moved: bool,
+    pub lively: bool,
 }
 
 impl SceneHost for World {
@@ -24,13 +25,12 @@ impl SceneHost for World {
         if dt <= 0. || world.document.driver.paused {
             return Ok(None);
         }
-        world.advanced = true;
         let size = world.size;
-        Ok(world
-            .document
-            .driver
-            .frame(dt, size, &[], &mut NoPhysics, &mut Rest)
-            .tick)
+        let frame = world.document.driver.frame(dt, size, &[], &mut NoPhysics, &mut Rest);
+        let (tick, lively) = (frame.tick, frame.lively);
+        world.moved |= world.lively || lively;
+        world.lively = lively;
+        Ok(tick)
     }
 }
 
