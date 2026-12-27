@@ -204,16 +204,18 @@ impl Presenter {
         }
         if !scene.missing.is_empty() {
             const PARTICLES: u16 = 82;
-            let emitters: std::collections::HashSet<_> = scene
+            const SHADER: u16 = 135;
+            let native: std::collections::HashSet<_> = scene
                 .commands
                 .iter()
                 .filter_map(|cmd| match cmd.step {
-                    Step::Control { kind: Kind::Particles, .. } => Some(cmd.element),
+                    Step::Control { kind: Kind::Particles, .. } => Some((cmd.element, PARTICLES)),
+                    Step::Shader { .. } => Some((cmd.element, SHADER)),
                     _ => None,
                 })
                 .collect();
             for &(element, key) in &scene.missing {
-                if key != PARTICLES || !emitters.contains(&element) {
+                if !native.contains(&(element, key)) {
                     self.reason = format!("Missing display operands {key:#x} at element {element}");
                     return None;
                 }
