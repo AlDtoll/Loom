@@ -36,7 +36,20 @@ pub(super) fn submit(
     )
 }
 
+#[path = "flight_groups.rs"]
+mod flight_groups;
+
 pub(super) fn layers(
+    batch: &mut Batch<'_>,
+    frame: RuntimeFrame<'_>,
+    range: super::TableRange,
+    parent_alpha: f64,
+    parent: Option<Affine>,
+) -> Result<(), Error> {
+    flight_groups::paint(batch, frame, range, parent_alpha, parent)
+}
+
+fn plain_layers(
     batch: &mut Batch<'_>,
     frame: RuntimeFrame<'_>,
     range: super::TableRange,

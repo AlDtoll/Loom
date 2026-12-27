@@ -443,7 +443,7 @@ impl PageLayout {
         Turn { scale: [all * across, all * down], angle: pose.rotation, offset }
     }
 
-    fn turned(&self, e: u32, turn: Turn, frame: Frame) -> Affine {
+    pub(super) fn turned(&self, e: u32, turn: Turn, frame: Frame) -> Affine {
         let is_mirrored = self.layout.tree.n(e).has(bit::RTL);
         let anchor = self.effects.get(&e).and_then(|effects| effects.anchor);
         let [x, y] = anchor.map_or([0.5; 2], |anchor| anchor.unit(is_mirrored));

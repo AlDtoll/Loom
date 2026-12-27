@@ -216,7 +216,7 @@ impl<'doc> Page<'doc> {
         }
         Ok(Snapshot {
             session_id: self.session_id,
-            moves_on: self.layout.is_moving(),
+            moves_on: self.layout.is_moving() || self.layout.has_entrances(),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -471,6 +471,7 @@ impl<'doc> Page<'doc> {
         self.pager_turns.clear();
         let mut changed = prior != self.session.revision()
             || self.layout.is_moving()
+            || self.layout.has_entrances() && self.surface.now != surface.now
             || Surface {
                 now: surface.now,
                 ..self.surface
@@ -542,7 +543,7 @@ impl<'doc> Page<'doc> {
         )?;
         self.pager_turns.extend(moved.turns);
         self.layout
-            .display(surface.viewport, surface.grid, &mut self.display);
+            .display_at(crate::display::Stage { reduces_motion: surface.reduces_motion, ..crate::display::Stage::at(surface.now) }, surface.viewport, surface.grid, &mut self.display);
         if !self.display.is_complete() {
             return Err(Error::Limit("display layers"));
         }

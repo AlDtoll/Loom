@@ -94,6 +94,7 @@ pub struct DisplayLayer {
 
 #[derive(Default)]
 pub struct Display {
+    pub(crate) flights: Vec<super::FlightGroup>,
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
     above: Vec<[f64; 2]>,
@@ -215,12 +216,21 @@ impl PageLayout {
         &self.paints[e as usize]
     }
 
+    pub fn display_at(&mut self, stage: super::Stage, viewport: Size, grid: Grid, into: &mut Display) -> bool {
+        self.begin_entrances(Some(stage), viewport, grid, &mut None);
+        if self.has_entrances() || !into.flights.is_empty() {
+            into.shown = None;
+        }
+        self.display(viewport, grid, into)
+    }
+
     pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) -> bool {
         let shown = Some((self.stamp(), viewport, grid));
         if into.shown == shown {
             return false;
         }
         into.shown = shown;
+        into.flights.clear();
         into.layers.clear();
         into.ops.clear();
         into.above.clear();
@@ -255,6 +265,29 @@ impl PageLayout {
     }
 
     fn show_element(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
+        if let Some(pose) = self.entrances.pose(e) {
+            let mut frame = self.layout.tree.n(e).frame;
+            for by in into.above.iter().rev() {
+                frame.x += by[0];
+                frame.y += by[1];
+            }
+            let first = into.layers.len() as u32;
+            let index = into.flights.len();
+            into.flights.push(self.flight_group(e, pose, frame, first));
+            self.show_body(e, scope, grid, into);
+            let count = into.layers.len() as u32 - first;
+            if count == 0 {
+                into.flights.truncate(index);
+            } else {
+                into.flights[index].count = count;
+                into.flights[index].next = into.flights.len();
+            }
+        } else {
+            self.show_body(e, scope, grid, into);
+        }
+    }
+
+    fn show_body(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
         let node = self.layout.tree.n(e);
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
         if self.layout.tree.style(e).has(flag::HIDDEN) {
@@ -264,7 +297,7 @@ impl PageLayout {
             into.overflow = true;
             return;
         }
-        if !leaf && scope.skips && !self.reaches_into(e, scope.clip, scope.origin) {
+        if !leaf && scope.skips && !self.entrances.affects_reach(e) && !self.reaches_into(e, scope.clip, scope.origin) {
             return;
         }
         let mut frame = own;

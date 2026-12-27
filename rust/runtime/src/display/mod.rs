@@ -8,6 +8,8 @@ pub use effects::Replicas;
 mod chart;
 pub use chart::{ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage};
 mod affine;
+mod flight;
+pub use flight::FlightGroup;
 mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;

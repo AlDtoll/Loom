@@ -26,13 +26,17 @@ impl TextHost for Host {
     }
 }
 
-#[test]
-fn inserted_element_moves_in_the_scene_and_the_retained_display() {
+fn conditional_page() -> Vec<u8> {
     let hex = "4c4f4f4d040007000776697369626c6504626c7565037265643b67726f7740302e352f312f6c696e6561722b626c7572382b78347c736872696e6b40302e32352f312f6c696e6561722b62656c6f772b626c7572360473686f770468696465000101010003010100010002010001020100000101000002051100030a0003100b00031011000502001100040a0003400b00032011000503330005040013000001010f000126010001020000000200030402050000060001000700";
-    let bytes: Vec<_> = (0..hex.len())
+    (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-        .collect();
+        .collect()
+}
+
+#[test]
+fn inserted_element_moves_in_the_scene_and_the_retained_display() {
+    let bytes = conditional_page();
     let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
     let mut page = PageLayout::default();
     let mut scene = Scene::default();
@@ -180,4 +184,32 @@ fn swiping_writes_only_changed_properties_and_ignores_a_stale_timer() {
     assert_eq!(draw.wake(&mut run, 1., true), Wake::In(deadline - 1.));
     assert_eq!(draw.wake(&mut run, deadline, true), Wake::Draw(run.time));
     assert_eq!(draw.wake(&mut run, deadline, false), Wake::Ignore);
+}
+
+impl loom_runtime::access::AccessHost for Host {}
+
+#[test]
+fn live_page_ticks_drive_both_presenters_and_stop_at_rest() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = conditional_page();
+    let mut surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
+    let start = page.step(&[Event::Handler("show", &[])], &[], surface, &mut Host).unwrap();
+    assert!(start.moves_on);
+    assert_eq!(start.display.flight_groups()[0].opacity, 0.);
+    surface.now = 0.5;
+    let middle = page.step(&[], &[], surface, &mut Host).unwrap();
+    let groups = middle.display.flight_groups();
+    assert_eq!(groups.len(), 1);
+    assert_eq!((groups[0].count, groups[0].opacity, groups[0].blur), (1, 0.5, 4.));
+    let mut mac = Scene::default();
+    assert!(middle.layout.display_scene(middle.display, &mut mac));
+    assert!(mac.commands.iter().any(|c| matches!(c.step, Step::Group { effect: Effect::Opacity(a), .. } if a == groups[0].opacity)));
+    surface.now = 2.;
+    let end = page.step(&[], &[], surface, &mut Host).unwrap();
+    assert!(!end.moves_on);
+    assert!(end.display.flight_groups().is_empty());
+    let revision = end.revision;
+    surface.now = 3.;
+    assert_eq!(page.step(&[], &[], surface, &mut Host).unwrap().revision, revision);
 }
