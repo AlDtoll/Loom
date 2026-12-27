@@ -27,8 +27,6 @@ SWIFT_MODULES = (
     "LoomSpelling",
     "LoomUI",
     "LoomWireBytes",
-    "LoomWorkers",
-    "Loom2DAtomics",
 )
 HEADER = struct.Struct("<HI")
 WORD = struct.Struct("<I")
@@ -82,30 +80,12 @@ def swift_objects(products: Path, module: str) -> list[Path]:
     )
 
 
-def swift_module_map(products: Path) -> Path:
-    swiftpm = products / "Loom2DAtomics.build" / "module.modulemap"
-    if swiftpm.is_file():
-        return swiftpm
-    intermediates = products.parent.parent / "Intermediates.noindex"
-    platform = products.name.partition("-")[2] or "macosx"
-    candidate = intermediates / f"GeneratedModuleMaps-{platform}" / "Loom2DAtomics.modulemap"
-    if candidate.is_file():
-        return candidate
-    maps = sorted(intermediates.glob("GeneratedModuleMaps*/Loom2DAtomics.modulemap"))
-    if len(maps) == 1:
-        return maps[0]
-    raise ValueError("Specify the path to Loom2DAtomics.modulemap with --swift-module-map")
-
-
-def build_swift(tree: Path, products: Path, module_map: Path | None, build: Path) -> Path:
+def build_swift(tree: Path, products: Path, build: Path) -> Path:
     if not (tree / "Package.swift").is_file():
         raise ValueError(f"{tree} does not contain Loom's Package.swift")
     sys.path.insert(0, str(tree / "rust/bridge"))
     import swift_bridge
 
-    module_map = module_map or swift_module_map(products)
-    if not module_map.is_file():
-        raise ValueError(f"Swift module map not found: {module_map}")
     objects = []
     for module in SWIFT_MODULES:
         module_objects = swift_objects(products, module)
@@ -132,8 +112,6 @@ def build_swift(tree: Path, products: Path, module_map: Path | None, build: Path
         "Loom",
         "-module-cache-path",
         cache,
-        "-Xcc",
-        f"-fmodule-map-file={module_map}",
         *(HERE / "reference" / f"{name}.swift" for name in sources),
         *objects,
         *swift_bridge.library(target),
@@ -261,7 +239,6 @@ def main() -> int:
     parser.add_argument(
         "--swift-tree", type=Path, help="Loom checkout for building the Swift driver"
     )
-    parser.add_argument("--swift-module-map", type=Path, help="path to Loom2DAtomics.modulemap")
     parser.add_argument("--rust", type=Path, help="path to a prebuilt Rust driver")
     parser.add_argument("--build-dir", type=Path, help="reusable build directory")
     parser.add_argument("--domain", choices=DOMAINS, help="compare a single domain")
@@ -284,7 +261,6 @@ def main() -> int:
                     else build_swift(
                         (args.swift_tree or HERE.parents[1]).resolve(),
                         args.swift_products.resolve(),
-                        args.swift_module_map.resolve() if args.swift_module_map else None,
                         build,
                     )
                 )
