@@ -220,7 +220,7 @@ impl Codegen<'_> {
             Some(v) => v
                 .as_int()
                 .filter(|n| (0..=1024).contains(n))
-                .map(|n| n as usize)
+                .map(|n| n as isize)
                 .ok_or_else(|| error(format!("spritesheet {label}: is 0…1024 pixels"), loc)),
         };
         let margin = inset("margin")?;
@@ -264,7 +264,7 @@ impl Codegen<'_> {
         Ok(sheet(
             &build.image,
             (build.frame_width, build.frame_height),
-            (build.columns, build.margin, build.spacing),
+            (build.columns, build.margin as usize, build.spacing as usize),
             clips,
             Some(pixels),
         ))
