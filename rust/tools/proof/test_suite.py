@@ -162,6 +162,12 @@ test "disabled menu" { menu("off", x: 1, y: 2) expect(last == ["outer", 1.0, 42.
     yield [main]
     for name in ("segment write", "no binding", "disabled segment", "child menu", "parent menu", "disabled menu"):
         yield [main, "--filter", name]
+    (folder / "badge.svg").write_text('<svg viewBox="0 0 4 4"><path d="M0 0L4 4"/></svg>')
+    tests.write_text('test "icon" { expect(element("icon").exists) }')
+    main.write_text('Svg("badge.svg").id("icon")')
+    yield [main]
+    main.write_text('Svg("missing.svg").id("icon")')
+    yield [main]
     tests.write_text('test "compile" { expect(true) }')
     main.write_text('Text(unknown)\n')
     yield [main]

@@ -108,23 +108,37 @@ pub fn module(root: &Path, name: &str, importer: Option<&str>) -> Result<ModuleS
     })
 }
 
+pub fn text_resource(file: &Path, name: &str) -> Option<String> {
+    let folder = file.parent().unwrap_or(file);
+    let path = profile_path(folder, name).ok()?;
+    String::from_utf8(bytes(&path, loom_svg::Limits::APP.max_source_bytes, true).ok()?).ok()
+}
+
 pub fn compile_checked(
     source: &str,
     options: &loom_compiler::Options<'_>,
 ) -> Result<loom_compiler::Compiled, loom_compiler::CompileError> {
+    compile_file(source, options, true)
+}
+
+pub fn compile_file(
+    source: &str,
+    options: &loom_compiler::Options<'_>,
+    performance_checks: bool,
+) -> Result<loom_compiler::Compiled, loom_compiler::CompileError> {
     let Some(file) = options.source_id.map(Path::new) else {
-        return loom_compiler::compile_with_performance_checks(source, options);
+        return if performance_checks {
+            loom_compiler::compile_with_performance_checks(source, options)
+        } else {
+            loom_compiler::compile(source, options)
+        };
     };
-    let folder = file.parent().unwrap_or(file);
     let root = module_root(file);
-    let resource = |name: &str| {
-        let path = profile_path(folder, name).ok()?;
-        String::from_utf8(bytes(&path, loom_svg::Limits::APP.max_source_bytes, true).ok()?).ok()
-    };
+    let resource = |name: &str| text_resource(file, name);
     let binary = |name: &str, importer: Option<&str>| {
         module_file(root, name, importer).map(|(_, bytes)| bytes)
     };
-    loom_compiler::compile_with_assets(source, options, &resource, &binary, None, true)
+    loom_compiler::compile_with_assets(source, options, &resource, &binary, None, performance_checks)
 }
 
 pub fn is_module(source: &str) -> bool {
