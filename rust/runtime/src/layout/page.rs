@@ -1386,7 +1386,7 @@ impl PageLayout {
         let tree = &self.layout.tree;
         let paint = &mut self.paints[e as usize];
         let was_reached = tree.n(e).has(bit::REACHED);
-        let repaints = was_reached && *paint != next.paint;
+        let repaints = !self.reaches.is_empty() && *paint != next.paint;
         let clips = paint.clips != next.paint.clips;
         let lifts = paint.depth != next.paint.depth;
         self.raised += usize::from(next.paint.depth != 0.0);
@@ -1455,7 +1455,7 @@ impl PageLayout {
                 }
             }
         }
-        if was_reached && (hides || spreads || clips) {
+        if hides || spreads || clips {
             tree.forget_reach(e);
         }
         if lifts && tree.n(e).parent != NIL {
@@ -1480,7 +1480,7 @@ impl PageLayout {
             }
             tree.mark(e, true, change);
         }
-        if repaints || was_reached && restyled {
+        if repaints || restyled && !self.reaches.is_empty() {
             self.repaint(e);
         }
         Ok(())

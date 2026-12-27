@@ -361,6 +361,7 @@ pub struct Tree {
     accepted: Accepted,
     scratch: Vec<u32>,
     shape: u64,
+    pub(crate) has_reached: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -605,8 +606,11 @@ impl Tree {
     }
 
     pub fn forget_reach(&mut self, e: u32) {
+        if !self.has_reached {
+            return;
+        }
         let mut at = e;
-        while at != NIL && self.n(at).has(bit::REACHED) {
+        while at != NIL {
             self.m(at).bits &= !bit::REACHED;
             at = self.n(at).parent;
         }

@@ -453,3 +453,23 @@ fn a_header_that_sticks_is_drawn_once_and_at_its_place_while_rows_are_kept() {
     }
     assert!(held > 400 && stuck[0] > 100 && stuck[1] > 20, "{held} {stuck:?}");
 }
+
+#[test]
+fn changes_inside_a_clipped_container_invalidate_kept_display_layers() {
+    let bytes = page(include_str!("fixtures/clipped-branch.txt"));
+    let (mut kept, mut anew) = (Shown::open(&bytes), Shown::open(&bytes));
+    for action in [
+        Act::Do("nudge"),
+        Act::Do("show"),
+        Act::Do("swap"),
+        Act::Do("paint"),
+    ] {
+        anew.display = Display::default();
+        for shown in [&mut kept, &mut anew] {
+            shown.act(action);
+            shown.show();
+        }
+        assert_eq!(kept.display.layers, anew.display.layers, "{action:?}");
+        assert_eq!(kept.display.ops, anew.display.ops, "{action:?}");
+    }
+}

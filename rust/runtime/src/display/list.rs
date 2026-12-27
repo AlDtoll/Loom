@@ -1061,6 +1061,7 @@ impl PageLayout {
             (true, true) => f32::INFINITY,
             (true, false) => self.spill(e, sides, still),
         };
+        self.layout.tree.has_reached = true;
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
         self.reaches[e as usize] = Reach { sides, spill, layered, ordered, seen: NIL, nap: NIL };
