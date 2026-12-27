@@ -1,4 +1,6 @@
+mod deformed_mesh;
 mod geometry;
+pub(crate) mod soft_scene;
 pub(crate) mod material;
 mod navigation;
 pub(crate) mod particles;
@@ -510,6 +512,7 @@ impl DocumentScene {
         if !custom && !matches!(r.text("kind"), Some("voxels" | "terrain")) {
             self.release_mesh(element.key);
         }
+        self.driver.deformables.track(element.key, r, props, item.node.size);
         self.driver.clouds.remove(&element.key);
         self.driver.materials.remove(&element.key);
         self.driver.sprites.remove(&element.key);
@@ -852,6 +855,7 @@ impl DocumentScene {
             })
         });
         let record = Record::new(values, fields);
+        self.driver.deformables.configure(record);
         let camera = Record::new(values, record.get("camera").unwrap_or(Value::Null));
         let follow = camera.text("case") == Some("follow");
         let name = if follow {
@@ -968,6 +972,7 @@ impl DocumentScene {
                     changes.push(Command::Forget(e.key))
                 }
             }
+            self.driver.deformables.retain(&next);
             self.driver.materials.retain(|k, _| next.contains_key(k));
             self.driver.sprites.retain(|k, _| next.contains_key(k));
             self.driver.clouds.retain(|k, _| next.contains_key(k));

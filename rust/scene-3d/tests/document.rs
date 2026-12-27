@@ -803,3 +803,49 @@ fn animated_pose_keeps_the_displayed_position_when_retargeted() {
     session.step(&[Event::Set(SlotId(0), Input::Int(10))]).unwrap();
     assert!((x(&session, 0.) - 2.4).abs() < 1e-5);
 }
+
+#[test]
+fn deformable_meshes_are_drawn_in_world_space_and_keep_their_simulation() {
+    let document = compile(
+        r#"Scene3D(seed: 9) {
+            Group {
+                Mesh(.plane).size([2, 1, 0.1]).body3d(.cloth, pinned: true, particles: 30)
+                Mesh(.box).size([2, 0.1, 0.1]).body3d(.rope, pinned: true, particles: 14)
+                Mesh(.sphere).size([1, 1, 1]).position([3, 2, 0]).body3d(.soft, particles: 24)
+            }.position([0, 4, 0])
+        }.frame(width: 96, height: 96)"#,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let sample = |scene: &mut DocumentScene, dt| {
+        let frame = scene
+            .frame_session(&session, 1, root, dt, [96.; 2], &mut NoPhysics, &mut Rest)
+            .unwrap();
+        assert!(frame.lively);
+        let items = &frame.picture.instances;
+        assert_eq!(items.len(), 3);
+        for item in items {
+            assert_eq!(item.transform, loom_scene_3d::IDENTITY);
+            assert!(item.mesh.vertices().iter().all(|v| v.position[1] > 3.));
+        }
+        let cloth = items[0].mesh.vertices();
+        assert!(cloth.len() > 16 && cloth.len().is_multiple_of(2));
+        let (front, back) = cloth.split_at(cloth.len() / 2);
+        for (a, b) in front.iter().zip(back) {
+            assert_eq!(a.position, b.position);
+            assert_eq!(a.normal, b.normal.map(|n| -n));
+        }
+        assert_eq!(items[1].mesh.indices().len(), 13 * 4 * 6);
+        items[2].mesh.vertices()[0].position[1]
+    };
+    let start = sample(&mut scene, 0.);
+    let moved = sample(&mut scene, 1. / 60.);
+    assert!(moved < start);
+    assert_eq!(sample(&mut scene, 0.), moved);
+    assert!(sample(&mut scene, 1. / 60.) < moved);
+}
