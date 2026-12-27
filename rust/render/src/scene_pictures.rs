@@ -10,6 +10,7 @@ use loom_runtime::{
     display::{Effect, Step},
     layout::tree::Kind,
     model::Value,
+    session::Session,
     values::Values,
 };
 pub use loom_scene_3d::{AtlasCell, GlyphAtlas};
@@ -167,6 +168,12 @@ struct Retained {
     dark: bool,
 }
 
+pub struct DocumentEffect {
+    pub name: Arc<str>,
+    pub words: Vec<u32>,
+    pub reaches: bool,
+}
+
 #[derive(Default)]
 pub struct ScenePictures {
     pub glyph_mask: Option<GlyphMask>,
@@ -178,6 +185,7 @@ pub struct ScenePictures {
     fills: loom_scene_3d::DocumentFills,
     atlases: Vec<(ShaderGlyphAtlas, u64, Option<GlyphAtlas>)>,
     images: Vec<SceneImage>,
+    effects: Vec<DocumentEffect>,
 }
 
 fn dimensions(frame: Frame, scale: f64) -> Option<[usize; 2]> {
@@ -193,6 +201,18 @@ fn dimensions(frame: Frame, scale: f64) -> Option<[usize; 2]> {
 impl ScenePictures {
     pub fn images(&self) -> &[SceneImage] {
         &self.images
+    }
+
+    pub fn effects(&self) -> &[DocumentEffect] {
+        &self.effects
+    }
+
+    fn keep_effect(&mut self, session: &Session<'_>, name: &Arc<str>) {
+        if self.effects.iter().any(|effect| effect.name == *name) {
+            return;
+        }
+        let (words, reaches) = self.fills.effect(session, name).unwrap_or_default();
+        self.effects.push(DocumentEffect { name: name.clone(), words, reaches });
     }
 
     pub fn refining(&self) -> bool {
@@ -251,6 +271,8 @@ impl ScenePictures {
         self.images.clear();
         if self.session != Some(snapshot.session_id) {
             self.retained.clear();
+            self.fills = Default::default();
+            self.effects.clear();
             self.session = Some(snapshot.session_id);
         }
         if let Some(scene) = snapshot.display.drawing() {
@@ -259,6 +281,9 @@ impl ScenePictures {
             let mut containers = None;
             self.fills.begin(snapshot.session);
             for (index, cmd) in scene.commands.iter().enumerate() {
+                if let Step::Group { effect: Effect::Shader { shader, .. }, .. } = cmd.step {
+                    self.keep_effect(snapshot.session, &scene.shaders.get(shader as usize).ok_or(Error::Index)?.name);
+                }
                 while transforms.last().is_some_and(|&(end, _)| end == index) {
                     if let Some((_, previous)) = transforms.pop() {
                         magnitude = previous;
@@ -277,8 +302,10 @@ impl ScenePictures {
                         .glyph_atlas
                         .as_ref()
                         .and_then(|spec| self.atlas(spec, scale));
+                    let element = snapshot.session.instances().get(cmd.instance as usize).map(|v| v.identity);
                     if let Some(image) = self.fills.render_with_atlas(
                         snapshot.session,
+                        element,
                         program,
                         size,
                         magnitude,

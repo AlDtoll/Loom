@@ -205,7 +205,9 @@ impl Bar {
                 width: rect.width(),
                 height: rect.height(),
             },
-            radii: [radius.max(0.).min(rect.width().min(rect.height()) / 2.); 4],
+            radii: [radius
+                .max(0.)
+                .min(rect.size.width.min(rect.size.height).max(0.) / 2.); 4],
             smooth: false,
         };
         if track.width() > 0. && track.height() > 0. {
@@ -494,6 +496,7 @@ mod tests {
         let mut pen = scene.pen(4, 4);
         bar.draw(frame, Insets { leading: 4.5, trailing: 4.5, ..Default::default() }, 5., 0.25, Grid { backing: 1., factor: 1. }, &Paint::default(), &theme, None, &mut pen);
         assert_eq!(scene.scrubber_name(4), Some("knob"));
+        assert!(scene.commands.iter().any(|c| matches!(c.step, crate::display::Step::Group { effect: Effect::Clip(shell), .. } if shell.radii == [0.; 4])));
         assert!(scene.commands.iter().any(|c| matches!(c.step, crate::display::Step::Fill { shell, .. } if shell.frame.x == 60.5 && shell.frame.width == 2.)));
         assert!(scene.commands.iter().any(|c| matches!(c.step, crate::display::Step::Content(_))));
     }

@@ -972,3 +972,90 @@ fn fractional_and_radial_blended_fills_mix_in_a_layer() {
     assert!(uses_layer(true, false));
     assert!(uses_layer(false, true));
 }
+
+#[test]
+fn moving_masked_fill_uses_a_mask_group() {
+    use super::super::super as host;
+    use loom_render::drawing::{Cap, Command as SceneCommand, Effect, Join, MaskKind, MaskOperand, Scene, Shell, Step};
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageEvent, PageLayout, PageSurface, Size, SlotId, StateInput};
+    struct LayoutRef<'a>(&'a PageLayout);
+    impl loom_render::runtime::Bindings for LayoutRef<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+    }
+    let hex = "4c4f4f4d060009000668656967687404726f7773056375727665086475726174696f6e066c696e656172056368696c640a746f704c656164696e6706726573697a650102030400010103a80a0002010100010003fc070101000001021700051d0005020a0003bc050b01002b0008000505049a9999999999d93f3000050600020003020005070a0003bc050b0003a80a0100010108000000070000";
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut measure = DesktopMeasurer::new(1.);
+    let surface = PageSurface {
+        viewport: Size { width: 350., height: 660. },
+        now: 0.,
+        ..PageSurface::default()
+    };
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let bounds = Frame { x: 0., y: 0., width: 16., height: 16. };
+    let grouped = |layout: &PageLayout, element: u32| {
+        let mut scene = Scene::default();
+        scene.masks.push(MaskOperand::Path {
+            data: "M0 0L16 0L16 16L0 16Z".into(),
+            outline: Vec::new(),
+            stroke: 0.,
+            cap: Cap::Butt,
+            join: Join::Miter,
+            even_odd: true,
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Mask { kind: MaskKind::Path, bounds, stencil: u32::MAX, operand: 0 },
+                end: 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Fill {
+                shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
+                color: [1., 1., 1., 1.],
+            },
+        });
+        let display = Display::default();
+        let resources = LayoutRef(layout);
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built.items().iter().any(|item| matches!(item.shape, Shape::Group(..)))
+    };
+    let element = {
+        let snapshot = page.snapshot().unwrap();
+        let element = (0..snapshot.layout.layout.tree.nodes.len() as u32)
+            .find(|&e| snapshot.layout.layout.tree.nodes[e as usize].kids.count == 0)
+            .unwrap();
+        assert!(!snapshot.layout.moves(element));
+        assert!(!grouped(snapshot.layout, element));
+        element
+    };
+    let snapshot = page
+        .step(
+            &[PageEvent::Set(SlotId(0), StateInput::Int(510))],
+            &[],
+            PageSurface { now: 0.2, ..surface },
+            &mut measure,
+        )
+        .unwrap();
+    assert!(snapshot.layout.moves(element));
+    assert!(grouped(snapshot.layout, element));
+}

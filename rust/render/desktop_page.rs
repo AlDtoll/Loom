@@ -491,6 +491,7 @@ impl NativePage {
                 snapshot,
                 &mut self.pictures,
                 &mut self.resources.scene_pictures,
+                &mut self.resources.effects,
                 &mut panel_resource,
             )
             .map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;

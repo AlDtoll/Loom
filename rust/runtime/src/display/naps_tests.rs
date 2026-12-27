@@ -430,6 +430,39 @@ fn empty_repeating_container_with_offset_offscreen_scene3d_child_does_not_wake()
     assert!(scene.wake.is_some());
 }
 
+#[test]
+fn future_since_keyframes_sleep_until_start_instead_of_waking_at_frame_rate() {
+    let mut page = repeaters(1);
+    let root = page.root();
+    let dot = page.layout.tree.children(root)[0];
+    page.layout.tree.put(dot, Frame { x: 10., y: 10., width: 30., height: 30. });
+    let y = Input::List(&[Input::Double(0.0), Input::Double(10.0)]);
+    let op = Input::List(&[Input::Double(1.0), Input::Double(0.0)]);
+    animate(
+        &mut page,
+        dot,
+        &[
+            ("y", y),
+            ("opacity", op),
+            ("duration", Input::Double(0.12)),
+            ("since", Input::Double(100.0)),
+        ],
+    );
+
+    let mut scene = Scene::default();
+    let size = Size { width: 420., height: 100. };
+    page.scene_at(Stage::at(10.0), size, Grid::default(), &mut scene);
+    assert!(
+        scene.wake.is_some_and(|w| (w - 90.0).abs() < 1e-6),
+        "expected wake near 90.0s, got {:?}",
+        scene.wake
+    );
+    page.scene_at(Stage::at(100.05), size, Grid::default(), &mut scene);
+    assert!(scene.wake.is_some_and(|w| w <= FRAME + 1e-6));
+    page.scene_at(Stage::at(100.2), size, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+}
+
 fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
     use crate::display::keyframes::Keyframes;
     use crate::values::{Arena, Values};
