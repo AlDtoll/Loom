@@ -17,6 +17,7 @@ mod radial;
 mod raster;
 mod regex;
 mod signatures;
+mod shader;
 mod spelling;
 mod text_tools;
 mod wire_bytes;

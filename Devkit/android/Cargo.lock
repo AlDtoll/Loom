@@ -1871,6 +1871,7 @@ dependencies = [
  "loom-regex",
  "loom-render",
  "loom-runtime",
+ "loom-shader-program",
  "loom-signatures",
  "loom-spelling",
  "loom-svg",
@@ -1997,6 +1998,9 @@ dependencies = [
 [[package]]
 name = "loom-shader-program"
 version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
 
 [[package]]
 name = "loom-signatures"

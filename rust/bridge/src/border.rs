@@ -8,7 +8,7 @@ use crate::{
     charts, clock, find, free, glass,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
-    physics_2d, pixels, radial, raster, read, regex, signatures, spelling, svg, text_tools,
+    physics_2d, pixels, radial, raster, read, regex, shader, signatures, spelling, svg, text_tools,
     tile_gids, wire_bytes,
 };
 use loom_physics_2d::Kernels;
@@ -2532,6 +2532,319 @@ extern "C" fn loom_rig_release_locomotion(id: u64, speed: LoomRigOptionalFloat) 
     })
 }
 
+#[repr(C)]
+struct ShaderColor(f32, f32, f32, f32);
+
+type Sample = extern "C" fn(u64, u32, f32, f32, bool, f32) -> ShaderColor;
+
+fn sampler(
+    sample: Option<Sample>,
+    context: u64,
+) -> impl FnMut(loom_shader_program::Image, [f32; 2], Option<f32>) -> [f32; 4] {
+    move |image, uv, level| {
+        let Some(sample) = sample else {
+            return [0.; 4];
+        };
+        let ShaderColor(r, g, b, a) = sample(
+            context,
+            image as u32,
+            uv[0],
+            uv[1],
+            level.is_some(),
+            level.unwrap_or_default(),
+        );
+        [r, g, b, a]
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_program(words: *const u64, count: usize, mode: u8) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(words, count, |data| shader::program(data, mode))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_fields(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || shader::fields(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_work(id: u64) -> f64 {
+    guard(f64::INFINITY, || shader::work(id).unwrap_or(f64::INFINITY))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_metal(id: u64, name: *const u8, count: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(name, count, |name| match name {
+            Some(name) => shader::source(id, Some(name)),
+            None => crate::bytes(|| None),
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_wgsl(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || shader::source(id, None))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_machine(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || shader::machine(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_info(id: u64, out: *mut u64, length: usize) -> u32 {
+    guard(FAILED, || {
+        if length != 3 {
+            return REFUSED;
+        }
+        fill(
+            NonNull::<u8>::dangling().as_ptr(),
+            0,
+            out,
+            length,
+            |_, out| shader::info(id, out),
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_run(
+    id: u64,
+    changes: u64,
+    slots: *const f32,
+    count: usize,
+    mode: u32,
+    out: *mut f32,
+    length: usize,
+    sample: Option<Sample>,
+    context: u64,
+) -> u32 {
+    guard(FAILED, || {
+        if length != 16 {
+            return REFUSED;
+        }
+        fill(slots, count, out, length, |slots, out| {
+            shader::run(id, changes, slots, mode, out, &mut sampler(sample, context))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_draw(
+    id: u64,
+    changes: u64,
+    slots: *const f32,
+    count: usize,
+    width: usize,
+    out: *mut f32,
+    length: usize,
+    budget: f64,
+    sample: Option<Sample>,
+    context: u64,
+) -> u32 {
+    guard(FAILED, || {
+        if length > 4 * shader::MAX_PIXELS {
+            return REFUSED;
+        }
+        fill(slots, count, out, length, |slots, out| {
+            shader::draw(
+                id,
+                changes,
+                slots,
+                width,
+                out,
+                budget,
+                &mut sampler(sample, context),
+            )
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_layer(width: usize, height: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || shader::layer(width, height))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_allocated(id: u64) -> usize {
+    guard(0, || shader::allocated(id).unwrap_or_default())
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct ShaderTile {
+    start: usize,
+    width: usize,
+    count: usize,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_tiles(id: u64, index: usize, out: *mut f32, floats: usize) -> ShaderTile {
+    guard(ShaderTile::default(), || {
+        lend_written(out, floats, |out| {
+            out.and_then(|out| shader::tile(id, index, out))
+                .map(|(start, width, count)| ShaderTile {
+                    start,
+                    width,
+                    count,
+                })
+                .unwrap_or_default()
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_coverage(
+    width: usize,
+    height: usize,
+    x: f32,
+    y: f32,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || shader::coverage(width, height, [x, y]))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_add(
+    id: u64,
+    placer: u64,
+    count: usize,
+    time: f32,
+    args: *const f32,
+    length: usize,
+) -> bool {
+    guard(false, || {
+        length == 32
+            && lend(args, length, |args| {
+                args.is_some_and(|args| shader::add(id, placer, count, time, args))
+            })
+    })
+}
+
+fn edit<I: Number, O: Number>(
+    input: *const I,
+    count: usize,
+    output: *mut O,
+    length: usize,
+    work: impl FnOnce(&[I], &mut [O]) -> bool,
+) -> u32 {
+    edit_from_two(
+        (input, count),
+        (no_input(), 0),
+        (output, length),
+        |input, _, out| work(input, out),
+    )
+}
+
+fn edit_from_two<I: Number, J: Number, O: Number>(
+    first: (*const I, usize),
+    second: (*const J, usize),
+    output: (*mut O, usize),
+    work: impl FnOnce(&[I], &[J], &mut [O]) -> bool,
+) -> u32 {
+    if output.1 == 0 {
+        return REFUSED;
+    }
+    change(first, second, (no_input(), 0), output, |a, b, _, out| {
+        work(a, b, out)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_sprites(
+    fragment: u64,
+    placer: u64,
+    count: usize,
+    width: usize,
+    height: usize,
+    x: f32,
+    y: f32,
+    time: f32,
+    args: *const f32,
+    length: usize,
+    layer: u64,
+    out: *mut f32,
+    floats: usize,
+    sample: Option<Sample>,
+    context: u64,
+) -> u32 {
+    guard(FAILED, || {
+        let job = shader::Sprites {
+            fragment,
+            placer,
+            count,
+            width,
+            height,
+            size: [x, y],
+            time,
+        };
+        if length > 32 || !length.is_multiple_of(4) {
+            return REFUSED;
+        }
+        let mut sample = sampler(sample, context);
+        if layer != 0 {
+            let drawn = out.is_null()
+                && floats == 0
+                && lend(args, length, |a| {
+                    a.is_some_and(|a| job.layer(a, layer, &mut sample))
+                });
+            return if drawn { DONE } else { REFUSED };
+        }
+        if floats > 4 * shader::MAX_PIXELS
+            || width.checked_mul(height).and_then(|n| n.checked_mul(4)) != Some(floats)
+        {
+            return REFUSED;
+        }
+        edit(args, length, out, floats, |args, out| {
+            job.draw(
+                args,
+                loom_shader_program::Target::Dense(out.as_chunks_mut::<4>().0),
+                &mut sample,
+            )
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_shader_records(
+    id: u64,
+    x: f32,
+    y: f32,
+    width: usize,
+    params: *const f32,
+    count: usize,
+    packed: *const f32,
+    length: usize,
+    out: *mut f32,
+    floats: usize,
+    sample: Option<Sample>,
+    context: u64,
+) -> u32 {
+    guard(FAILED, || {
+        if count > 33 || length > 20 * 16384 || floats > 4 * shader::MAX_PIXELS {
+            return REFUSED;
+        }
+        edit_from_two(
+            (params, count),
+            (packed, length),
+            (out, floats),
+            |params, packed, out| {
+                shader::records(
+                    id,
+                    [x, y],
+                    width,
+                    params,
+                    packed,
+                    out,
+                    &mut sampler(sample, context),
+                )
+            },
+        )
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_rig_prepare(
     id: u64,
@@ -2639,6 +2952,96 @@ mod tests {
         panic::panic_any,
         ptr::{null_mut, without_provenance},
     };
+
+    #[test]
+    fn editing_an_initialized_buffer_keeps_the_background_and_checks_both_ranges() {
+        let mut out = [4u32, 9];
+        let at = out.as_mut_ptr();
+        let blend = |a: &[u32], b: &mut [u32]| {
+            b[0] += a[0];
+            true
+        };
+        let src = [2u32];
+        assert_eq!(edit(at, 1, at, 2, blend), REFUSED);
+        assert_eq!(edit(null(), 1, at, 2, blend), REFUSED);
+        assert_eq!(edit(src.as_ptr(), 1, null_mut(), 2, blend), REFUSED);
+        assert_eq!(
+            edit(src.as_ptr(), 1, at.wrapping_byte_add(1), 1, blend),
+            REFUSED
+        );
+        assert_eq!(edit(src.as_ptr(), 1, at, usize::MAX, blend), REFUSED);
+        assert_eq!(edit(src.as_ptr(), 1, at, 2, |_, _| panic!("test")), FAILED);
+        assert_eq!(edit(src.as_ptr(), 1, at, 2, blend), DONE);
+        assert_eq!(out, [6, 9]);
+    }
+
+    #[test]
+    fn shader_handles_are_typed_and_a_frame_is_bounded_before_execution() {
+        const L: u64 = 1 << 32;
+        let words = [
+            3,
+            L,
+            L,
+            L + 1,
+            2 * L + 5,
+            0,
+            L,
+            48,
+            L + 1,
+            L + 2,
+            3,
+            L + 3,
+            13,
+            48,
+            L + 2,
+            0,
+            1,
+        ];
+        assert_eq!(loom_shader_program(null(), 1, 0).state, REFUSED);
+        for n in 0..words.len() {
+            assert_eq!(loom_shader_program(words.as_ptr(), n, 0).state, REFUSED);
+        }
+        let p = loom_shader_program(words.as_ptr(), words.len(), 0);
+        assert_eq!((p.state, p.length), (DONE, 0));
+        assert!(loom_shader_work(p.id).is_finite());
+        let text = loom_shader_metal(p.id, b"s".as_ptr(), 1);
+        assert!(
+            find::<Vec<u8>>(text.id)
+                .unwrap()
+                .starts_with(b"LOOM_FILL(s)")
+        );
+        assert!(free(text.id));
+        assert_eq!(loom_shader_metal(p.id, null(), 1).state, REFUSED);
+        let m = loom_shader_machine(p.id);
+        assert_eq!(m.state, DONE);
+        assert_eq!(loom_shader_wgsl(m.id).state, REFUSED);
+        assert!(free(p.id));
+        assert_eq!(loom_shader_machine(p.id).state, REFUSED);
+        let slots = [0.; 468];
+        let mut pixels = [0.; 44];
+        let mut draw = |width, budget| {
+            loom_shader_draw(
+                m.id,
+                0,
+                slots.as_ptr(),
+                slots.len(),
+                width,
+                pixels.as_mut_ptr(),
+                pixels.len(),
+                budget,
+                None,
+                0,
+            )
+        };
+        assert_eq!(draw(0, 1000.), REFUSED);
+        assert_eq!(draw(11, f64::INFINITY), REFUSED);
+        assert_eq!(draw(11, f64::NAN), REFUSED);
+        assert_eq!(draw(11, 0.), REFUSED);
+        assert_eq!(draw(11, 1000.), DONE);
+        assert_eq!(pixels, [1.; 44]);
+        assert!(free(m.id));
+        assert!(!free(m.id));
+    }
 
     fn state(text: *const u16, length: usize) -> u32 {
         let answer = loom_spelling_words(text, length);
