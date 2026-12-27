@@ -140,6 +140,7 @@ impl Presenter {
         super::expect_single_frame();
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
+        batch.previous = Some(&self.exits);
         let compiled = match list {
             Input::Commands(commands) | Input::Composed(_, commands) => {
                 batch.list = commands;
@@ -154,6 +155,7 @@ impl Presenter {
         {
             self.retried_media = batch.retried_media;
         }
+        let sources = batch.sources;
         let committed = compiled.map(|()| {
             let next = super::end();
             let same_environment = self.last.is_some_and(|(previous, stamp)| {
@@ -174,7 +176,7 @@ impl Presenter {
                 Shape::Text(handle, ..) => Some(handle),
                 _ => None,
             }));
-            self.exits.commit(list, &next, batch.sources);
+            self.exits.commit(list, &next, sources);
             self.scene = Some(next);
             self.last = Some((surface, revision));
             changed
@@ -250,6 +252,7 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
+    previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
     #[cfg(feature = "capture")]
     retrying: bool,
@@ -270,6 +273,7 @@ impl<'a> Batch<'a> {
         Self {
             #[cfg(feature = "capture")]
             retrying: false,
+            previous: None,
             sources: Vec::new(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),

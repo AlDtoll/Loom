@@ -19,15 +19,18 @@ pub(super) struct Groups {
 pub(super) fn walk(
     batch: &mut Batch<'_>,
     scene: &drawing::Scene,
+    scope: Range<usize>,
     mut draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut cursor = 0;
+    let mut cursor = scope.start;
     if batch.hosted_depth == 0 {
-        for source in &scene.exits.sources {
-            if source.start < cursor
-                || source.start >= source.end
-                || source.end > scene.commands.len()
-            {
+        for source in scene
+            .exits
+            .sources
+            .iter()
+            .filter(|s| s.scope == scope.start)
+        {
+            if source.start < cursor || source.start >= source.end || source.end > scope.end {
                 return Err(Error::Group);
             }
             draw(batch, cursor..source.start)?;
@@ -57,7 +60,23 @@ pub(super) fn walk(
             cursor = source.end;
         }
     }
-    draw(batch, cursor..scene.commands.len())
+    draw(batch, cursor..scope.end)
+}
+
+pub(super) fn clipped(
+    batch: &mut Batch<'_>,
+    scene: &drawing::Scene,
+    element: u32,
+    body: Range<usize>,
+    draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0) {
+        groups.draw(scene, batch, true, Some(element))?;
+        walk(batch, scene, body, draw)?;
+        groups.draw(scene, batch, false, Some(element))
+    } else {
+        walk(batch, scene, body, draw)
+    }
 }
 
 impl Groups {
@@ -82,21 +101,27 @@ impl Groups {
         batch: &mut Batch<'_>,
         clip: Option<Frame>,
     ) -> Result<(), Error> {
-        self.draw(frame, batch, true)?;
+        let Some(scene) = frame.display.drawing() else {
+            return runtime_batch::submit(frame, batch, clip);
+        };
+        self.draw(scene, batch, true, None)?;
         runtime_batch::submit(frame, batch, clip)?;
-        self.draw(frame, batch, false)
+        self.draw(scene, batch, false, None)
     }
 
     fn draw(
         &self,
-        frame: RuntimeFrame<'_>,
+        scene: &drawing::Scene,
         batch: &mut Batch<'_>,
         sinks: bool,
+        host: Option<u32>,
     ) -> Result<(), Error> {
-        let Some(scene) = frame.display.drawing() else {
-            return Ok(());
-        };
-        for sample in scene.exits.samples.iter().filter(|s| s.sinks == sinks) {
+        for sample in scene
+            .exits
+            .samples
+            .iter()
+            .filter(|s| s.sinks == sinks && s.host == host)
+        {
             let pose = sample.pose;
             let rect = sample.frame;
             let x = pose.offset.x + (1. - pose.scale) * (rect.x + rect.width * 0.5);
@@ -115,7 +140,7 @@ impl Groups {
                 if blur {
                     soft::loom_blur_begin();
                 }
-                let replay = || {
+                let replay = |opacity: f32| {
                     stage(|s| {
                         let mut fades = source.fades.iter().peekable();
                         for (index, item) in source.items.clone().zip(items) {
@@ -128,6 +153,9 @@ impl Groups {
                             {
                                 adjust_opacity(&mut shape, track.factor(sample.time));
                             }
+                            if opacity != 1. {
+                                adjust_opacity(&mut shape, opacity);
+                            }
                             s.frame.items.push(Item {
                                 clip: item.clip,
                                 shape,
@@ -138,21 +166,18 @@ impl Groups {
                     })
                 };
                 if !transformed && pose.opacity != 1. && super::layer::loom_fade_begin() {
-                    replay()?;
-                    if super::layer::loom_fade_end(pose.opacity as f32) {
-                        if blur && !soft::loom_blur_end(pose.blur_radius as f32) {
-                            return Err(Error::Effect);
-                        }
-                        continue;
+                    replay(1.)?;
+                    if !super::layer::loom_fade_end(pose.opacity as f32) {
+                        replay(pose.opacity as f32)?;
                     }
+                } else {
+                    if transformed && !soft::loom_turn_begin() {
+                        return Err(Error::Effect);
+                    }
+                    replay(if transformed { 1. } else { pose.opacity as f32 })?;
                 }
-                let turn = transformed || pose.opacity != 1.;
-                if turn && !soft::loom_turn_begin() {
-                    return Err(Error::Effect);
-                }
-                replay()?;
                 let scale = pose.scale as f32;
-                if turn
+                if transformed
                     && !soft::loom_turn_end(
                         scale,
                         0.,
@@ -178,9 +203,12 @@ fn adjust_opacity(shape: &mut Shape, factor: f32) {
     use super::super::Fill;
     let adjust = |a: &mut f32| *a = (*a * factor).clamp(0., 1.);
     match shape {
-        Shape::Quad(_, _, Fill::Solid(color), _, _) | Shape::Path(_, Fill::Solid(color)) => {
-            adjust(&mut color.a)
+        Shape::Quad(_, _, Fill::Solid(color), _, border) => {
+            adjust(&mut color.a);
+            adjust(&mut border.a);
         }
+        Shape::Path(_, Fill::Solid(color)) => adjust(&mut color.a),
+        Shape::Shadow(_, _, shadow) => adjust(&mut shadow.color.a),
         Shape::Text(_, _, _, _, _, _, opacity, _) => adjust(opacity),
         Shape::Image(draw) => adjust(&mut draw.opacity),
         _ => {}

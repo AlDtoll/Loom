@@ -1,7 +1,7 @@
 use super::{Departure, FRAME, Grid, InstanceId, Kind, NIL, PageLayout, Size, Stage};
 use crate::display::ExitOpacity;
 use crate::{
-    display::{Command, Step},
+    display::{Command, Effect, Step},
     model::Frame,
     page::hosted::HostedExit,
 };
@@ -10,7 +10,11 @@ use std::ops::Range;
 
 const LIMIT: usize = 512;
 
+type Host = Option<(u32, u64)>;
+
 pub struct Source {
+    pub scope: usize,
+    host: Host,
     pub fades: Vec<(Range<usize>, ExitOpacity)>,
     pub id: u64,
     pub start: usize,
@@ -22,6 +26,7 @@ pub struct Source {
 
 #[derive(Clone, Copy)]
 pub struct Sample {
+    pub host: Option<u32>,
     pub time: f64,
     pub id: u64,
     pub frame: Frame,
@@ -33,7 +38,7 @@ pub struct Sample {
 pub struct ExitGroups {
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
-    active: Vec<HostedExit<(u32, Frame, bool)>>,
+    active: Vec<HostedExit<(u32, Frame, bool, Host)>>,
     screen: Option<(InstanceId, Size, Grid)>,
     time: f64,
 }
@@ -64,14 +69,15 @@ impl PageLayout {
         ExitOpacity::capture(track, time)
     }
 
-    fn exit_owner(&self, mut e: u32) -> Option<u32> {
-        while e != NIL {
+    fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
+        let mut owner = None;
+        while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
             if self.entrances.styles.contains_key(&e) {
-                return Some(e);
+                owner = Some(e);
             }
             e = self.layout.tree.n(e).parent;
         }
-        None
+        owner
     }
 
     fn present(&self, element: u32, id: u64) -> bool {
@@ -120,7 +126,12 @@ impl ExitGroups {
             {
                 continue;
             }
-            let data = (source.element, source.frame, source.departure.sinks);
+            let data = (
+                source.element,
+                source.frame,
+                source.departure.sinks,
+                source.host,
+            );
             if let Some(exit) = HostedExit::start(source.departure, data, now) {
                 self.active.push(exit);
             }
@@ -128,10 +139,12 @@ impl ExitGroups {
         self.active.retain_mut(|exit| {
             let id = exit.id();
             let mut gone = true;
-            exit.sample(now, |&(element, frame, sinks), pose| {
-                gone = !page.present(element, id);
+            exit.sample(now, |&(element, frame, sinks, host), pose| {
+                gone = !page.present(element, id)
+                    && host.is_none_or(|(parent, key)| page.present(parent, key));
                 if gone && pose.opacity > 0. && pose.scale > 0. {
                     self.samples.push(Sample {
+                        host: host.map(|(e, _)| e),
                         time: now,
                         id,
                         frame,
@@ -147,49 +160,73 @@ impl ExitGroups {
         if !page.has_exit_styles() {
             return;
         }
-        let mut at = 0;
-        while let Some(command) = commands.get(at) {
-            let start = at;
-            at = match command.step {
-                Step::Group { end, .. } if end as usize > at => end as usize,
-                _ => at + 1,
-            };
-            let Some(element) = page.exit_owner(command.element) else {
-                continue;
-            };
-            let fade = commands
-                .get(start..at)
-                .and_then(|steps| page.exit_fade(steps, now))
-                .map(|fade| (start..at, fade));
-            if let Some(last) = self.sources.last_mut()
-                && last.element == element
-                && last.end == start
+        let mut pending = Vec::new();
+        let mut scope = (0, commands.len(), None);
+        loop {
+            let (first, end, host) = scope;
+            let mut at = first;
+            while at < end
+                && let Some(command) = commands.get(at)
             {
-                last.end = at;
-                last.fades.extend(fade);
-                continue;
+                let start = at;
+                at = match command.step {
+                    Step::Group { end, .. } if end as usize > at => end as usize,
+                    _ => at + 1,
+                };
+                if let Step::Group {
+                    effect: Effect::Clip(shell),
+                    ..
+                } = command.step
+                    && shell.radii == [0.; 4]
+                    && start + 1 < at
+                    && at <= end
+                    && pending.len() < LIMIT
+                {
+                    let parent = command.element;
+                    pending.push((start + 1, at, Some((parent, page.identity(parent).0))));
+                }
+                let Some(element) = page.exit_owner(command.element, host) else {
+                    continue;
+                };
+                let fade = commands
+                    .get(start..at)
+                    .and_then(|steps| page.exit_fade(steps, now))
+                    .map(|fade| (start..at, fade));
+                if let Some(last) = self.sources.last_mut()
+                    && last.scope == first
+                    && last.element == element
+                    && last.end == start
+                {
+                    last.end = at;
+                    last.fades.extend(fade);
+                    continue;
+                }
+                if self.sources.len() >= LIMIT {
+                    break;
+                }
+                let node = page.layout.tree.n(element);
+                if matches!(node.kind, Kind::Media) {
+                    continue;
+                }
+                let Some(i) = page.instance(element).map(|i| i as usize) else {
+                    continue;
+                };
+                if let Some(departure) = page.departure(i, i, 0.) {
+                    self.sources.push(Source {
+                        scope: first,
+                        host,
+                        fades: fade.into_iter().collect(),
+                        id: departure.element.0,
+                        start,
+                        end: at,
+                        element,
+                        frame: node.frame,
+                        departure,
+                    });
+                }
             }
-            if self.sources.len() >= LIMIT {
-                break;
-            }
-            let node = page.layout.tree.n(element);
-            if matches!(node.kind, Kind::Media) {
-                continue;
-            }
-            let Some(i) = page.instance(element).map(|i| i as usize) else {
-                continue;
-            };
-            if let Some(departure) = page.departure(i, i, 0.) {
-                self.sources.push(Source {
-                    fades: fade.into_iter().collect(),
-                    id: departure.element.0,
-                    start,
-                    end: at,
-                    element,
-                    frame: node.frame,
-                    departure,
-                });
-            }
+            let Some(next) = pending.pop() else { break };
+            scope = next;
         }
     }
 }

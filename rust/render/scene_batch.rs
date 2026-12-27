@@ -127,7 +127,7 @@ pub(super) fn page(
         flat: false,
         mixing: false,
     };
-    super::exit_groups::walk(batch, scene, |batch, range| painter.walk(batch, range, canvas))
+    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))
 }
 
 fn even(t: Affine) -> bool {
@@ -716,7 +716,7 @@ impl Painter<'_> {
                     }
                 }
                 clipped(batch, canvas, shape(shell), |batch| {
-                    self.walk(batch, body, canvas)
+                    super::exit_groups::clipped(batch, self.scene, command.element, body, |batch, range| self.walk(batch, range, canvas))
                 })?;
             }
             Effect::Shadow {
