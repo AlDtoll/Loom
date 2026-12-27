@@ -828,7 +828,8 @@ impl Painter<'_> {
             Effect::Clip(shell) => {
                 let frame = shell.frame;
                 let canvas = self.anchored(command.element, [frame.x, frame.y], canvas);
-                if !canvas.mixing && self.fractional(command.element, frame, canvas)
+                let mixes = canvas.mixing || self.layout.is_some_and(|layout| layout.contains_blend(command.element));
+                if !mixes && self.fractional(command.element, frame, canvas)
                     && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
                 {
                     let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.walk(batch, body.clone(), inner);
@@ -836,7 +837,7 @@ impl Painter<'_> {
                         return Ok(());
                     }
                 }
-                clipped(batch, canvas, shape(shell), |batch| {
+                clipped(batch, Canvas { mixing: mixes, ..canvas }, shape(shell), |batch| {
                     let mut canvas = canvas;
                     if let Some(layout) = self.layout
                         && layout.layout.tree.nodes.get(command.element as usize)

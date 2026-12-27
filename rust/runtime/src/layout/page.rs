@@ -184,6 +184,7 @@ pub struct PageLayout {
     serial: u64,
     pub(crate) paints: Vec<Paint>,
     pub(crate) raised: usize,
+    blend_paths: Vec<bool>,
     pub(crate) reaches: Vec<Reach>,
     pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
@@ -253,6 +254,7 @@ impl Default for PageLayout {
             serial: PAGES.fetch_add(1, Ordering::Relaxed),
             paints: Vec::new(),
             raised: 0,
+            blend_paths: Vec::new(),
             reaches: Vec::new(),
             effects: EffectTable::default(),
             chart_widths: [0.; 8],
@@ -824,6 +826,12 @@ impl PageLayout {
         self.bound[element as usize].instance
     }
 
+    pub fn contains_blend(&self, element: u32) -> bool {
+        self.bound.get(element as usize)
+            .and_then(|bound| self.blend_paths.get(bound.node as usize))
+            .copied().unwrap_or(false)
+    }
+
     pub(super) fn node(&self, element: u32) -> u32 {
         self.bound[element as usize].node
     }
@@ -973,6 +981,7 @@ impl PageLayout {
             self.templates.clear(&mut self.layout.tree);
         }
         if self.revision == 0 {
+            self.blend_paths = Effects::blend_paths(&doc.tree);
             self.margins = Margins::read(session)?;
             self.layout.fractional_frames = self.margins.fractional;
             if let Some(duration) = self.margins.structural {

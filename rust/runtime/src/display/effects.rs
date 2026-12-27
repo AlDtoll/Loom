@@ -710,6 +710,37 @@ fn anchor(fields: &Fields<'_>, value: Input<'_>) -> Result<Anchor> {
 }
 
 impl Effects {
+    pub(crate) fn blend_paths(tree: &crate::model::NodeTable) -> Vec<bool> {
+        if !tree.properties.iter().any(|p| p.key == key::BLEND) {
+            return Vec::new();
+        }
+        let mut parents = vec![Vec::new(); tree.nodes.len()];
+        let mut paths = vec![false; tree.nodes.len()];
+        let mut pending = Vec::new();
+        for (i, node) in tree.nodes.iter().enumerate() {
+            if node.properties.slice(&tree.properties).is_some_and(|props| {
+                props.iter().any(|p| p.key == key::BLEND)
+            }) {
+                paths[i] = true;
+                pending.push(i);
+            }
+            for child in node.children.slice(&tree.children).unwrap_or_default() {
+                if let Some(list) = parents.get_mut(child.0 as usize) {
+                    list.push(i);
+                }
+            }
+        }
+        while let Some(child) = pending.pop() {
+            for &parent in &parents[child] {
+                if !paths[parent] {
+                    paths[parent] = true;
+                    pending.push(parent);
+                }
+            }
+        }
+        paths
+    }
+
     pub(crate) fn has(key: u16) -> bool {
         matches!(
             key,

@@ -1672,3 +1672,31 @@ VStack {
     }
     assert_eq!(colors, [(0xffffffff, 0xffffffff), (0x000000ff, 0x000000ff)]);
 }
+
+#[test]
+fn rounded_clips_detect_blends_even_in_an_inactive_subtree() {
+    use loom_runtime::display::{Effect, Scene, Step};
+    let bytes = drawing_document(r#"
+state glint = false
+HStack {
+    ZStack {
+        Rect().background(.white)
+        if glint { Rect().background(.white).blend("plusL") }
+    }.frame(width: 80, height: 80).cornerRadius(12).clip()
+    ZStack {
+        Rect().background(.white)
+    }.frame(width: 80, height: 80).cornerRadius(12).clip()
+}
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 160., height: 80. };
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut scene = Scene::default();
+    page.scene(size, Grid::default(), &mut scene);
+    let clips: Vec<_> = scene.commands.iter().filter_map(|command| {
+        matches!(command.step, Step::Group { effect: Effect::Clip(_), .. })
+            .then(|| page.contains_blend(command.element))
+    }).collect();
+    assert_eq!(clips, [true, false]);
+}
