@@ -1436,3 +1436,34 @@ Physics(bounds: false, world: [1008, 192], camera: .follow("hero", zoom: 1.25)) 
     assert!(commands[..start].iter().any(|cmd| matches!(cmd.step, Step::Fill { color: [0., 1., 0., 1.], .. })));
     assert!(commands[start..end].iter().any(|cmd| matches!(cmd.step, Step::Fill { color: [1., 0., 0., 1.], .. })));
 }
+
+#[test]
+fn a_depth_that_comes_and_goes_changes_the_stacking_order_both_times() {
+    use loom_runtime::{display::Scene, layout::tree::Kind, session::Event, session::Input as Value, model::SlotId};
+    let bytes = drawing_document(r#"
+state depth = 0
+ZStack {
+    for i in [1] key i {
+        if i > 0 {
+            Rect().background(.white).frame(width: 30, height: 20).zIndex(depth)
+        }
+    }
+    Rect().background(.white).frame(width: 20, height: 20)
+}
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let size = Size { width: 100., height: 100. };
+    let mut page = PageLayout::default();
+    let mut display = Display::default();
+    let mut scene = Scene::default();
+    for (depth, widths) in [(0, [30., 20.]), (1, [20., 30.]), (0, [30., 20.]), (-1, [30., 20.]), (2, [20., 30.])] {
+        session.step(&[Event::Set(SlotId(0), Value::Int(depth))]).unwrap();
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.display(size, Grid::default(), &mut display);
+        let drawn = display.layers.iter()
+            .filter(|layer| page.layout.n(layer.element).kind == Kind::Rect)
+            .map(|layer| layer.frame.width).collect::<Vec<_>>();
+        assert_eq!(drawn, widths, "depth {depth}");
+        page.scene(size, Grid::default(), &mut scene);
+    }
+}

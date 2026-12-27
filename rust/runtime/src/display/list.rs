@@ -949,7 +949,7 @@ impl PageLayout {
     }
 
     pub(super) fn is_layered(&self, e: u32) -> bool {
-        self.uses_depth && self.has_raised_child(e, 0)
+        self.raised != 0 && self.has_raised_child(e, 0)
     }
 
     fn has_raised_child(&self, e: u32, level: usize) -> bool {
