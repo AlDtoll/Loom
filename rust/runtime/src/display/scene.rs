@@ -95,6 +95,7 @@ pub struct Scene {
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
     reduced_transparency: bool,
+    glass_tints: super::GlassTints,
     pub wake: Option<f64>,
     due: f64,
     drawn: f64,
@@ -120,6 +121,13 @@ impl Scene {
             }
         }
         &self.mask_bands
+    }
+
+    pub fn set_glass_tints(&mut self, tints: super::GlassTints) {
+        if self.glass_tints != tints {
+            self.glass_tints = tints;
+            self.shown = None;
+        }
     }
 
     pub fn set_reduced_transparency(&mut self, reduced: bool) {
@@ -796,7 +804,7 @@ impl PageLayout {
                 pen.put(Step::Shadow { shell: panel, offset: [0., 1.], radius: 6., color: [0., 0., 0., 0.12] });
             }
             let fill = glass.tint.filter(|c| glass.force_blur && glass.custom_tint && c[3] >= 1.).unwrap_or_else(||
-                super::glass_fill(theme, glass.dark, glass.tint, glass.strength, pen.into.reduced_transparency));
+                super::glass_fill(theme, glass.dark, glass.shown_tint(pen.into.glass_tints), glass.strength, pen.into.reduced_transparency));
             pen.put(Step::Fill { shell: panel, color: fill });
             if glass.border {
                 let color = if glass.dark { [1., 1., 1., 0.12] } else { [0., 0., 0., 0.06] };

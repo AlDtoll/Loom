@@ -470,7 +470,8 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
             Some(v) => fields.values.truth(v),
         }
     };
-    let dark = match fields.input("appearance")?.text() {
+    let appearance = fields.input("appearance")?;
+    let dark = match appearance.text() {
         Some("dark") => true,
         Some("light") => false,
         Some("chrome") => {
@@ -507,6 +508,7 @@ fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
     }
     Ok(super::GlassStyle {
         dark,
+        follows_system: !matches!(appearance.text(), Some("dark" | "light" | "chrome")),
         radius: number("radius")?.or(number("cornerRadius")?),
         tint,
         strength: strength.unwrap_or(0.3),
@@ -547,10 +549,8 @@ fn mask(fields: &Fields<'_>) -> Result<Option<MaskOperand>> {
             MaskOperand::Sweep {
                 thinking,
                 band: number("band")?.filter(|n| *n > 0.),
-                alpha: number("alpha")?
-                    .unwrap_or(if thinking { 0.6 } else { 0.3 })
-                    .clamp(0., 1.),
-                period: number("period")?.unwrap_or(1.).clamp(0.05, 60.),
+                alpha: number("alpha")?.unwrap_or(if thinking { 0.6 } else { 0.3 }),
+                period: number("period")?.unwrap_or(1.),
             }
         }
         Some("shimmer") => MaskOperand::Shimmer,
@@ -768,7 +768,8 @@ impl Effects {
                     let material = fields.find("material")?;
                     found.glass = None;
                     found.backdrop = None;
-                    if fields.input("material")?.text() == Some("glass") || value.text() == Some("glass") {
+                    if fields.input("material")?.text() == Some("glass") || value.text() == Some("glass")
+                        || (material.is_none() && fields.find("tint")?.is_some()) {
                         found.glass = Some(glass(&fields, theme)?);
                     } else if material.is_some() {
                         found.missing = key::BACKDROP;
