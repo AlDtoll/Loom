@@ -381,6 +381,50 @@ fn empty_or_invisible_leaf_does_not_wake_forever_for_repeats() {
     assert_eq!(scene.wake, None);
 }
 
+#[test]
+fn empty_repeating_container_with_offset_offscreen_scene3d_child_does_not_wake() {
+    let mut page = repeaters(3);
+    let root = page.root();
+    let kids: Vec<u32> = page.layout.tree.children(root).to_vec();
+    let (holder, scene3d, mesh) = (kids[0], kids[1], kids[2]);
+    page.effects.remove(&holder);
+    page.effects.remove(&scene3d);
+    page.effects.remove(&mesh);
+    page.layout.tree.set_children(root, &[holder]);
+    page.layout.tree.set_children(holder, &[scene3d]);
+    page.layout.tree.set_children(scene3d, &[mesh]);
+    page.layout.tree.m(holder).kind = Kind::ZStack;
+    page.paints[holder as usize].background = crate::display::theme::Ink::NONE;
+    page.paints[holder as usize].foreground = crate::display::theme::Ink::NONE;
+    page.paints[holder as usize].border = 0.0;
+    page.layout.tree.put(holder, Frame { x: 0., y: 0., width: 0., height: 0. });
+    let bob = Input::List(&[Input::Double(0.0), Input::Double(1.5), Input::Double(-1.5), Input::Double(0.0)]);
+    animate(&mut page, holder, &[("y", bob), ("duration", Input::Double(3.2)), ("repeat", Input::Bool(true))]);
+
+    page.layout.tree.m(scene3d).kind = Kind::Scene3D;
+    page.layout.tree.m(scene3d).bits &= !(crate::layout::tree::bit::RTL | crate::layout::tree::bit::MIRRORED);
+    page.layout.right_to_left = false;
+    page.layout.tree.put(scene3d, Frame { x: 0., y: 0., width: 64., height: 64. });
+    page.poses.insert(
+        scene3d,
+        crate::display::paint::Pose {
+            offset: [76., 3.],
+            scale: [1., 1., 1.],
+            rotation: 0.,
+            flips: false,
+        },
+    );
+    page.layout.tree.put(mesh, Frame { x: 0., y: 0., width: 0., height: 0. });
+    animate(&mut page, mesh, &[("rotation", Input::List(&[Input::Int(0), Input::Int(360)])), ("repeat", Input::Bool(true))]);
+    page.layout.tree.forget_reach(root);
+
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.), Size { width: 60., height: 80. }, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+    page.scene_at(Stage::at(0.1), Size { width: 200., height: 80. }, Grid::default(), &mut scene);
+    assert!(scene.wake.is_some());
+}
+
 fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
     use crate::display::{Effects, keyframes::Keyframes, motion::Motions};
     use crate::values::{Arena, Values};

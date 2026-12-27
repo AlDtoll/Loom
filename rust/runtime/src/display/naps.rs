@@ -1,9 +1,10 @@
 use super::Scene;
 use super::keyframes::{Channel, Keyframes};
-use super::list::{around, framed, joined, widened};
+use super::list::{NOWHERE, around, framed, joined, moved, widened};
 use super::motion::Stage;
 use crate::layout::page::PageLayout;
-use crate::layout::tree::{NIL, bit};
+use crate::layout::style::flag;
+use crate::layout::tree::{Kind, NIL, bit};
 use crate::model::Frame;
 
 #[derive(Clone, Copy)]
@@ -127,14 +128,32 @@ impl PageLayout {
         if rotates {
             radius = [radius[0].hypot(radius[1]); 2];
         }
-        let [x, y] = center;
-        let [dx, dy] = [0, 1].map(|i| radius[i] * scale[i] + offset[i] + resize);
-        joined(still, around(Frame { x: x - dx, y: y - dy, width: 2. * dx, height: 2. * dy }))
+        let [lo_x, hi_x] = if !rotates && scale[0] == 1.0 && turn.scale[0] == 1.0 {
+            [sides[0] - offset[0] - resize, sides[2] + offset[0] + resize]
+        } else {
+            let dx = radius[0] * scale[0] + offset[0] + resize;
+            [center[0] - dx, center[0] + dx]
+        };
+        let [lo_y, hi_y] = if !rotates && scale[1] == 1.0 && turn.scale[1] == 1.0 {
+            [sides[1] - offset[1] - resize, sides[3] + offset[1] + resize]
+        } else {
+            let dy = radius[1] * scale[1] + offset[1] + resize;
+            [center[1] - dy, center[1] + dy]
+        };
+        joined(
+            still,
+            around(Frame {
+                x: lo_x,
+                y: lo_y,
+                width: (hi_x - lo_x).max(0.0),
+                height: (hi_y - lo_y).max(0.0),
+            }),
+        )
     }
 
     pub(super) fn cycle_is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
         let reach = self.reaches[e as usize];
-        if !reach.spill.is_finite() || !outside(reach.sides, clip, origin) {
+        if !reach.spill.is_finite() {
             return false;
         }
         if self.is_far(e, clip, origin) {
@@ -151,8 +170,95 @@ impl PageLayout {
         }
         let Some(fx) = self.effects.get(&e) else { return false };
         let Some(keys) = fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()) else { return false };
-        let spread = 3. * fx.blur + fx.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur);
-        outside(self.cycle_bounds(e, widened(reach.sides, spread), keys), clip, origin)
+        let sides = if outside(reach.sides, clip, origin) {
+            reach.sides
+        } else {
+            let Some(mut exact) = self.scene_sides(e, 0) else { return false };
+            let frame = self.layout.tree.n(e).frame;
+            if (frame.width <= 0.0 || frame.height <= 0.0)
+                && (keys.animates_size()
+                    || fx.path.is_some()
+                    || fx.shadow.is_some()
+                    || fx.plain_shadow > 0.0)
+            {
+                exact = joined(exact, around(frame));
+            }
+            if exact == NOWHERE {
+                return true;
+            }
+            if !outside(exact, clip, origin) {
+                return false;
+            }
+            exact
+        };
+        let spread = if fx.plain_shadow > 0.0
+            || fx.shader.is_some()
+            || fx.glass.is_some()
+            || fx.emitter.is_some()
+            || fx.dust.is_some()
+        {
+            fx.spread()
+        } else {
+            3. * fx.blur + fx.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
+        };
+        outside(self.cycle_bounds(e, widened(sides, spread), keys), clip, origin)
+    }
+
+    fn scene_sides(&self, e: u32, depth: usize) -> Option<[f32; 4]> {
+        if depth >= 32 {
+            return None;
+        }
+        let node = self.layout.tree.n(e);
+        let (kind, frame, count) = (node.kind, node.frame, node.kids.len());
+        if self.layout.tree.style(e).has(flag::HIDDEN) {
+            return Some(NOWHERE);
+        }
+        let transparent = kind.transparent();
+        let effects = self.effects.get(&e);
+        if depth > 0
+            && (node.has(bit::ROAMS)
+                || self.movers.covers(e)
+                || self.entrances.affects_reach(e)
+                || self.matching.arriving_frame(e).is_some()
+                || self.row_flight(e).is_some()
+                || effects.is_some_and(|fx| {
+                    fx.roams()
+                        || fx.matrix.is_some()
+                        || fx.physics.is_some()
+                        || fx.path.is_some()
+                        || fx.tilt.is_some()
+                        || fx.replicas.is_some_and(|r| r.count > 1)
+                }))
+        {
+            return None;
+        }
+        let mut sides = if transparent || frame.width <= 0.0 || frame.height <= 0.0 {
+            NOWHERE
+        } else {
+            let margin = crate::layout::slides::ink_margin(kind, frame);
+            margin.map_or(around(frame), |margin| widened(around(frame), margin))
+        };
+        let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
+        if !scrolls
+            && kind != Kind::Scene3D
+            && !(self.paints[e as usize].clips && self.clips_children(e, kind))
+        {
+            let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
+            for at in 0..count {
+                let child = self.layout.tree.children(e)[at];
+                let inner = self.scene_sides(child, depth + 1)?;
+                sides = joined(sides, moved(inner, by));
+            }
+        }
+        if !transparent && sides != NOWHERE && depth > 0 {
+            if let Some(effects) = effects {
+                sides = widened(sides, effects.spread());
+            }
+            if let Some(pose) = self.posed(e, self.layer(e, frame)) {
+                sides = around(pose.bounds(framed(sides)));
+            }
+        }
+        Some(sides)
     }
 
     fn is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
