@@ -283,7 +283,7 @@ static BOOL beganFrame;
 - (instancetype)initWithRoot:(CALayer *)root {
     if ((self = [super init])) {
         NSDictionary *env = NSProcessInfo.processInfo.environment;
-        _enabled = [env[@"TG_RUST_UI"] isEqual:@"1"] && [env[@"TG_ISOLATED_PROFILE"] length];
+        _enabled = [env[@"TG_RUST_UI"] isEqual:@"1"];
         _root = root;
         _lowerRoot = CALayer.layer;
         _lowerRoot.anchorPoint = CGPointZero;
@@ -1044,7 +1044,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale {
     _fallbackReason = nil;
 #if DEBUG
-    if (!_enabled) _fallbackReason = @"Rust UI requires an isolated Debug profile";
+    if (!_enabled) _fallbackReason = @"Rust UI is switched off";
     else if (!NSThread.isMainThread) _fallbackReason = @"Core Animation requires the main thread";
     else if (!loom_ca_open || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
     else {
