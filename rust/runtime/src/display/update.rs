@@ -49,6 +49,7 @@ pub(crate) struct Updates {
     pub records: bool,
     pub hidden: Vec<(u32, bool)>,
     pub restructured: bool,
+    pub rearranged: bool,
     asked: Option<Update>,
     announced: u64,
 }
@@ -225,10 +226,9 @@ impl PageLayout {
         updates.asked =
             is_asked.then(|| Update { curve: Curve::named("easeOut", duration, 0.0), only_moves: false });
         updates.records = is_asked;
-        updates.restructured = false;
+        updates.rearranged = false;
         updates.hidden.clear();
         self.pinned.clear();
-        self.layout.rows_resized = false;
         self.layout.left_offsets.clear();
         let follows = is_asked || self.structural_animation > 0.0;
         self.layout.left_places = follows.then(Vec::new);
@@ -243,7 +243,7 @@ impl PageLayout {
             let node = self.layout.tree.n(e);
             node.kind == Kind::TextField && node.frame.height != old.height
         };
-        let is_structural = self.movers.updates.restructured || self.layout.rows_resized;
+        let is_structural = self.movers.updates.rearranged;
         let structural = (self.structural_animation > 0.0 && (is_structural || places.iter().any(grows)))
             .then(|| Update { curve: Curve::named("easeOut", self.structural_animation, 0.0), only_moves: true });
         let Some(update) = asked.or(structural) else { return };

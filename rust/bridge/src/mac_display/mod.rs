@@ -246,6 +246,10 @@ impl Presenter {
                                 format!("Unsupported alpha filter at element {}", cmd.element);
                             return None;
                         }
+                        Effect::Shader { .. } => {
+                            self.reason = format!("Unsupported shader at element {}", cmd.element);
+                            return None;
+                        }
                         Effect::Mix(mode) => {
                             self.reason =
                                 format!("Unsupported {mode:?} blend at element {}", cmd.element);
@@ -398,6 +402,9 @@ impl Presenter {
                     let kind = match step {
                         Step::Path { .. } => "path",
                         Step::Backdrop { .. } => "backdrop",
+                        Step::Pixels { .. } => "wallpaper gradient",
+                        Step::Pattern { .. } => "wallpaper pattern",
+                        Step::Shader { .. } => "shader",
                         _ => "drawing command",
                     };
                     self.reason = format!("Unsupported {kind} at element {}", cmd.element);

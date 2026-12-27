@@ -21,6 +21,7 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+mod shader;
 mod shimmer;
 mod space;
 mod theme;
@@ -39,6 +40,7 @@ pub use scene::{
     Command, Effect, GradientShape, Scene, SceneGradient, Shell, Step, Stroke,
 };
 pub(crate) use scene::EffectTable;
+pub use shader::{SceneShader, ShaderArguments};
 pub use space::GradientSpace;
 pub(crate) use space::GradientSpaces;
 pub use theme::{Ink, Rgba, Theme};

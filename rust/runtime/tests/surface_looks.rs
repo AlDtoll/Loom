@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Fade, GradientShape, GradientSpace, Grid, HostWallpaper, Scene, Stage, Step};
+use loom_runtime::display::{Command, Effect, Fade, GradientShape, GradientSpace, Grid, HostWallpaper, Scene, Stage, Step};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -8,7 +8,7 @@ use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::model::{Frame, SlotId, Trust};
 use loom_runtime::session::{Event, Input, Session};
 
-const VIEWPORT: Size = Size { width: 200.0, height: 400.0 };
+const VIEWPORT: Size = Size { width: 200.0, height: 900.0 };
 
 struct Cells;
 
@@ -67,8 +67,8 @@ fn a_wallpaper_turns_its_picture_and_keeps_its_pattern() {
     let steps = |page: &Page| -> Vec<Step> { page.scene.commands.iter().map(|c| c.step).collect() };
     let first = steps(&page);
     let Step::Pixels { shell, picture: 0, frame: area } = first[0] else { panic!("{:?}", first[0]) };
-    assert_eq!((shell.frame, shell.radii), (frame(50.0, 1.0, 100.0, 50.0), [8.0; 4]));
-    assert_eq!(area, frame(43.75, -5.25, 112.5, 62.5));
+    assert_eq!((shell.frame, shell.radii), (frame(50.0, 169.0, 100.0, 50.0), [8.0; 4]));
+    assert_eq!(area, frame(43.75, 162.75, 112.5, 62.5));
     let resting = page.scene.pixels[0].clone();
     assert_eq!((resting.width, resting.height, resting.bgra.len()), (18, 10, 720));
     let Step::Pattern { pattern: 0, frame: whole, .. } = first[1] else { panic!("{:?}", first[1]) };
@@ -165,25 +165,50 @@ fn cards_take_their_colors_from_one_space_of_the_host() {
     let bytes = bytes();
     let mut page = Page::open(&bytes);
     page.at(0.0);
+    let is_card = |c: &Command| matches!(c.step, Step::Fill { color: [1.0, 0.0, 0.0, 1.0], .. });
     let bare = page.scene.commands.len();
-    let ramp = vec![(0.0, [0.0; 4]), (500.0, [1.0; 4])];
+    let first = page.scene.commands.iter().position(is_card).unwrap();
+    let ramp = vec![(0.0, [0.0; 4]), (1000.0, [1.0; 4])];
     page.layout.set_gradient_space("card", Some(GradientSpace { offset: 0.0, ramp }));
     assert!(page.at(1.0));
-    let own = &page.scene.commands[bare..];
+    let own = &page.scene.commands[first..];
     let [Step::Shade { shell, gradient }, Step::Fill { shell: plain, color }] = [own[0].step, own[1].step] else {
         panic!("{own:?}")
     };
     let stops = page.scene.gradients[gradient as usize].stops.slice(&page.scene.stops).unwrap();
-    let tone = |y: f64| [y / 500.0; 4];
+    let tone = |y: f64| [y / 1000.0; 4];
     let (top, places) = (shell.frame.y, stops.iter().map(|stop| stop.0).collect::<Vec<_>>());
     assert_eq!(places, [0.0, 0.5, 1.0]);
     assert_eq!([stops[0].1, stops[1].1, stops[2].1], [tone(top), tone(top + 25.0), tone(top + 50.0)]);
     assert_eq!(color, tone(plain.frame.y + 10.0));
     page.layout.move_gradient_space("card", 40.0);
     assert!(page.at(2.0));
-    let Step::Fill { color, .. } = page.scene.commands[bare + 1].step else { panic!() };
+    let Step::Fill { color, .. } = page.scene.commands[first + 1].step else { panic!() };
     assert_eq!(color, tone(plain.frame.y + 50.0));
     page.layout.set_gradient_space("card", None);
     assert!(page.at(3.0));
     assert_eq!(page.scene.commands.len(), bare);
+}
+
+#[test]
+fn shaders_fill_or_cover_their_element_and_count_their_own_time() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    page.at(5.0);
+    page.at(6.5);
+    let steps: Vec<Step> = page.scene.commands.iter().map(|c| c.step).collect();
+    let fills = |name: &str| steps.iter().position(|step| {
+        matches!(step, Step::Shader { shader, .. } if &*page.scene.shaders[*shader as usize].name == name)
+    });
+    let card = fills("card").unwrap();
+    assert!(matches!(steps[card - 1], Step::Fill { color: [1.0, 0.0, 0.0, 1.0], .. }));
+    let own = &page.scene.shaders[0];
+    assert_eq!(own.seconds, 1.5);
+    assert_eq!(own.arguments[..3], [[0.5, 0.0, 0.0, 0.0], [1.0, 2.0, 0.0, 0.0], [0.0, 1.0, 0.0, 1.0]]);
+    let wave = &steps[card + 1..card + 3];
+    assert!(matches!(wave[0], Step::Group { effect: Effect::Shader { shader: 1, .. }, .. }));
+    assert!(matches!(wave[1], Step::Content(_)));
+    assert_eq!((page.scene.shaders[1].arguments[0], page.scene.shaders[1].seconds), ([3.0, 0.0, 0.0, 0.0], 0.0));
+    assert_eq!(fills("aurora"), Some(card + 3));
+    assert_eq!((page.scene.shaders.len(), steps.len()), (3, card + 5));
 }

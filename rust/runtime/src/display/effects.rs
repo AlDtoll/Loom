@@ -2,6 +2,7 @@ use super::backdrop::BackdropFilter;
 use super::keyframes::Keyframes;
 use super::motion::{Motions, Shown};
 use super::mask::MaskOperand;
+use super::shader::Shader;
 use super::shimmer::Shimmer;
 use super::space::Spaced;
 use super::theme::{Ink, Theme};
@@ -170,6 +171,7 @@ pub struct Effects {
     pub gradient: Option<Shades>,
     pub wallpaper: Option<Wallpaper>,
     pub spaced: Option<Spaced>,
+    pub shader: Option<Shader>,
     pub shimmer: Option<super::shimmer::Shimmer>,
     pub corners: Option<Corners>,
     pub blur: f64,
@@ -754,6 +756,12 @@ impl Effects {
                 }),
                 key::SHADOW => plain = or(value.finite(), 0.0),
                 key::SHADOW_STYLE => found.shadow = shadow(&fields, theme)?,
+                key::SHADER => {
+                    found.shader = Shader::read(&fields, prop.value, kind, theme, limits.argument)?;
+                    if found.shader.as_ref().is_some_and(|shader| shader.is_partial) {
+                        found.missing = key::SHADER;
+                    }
+                }
                 key::GRADIENT => {
                     let kind = fields.input("type")?;
                     if kind.text() == Some("shimmer") {
@@ -786,7 +794,7 @@ impl Effects {
                     found.glass = None;
                     found.backdrop = None;
                     if fields.input("material")?.text() == Some("glass") || value.text() == Some("glass")
-                        || (material.is_none() && fields.find("tint")?.is_some()) {
+                        || (fields.find("material")?.is_none() && fields.find("tint")?.is_some()) {
                         found.glass = Some(glass(&fields, theme)?);
                     } else if prop.value != Value::Null {
                         found.backdrop = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
@@ -839,7 +847,6 @@ impl Effects {
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
                 key::TRANSFORM | key::PARTICLES
-                | key::SHADER
                 | key::SPEED
                 | key::TIME_OFFSET
                 | key::BEGIN_TIME => found.missing = prop.key,

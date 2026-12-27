@@ -6,6 +6,7 @@ use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, crossing, empty};
 use super::paint::Paint;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
+use super::shader::{SceneShader, ShaderClock};
 use super::wallpaper::{Pattern, Pixels, Turns};
 use crate::hashing::Map;
 use crate::identity::InstanceId;
@@ -58,6 +59,7 @@ pub enum Effect {
     Mix(Mixing),
     Opacity(f64),
     Blur(f64),
+    Shader { shell: Shell, shader: u32 },
     Shadow { offset: [f64; 2], radius: f64, color: Rgba },
     Clip(Shell),
     Mask { kind: MaskKind, bounds: Frame, stencil: u32, operand: u32 },
@@ -71,6 +73,7 @@ pub enum Step {
     Border { shell: Shell, stroke: Stroke },
     Path { path:u32, frame: Frame, fits: bool, fill: Option<Rgba>, even_odd: bool, stroke: Option<Stroke> },
     Backdrop { shell: Shell, filter: super::BackdropFilter },
+    Shader { shell: Shell, shader: u32 },
     Pixels { shell: Shell, picture: u32, frame: Frame },
     Pattern { shell: Shell, pattern: u32, frame: Frame },
     Content(Op),
@@ -99,7 +102,9 @@ pub struct Scene {
     pub stops: Vec<(f64, Rgba)>,
     pub pixels: Vec<Arc<Pixels>>,
     pub patterns: Vec<Pattern>,
+    pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
+    clocks: Map<InstanceId, ShaderClock>,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
@@ -159,6 +164,7 @@ impl Scene {
         self.stops.clear();
         self.pixels.clear();
         self.patterns.clear();
+        self.shaders.clear();
         self.dashes.clear();
         self.missing.clear();
         self.order.clear();
@@ -209,6 +215,17 @@ impl Pen<'_> {
     pub(super) fn pattern(&mut self, pattern: Pattern) -> u32 {
         self.into.patterns.push(pattern);
         self.into.patterns.len() as u32 - 1
+    }
+
+    pub(super) fn shader(&mut self, shader: SceneShader) -> u32 {
+        self.into.shaders.push(shader);
+        self.into.shaders.len() as u32 - 1
+    }
+
+    pub(super) fn shader_clock(&mut self, id: InstanceId) -> &mut ShaderClock {
+        let clock = self.into.clocks.entry(id).or_default();
+        clock.drawn = true;
+        clock
     }
 
     pub(super) fn screen(&self) -> [f64; 2] {
@@ -394,6 +411,7 @@ impl PageLayout {
         }
         into.shown = shown;
         into.begin_wallpapers();
+        into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), [0.0; 4]);
@@ -863,6 +881,9 @@ impl PageLayout {
             pen.into.filters.push(filter);
             pen.open(Effect::AlphaFilter(index));
         }
+        if let Some(shader) = &effects.shader {
+            shader.open(self.identity(e), shell, self.movers.loops(), pen);
+        }
         let mask_operand = effects.mask.as_ref()?;
         let kind = mask_operand.kind();
         let group = pen.into.commands.len() as u32;
@@ -941,12 +962,32 @@ impl PageLayout {
                 pen.put(Step::Backdrop { shell, filter });
             }
         }
+        let shader = effects.and_then(|effects| effects.shader.as_ref());
+        if let Some(shader) = shader.filter(|shader| shader.replaces_fill()) {
+            return shader.fill(self.identity(pen.element), shell, self.movers.loops(), pen);
+        }
+        self.surface_fill(kind, paint, effects, shell, moved, pen);
+        if let Some(shader) = shader {
+            shader.fill(self.identity(pen.element), shell, self.movers.loops(), pen);
+        }
+    }
+
+    fn surface_fill(
+        &self,
+        kind: Kind,
+        paint: &Paint,
+        effects: Option<&Effects>,
+        shell: Shell,
+        moved: Option<Option<Rgba>>,
+        pen: &mut Pen<'_>,
+    ) {
+        let theme = &self.theme;
         if let Some(shimmer) = effects.and_then(|effects| effects.shimmer) {
             return shimmer.draw(theme, shell, self.movers.time, pen);
         }
         if let Some(wallpaper) = effects.and_then(|effects| effects.wallpaper.as_ref()) {
             let id = self.identity(pen.element);
-            return wallpaper.draw(theme, &self.wallpaper, id, shell, self.movers.time.filter(|_| !self.movers.is_calm), pen);
+            return wallpaper.draw(theme, &self.wallpaper, id, shell, self.movers.loops(), pen);
         }
         if let Some(spaced) = effects.and_then(|effects| effects.spaced.as_ref()) {
             return spaced.draw(&self.spaces, shell, pen);

@@ -60,7 +60,7 @@ final class Page {
     }
 
     func row(_ e: Element) -> String {
-        if !painter.animations.covers(e) {
+        if !painter.animations.covers(e) || sequence(first: e, next: \.parent).contains(where: { $0.style.hidden }) {
             let f = e.layerFrame
             return "\(e.style.id) 0 f=" + text([f.minX, f.minY, f.width, f.height].map(Double.init))
         }

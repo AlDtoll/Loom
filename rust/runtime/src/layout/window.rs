@@ -738,10 +738,13 @@ impl PageLayout {
         let result = (|| -> Result<()> {
             if !calm {
                 self.flights.built = false;
+                self.movers.updates.restructured = false;
+                self.layout.rows_resized = false;
                 self.learn(session)?;
                 self.sync(session)?;
                 self.build_revealed(session)?;
                 self.layout(session, host, viewport)?;
+                self.movers.updates.rearranged |= self.movers.updates.restructured || self.layout.rows_resized;
             }
             held.retain_mut(|pin| {
                 if self.restore_with(pin, &mut places, &mut starts) {

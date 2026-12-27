@@ -390,6 +390,10 @@ pub(crate) struct Movers {
 }
 
 impl Movers {
+    pub fn loops(&self) -> Option<f64> {
+        self.time.filter(|_| !self.is_calm)
+    }
+
     pub fn begin(&mut self, size: [f64; 2], mut dropped: impl FnMut(u32)) {
         if self.painted < self.motions.len() {
             let paint = self.paint;
