@@ -22,6 +22,7 @@ mod wire_bytes;
 mod svg;
 mod vectors;
 mod tile_gids;
+mod terrain_particles;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into, physics_2d_kernels};

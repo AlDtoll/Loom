@@ -1873,6 +1873,7 @@ dependencies = [
  "loom-signatures",
  "loom-spelling",
  "loom-svg",
+ "loom-terrain-particles",
  "loom-text-tools",
  "loom-vectors",
  "loom-wire-bytes",
