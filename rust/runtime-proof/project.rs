@@ -7,7 +7,7 @@ use loom_runtime::{
     display::{Display, Theme},
     environment::{Answer, Environment, Fact},
     host::{Effect, Kind, Reply},
-    layout::{box_model::Size, page::{PageLayout, TextHost}, style::flag, tree::Kind as Element},
+    layout::{box_model::Size, page::{PageLayout, TextHost}, request::ScrollRequest, style::flag, tree::Kind as Element},
     session::Event,
 };
 use loom_runtime::page::Snapshot;
@@ -502,6 +502,8 @@ fn milliseconds(value: Input<'_>) -> f64 {
 struct Host<'a> {
     calls: BTreeMap<&'a str, BTreeMap<&'a str, std::collections::VecDeque<Call<'a>>>>,
     pending: Vec<(f64, Event<'a>)>,
+    scrolls: Vec<ScrollRequest>,
+    scrolls_pages: bool,
     now: f64,
 }
 
@@ -529,6 +531,13 @@ impl<'a> Host<'a> {
                 .constants
                 .string(session.document().functions[function as usize])
                 .ok_or("host name")?;
+            if self.scrolls_pages
+                && kind == "action"
+                && let Some(request) = ScrollRequest::read(session.values(), name, args).map_err(|e| format!("{name}: {e:?}"))?
+            {
+                self.scrolls.push(request);
+                continue;
+            }
             let Some(call) = self.calls.get_mut(kind)
                 .and_then(|calls| calls.get_mut(name))
                 .and_then(|queue| queue.pop_front())
@@ -738,7 +747,7 @@ impl Report {
                 height: *h,
             };
             let mut answers = BTreeMap::new();
-            let mut host = Host::default();
+            let mut host = Host { scrolls_pages: capture.is_some(), ..Host::default() };
             let mut sources = Sources::default();
             let mut pure = PureReplies {
                 image_size: self.image_size,
@@ -948,8 +957,13 @@ impl Report {
                                     now: host.now / 1000.0,
                                     reduces_motion: false,
                                 };
+                                for request in host.scrolls.drain(..) {
+                                    page.scroll_to(request);
+                                }
+                                let prior = s.effects().len();
                                 pager_turns = page.move_scrolls(s, measure, size, moment)
                                     .map_err(|e| format!("scroll motion: {e:?}"))?.turns;
+                                host.collect_from(s, &reader, prior)?;
                             }
                             shown = true;
                             Ok(())

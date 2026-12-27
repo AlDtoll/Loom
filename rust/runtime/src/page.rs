@@ -598,6 +598,7 @@ impl<'doc> Page<'doc> {
                 reduces_motion: surface.reduces_motion,
             },
         )?;
+        self.session.dispatch_scrolls(&mut self.layout)?;
         self.pager_turns.extend(moved.turns);
         let stage = crate::display::Stage {
             reduces_motion: surface.reduces_motion,

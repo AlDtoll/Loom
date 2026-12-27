@@ -281,7 +281,7 @@ impl PageLayout {
 
 impl<H: TextHost> Mover<'_, '_, H> {
     fn lay_out(&mut self, page: &mut PageLayout) -> Result<()> {
-        page.show_rows(self.session, self.host, self.viewport)
+        page.show_published(self.session, self.host, self.viewport)
     }
 
     fn lay_out_around(&mut self, page: &mut PageLayout, target: InstanceId) -> Result<()> {

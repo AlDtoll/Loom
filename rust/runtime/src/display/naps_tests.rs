@@ -398,6 +398,37 @@ fn a_change_made_while_the_parent_was_hidden_is_over_when_it_returns() {
 }
 
 #[test]
+fn a_change_inside_a_strip_just_outside_the_window_keeps_its_time() {
+    for (y, follows) in [(210., true), (-50., true), (270., false), (-90., false)] {
+        let mut page = repeaters(2);
+        let root = page.root();
+        let [strip, dot] = page.layout.tree.children(root)[..] else { panic!() };
+        let mut fx = page.effects.remove(&dot).unwrap();
+        let motions = std::sync::Arc::make_mut(&mut fx).motions.as_mut().unwrap();
+        motions.duration = 0.5;
+        page.effects.insert(dot, fx);
+        page.effects.remove(&strip);
+        page.paints[strip as usize].clips = true;
+        page.layout.tree.set_children(root, &[strip]);
+        page.layout.tree.set_children(strip, &[dot]);
+        page.layout.tree.put(strip, Frame { x: 10., y, width: 40., height: 20. });
+        page.layout.tree.put(dot, Frame { x: 4., y: 4., width: 12., height: 12. });
+        page.paints[dot as usize].border = 1.;
+        let show = |page: &mut PageLayout, time| {
+            let size = Size { width: 420., height: 200. };
+            page.scene_at(Stage::at(time), size, Grid::default(), &mut Scene::default());
+            page.movers.shown(dot).map(|shown| shown.border)
+        };
+        show(&mut page, 0.);
+        page.paints[dot as usize].border = 5.;
+        page.movers.naps = Default::default();
+        show(&mut page, 0.1);
+        let middle = show(&mut page, 0.3);
+        assert_eq!(middle.is_some_and(|border| (1.01..4.99).contains(&border)), follows, "{y} {middle:?}");
+    }
+}
+
+#[test]
 fn a_moving_path_of_its_own_size_stays_awake() {
     let mut page = repeaters(1);
     let dot = page.layout.tree.children(page.root())[0];

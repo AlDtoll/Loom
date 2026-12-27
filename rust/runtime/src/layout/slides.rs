@@ -152,28 +152,38 @@ impl Tree {
         ))
     }
 
-    pub(crate) fn media_in_range(
+    pub(crate) fn ink_in_range(
         &self,
         e: u32,
         frame: crate::model::Frame,
         clip: crate::model::Frame,
     ) -> bool {
-        self.n(e).kind == Kind::Media && {
-            let bounds = media_bounds(frame);
+        ink_margin(self.n(e).kind, frame).is_some_and(|margin| {
+            let bounds = widened(frame, margin);
             bounds.x <= clip.x + clip.width
                 && bounds.x + bounds.width >= clip.x
                 && bounds.y <= clip.y + clip.height
                 && bounds.y + bounds.height >= clip.y
-        }
+        })
     }
 }
 
-pub(crate) fn media_bounds(frame: crate::model::Frame) -> crate::model::Frame {
+const FARTHEST_INK: f64 = 60.;
+
+pub(crate) fn ink_margin(kind: Kind, frame: crate::model::Frame) -> Option<f64> {
+    match kind {
+        Kind::Media => Some(FARTHEST_INK),
+        Kind::Text => Some((frame.height / 4.).min(FARTHEST_INK)),
+        _ => None,
+    }
+}
+
+fn widened(frame: crate::model::Frame, by: f64) -> crate::model::Frame {
     crate::model::Frame {
-        x: frame.x - 60.,
-        y: frame.y - 60.,
-        width: frame.width + 120.,
-        height: frame.height + 120.,
+        x: frame.x - by,
+        y: frame.y - by,
+        width: frame.width + 2. * by,
+        height: frame.height + 2. * by,
     }
 }
 
@@ -206,8 +216,8 @@ mod tests {
             height: 180.,
         };
         let clip = crate::model::Frame { x: 0., ..edge };
-        assert!(tree.media_in_range(slides[2], edge, clip));
-        assert!(!tree.media_in_range(slides[2], crate::model::Frame { x: 361., ..edge }, clip));
+        assert!(tree.ink_in_range(slides[2], edge, clip));
+        assert!(!tree.ink_in_range(slides[2], crate::model::Frame { x: 361., ..edge }, clip));
         tree.own_scroll(pager).pager_keep = -1;
         let (ids, count) = tree.attached_slides(pager).unwrap();
         assert_eq!(&ids[..count], &slides[2..]);
@@ -223,8 +233,29 @@ mod tests {
             width: 320.,
             height: 200.,
         };
-        assert!(tree.media_in_range(row, crate::model::Frame { y: 304., ..clip }, clip));
-        assert!(!tree.media_in_range(row, crate::model::Frame { y: 305., ..clip }, clip));
+        assert!(tree.ink_in_range(row, crate::model::Frame { y: 304., ..clip }, clip));
+        assert!(!tree.ink_in_range(row, crate::model::Frame { y: 305., ..clip }, clip));
+    }
+
+    #[test]
+    fn a_text_is_drawn_while_its_tall_letters_can_still_show() {
+        let mut tree = Tree::default();
+        let [text, rect] = [Kind::Text, Kind::Rect].map(|kind| tree.create(kind, Default::default()));
+        let clip = crate::model::Frame {
+            x: 0.,
+            y: 0.,
+            width: 320.,
+            height: 200.,
+        };
+        let line = |y| crate::model::Frame { y, height: 16., ..clip };
+        for y in [-20., 200., 204.] {
+            assert!(tree.ink_in_range(text, line(y), clip));
+            assert!(!tree.ink_in_range(rect, line(y), clip));
+        }
+        assert!(!tree.ink_in_range(text, line(-21.), clip));
+        assert!(!tree.ink_in_range(text, line(205.), clip));
+        let block = crate::model::Frame { y: 261., height: 900., ..clip };
+        assert!(!tree.ink_in_range(text, block, clip));
     }
 
     #[test]
