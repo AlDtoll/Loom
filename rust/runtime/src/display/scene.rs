@@ -1182,6 +1182,14 @@ impl PageLayout {
         if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider) {
             return slider.draw(super::list::inset(frame, self.insets(e)), grid, paint, &self.theme, pen);
         }
+        if kind == Kind::CodeField {
+            let count = self.layout.tree.style(e).columns.max(1);
+            let color = self.theme.color(Ink::NONE, "surface");
+            for frame in crate::controls::code_entry::CodeCells::new(frame, count).frames() {
+                let shell = Shell { frame, radii: [10.; 4], smooth: true };
+                pen.put(Step::Fill { shell, color });
+            }
+        }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(op) => pen.put(Step::Content(op)),
             None => pen.put(Step::Control { kind, frame }),
