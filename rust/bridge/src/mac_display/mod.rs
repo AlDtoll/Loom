@@ -770,6 +770,63 @@ impl Presenter {
                     style.control(place, item.kind);
                     node.resource = s.resources;
                 }
+                Step::Fill { shell, .. }
+                    if item.kind == Kind::ColorPicker as u8
+                        && shell.radii == [0.; 4]
+                        && !shell.smooth
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Shade { .. })
+                        }) =>
+                {
+                    if !native_controls.insert(cmd.element) {
+                        continue;
+                    }
+                    let Some(((ow, oh), _)) = own_sizes else {
+                        continue;
+                    };
+                    let control_frame = Frame {
+                        x: shell.frame.x,
+                        y: shell.frame.y - (oh - shell.frame.height),
+                        width: ow,
+                        height: oh,
+                    };
+                    let place = if !s.layout.moves(cmd.element)
+                        && !s.layout.layout.tree.style(cmd.element).has(loom_runtime::layout::style::flag::FRACTIONAL)
+                    {
+                        snapped(control_frame, scale)
+                    } else {
+                        control_frame
+                    };
+                    style.control(place, item.kind);
+                    node.resource = s.resources;
+                }
+                Step::Shade { .. }
+                | Step::Shadow { .. }
+                | Step::Fill { .. }
+                | Step::Path { .. }
+                    if item.kind == Kind::ColorPicker as u8
+                        && native_controls.contains(&cmd.element) =>
+                {
+                    continue;
+                }
+                Step::Border { shell, .. }
+                    if item.kind == Kind::ColorPicker as u8
+                        && native_controls.contains(&cmd.element)
+                        && own_sizes.is_none_or(|((ow, oh), _)| {
+                            (shell.frame.width - ow).abs() > 1e-6
+                                || (shell.frame.height - oh).abs() > 1e-6
+                        }) =>
+                {
+                    continue;
+                }
+                Step::Group { effect: Effect::Clip(_), end: stop }
+                    if item.kind == Kind::ColorPicker as u8
+                        && native_controls.contains(&cmd.element) =>
+                {
+                    painted = painted.max(stop as usize);
+                    continue;
+                }
                 Step::Shade { .. } if outside_shimmers.contains(&cmd.element) => continue,
                 Step::Fill { shell, .. } if shimmer_band.is_some() => {
                     if !shimmer_done.insert(cmd.element) {
