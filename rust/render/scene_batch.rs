@@ -73,6 +73,8 @@ const FADE_LEVELS: [f32; 32] = [
     0.,
 ];
 
+const FIRST_PROGRAM: u32 = 1 << 16;
+
 #[derive(Clone, Copy)]
 struct Canvas {
     t: Affine,
@@ -1167,7 +1169,9 @@ impl Painter<'_> {
         index: u32,
     ) -> Result<(), Error> {
         let shader = self.scene.shaders.get(index as usize).ok_or(Error::Index)?;
+        let effect = self.frame.resources.effect(&shader.name);
         let Some(code) = (match &*shader.name {
+            _ if effect.is_some() => effect.map(|effect| FIRST_PROGRAM + effect.program),
             "grayscale" => Some(0u32),
             "tint" => Some(1),
             "shimmer" => Some(2),
@@ -1211,6 +1215,7 @@ impl Painter<'_> {
             6 => number(0, 6.),
             7 => bounds.width.max(bounds.height),
             8 => 24.,
+            _ if effect.is_some_and(|effect| effect.reaches) => bounds.width.max(bounds.height),
             _ => 0.,
         };
         let spread = if passes.iter().any(|p| p.flags & 4 != 0) {

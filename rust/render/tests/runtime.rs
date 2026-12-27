@@ -1450,6 +1450,46 @@ fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
 }
 
 #[test]
+fn a_layer_effect_of_the_document_is_handed_over_as_a_program_once() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+
+    let bytes = loom_compiler::compile(
+        r##"shader hidden """
+LOOM_LAYER_EFFECT(hidden) {
+    return half4(layer.sample(position)) * u.args[0].x;
+}
+"""
+
+VStack {
+    Rectangle().fill("#ffffff").frame(width: 40, height: 40).shader("hidden", 0.5)
+    Rectangle().fill("#ffffff").frame(width: 40, height: 40).shader("hidden", 1)
+    Rectangle().fill("#ffffff").frame(width: 40, height: 40).shader("tint", "#ff0000")
+}"##,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface { viewport: Size { width: 96., height: 200. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes.prepare_frame(&page.snapshot().unwrap(), 1., true).unwrap();
+    let shown: Vec<_> = scenes.effects().iter().map(|effect| (&*effect.name, effect.words.is_empty(), effect.reaches)).collect();
+    assert_eq!(shown, [("hidden", false, true), ("tint", true, false)]);
+}
+
+#[test]
 fn particles_of_a_scene_are_drawn_with_the_masks_of_their_glyphs() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::scene_pictures::ScenePictures;

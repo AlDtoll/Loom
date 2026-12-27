@@ -595,6 +595,13 @@ impl DocumentFills {
         Some(image)
     }
 
+    pub fn effect(&mut self, session: &Session<'_>, name: &str) -> Option<(Vec<u32>, bool)> {
+        let program = [Kind::Color, Kind::Distortion, Kind::Layer]
+            .into_iter()
+            .find_map(|kind| self.programs.lookup(session.values(), name, kind))?;
+        Some((program.words().ok()?, program.kind != Kind::Color))
+    }
+
     fn render_instances(
         &mut self,
         session: &Session<'_>,

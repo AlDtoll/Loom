@@ -25,10 +25,18 @@ pub struct Instance {
     pub attachments: TableRange,
 }
 
+#[derive(Clone, Debug)]
+pub struct SceneEffect {
+    pub name: std::sync::Arc<str>,
+    pub program: u32,
+    pub reaches: bool,
+}
+
 #[derive(Default)]
 pub struct Prepared<'a> {
     pub steps: &'a [(u32, crate::step_fills::StepFills)],
     pub scene_pictures: &'a [(u32,u32)],
+    pub effects: &'a [SceneEffect],
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
@@ -71,6 +79,10 @@ impl Bindings for Prepared<'_> {
 
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
+    }
+
+    fn effect(&self, name: &str) -> Option<&SceneEffect> {
+        self.effects.iter().find(|effect| &*effect.name == name)
     }
 
     fn departing_pictures(&self) -> &[(bool, Picture)] {
@@ -243,6 +255,7 @@ pub struct PageResources {
     pub departing_pictures: Vec<(bool, Picture)>,
     pub departing_before: Vec<(u32, Picture)>,
     pub scene_pictures: Vec<(u32,u32)>,
+    pub effects: Vec<SceneEffect>,
     pub text: crate::page_text::PageText,
     pub images: crate::page_images::PageImages,
 }
@@ -258,6 +271,7 @@ impl PageResources {
         prepared.departing_pictures = &self.departing_pictures;
         prepared.departing_before = &self.departing_before;
         prepared.scene_pictures = &self.scene_pictures;
+        prepared.effects = &self.effects;
         prepared.text_rows = Some((&self.text, revision));
         prepared.image_rows = Some((&self.images, revision));
         PageScene::new(snapshot, prepared)
