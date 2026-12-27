@@ -337,7 +337,7 @@ pub fn step_with<'a>(
     scrolls: bool,
     settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
 ) -> Result<bool> {
-    run_step(session, bytes, frame, strings, scrolls, None, &[], settle)
+    run_step(session, bytes, frame, strings, scrolls, None, &[], false, settle)
 }
 
 fn run_step<'a>(
@@ -348,6 +348,7 @@ fn run_step<'a>(
     scrolls: bool,
     bindings: Option<(&[Binding<'a>], Environment<'a>)>,
     asked: &[String],
+    skip_handle: bool,
     settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
 ) -> Result<bool> {
     let mut bindings = bindings;
@@ -403,6 +404,11 @@ fn run_step<'a>(
                             .into_iter()
                             .map(|(id, val)| Event::Set(id, val))
                             .collect::<Vec<_>>();
+                        s.step(&events).map_err(err)?;
+                    }
+                    "handle" if skip_handle => {
+                        let ids: Vec<_> = asked.iter().map(|id| [Input::Text(id)]).collect();
+                        let events: Vec<_> = ids.iter().map(|id| Event::Handler("loadMore", id)).collect();
                         s.step(&events).map_err(err)?;
                     }
                     "handle" => {

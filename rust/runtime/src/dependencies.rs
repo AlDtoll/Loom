@@ -29,7 +29,17 @@ pub(crate) struct Consumer {
     reads: Reads,
 }
 
+impl Clone for Reads {
+    fn clone(&self) -> Self {
+        Self::new(self.slots())
+    }
+}
+
 impl Consumer {
+    pub(crate) fn reads_any(&self, slots: &[SlotId]) -> bool {
+        self.reads.slots().iter().any(|slot| slots.contains(slot))
+    }
+
     pub(crate) fn updated_reads(&self, reads: &mut Vec<SlotId>) -> Option<Reads> {
         reads.sort_unstable_by_key(|s| s.0);
         reads.dedup();
@@ -63,6 +73,16 @@ impl Dependencies {
                 .iter()
                 .map(|c| c.capacity() * size_of::<usize>())
                 .sum::<usize>()
+    }
+
+    pub(crate) fn within(&self, properties: std::ops::Range<usize>) -> &[Consumer] {
+        let start = self.consumers.partition_point(|c| c.property < properties.start);
+        let rest = &self.consumers[start..];
+        &rest[..rest.partition_point(|c| c.property < properties.end)]
+    }
+
+    pub(crate) fn copy(&mut self, consumer: &Consumer, instance: u32, property: usize) {
+        self.insert(instance, property, consumer.source, consumer.reads.clone());
     }
 
     pub(crate) fn truncate(&mut self, count: usize) {
@@ -129,12 +149,12 @@ impl Dependencies {
         }
         reads.sort_unstable_by_key(|s| s.0);
         reads.dedup();
-        self.insert(instance, property, source, reads);
+        self.insert(instance, property, source, Reads::new(reads));
     }
 
-    fn insert(&mut self, instance: u32, property: usize, source: PropertyValue, reads: &[SlotId]) {
+    fn insert(&mut self, instance: u32, property: usize, source: PropertyValue, reads: Reads) {
         let index = self.consumers.len();
-        for &slot in reads.iter() {
+        for &slot in reads.slots() {
             let slot = slot.0 as usize;
             if self.by_slot.len() <= slot {
                 self.by_slot.resize_with(slot + 1, Vec::new);
@@ -145,7 +165,7 @@ impl Dependencies {
             instance,
             property,
             source,
-            reads: Reads::new(reads),
+            reads,
         });
     }
     pub(crate) fn affected_by(&self, slots: &[SlotId]) -> Cow<'_, [usize]> {

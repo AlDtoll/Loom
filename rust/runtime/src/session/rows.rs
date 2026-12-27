@@ -282,6 +282,9 @@ impl Turn<'_, '_> {
             let key = self.row(node, items, i, scope)?;
             self.state.dependencies.require_rebuild(&self.state.reads);
             let row = self.add(index, 19, Some(list), scope, Some((i, key)))?;
+            if self.keep_row(row, scope)? {
+                continue;
+            }
             for &child in children {
                 self.build(child, Some(row), scope, depth + 1)?;
             }
@@ -364,6 +367,7 @@ impl Session<'_> {
             exclusive: None,
             prior: None,
             target: None,
+            before: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,

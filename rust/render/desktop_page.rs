@@ -163,7 +163,7 @@ impl NativePage {
                 .map(|at| order[at + 1..].iter().take(512).map(|&(_, id)| id).collect())
                 .unwrap_or_default();
             let mut remember = |picture| {
-                if let Some(departure) = snapshot.layout.departure(index, index, 0.) {
+                if let Some((departure, owner_parent)) = snapshot.layout.media_departure(index) {
                     let saved = loom_render::hosted_exit::MediaFrame {
                         source: slot.source.to_string(),
                         mode: mode.to_string(),
@@ -173,6 +173,7 @@ impl NativePage {
                         picture,
                         sinks: departure.sinks,
                         followers: followers.clone(),
+                        owner_parent,
                     };
                     exits.remember(departure, saved).map_err(|e| format!("hosted exits: {e:?}"))?;
                 }
