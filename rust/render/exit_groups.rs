@@ -5,7 +5,36 @@ use super::{
 use loom_render::drawing;
 use std::{ops::Range, rc::Rc};
 
+pub(super) struct Lens {
+    pub style: drawing::GlassStyle,
+    pub tint: Option<drawing::Rgba>,
+    pub frame: Frame,
+    pub radius: f64,
+    pub viewport: Frame,
+    pub scale: f64,
+    pub active: bool,
+    pub alpha: f64,
+    pub path: Option<std::sync::Arc<str>>,
+}
+
+impl Lens {
+    pub(super) fn program(&self, factor: f64) -> Option<Vec<u8>> {
+        loom_render::scene_lens::program_with_path(
+            self.style,
+            self.tint,
+            self.frame,
+            self.radius,
+            self.viewport,
+            self.scale,
+            self.active,
+            self.alpha * factor,
+            self.path.as_deref(),
+        )
+    }
+}
+
 pub(super) struct Source {
+    lenses: Vec<(usize, Rc<Lens>)>,
     id: u64,
     items: Range<usize>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
@@ -35,6 +64,7 @@ pub(super) fn walk(
             }
             draw(batch, cursor..source.start)?;
             let start = stage(|s| s.frame.items.len());
+            let base = batch.lenses.len();
             let mut fades = Vec::new();
             let mut at = source.start;
             for (range, track) in &source.fades {
@@ -52,6 +82,11 @@ pub(super) fn walk(
             let end = stage(|s| s.frame.items.len());
             if end > start {
                 batch.sources.push(Source {
+                    lenses: batch.lenses[base..]
+                        .iter()
+                        .filter(|(idx, _)| *idx < end)
+                        .cloned()
+                        .collect(),
                     id: source.id,
                     items: start..end,
                     fades,
@@ -140,7 +175,7 @@ impl Groups {
                 if blur {
                     soft::loom_blur_begin();
                 }
-                let replay = |opacity: f32| {
+                let replay = |opacity: f64| {
                     stage(|s| {
                         let mut fades = source.fades.iter().peekable();
                         for (index, item) in source.items.clone().zip(items) {
@@ -154,7 +189,18 @@ impl Groups {
                                 adjust_opacity(&mut shape, track.factor(sample.time));
                             }
                             if opacity != 1. {
-                                adjust_opacity(&mut shape, opacity);
+                                if let Shape::Glass(ref mut glass) = shape {
+                                    let (_, lens) = source
+                                        .lenses
+                                        .iter()
+                                        .find(|(at, _)| *at == index)
+                                        .ok_or(Error::Effect)?;
+                                    let bytes = lens.program(opacity).ok_or(Error::Effect)?;
+                                    *glass = crate::desktop::glass::Glass::with_content(&bytes)
+                                        .ok_or(Error::Effect)?;
+                                } else {
+                                    adjust_opacity(&mut shape, opacity as f32);
+                                }
                             }
                             s.frame.items.push(Item {
                                 clip: item.clip,
@@ -168,13 +214,13 @@ impl Groups {
                 if !transformed && pose.opacity != 1. && super::layer::loom_fade_begin() {
                     replay(1.)?;
                     if !super::layer::loom_fade_end(pose.opacity as f32) {
-                        replay(pose.opacity as f32)?;
+                        replay(pose.opacity)?;
                     }
                 } else {
                     if transformed && !soft::loom_turn_begin() {
                         return Err(Error::Effect);
                     }
-                    replay(if transformed { 1. } else { pose.opacity as f32 })?;
+                    replay(if transformed { 1. } else { pose.opacity })?;
                 }
                 let scale = pose.scale as f32;
                 if transformed

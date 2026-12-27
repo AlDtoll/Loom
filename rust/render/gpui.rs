@@ -254,6 +254,7 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 struct Batch<'a> {
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
+    lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
     #[cfg(feature = "capture")]
     retrying: bool,
     #[cfg(feature = "capture")]
@@ -275,6 +276,7 @@ impl<'a> Batch<'a> {
             retrying: false,
             previous: None,
             sources: Vec::new(),
+            lenses: Vec::new(),
             #[cfg(feature = "capture")]
             retried_media: Vec::new(),
             runtime: None,
