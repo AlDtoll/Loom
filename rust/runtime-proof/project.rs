@@ -438,14 +438,13 @@ fn field<'a>(record: Input<'a>, key: &str) -> Option<Input<'a>> {
     fields.iter().find(|item| item.0 == key).map(|item| item.1)
 }
 
-fn delay(value: Input<'_>) -> f64 {
+fn milliseconds(value: Input<'_>) -> f64 {
     match value {
         Input::Double(n) => n,
         Input::Int(n) => n as f64,
         _ => 0.0,
     }
     .clamp(0.0, 3_600_000.0)
-        / 1000.0
 }
 
 #[derive(Default)]
@@ -457,7 +456,7 @@ struct Host<'a> {
 
 impl<'a> Host<'a> {
     fn schedule(&mut self, response: Input<'a>, event: Event<'a>) {
-        let due = self.now + field(response, "delayMs").map(delay).unwrap_or(0.0);
+        let due = self.now + field(response, "delayMs").map(milliseconds).unwrap_or(0.0);
         let at = self.pending.partition_point(|entry| entry.0 <= due);
         self.pending.insert(at, (due, event));
     }
@@ -521,7 +520,7 @@ impl<'a> Host<'a> {
                             .first()
                             .and_then(|v| session.values().double(*v))
                             .unwrap_or(0.0);
-                        let due = self.now + delay(Input::Double(duration));
+                        let due = self.now + milliseconds(Input::Double(duration));
                         let at = self.pending.partition_point(|entry| entry.0 <= due);
                         self.pending.insert(
                             at,
@@ -597,7 +596,7 @@ impl<'a> Host<'a> {
             if *due > self.now {
                 self.now = *due;
                 session
-                    .step(&[Event::Clock(*due)])
+                    .step(&[Event::Clock(*due / 1000.0)])
                     .map_err(|e| format!("clock: {e:?}"))?;
             } else {
                 let (_, event) = self.pending.remove(0);
@@ -777,7 +776,7 @@ impl Report {
                                 let Item::Scalar(Input::Double(end)) = input.nodes[id].item else {
                                     return Err("invalid time".into());
                                 };
-                                host.advance(s, &reader, end)?;
+                                host.advance(s, &reader, end * 1000.0)?;
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
                             _ => {}
