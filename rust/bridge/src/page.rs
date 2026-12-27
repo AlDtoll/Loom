@@ -716,6 +716,11 @@ fn list_operation(value: Input<'_>) -> Option<ListOp<'_>> {
             to: integer(to)?,
             from: optional_integer(from)?,
         },
+        &[Input::Int(5), at, count, Input::List(records)] => ListOp::Splice {
+            at: integer(at)?,
+            count: integer(count)?,
+            records,
+        },
         _ => return None,
     })
 }

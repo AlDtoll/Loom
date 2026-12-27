@@ -287,3 +287,28 @@ fn list_edits_roll_back_on_invalid_input_and_ignore_unbound_sources() {
     assert_eq!(page.revision(), 1);
     assert_eq!(labels(&page), ["one", "two", "three"]);
 }
+
+#[test]
+fn a_splice_replaces_rows_by_position_and_refuses_what_does_not_fit() {
+    fn row(id: i64, title: &str) -> [(&'static str, Input<'_>); 2] {
+        [("id", Input::Int(id)), ("title", Input::Text(title))]
+    }
+    let data = fixture(2);
+    let mut page =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let rows = [row(1, "a"), row(1, "b"), row(3, "c")];
+    let rows: Vec<_> = rows.iter().map(|r| Input::Record(r)).collect();
+    page.step(&[Event::Set(SlotId(0), Input::List(&rows))]).unwrap();
+    let mut splice = |at, count, titles: &[&str]| {
+        let rows: Vec<_> = titles.iter().map(|title| row(7, title)).collect();
+        let records: Vec<_> = rows.iter().map(|r| Input::Record(r)).collect();
+        let ops = [ListOp::Splice { at, count, records: &records }];
+        page.apply_list_ops(SlotId(0), None, &ops).ok().map(|_| labels(&page))
+    };
+    assert_eq!(splice(1, 1, &["x"]).unwrap(), ["a", "x", "c"]);
+    assert_eq!(splice(0, 0, &["y", "z"]).unwrap(), ["y", "z", "a", "x", "c"]);
+    assert_eq!(splice(1, 3, &[]).unwrap(), ["y", "c"]);
+    assert_eq!(splice(2, 0, &["end"]).unwrap(), ["y", "c", "end"]);
+    assert!(splice(3, 1, &[]).is_none());
+    assert!(splice(usize::MAX, 2, &[]).is_none());
+}

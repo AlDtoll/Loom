@@ -28,6 +28,11 @@ pub enum ListOp<'a> {
         to: i64,
         from: Option<usize>,
     },
+    Splice {
+        at: usize,
+        count: usize,
+        records: &'a [Input<'a>],
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -216,6 +221,25 @@ impl Turn<'_, '_> {
                     }
                     continue;
                 }
+                ListOp::Splice { at, count, records } => {
+                    let end = at
+                        .checked_add(count)
+                        .filter(|&end| end <= rows.len())
+                        .ok_or(Error::InvalidReference)?;
+                    if rows.len() - count + records.len() > COLLECTION_LIMIT {
+                        return Err(Error::Limit("list"));
+                    }
+                    if count != records.len() {
+                        self.budget.charge(rows.len() - at)?;
+                    }
+                    let records = records
+                        .iter()
+                        .map(|record| record.value(&self.doc.constants, &mut self.state.arena))
+                        .collect::<Result<Vec<_>>>()?;
+                    rows.splice(at..end, records);
+                    keys.index = None;
+                    continue;
+                }
                 ListOp::Patch { key, at, .. }
                 | ListOp::Update { key, at, .. }
                 | ListOp::Remove { key, at } => (key, at),
@@ -259,7 +283,7 @@ impl Turn<'_, '_> {
                         rows[i] = self.write_record(id, name, value)?;
                     }
                 }
-                ListOp::Insert { .. } => return Err(Error::InvalidReference),
+                ListOp::Insert { .. } | ListOp::Splice { .. } => return Err(Error::InvalidReference),
             }
             if keys.index.is_some()
                 && matches!(op, ListOp::Update { .. } | ListOp::Patch { .. })
