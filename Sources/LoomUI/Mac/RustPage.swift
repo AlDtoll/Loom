@@ -258,6 +258,7 @@ final class LoomRustPage {
     private var isTicking = false
     private var medias: [Int32: [Element]]?
     private var measured: [ObjectIdentifier: Measured] = [:]
+    private var routesChanged = false
     private var hosted: [Hosted] = []
     private var pinnedLayers: [ObjectIdentifier: CALayer] = [:]
     private let fieldPlaces = NSHashTable<CALayer>.weakObjects()
@@ -324,7 +325,7 @@ final class LoomRustPage {
         case 5:
             guard let width = request.double(), let height = request.double(), let node = request.integer(4), let index = request.count(),
                   let rows = request.rows(), let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true) else { return nil }
-            let known = medias ?? elements { $0 == .media }
+            let known = medias ?? elements { $0.kind == .media }
             medias = known
             let same = known[Int32(truncatingIfNeeded: node)] ?? []
             let shown = index < same.count ? same[index] : nil
@@ -521,10 +522,10 @@ final class LoomRustPage {
         return nodes.indices.map { holds(Int32($0)) }
     }
 
-    private func elements(_ isWanted: (NodeKind) -> Bool) -> [Int32: [Element]] {
+    private func elements(_ isWanted: (Element) -> Bool) -> [Int32: [Element]] {
         var elements: [Int32: [Element]] = [:]
-        if isWanted(view.runtime.root.kind) { elements[view.runtime.root.node] = [view.runtime.root] }
-        view.runtime.root.forEachDescendant { if isWanted($0.kind) { elements[$0.node, default: []].append($0) } }
+        if isWanted(view.runtime.root) { elements[view.runtime.root.node] = [view.runtime.root] }
+        view.runtime.root.forEachDescendant { if isWanted($0) { elements[$0.node, default: []].append($0) } }
         return elements
     }
 
@@ -571,7 +572,7 @@ final class LoomRustPage {
     private func placeFields(inRust: Bool) {
         let places = fieldPlaces.allObjects.filter { $0.superlayer != nil }
         guard !places.isEmpty else { return }
-        for element in elements({ $0.isInkedField }).values.joined() {
+        for element in elements({ $0.kind.isInkedField }).values.joined() {
             guard let own = element.renderObject as? CALayer else { continue }
             let control = view.natives[ObjectIdentifier(element)], inked = own as? LoomInkedField
             guard control != nil || inked != nil else { continue }
@@ -604,23 +605,16 @@ final class LoomRustPage {
     }
 
     private func sendRoutes(_ page: UInt64) {
+        routesChanged = false
         let routes = view.presentationRoutes.values.compactMap { route in route.element.flatMap { element in route.host.map { (element, $0) } } }
         guard !routes.isEmpty || !hosted.isEmpty else { return }
-        let nodes = Set(routes.map(\.0.node))
-        var seen: [Int32: Int] = [:]
         var found: [(element: Element, host: LoomPresentationHost)] = []
-        func visit(_ element: Element) {
-            if nodes.contains(element.node) {
-                let ordinal = seen[element.node, default: 0]
-                seen[element.node] = ordinal + 1
-                if let route = routes.first(where: { $0.0 === element }) {
-                    display.route(page: page, index: UInt(found.count), node: UInt32(bitPattern: element.node), ordinal: UInt32(ordinal))
-                    found.append(route)
-                }
+        if !routes.isEmpty {
+            forEachName(where: { element in routes.contains { $0.0 === element } }) { element, name in
+                display.route(page: page, index: UInt(found.count), node: UInt32(bitPattern: element.node), ordinal: name)
+                found.append(contentsOf: routes.filter { $0.0 === element })
             }
-            element.children.forEach(visit)
         }
-        if !routes.isEmpty { visit(view.runtime.root) }
         display.route(page: page, index: UInt(found.count), node: .max, ordinal: 0)
         for index in found.count ..< max(found.count, hosted.count) { detachRoute(index) }
         hosted = found.map { Hosted(host: $0.host, origin: $0.element.layoutFrameInRoot.origin) }
@@ -628,15 +622,28 @@ final class LoomRustPage {
 
     func pinnedLayer(of element: Element) -> CALayer? { pinnedLayers[ObjectIdentifier(element)] }
 
+    private func forEachName(where isWanted: (Element) -> Bool, _ body: (Element, UInt32) -> Void) {
+        let wanted = Set(elements(isWanted).keys)
+        guard !wanted.isEmpty else { return }
+        var seen: [UInt64: UInt32] = [:]
+        func visit(_ element: Element, _ outer: UInt32) {
+            let row = outer != 0 ? outer : element.parent?.kind == .forEach ? UInt32(truncatingIfNeeded: (element.locals.last?.asInt ?? -1) + 1) : 0
+            if wanted.contains(element.node) {
+                let name = row << 12, key = UInt64(UInt32(bitPattern: element.node)) << 32 | UInt64(name)
+                let place = seen[key, default: 0]
+                seen[key] = place + 1
+                if isWanted(element) { body(element, name | place & 4095) }
+            }
+            element.children.forEach { visit($0, row) }
+        }
+        visit(view.runtime.root, 0)
+    }
+
     private func showPinned() {
         pinnedLayers = [:]
         guard let pins = view.plugin(LoomRowPins.self) else { return }
-        var seen: [Int32: UInt32] = [:]
-        view.runtime.root.forEachDescendant { element in
-            guard element.style.rowPin != .null else { return }
-            let ordinal = seen[element.node, default: 0]
-            seen[element.node] = ordinal + 1
-            pinnedLayers[ObjectIdentifier(element)] = display.pinnedLayer(node: UInt32(bitPattern: element.node), ordinal: ordinal)
+        forEachName(where: { $0.style.rowPin != .null }) { element, name in
+            pinnedLayers[ObjectIdentifier(element)] = display.pinnedLayer(node: UInt32(bitPattern: element.node), ordinal: name)
         }
         pins.mirrorAll()
     }
@@ -712,6 +719,7 @@ final class LoomRustPage {
 
     func showRoutesAgain() {
         guard isLive else { return }
+        routesChanged = true
         let kept = Set(view.presentationRoutes.values.compactMap { $0.host.map(ObjectIdentifier.init) })
         let hasLanded = hosted.contains { route in route.host.map { !kept.contains(ObjectIdentifier($0)) } ?? true }
         if hasLanded, !isWorking, Thread.isMainThread, view.window != nil { show(.update, swift: 0) } else { sync(.update) }
@@ -747,7 +755,7 @@ final class LoomRustPage {
     }
 
     private func onlyScrolls(_ surface: [Value]) -> Bool {
-        guard isLive, view.runtime.slots == sent, surface.count == self.surface.count,
+        guard isLive, !routesChanged, view.runtime.slots == sent, surface.count == self.surface.count,
               surface.indices.allSatisfy({ $0 == 2 || surface[$0] == self.surface[$0] }) else { return false }
         var moved: (instance: Int, distance: CGFloat)?
         for place in places {
