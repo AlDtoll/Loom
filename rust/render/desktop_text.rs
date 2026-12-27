@@ -2,20 +2,7 @@ use super::{Error, TableRange, desktop_highlights::Shape, resources};
 use loom_render::page_text::TextRequest;
 use loom_render::text::{Value, for_each_run};
 
-pub(super) fn weight(name: &str) -> Option<f32> {
-    Some(match name {
-        "ultraLight" | "ultralight" => 100.,
-        "thin" => 200.,
-        "light" => 300.,
-        "regular" => 400.,
-        "medium" => 500.,
-        "semibold" => 600.,
-        "bold" => 700.,
-        "heavy" => 800.,
-        "black" => 900.,
-        _ => return None,
-    })
-}
+pub(super) use loom_render::page_font::weight;
 
 pub(super) fn style(name: &str) -> Option<(f32, f32)> {
     Some(match name {

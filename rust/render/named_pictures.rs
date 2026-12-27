@@ -1,5 +1,7 @@
 #[path = "proof_pictures.rs"]
 mod proof_pictures;
+#[path = "desktop_symbol_fill.rs"]
+mod symbol_fill;
 use super::{loom_image_session, runtime_samples::Samples, still, symbol};
 use loom_render::{
     geometry::Affine,
@@ -72,8 +74,8 @@ impl NamedPictures {
             self.samples.begin_frame();
             self.missing.clear();
         }
-        rows.prepare(page, Affine::IDENTITY, |request| {
-            self.resolve(request, page.layout.layout.scale)
+        rows.prepare_placed(page, Affine::IDENTITY, |request, instance| {
+            self.resolve(request, page.layout.layout.scale, instance.map(|i| (page, i)))
         })?;
         self.revision = Some(revision);
         Ok(())
@@ -81,7 +83,7 @@ impl NamedPictures {
 
     pub fn answer_inline(&mut self, rows: &mut PageImages, scale: f64) -> Result<(), Error> {
         self.settle();
-        rows.answer_inline(|request| self.resolve(request, scale))
+        rows.answer_inline(|request| self.resolve(request, scale, None))
             .map(|_| ())
     }
 
@@ -162,8 +164,9 @@ impl NamedPictures {
 
     fn resolve(
         &mut self,
-        request: &ImageRequest<'_>,
+        request: &mut ImageRequest<'_>,
         scale: f64,
+        element: Option<(&Snapshot<'_, '_>, u32)>,
     ) -> Result<Option<ImageAsset>, Error> {
         if request.name.is_empty() {
             return Ok(None);
@@ -198,23 +201,7 @@ impl NamedPictures {
         if image.id == 0
             && let Some(name) = name.as_ref()
         {
-            let made = symbol::loom_image_symbol(
-                name.as_ref(),
-                (frame.width.min(frame.height) * 0.8) as f32,
-                400.,
-                scale as f32,
-                false,
-            );
-            if made.id != 0 {
-                self.symbols.push(made.id);
-                image = HostPicture {
-                    id: made.id,
-                    width: made.w.into(),
-                    height: made.h.into(),
-                    template: true,
-                    ..Default::default()
-                };
-            }
+            image = self.symbol_fill(request, name.as_ref(), scale, element)?;
         }
         if image.id == 0 {
             let name = request.name.as_ref();
@@ -289,12 +276,15 @@ mod tests {
             grayscale: false,
             original_colors: false,
         };
-        assert!(images.resolve(&request, 1.).unwrap().is_none());
-        assert!(images.resolve(&request, 1.).unwrap().is_none());
+        assert!(images.resolve(&mut request, 1., None).unwrap().is_none());
+        assert!(images.resolve(&mut request, 1., None).unwrap().is_none());
         assert_eq!(images.missing.len(), 1);
         request.name = "lock.fill".into();
-        let asset = images.resolve(&request, 2.).unwrap().unwrap();
+        let asset = images.resolve(&mut request, 2., None).unwrap().unwrap();
         assert_eq!(asset.tint, Some(0x224466ff));
         assert!(asset.size.width > 0. && asset.size.height > 0.);
+        assert_eq!((asset.size.width * 2.).fract(), 0.);
+        assert_eq!((asset.size.height * 2.).fract(), 0.);
+        assert_eq!(request.placement, loom_render::placement::Placement::Stretch);
     }
 }

@@ -40,9 +40,9 @@ impl PageImages {
 
     pub fn answer_inline(
         &mut self,
-        mut resolve: impl FnMut(&ImageRequest<'_>) -> Result<Option<ImageAsset>, Error>,
+        mut resolve: impl FnMut(&mut ImageRequest<'_>) -> Result<Option<ImageAsset>, Error>,
     ) -> Result<bool, Error> {
-        let Some(requests) = &self.inline else {
+        let Some(requests) = &mut self.inline else {
             return Ok(false);
         };
         if requests.len() > MAX_COMMANDS {
@@ -61,7 +61,16 @@ impl PageImages {
         parent: Affine,
         mut resolve: impl FnMut(&ImageRequest<'_>) -> Result<Option<ImageAsset>, Error>,
     ) -> Result<bool, Error> {
-        if self.answer_inline(&mut resolve)? {
+        self.prepare_placed(snapshot, parent, |request, _| resolve(request))
+    }
+
+    pub fn prepare_placed(
+        &mut self,
+        snapshot: &Snapshot<'_, '_>,
+        parent: Affine,
+        mut resolve: impl FnMut(&mut ImageRequest<'_>, Option<u32>) -> Result<Option<ImageAsset>, Error>,
+    ) -> Result<bool, Error> {
+        if self.answer_inline(|request| resolve(request, None))? {
             return Ok(true);
         }
         let stamp = (Revision::from(snapshot), parent);
@@ -80,13 +89,13 @@ impl PageImages {
             if !matches!(op, Op::Picture { .. }) {
                 return Ok(());
             }
-            let request = page.image(snapshot.layout, layer, op)?;
+            let mut request = page.image(snapshot.layout, layer, op)?;
             let frame = request.shape.frame;
             if frame.width <= 0. || frame.height <= 0. {
                 self.instances.push((layer.instance, None));
                 return Ok(());
             }
-            if let Some(asset) = resolve(&request)? {
+            if let Some(asset) = resolve(&mut request, Some(layer.instance))? {
                 let slot = used;
                 used += 1;
                 if slot == self.drawings.len() {

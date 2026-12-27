@@ -5,6 +5,47 @@ use loom_runtime::{
     values::Values,
 };
 
+pub fn weight(name: &str) -> Option<f32> {
+    Some(match name {
+        "ultraLight" | "ultralight" => 100.,
+        "thin" => 200.,
+        "light" => 300.,
+        "regular" => 400.,
+        "medium" => 500.,
+        "semibold" => 600.,
+        "bold" => 700.,
+        "heavy" => 800.,
+        "black" => 900.,
+        _ => return None,
+    })
+}
+
+pub fn symbol(values: Values<'_>, value: Value) -> Option<(f64, Option<f32>)> {
+    let Value::Record(id) = value else {
+        return None;
+    };
+    let (keys, fields) = values.record(id).ok()?;
+    let (mut size, mut weight) = (0., None);
+    for (&key, &field) in keys.iter().zip(fields) {
+        match values.string(key).ok()? {
+            "size" => {
+                size = values
+                    .double(field)
+                    .filter(|n| n.is_finite())
+                    .map_or(0., |n| n.clamp(0., 1024.));
+            }
+            "weight" => {
+                if let Value::String(id) = field {
+                    let name = values.string(id).ok()?;
+                    weight = (!name.is_empty()).then(|| self::weight(name).unwrap_or(400.));
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((size, weight))
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct PageFont<'a> {
     pub style: Option<&'a str>,

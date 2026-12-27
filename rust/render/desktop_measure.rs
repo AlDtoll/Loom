@@ -1,4 +1,4 @@
-use super::{desktop_rows, desktop_text, face, resources};
+use super::{desktop_rows, face, resources};
 use loom_render::{
     Frame,
     page_text::{TextPlace, TextRequest, requested},
@@ -117,29 +117,7 @@ fn symbol(values: Values<'_>, props: &[EvaluatedProperty]) -> Option<(f64, Optio
         .rev()
         .find(|p| p.key == 270 && p.action.is_none())?
         .value;
-    let Value::Record(id) = value else {
-        return None;
-    };
-    let (keys, fields) = values.record(id).ok()?;
-    let (mut size, mut weight) = (0., None);
-    for (&key, &field) in keys.iter().zip(fields) {
-        match values.string(key).ok()? {
-            "size" => {
-                size = values
-                    .double(field)
-                    .filter(|n| n.is_finite())
-                    .map_or(0., |n| n.clamp(0., 1024.));
-            }
-            "weight" => {
-                if let Value::String(id) = field {
-                    let name = values.string(id).ok()?;
-                    weight = (!name.is_empty()).then(|| desktop_text::weight(name).unwrap_or(400.));
-                }
-            }
-            _ => {}
-        }
-    }
-    Some((size, weight))
+    loom_render::page_font::symbol(values, value)
 }
 
 impl TextHost for DesktopMeasurer {
