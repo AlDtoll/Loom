@@ -9,6 +9,8 @@ Build the Swift recorder target loom-runtime-record with LOOM_PORTABLE=1, LOOM_R
 
 Set LOOM_PROOF_LOCALE_HOST to the absolute path to a recorder implementing the locale command to replay platform formatter calls. The native renderer starts that command on demand. Use --timeout SECONDS to set the per-engine deadline at each scale for long scripts.
 
+Run `python3 -B rust/runtime-proof/theme_names.py CORPUS/results.jsonl` to list the icon and theme names in Swift's projected image properties across all recorded steps. This includes names assembled during interactions. Pass `--missing-from DIRECTORY` to list only names without files in both appearances. Give this list to the application's image exporter. A projected property may be clipped or hidden. The inventory alone cannot establish that an image is visible or that a page matches.
+
 Use --picture-catalog DIRECTORY or LOOM_PROOF_PICTURE_CATALOG to supply the same exported app theme bitmaps to both engines. The directory contains day and night variants. Freeze this catalog for the duration of the run and build both recorders with catalog support.
 
 The output path must be new. Each row identifies the source and bundle. Each backing scale has a result. A differing frame records its step and the first differing pixel with both RGBA values or the two dimensions. An unavailable capture records the error. Equality requires both independently launched engines to exit successfully after emitting the expected number of complete frames at both scales. Nonuniform frame counts distinguish a visible drawing from a uniform window. Unrecorded inputs are identified separately in the corpus manifest.
