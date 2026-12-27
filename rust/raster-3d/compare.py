@@ -34,6 +34,17 @@ probe = out / ("bench" + exe)
 rust = out / "target" / "release" / "examples" / ("raster_compare" + exe)
 
 
+FUSED_PRODUCT = """
+func fusedProduct(_ view: M4, _ instance: M4) -> M4 {
+    func column(_ p: F4) -> F4 {
+        (view.columns.0 * p.x).addingProduct(view.columns.1, p.y).addingProduct(view.columns.2, p.z).addingProduct(view.columns.3, p.w)
+    }
+    let c = instance.columns
+    return M4(columns: (column(c.0), column(c.1), column(c.2), column(c.3)))
+}
+"""
+
+
 def write_changed(path, content):
     if not path.exists() or path.read_text(encoding="utf-8") != content:
         path.write_text(content, encoding="utf-8")
@@ -99,12 +110,23 @@ def build_reference():
 
     inputs = sources / "Loom3D" / "Portable"
     files = sorted(inputs.glob("*.swift"))
+    fused = out / "fused"
+    fused.mkdir(exist_ok=True)
+    for name, count in (("SceneRaster3D.swift", 2), ("LinearRaster3D.swift", 1)):
+        text = (inputs / name).read_text(encoding="utf-8")
+        if text.count("view.viewProj * instance") != count:
+            raise RuntimeError("Swift instance projection changed")
+        text = text.replace("view.viewProj * instance", "fusedProduct(view.viewProj, instance)")
+        if name == "SceneRaster3D.swift":
+            text += FUSED_PRODUCT
+        write_changed(fused / name, text)
+        files[files.index(inputs / name)] = fused / name
     plain = compile_module("Loom3D", files)
     link(reference, plain, [])
     if not args.bench and not args.driver:
         return
 
-    source = inputs / "SceneRaster3D.swift"
+    source = fused / "SceneRaster3D.swift"
     original = source.read_text(encoding="utf-8")
     modified = original.replace("private var frame = RasterFrame3D()", "var forcedLanes: Int?\n    private var frame = RasterFrame3D()")
     modified = modified.replace("let count = max(1, min(bands, cores,", "let count = forcedLanes ?? max(1, min(bands, cores,")
