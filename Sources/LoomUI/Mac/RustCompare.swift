@@ -6,13 +6,19 @@ enum LoomRustCompare {
     static let folder = ProcessInfo.processInfo.environment["TG_RUST_UI_COMPARE"]
     private static var kept: [String: Int] = [:]
 
+    struct Piece {
+        let layer: CALayer
+        var origin = CGPoint.zero
+        var opacity: Float = 1
+    }
+
     private struct Picture {
         let context: CGContext
         let width: Int
         let height: Int
 
-        init?(_ layers: [CALayer], scale: CGFloat) {
-            let size = layers.first?.bounds.size ?? .zero
+        init?(_ pieces: [Piece], scale: CGFloat) {
+            let size = pieces.first?.layer.bounds.size ?? .zero
             width = Int((size.width * scale).rounded())
             height = Int((size.height * scale).rounded())
             guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -20,10 +26,13 @@ enum LoomRustCompare {
             context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: scale, y: -scale)
             self.context = context
-            for layer in layers {
-                let opacity = layer.opacity
-                layer.opacity = 1
+            for piece in pieces {
+                let layer = piece.layer, opacity = layer.opacity
+                layer.opacity = piece.opacity
+                context.saveGState()
+                context.translateBy(x: piece.origin.x, y: piece.origin.y)
                 layer.render(in: context)
+                context.restoreGState()
                 layer.opacity = opacity
             }
         }
@@ -37,11 +46,13 @@ enum LoomRustCompare {
         }
     }
 
-    static func difference(_ swift: [CALayer], _ rust: CALayer, scale: CGFloat, page: String) -> String? {
+    static func difference(_ swift: [Piece], _ rust: [Piece], scale: CGFloat, page: String, between: () -> Void) -> String? {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let folder, let first = Picture(swift, scale: scale), let second = Picture([rust], scale: scale) else { return nil }
+        let picture = folder == nil ? nil : Picture(swift, scale: scale)
+        between()
+        guard let folder, let first = picture, let second = Picture(rust, scale: scale) else { return nil }
         guard first.width == second.width, first.height == second.height else { return "sizes \(first.width)x\(first.height) and \(second.width)x\(second.height)" }
         guard let left = first.bytes, let right = second.bytes, left.count == right.count else { return nil }
         if left == right { return "" }
