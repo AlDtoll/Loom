@@ -491,7 +491,7 @@ impl PageLayout {
         let node = self.layout.tree.n(e);
         let effects = self.effects.get(&e);
         let paint = &self.paints[e as usize];
-        let is_path = effects.is_some_and(|effects| effects.path);
+        let is_path = effects.is_some_and(|effects| effects.path.is_some());
         let is_svg = kind == Kind::Svg && (paint.vector as usize) < self.pictures;
         let is_right_to_left = node.has(bit::RTL);
         let anchor = effects.and_then(|effects| effects.anchor);

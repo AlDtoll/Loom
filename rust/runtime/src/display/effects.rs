@@ -154,11 +154,12 @@ pub struct Effects {
     pub is_mask: bool,
     pub line: Line,
     pub sides: Option<[f64; 4]>,
-    pub path: bool,
+    pub path: Option<std::sync::Arc<str>>,
     pub even_odd: bool,
     pub original_size: bool,
     pub anchor: Option<Anchor>,
     pub backdrop: bool,
+    pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
     pub missing: u16,
     pub plain_shadow: f64,
@@ -389,6 +390,68 @@ fn mixing(name: &str) -> Option<Mixing> {
     Some(Mixing::Mode {
         index: index as u32 + 1,
         linear: mapped.is_none(),
+    })
+}
+
+fn glass(fields: &Fields<'_>, theme: &mut Theme) -> Result<super::GlassStyle> {
+    let number = |key| -> Result<Option<f64>> {
+        Ok(fields
+            .find(key)?
+            .and_then(|v| fields.values.double(v))
+            .filter(|v| !v.is_nan()))
+    };
+    let flag = |key, fallback| -> Result<bool> {
+        match fields.find(key)? {
+            None | Some(Value::Null) => Ok(fallback),
+            Some(v) => fields.values.truth(v),
+        }
+    };
+    let dark = match fields.input("appearance")?.text() {
+        Some("dark") => true,
+        Some("light") => false,
+        Some("chrome") => {
+            let [r, g, b, _] = theme.token("background");
+            0.2126 * r + 0.7152 * g + 0.0722 * b < 0.5
+        }
+        _ => theme.dark,
+    };
+    let strength = number("tintAlpha")?.map(|n| n.clamp(0., 1.));
+    let mut tint = match fields.find("tint")? {
+        None | Some(Value::Null) => None,
+        Some(Value::List(r)) if (3..=4).contains(&r.count) => {
+            let list = fields.values.list(r)?;
+            Some(std::array::from_fn(|i| {
+                list.get(i).map_or(1., |&v| {
+                    fields
+                        .values
+                        .double(v)
+                        .filter(|v| !v.is_nan())
+                        .unwrap_or(0.)
+                        .clamp(0., 1.)
+                })
+            }))
+        }
+        Some(v) => {
+            let name = input(fields.values, v)?;
+            let ink = name.text().map_or(Ink::NONE, |s| theme.ink(s, true));
+            Some(theme.color(ink, "card"))
+        }
+    };
+    let custom_tint = tint.is_some() && flag("customTint", false)?;
+    if !custom_tint && let (Some(color), Some(alpha)) = (&mut tint, strength) {
+        color[3] = alpha;
+    }
+    Ok(super::GlassStyle {
+        dark,
+        radius: number("radius")?.or(number("cornerRadius")?),
+        tint,
+        strength: strength.unwrap_or(0.3),
+        border: flag("border", true)?,
+        shadow: flag("shadow", true)?,
+        force_blur: flag("forceBlur", false)?,
+        custom_tint,
+        clip: flag("clip", false)?,
+        clear: fields.input("style")?.text() == Some("clear"),
     })
 }
 
@@ -623,9 +686,14 @@ impl Effects {
                     }
                 }
                 key::MASK_CONTENT => found.is_mask = value.truthy(),
-                key::PATH_DATA => found.path = value.text().is_some_and(|data| !data.is_empty()),
+                key::PATH_DATA => found.path = value.text().filter(|s| !s.is_empty()).map(Into::into),
                 key::BLEND => found.mixing = mixing(value.text().unwrap_or("")),
-                key::BACKDROP => found.backdrop = true,
+                key::BACKDROP => {
+                    found.backdrop = prop.value != Value::Null;
+                    if fields.input("material")?.text() == Some("glass") || value.text() == Some("glass") {
+                        found.glass = Some(glass(&fields, theme)?);
+                    }
+                }
                 key::STROKE => found.line.trim = Some(trim(&fields, value)?),
                 key::DASH => dash(&mut found.line, &fields)?,
                 key::LINE_CAP => {
@@ -685,7 +753,7 @@ impl Effects {
             motions.scrub = scrub;
         }
         if let Some(shadow) = &mut found.shadow {
-            shadow.follows_content |= found.path;
+            shadow.follows_content |= found.path.is_some();
         }
         Ok((found != Self::default()).then_some(found))
     }

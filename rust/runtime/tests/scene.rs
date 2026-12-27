@@ -29,7 +29,11 @@ impl TextHost for Cells {
 }
 
 fn bytes() -> Vec<u8> {
-    let hex = LOOKS.trim_end();
+    hex_bytes(LOOKS)
+}
+
+fn hex_bytes(source: &str)->Vec<u8>{
+    let hex=source.trim_end();
     let digits = (0..hex.len()).step_by(2);
     digits.map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
 }
@@ -210,4 +214,21 @@ fn mask_groups_keep_path_image_and_animation_operands_through_edits() {
     page.set(3,Input::Text("thinking"));
     let band=operand(&page,MaskKind::Sweep).at(200.,0.).unwrap();
     assert_eq!((band.center,band.reach,band.alpha(-100.),band.alpha(100.)),(-100.,100.,0.6,1.));
+}
+
+#[test]
+fn solid_glass_uses_ordinary_paint_and_reacts_to_a_tint_edit() {
+    let bytes = hex_bytes(include_str!("fixtures/glass-surface.txt"));
+    let mut page = Page::open(&bytes);
+    for rgb in [[1.,0.,0.],[0.,0.,1.]] {
+        let [(range, style)] = page.scene.glass[..] else {panic!("one glass panel")};
+        assert_eq!(style.tint,Some([rgb[0],rgb[1],rgb[2],0.25]));
+        let [shadow,fill,border]=range.slice(&page.scene.commands).unwrap() else {panic!("three fallback operations")};
+        assert!(matches!(shadow.step,Step::Shadow{offset:[0.,1.],radius:6.,..}));
+        let Step::Fill{shell,color}=fill.step else {panic!("fill")};
+        assert_eq!(shell.radii,[7.;4]);
+        assert_eq!(color,[0.75+rgb[0]*0.25,0.75,0.75+rgb[2]*0.25,0.97]);
+        assert!(matches!(border.step,Step::Border{stroke,..} if stroke.width==0.5));
+        if rgb[0]==1. {page.set(0,Input::Text("#0000ff"));}
+    }
 }

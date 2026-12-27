@@ -62,7 +62,7 @@ pub enum Step {
     Fill { shell: Shell, color: Rgba },
     Shade { shell: Shell, gradient: u32 },
     Border { shell: Shell, stroke: Stroke },
-    Path { frame: Frame, fits: bool, fill: Option<Rgba>, even_odd: bool, stroke: Option<Stroke> },
+    Path { path:u32, frame: Frame, fits: bool, fill: Option<Rgba>, even_odd: bool, stroke: Option<Stroke> },
     Backdrop(Shell),
     Content(Op),
     Control { kind: Kind, frame: Frame },
@@ -80,6 +80,8 @@ pub struct Command {
 pub struct Scene {
     pub commands: Vec<Command>,
     pub masks: Vec<MaskOperand>,
+    pub paths: Vec<Arc<str>>,
+    pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub gradients: Vec<SceneGradient>,
     pub stops: Vec<(f64, Rgba)>,
     pub dashes: Vec<f64>,
@@ -102,6 +104,8 @@ impl Scene {
 
     fn clear(&mut self) {
         self.commands.clear();
+        self.paths.clear();
+        self.glass.clear();
         self.masks.clear();
         self.gradients.clear();
         self.stops.clear();
@@ -603,7 +607,7 @@ impl PageLayout {
     pub(crate) fn clips_children(&self, e: u32, kind: Kind) -> bool {
         let clips = self.paints[e as usize].clips
             || matches!(kind, Kind::Scroll | Kind::HScroll | Kind::InfiniteProgress);
-        clips && self.effects.get(&e).is_none_or(|effects| !effects.path && effects.plain_shadow == 0.0)
+        clips && self.effects.get(&e).is_none_or(|effects| effects.path.is_none() && effects.plain_shadow == 0.0)
     }
 
     fn shell(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, moved: Option<[f64; 4]>, frame: Frame) -> Shell {
@@ -676,13 +680,16 @@ impl PageLayout {
                 pen.put(Step::Shadow { shell, offset, radius, color });
             }
         }
-        if let Some(effects) = effects.filter(|effects| effects.path) {
+        if let Some(effects) = effects && let Some(path) = &effects.path {
             let color = theme.color(paint.border_ink, "separator");
             let stroke = (paint.border > 0.0).then(|| {
                 let dash = stored(&mut pen.into.dashes, &effects.line.dash);
                 stroke(effects, paint.border, color, dash)
             });
+            let index=pen.into.paths.len() as u32;
+            pen.into.paths.push(path.clone());
             pen.put(Step::Path {
+                path:index,
                 frame: shell.frame,
                 fits: !effects.original_size,
                 fill: match (moved, paint.background.or(paint.foreground).shown()) {
@@ -694,7 +701,22 @@ impl PageLayout {
             });
             return;
         }
-        if effects.is_some_and(|effects| effects.backdrop) {
+        if let Some(glass)=effects.and_then(|e|e.glass) {
+            let mut panel=shell;
+            if glass.radius.is_some() || panel.radii==[0.;4] {
+                panel.radii=[glass.radius.unwrap_or(16.).clamp(0.,0.5*panel.frame.width.min(panel.frame.height).max(0.));4];
+                panel.smooth=false;
+            }
+            let start=pen.into.commands.len() as u32;
+            if glass.shadow {pen.put(Step::Shadow{shell:panel,offset:[0.,1.],radius:6.,color:[0.,0.,0.,0.12]});}
+            let fill=glass.tint.filter(|c|glass.force_blur && glass.custom_tint && c[3]>=1.).unwrap_or_else(||super::glass_fill(theme,glass.dark,glass.tint,glass.strength,false));
+            pen.put(Step::Fill{shell:panel,color:fill});
+            if glass.border {
+                let color=if glass.dark{[1.,1.,1.,0.12]}else{[0.,0.,0.,0.06]};
+                pen.put(Step::Border{shell:panel,stroke:Stroke{width:0.5,color,dash:TableRange::default(),phase:0.,trim:None,cap:Cap::Butt,join:Join::Miter}});
+            }
+            pen.into.glass.push((TableRange{start,count:pen.into.commands.len() as u32-start},glass));
+        } else if effects.is_some_and(|effects| effects.backdrop) {
             pen.put(Step::Backdrop(shell));
         }
         if let Some(shades) = effects.and_then(|effects| effects.gradient.as_ref()) {
@@ -773,7 +795,7 @@ impl PageLayout {
             }
             return pen.close(above);
         }
-        if !(paint.border > 0.0) || kind == Kind::Segments || effects.is_some_and(|effects| effects.path) {
+        if !(paint.border > 0.0) || kind == Kind::Segments || effects.is_some_and(|effects| effects.path.is_some()) {
             return;
         }
         let plain = Effects::default();
