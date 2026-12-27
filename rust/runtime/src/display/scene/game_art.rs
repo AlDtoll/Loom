@@ -91,14 +91,16 @@ fn layer(f: &Fields<'_>) -> Option<TileLayer> {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct TileQueries {
+pub(crate) struct GameQueries {
     world: Option<(super::InstanceId, [f64; 2])>,
     maps: Vec<(Layout, Arc<GameArt>)>,
+    heroes: Vec<(u32, loom_scene_2d::ControllerRecord)>,
 }
 
-impl TileQueries {
+impl GameQueries {
     pub(super) fn clear(&mut self) {
         self.world = None;
+        self.heroes.clear();
         self.maps.clear();
     }
 
@@ -120,13 +122,42 @@ impl TileQueries {
         }
     }
 
-    pub(crate) fn query(&self, values: crate::values::Values<'_>, args: &[Value]) -> crate::values::Result<Option<Value>> {
+    pub(super) fn controller(&mut self, world: super::InstanceId, name: u32, record: loom_scene_2d::ControllerRecord) {
+        if self.world.is_some_and(|(id, _)| id == world) {
+            self.heroes.push((name, record));
+        }
+    }
+
+    pub(crate) fn query(&self, name: &str, args: &[Value], call: &mut crate::host::LibraryCall<'_, '_>) -> crate::values::Result<()> {
+        use crate::session::Input;
+        let values = call.values();
+        if self.world.is_none() {
+            return Ok(());
+        }
+        if name == "p2d.controller" {
+            let Some(Value::String(id)) = args.first() else { return call.answer(Input::Null) };
+            let label = crate::layout::page::label(values.string(*id)?);
+            let Some((_, h)) = self.heroes.iter().find(|(n, _)| Some(*n) == label) else {
+                return call.answer(Input::Null);
+            };
+            return call.answer(Input::Record(&[
+                ("x", Input::Double(h.position[0])),
+                ("y", Input::Double(h.position[1])),
+                ("vx", Input::Double(h.velocity[0])),
+                ("vy", Input::Double(h.velocity[1])),
+                ("grounded", Input::Bool(h.grounded)),
+                ("state", Input::Text(h.state)),
+                ("facing", Input::Int(h.facing.into())),
+                ("wall", Input::Int(h.wall)),
+                ("coyote", Input::Double(h.coyote)),
+            ]));
+        }
         let coord = |index| args.get(index).and_then(|&v| values.double(v)).unwrap_or(f64::NAN);
         let layer = match args.get(2) {
             Some(Value::String(id)) => Some(values.string(*id)?),
             _ => None,
         };
-        Ok(self.tile([coord(0), coord(1)], layer).map(|gid| Value::Int(gid.into())))
+        call.answer(Input::Int(self.tile([coord(0), coord(1)], layer).unwrap_or(0).into()))
     }
 
     fn tile(&self, point: [f64; 2], layer: Option<&str>) -> Option<u32> {
@@ -332,7 +363,7 @@ mod tests {
     use crate::display::Scene;
 
     #[test]
-    fn tile_queries_follow_the_first_world_and_mask_flip_bits() {
+    fn game_queries_follow_the_first_world_and_mask_flip_bits() {
         let layer = |name: &str, collides, gid| TileLayer {
             name: name.into(),
             width: 1,
@@ -354,7 +385,7 @@ mod tests {
             scale: 2.,
             draw: None,
         });
-        let mut queries = TileQueries::default();
+        let mut queries = GameQueries::default();
         let frame = Frame { x: 40., y: 20., width: 16., height: 8. };
         let world = crate::identity::InstanceId(1);
         queries.begin(world, frame);

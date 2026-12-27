@@ -81,7 +81,7 @@ pub(crate) use motion::Movers;
 pub(crate) use list::Reach;
 pub use list::{Display, DisplayLayer, Grid, Op};
 pub use paint::{Paint, Pose};
-pub(crate) use scene::game_art::TileQueries;
+pub(crate) use scene::game_art::GameQueries;
 pub use scene::{
     Command, Effect, GradientShape, Scene, SceneGradient, Shell, Step, Stroke,
 };

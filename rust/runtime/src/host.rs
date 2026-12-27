@@ -169,11 +169,11 @@ pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
     (binding.kind == Kind::Action).then_some((binding.min_arguments, binding.max_arguments))
 }
 
-pub(crate) type TileLink = std::sync::Arc<std::sync::Mutex<crate::display::TileQueries>>;
+pub(crate) type GameLink = std::sync::Arc<std::sync::Mutex<crate::display::GameQueries>>;
 type SceneLink = std::sync::Weak<dyn SceneHost>;
 
 pub(crate) struct Hosts<'a> {
-    pub(crate) tile_queries: Option<TileLink>,
+    pub(crate) game_queries: Option<GameLink>,
     scene: std::sync::OnceLock<std::sync::Mutex<SceneLink>>,
     functions: Vec<std::ops::Range<usize>>,
     overloads: Vec<Resolved<'a>>,
@@ -206,15 +206,15 @@ impl<'a> Hosts<'a> {
         }
         let mut functions = Vec::with_capacity(document.functions.len());
         let mut overloads = Vec::new();
-        let mut tile_queries = None;
+        let mut game_queries = None;
         for &id in &document.functions {
             let start = overloads.len();
             let name = document
                 .constants
                 .string(id)
                 .ok_or(Error::InvalidReference)?;
-            if name == "p2d.tile" {
-                tile_queries.get_or_insert_with(TileLink::default);
+            if matches!(name, "p2d.tile" | "p2d.controller") {
+                game_queries.get_or_insert_with(GameLink::default);
             }
             if let Some(group) = names.get(name) {
                 overloads.extend(group.iter().map(|&binding| Resolved {
@@ -233,7 +233,7 @@ impl<'a> Hosts<'a> {
         Ok(Self {
             functions,
             overloads,
-            tile_queries,
+            game_queries,
             scene: Default::default(),
             environment: None,
         })
@@ -305,10 +305,11 @@ impl<'a> Hosts<'a> {
             .get(function as usize)
             .and_then(|id| doc.constants.string(*id))
             .ok_or(Error::InvalidReference)?;
-        if name == "p2d.tile" && let Some(link) = &self.tile_queries {
-            let values = Values { constants: &doc.constants, arena };
-            if let Some(tile) = link.lock().map_err(|_| Error::PageFault)?.query(values, args)? {
-                return Ok(tile);
+        if matches!(name, "p2d.tile" | "p2d.controller") && let Some(link) = &self.game_queries {
+            let mut call = LibraryCall::new(&doc.constants, arena);
+            link.lock().map_err(|_| Error::PageFault)?.query(name, args, &mut call)?;
+            if let Some(answer) = call.taken() {
+                return Ok(answer);
             }
         }
         if name.starts_with("g3d.") && let Some(scene) = self.scene()?
