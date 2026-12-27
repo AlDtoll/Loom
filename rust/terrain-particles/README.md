@@ -30,6 +30,18 @@ For a tree with the terrain bridge, the benchmark driver comes from that tree so
 
 Run `python3 rust/terrain-particles/compare.py --replay <file>` to repeat the comparison without compiling Swift. Regenerate the reference when the Swift code, test cases, platform or math library changes. Both drivers must use the same domain selection. The comparison checks the order, lengths and bits of the fields. It has no floating-point tolerance.
 
+### Differences on the Mac
+
+With Loom's own SIMD types, as Swift used them on Linux and Windows, one of 4.5 million words differs, in its last bit (`particles.limit.cards.centre.z[3049]`). With Apple's `simd` more words differ, because it rounds a few operations differently. This is expected on a Mac. Both results drawn with `rust/raster-3d` at 2880×1800, rigs as a small box on each joint:
+
+| Part | Words that differ | Largest difference | Pixels that differ |
+| --- | ---: | ---: | ---: |
+| Terrain | 49 of 1,435,633 | the last bit | 3 of 19.4 million, by 1 of 255 |
+| Particles | 6,723 of 593,413 | 0.0000005 | 2 of 30.7 million |
+| Rigs | 7,889 of 32,461 | 0.001 | 1,079 of 3.4 million, on edges |
+| Smoke | 2 of 74 | the sign of zero | not drawn |
+| Primitives and rules | 0 | | |
+
 ## Edge cases
 
 - A successful direct `Heights::rebuild` invalidates the last update's center and timestamp. Swift can reuse the old metadata after a manual rebuild and leave the grid at the wrong position. A failed rebuild preserves the previous grid.
