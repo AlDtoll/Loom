@@ -453,6 +453,50 @@ impl Turn<'_, '_> {
         .eval(expr, locals)
     }
 
+    fn eval_prefix(
+        &mut self,
+        expr: ExprId,
+        locals: &[Value],
+        stop: usize,
+        held: &mut [Value; 4],
+    ) -> Result<usize> {
+        let mut machine = Machine {
+            hosts: self.hosts,
+            document: self.doc,
+            arena: &mut self.state.arena,
+            trust: self.trust,
+            slots: &self.state.slots,
+            budget: &mut self.budget,
+            reads: &mut self.state.reads,
+            stack: &mut self.state.stack,
+        };
+        machine.eval_prefix(expr, locals, stop)?;
+        let count = machine.stack.len().min(held.len());
+        held[..count].copy_from_slice(&machine.stack[..count]);
+        machine.stack.clear();
+        Ok(count)
+    }
+
+    fn eval_resume(
+        &mut self,
+        expr: ExprId,
+        locals: &[Value],
+        start: usize,
+        held: &[Value],
+    ) -> Result<Value> {
+        Machine {
+            hosts: self.hosts,
+            document: self.doc,
+            arena: &mut self.state.arena,
+            trust: self.trust,
+            slots: &self.state.slots,
+            budget: &mut self.budget,
+            reads: &mut self.state.reads,
+            stack: &mut self.state.stack,
+        }
+        .eval_resume(expr, locals, start, held)
+    }
+
     fn arguments(&mut self, range: TableRange, locals: &[Value]) -> Result<Vec<Value>> {
         let args = range
             .slice(&self.doc.program.arguments)
