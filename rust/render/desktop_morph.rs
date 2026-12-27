@@ -20,9 +20,59 @@ pub(super) struct Labels {
     pieces: Vec<TextPiece>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Start {
+    x: f64,
+    y: f64,
+    scale: f64,
+    opacity: f64,
+}
+
+impl Start {
+    const REST: Self = Self {
+        x: 0.,
+        y: 0.,
+        scale: 1.,
+        opacity: 1.,
+    };
+
+    fn removed(self, sx: f64, sy: f64, travel: f64, fade: f64) -> Self {
+        Self {
+            x: sx + self.x,
+            y: sy + self.y - 2. * travel,
+            scale: self.scale + (0.82 - self.scale) * travel,
+            opacity: self.opacity * (1. - fade),
+        }
+    }
+
+    fn moved(self, dx: f64, dy: f64, t: f64, fade: f64, ghost: bool) -> Self {
+        Self {
+            x: (dx + self.x) * (1. - t),
+            y: (dy + self.y) * (1. - t),
+            scale: self.scale + (1. - self.scale) * t,
+            opacity: if ghost {
+                fade
+            } else {
+                self.opacity + (1. - self.opacity) * fade
+            },
+        }
+    }
+
+    fn ghost(self, sx: f64, sy: f64, dx: f64, dy: f64, t: f64, fade: f64) -> Self {
+        Self {
+            x: sx - dx * t + self.x * (1. - t),
+            y: sy - dy * t + self.y * (1. - t),
+            scale: self.scale + (1. - self.scale) * t,
+            opacity: self.opacity * (1. - fade),
+        }
+    }
+}
+
 struct Label {
     source: Option<Run>,
     target: Run,
+    starts: Vec<Start>,
+    shown: Vec<Start>,
 }
 
 struct Run {
@@ -175,26 +225,36 @@ impl Labels {
             ranges,
             color: face.color,
         };
-        let source = self.previous.remove(&key).and_then(|last| {
-            if sample.is_none() {
-                None
-            } else if last.target.value != target.value {
-                Some(last.target)
-            } else {
-                last.source
+        let (source, starts) = match self.previous.remove(&key) {
+            Some(last) if sample.is_some() => {
+                if last.target.value != target.value {
+                    (Some(last.target), last.shown)
+                } else {
+                    (last.source, last.starts)
+                }
             }
-        });
+            _ => (None, Vec::new()),
+        };
+        let mut shown = Vec::new();
         if let (Some(old), Some(timing)) = (&source, sample)
             && !old.ranges.is_empty()
             && !target.ranges.is_empty()
         {
-            self.draw(old, &target, timing, output)?;
+            shown = self.draw(old, &target, &starts, timing, output)?;
         } else {
             for &line in &target.lines {
                 output.line(line)?;
             }
         }
-        self.current.insert(key, Label { source, target });
+        self.current.insert(
+            key,
+            Label {
+                source,
+                target,
+                starts,
+                shown,
+            },
+        );
         Ok(())
     }
 
@@ -202,9 +262,10 @@ impl Labels {
         &mut self,
         old: &Run,
         new: &Run,
+        starts: &[Start],
         timing: TextMorph,
         output: &mut TextOutput<'_>,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<Start>, Error> {
         let lines = old.lines.len().max(new.lines.len());
         let mut sx = new.frame.x - old.frame.x;
         let mut sy = new.frame.y - old.frame.y;
@@ -232,10 +293,11 @@ impl Labels {
                     output.line(line)?;
                 }
             }
-            return Ok(());
+            return Ok(Vec::new());
         }
         let a = old.glyphs()?;
         let b = new.glyphs()?;
+        let starts = if starts.len() == a.len() { starts } else { &[] };
         let hits = loom_render::text_pairs::pairs(
             &old.value,
             &Run::bytes(&a),
@@ -243,48 +305,92 @@ impl Labels {
             &Run::bytes(&b),
         );
         let mut taken = vec![false; b.len()];
-        for (g, hit) in a.iter().zip(&hits) {
+        let mut shown = vec![Start::REST; b.len()];
+        for (i, (g, hit)) in a.iter().zip(&hits).enumerate() {
             if hit.is_none() {
+                let known = starts.get(i).copied().unwrap_or(Start::REST);
                 let pose = timing.pose(false, g.line, lines);
-                g.draw(old, output, sx, sy + pose.y, pose.scale, pose.opacity)?;
+                let step = known.removed(sx, sy, -pose.y / 2., 1. - pose.opacity);
+                g.draw(old, output, step.x, step.y, step.scale, step.opacity)?;
             }
         }
         let t = timing.movement();
-        for (g, hit) in a.iter().zip(&hits) {
+        let fade = timing.crossfade();
+        for (i, (g, hit)) in a.iter().zip(&hits).enumerate() {
             let Some(index) = *hit else { continue };
             let h = &b[index];
             taken[index] = true;
+            let known = starts.get(i).copied().unwrap_or(Start::REST);
             let dx = g.x + sx - h.x;
             let dy = g.y + sy - h.y;
             let ghost = old.color != new.color
                 || (g.width - h.width).abs() > 0.01
                 || ((g.center_y - g.y) - (h.center_y - h.y)).abs() > 0.01;
             if ghost {
+                let old_step = known.ghost(sx, sy, dx, dy, t, fade);
                 g.draw(
                     old,
                     output,
-                    sx - dx * t,
-                    sy - dy * t,
-                    1.,
-                    1. - timing.crossfade(),
+                    old_step.x,
+                    old_step.y,
+                    old_step.scale,
+                    old_step.opacity,
                 )?;
             }
-            h.draw(
-                new,
-                output,
-                dx * (1. - t),
-                dy * (1. - t),
-                1.,
-                if ghost { timing.crossfade() } else { 1. },
-            )?;
+            let step = known.moved(dx, dy, t, fade, ghost);
+            h.draw(new, output, step.x, step.y, step.scale, step.opacity)?;
+            if step.opacity > 0. {
+                shown[index] = step;
+            }
         }
-        for (g, matched) in b.iter().zip(taken) {
+        for (index, (g, matched)) in b.iter().zip(taken).enumerate() {
             if !matched {
                 let pose = timing.pose(true, g.line, lines);
                 g.draw(new, output, 0., pose.y, pose.scale, pose.opacity)?;
+                if pose.opacity > 0. {
+                    shown[index] = Start {
+                        x: 0.,
+                        y: pose.y,
+                        scale: pose.scale,
+                        opacity: pose.opacity,
+                    };
+                }
             }
         }
         self.pieces.extend(a.into_iter().chain(b).map(|g| g.piece));
-        Ok(())
+        Ok(shown)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Start;
+
+    #[test]
+    fn interrupted_morph_keeps_in_flight_glyph_offset_and_fade() {
+        let first = Start::REST.moved(0.32, 0., 0., 0., false);
+        assert!((first.x - 0.32).abs() < 1e-12);
+        let interrupted = first.moved(-0.32, 0., 0., 0., false);
+        assert!(interrupted.x.abs() < 1e-12);
+        assert_eq!(interrupted.scale, 1.);
+        assert_eq!(interrupted.opacity, 1.);
+
+        let mid = Start {
+            x: 4.,
+            y: -1.,
+            scale: 0.94,
+            opacity: 0.5,
+        };
+        let leaving = mid.removed(1., 2., 0.5, 0.25);
+        assert!((leaving.x - 5.).abs() < 1e-12);
+        assert!((leaving.y - 0.).abs() < 1e-12);
+        assert!((leaving.scale - 0.88).abs() < 1e-12);
+        assert!((leaving.opacity - 0.375).abs() < 1e-12);
+
+        let ghost = mid.ghost(1., 2., 3., -2., 0.5, 0.4);
+        assert!((ghost.x - 1.5).abs() < 1e-12);
+        assert!((ghost.y - 2.5).abs() < 1e-12);
+        assert!((ghost.scale - 0.97).abs() < 1e-12);
+        assert!((ghost.opacity - 0.3).abs() < 1e-12);
     }
 }
