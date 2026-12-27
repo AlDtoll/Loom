@@ -56,6 +56,7 @@ pub(super) struct Source {
     id: u64,
     items: Range<usize>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
+    matched: Vec<(Range<usize>, u32)>,
     saved: Option<Rc<Recorded>>,
 }
 
@@ -90,6 +91,12 @@ pub(super) fn walk(
             }
             cuts.extend([range.start, range.end]);
         }
+        for (range, _) in &source.matched {
+            if range.start < source.start || range.end > source.end || range.is_empty() {
+                return Err(Error::Group);
+            }
+            cuts.extend([range.start, range.end]);
+        }
     }
     if ghosts.is_some() {
         let places = scene.exits.samples.iter().filter(|sample| sample.scope == Some(scope.start));
@@ -119,8 +126,12 @@ pub(super) fn walk(
         for (range, track) in &source.fades {
             fades.push((item(range.start)?..item(range.end)?, track.clone()));
         }
+        let mut matched = Vec::with_capacity(source.matched.len());
+        for &(ref range, element) in &source.matched {
+            matched.push((item(range.start)?..item(range.end)?, element));
+        }
         let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
-        batch.sources.push(Source { lenses, joined, id: source.id, items: start..end, fades, saved: None });
+        batch.sources.push(Source { lenses, joined, id: source.id, items: start..end, fades, matched, saved: None });
     }
     Ok(())
 }
@@ -173,6 +184,9 @@ pub(super) fn preserve(sources: &mut [Source]) {
         source.items = range;
         for (fade, _) in &mut source.fades {
             *fade = shift(fade.start)..shift(fade.end);
+        }
+        for (span, _) in &mut source.matched {
+            *span = shift(span.start)..shift(span.end);
         }
         for (at, _) in &mut source.lenses {
             *at = shift(*at);
@@ -311,8 +325,19 @@ impl Groups {
                         if scales && seen.is_none() {
                             return Ok(());
                         }
+                        let has_skipped = !scene.exits.skipped.is_empty()
+                            && !source.matched.is_empty()
+                            && scene.exits.skipped.iter().any(|&(id, _)| id == sample.id);
                         let mut fades = source.fades.iter().peekable();
                         for (index, item) in source.items.clone().zip(items) {
+                            if has_skipped
+                                && source.matched.iter().any(|(span, element)| {
+                                    span.contains(&index)
+                                        && scene.exits.skipped.contains(&(sample.id, *element))
+                                })
+                            {
+                                continue;
+                            }
                             let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
                             if let Some((factor, center)) = zoom {
                                 rescale(&mut shape, factor, center);
@@ -675,12 +700,14 @@ mod tests {
             id: 7,
             items: 0..1,
             fades: Vec::new(),
+            matched: vec![(0..1, 42)],
             saved: None,
         }];
         preserve(&mut sources);
         STAGE.with_borrow_mut(|s| s.frame.items.clear());
         let saved = sources[0].saved.as_ref().unwrap();
         assert_eq!(sources[0].items, 0..1);
+        assert_eq!(sources[0].matched, vec![(0..1, 42)]);
         assert_eq!(saved.items.len(), 1);
         reset();
     }
