@@ -138,7 +138,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     switch (event) {
         case 0: {
             BOOL mask = s->kind == 18;
-            if (!mask && s->kind != LoomMacResourceShader && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
+            if (!mask && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             CALayer *content = !mask && display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
             if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {

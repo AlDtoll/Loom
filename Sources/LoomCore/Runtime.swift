@@ -1415,6 +1415,13 @@ public final class LoomRuntime {
             hostEnvironment?.imageSizes = imageSizes
         }
     }
+    package func answer(function name: String, _ args: [Value]) -> Value? {
+        document.functions.firstIndex(of: name).map { (hostEnvironment ?? environment)?.host(Int32($0), args) ?? .null }
+    }
+    package func answer(builtin code: UInt8, _ args: [Value]) -> Value? {
+        Builtin(rawValue: code).map { VM.call($0, args, hostEnvironment ?? environment) }
+    }
+    package func functions(named name: String) -> [LoomFunction] { libraries?.functions(named: name) ?? [] }
     package func imageSizeValue(_ name: String) -> Value { VM.imageSizeValue(imageSizes?(name)) }
 
     public private(set) lazy var readsImageSizes: Bool = document.exprs.contains { expr in
