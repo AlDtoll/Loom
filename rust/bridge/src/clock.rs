@@ -354,7 +354,7 @@ mod tests {
         assert!(step_of(handle, &[COMMIT, 0f64.to_bits(), 1, id, 0], 1, 1).is_none());
         assert!(step_of(handle, &[COMMIT, 0f64.to_bits(), u64::MAX], 1, 0).is_none());
         assert!(raw(handle, &[COMMIT, 0f64.to_bits(), 0], 3).is_none());
-        assert!(step_of(handle + 1, &[COMMIT, 0f64.to_bits(), 0], 1, 0).is_none());
+        assert!(step_of(u64::MAX, &[COMMIT, 0f64.to_bits(), 0], 1, 0).is_none());
         let again = step_of(handle, &[COMMIT, 0f64.to_bits(), 0], 1, 0).unwrap();
         assert_eq!(&again[..4], &[0, 0, 0, 0]);
         let gone = step_of(handle, &[REMOVE, id], 1, 0).unwrap();
