@@ -110,7 +110,7 @@ impl PageLayout {
     fn exit_owner(&self, mut e: u32, host: Host) -> Option<u32> {
         let mut owner = None;
         while e != NIL && host.is_none_or(|(stop, _)| stop != e) {
-            if self.entrances.styles.contains_key(&e) {
+            if self.entrances.has_style(e) {
                 owner = Some(e);
             }
             e = self.layout.tree.n(e).parent;

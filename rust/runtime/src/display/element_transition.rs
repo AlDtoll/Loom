@@ -23,6 +23,7 @@ pub(crate) struct Entrances {
     screen: Option<(InstanceId, Size, Grid)>,
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
+    styled: Vec<u64>,
     time: f64,
     pub(crate) update_duration: f64,
     active: Map<u32, Moving>,
@@ -33,18 +34,26 @@ impl Entrances {
         self.screen.is_some()
     }
 
-    pub(crate) fn style(&mut self, e: u32, text: &str) {
-        if text.is_empty() {
-            if !self.styles.is_empty() {
-                self.styles.remove(&e);
-            }
-            return;
+    fn has_style(&self, e: u32) -> bool {
+        self.styled.get(e as usize / 64).is_some_and(|word| word & (1 << (e % 64)) != 0)
+    }
+
+    fn remove_style(&mut self, e: u32) {
+        if self.has_style(e) {
+            self.styled[e as usize / 64] &= !(1 << (e % 64));
+            self.styles.remove(&e);
         }
-        if !matches!(text, "fade" | "opacity") && sides(text).1.is_none() {
-            if !self.styles.is_empty() {
-                self.styles.remove(&e);
-            }
+    }
+
+    pub(crate) fn style(&mut self, e: u32, text: &str) {
+        if text.is_empty() || (!matches!(text, "fade" | "opacity") && sides(text).1.is_none()) {
+            self.remove_style(e);
         } else if self.styles.get(&e).is_none_or(|old| old.as_ref() != text) {
+            let word = e as usize / 64;
+            if word >= self.styled.len() {
+                self.styled.resize(word + 1, 0);
+            }
+            self.styled[word] |= 1 << (e % 64);
             self.styles.insert(e, text.into());
         }
     }
@@ -67,9 +76,7 @@ impl Entrances {
     }
 
     pub(crate) fn forget(&mut self, e: u32) {
-        if !self.styles.is_empty() {
-            self.styles.remove(&e);
-        }
+        self.remove_style(e);
         if !self.realized.is_empty() {
             self.realized.remove(&e);
         }
@@ -256,5 +263,25 @@ impl PageLayout {
             sinks,
             lifts,
         })
+    }
+}
+
+#[test]
+fn exit_style_membership_follows_reused_elements() {
+    let mut entrances = Entrances::default();
+    for e in [64, 0, 63, 257, 127] {
+        entrances.style(e, "fade");
+        assert!(entrances.has_style(e));
+        entrances.style(e, "opacity");
+        assert!(entrances.has_style(e));
+    }
+    entrances.forget(64);
+    entrances.style(0, "");
+    entrances.style(257, "none");
+    assert!(entrances.has_style(257));
+    entrances.style(257, "grow");
+    for e in 0..=320 {
+        assert_eq!(entrances.has_style(e), matches!(e, 63 | 127));
+        assert_eq!(entrances.has_style(e), entrances.styles.contains_key(&e));
     }
 }
