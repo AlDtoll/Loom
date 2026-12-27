@@ -1843,8 +1843,7 @@ impl Painter<'_> {
                     let layer = self.layer(command.element, command.instance, frame);
                     if batch.retrying {
                         batch.retried_media.push(layer);
-                    }
-                    if batch.swap_depth > 0
+                    } else if batch.swap_depth > 0
                         && let Some(source) = self.frame.resources.media_source(&layer)
                     {
                         batch.swap_media.push(source);
