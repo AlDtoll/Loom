@@ -172,7 +172,7 @@ final class LoomRustPage {
         let theme: Int
         let isDark: Bool
         let locale: String
-        let wallpaper: String
+        let wallpaper: Value
     }
 
     private struct Drawn {
@@ -362,6 +362,7 @@ final class LoomRustPage {
             return layer
         }
         let renderer = Renderer(theme: view.renderer.theme, root: layer)
+        renderer.isPiece = true
         renderer.scale = view.renderer.scale
         renderer.textSystem = view.textSystem
         renderer.images = view.renderer.images
@@ -394,9 +395,9 @@ final class LoomRustPage {
         return renderer.root
     }
 
-    private func wallpaper() -> (value: Value, key: String) {
+    private func wallpaper() -> Value {
         let current = view.renderer.theme.currentWallpaper
-        guard let mode = current.mode else { return (.null, "") }
+        guard let mode = current.mode else { return .null }
         let parts: (kind: Int, colors: [LoomColor], intensity: CGFloat, rotation: CGFloat, size: CGSize)
         switch mode {
         case let .color(color): parts = (0, [color], 50, 0, .zero)
@@ -404,9 +405,8 @@ final class LoomRustPage {
         case let .pattern(_, size, colors, intensity, rotation): parts = (2, colors, intensity, rotation, size)
         }
         let colors = parts.colors.map { Value.list((LoomTheme.srgbComponents($0) ?? [0, 0, 0, 1]).map { .double(min(1, max(0, $0))) }) }
-        let value = Value.list([.int(parts.kind), .int(current.phase), .double(Double(parts.rotation)), .double(Double(parts.intensity)),
+        return .list([.int(parts.kind), .int(current.phase), .double(Double(parts.rotation)), .double(Double(parts.intensity)),
                                 .double(Double(parts.size.width)), .double(Double(parts.size.height)), .list(colors)])
-        return (value, String(describing: value))
     }
 
     private func surfaceValues() -> [Value] {
@@ -440,7 +440,7 @@ final class LoomRustPage {
         packet.value(.list(bindings))
         packet.value(.list(sent.enumerated().map { .list([.int($0.offset), $0.element]) }))
         packet.value(.record(colors))
-        packet.value(wallpaper().value)
+        packet.value(wallpaper())
         let answer = LoomRustOpenPage(document, document.count, UInt32(view.trust.rawValue), packet.bytes, packet.bytes.count, host, LoomRustPage.ask)
         page = LoomRustHandle(answer)
         return page != nil
@@ -704,9 +704,17 @@ final class LoomRustPage {
             if waiting == nil { showAfterCommit() }
             waiting = (reason, swift + (waiting?.swift ?? 0))
             root.setNeedsLayout()
+        } else if isLive, reason == .update || reason == .motion, view.window == nil {
+            waiting = (reason, swift + (waiting?.swift ?? 0))
         } else {
             show(reason, swift: swift)
         }
+    }
+
+    func enterWindow() {
+        guard let waiting else { return }
+        self.waiting = nil
+        sync(waiting.reason, swift: waiting.swift)
     }
 
     private func showAfterCommit() {
@@ -773,7 +781,7 @@ final class LoomRustPage {
     private func present() {
         let runtime = view.runtime
         let theme = view.renderer.theme
-        let next = Opening(document: ObjectIdentifier(runtime), theme: theme.identity, isDark: theme.isDark, locale: runtime.environment?.localized("Language.Name") ?? "", wallpaper: wallpaper().key)
+        let next = Opening(document: ObjectIdentifier(runtime), theme: theme.identity, isDark: theme.isDark, locale: runtime.environment?.localized("Language.Name") ?? "", wallpaper: wallpaper())
         reason = nil
         remeasureMedia()
         var elements: [Int32: [Element]]?

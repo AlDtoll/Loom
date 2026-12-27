@@ -5552,6 +5552,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window { LoomWindowScale.shared.attach(self, to: window) }
+        #if DEBUG
+        if window != nil { rustPage?.enterWindow() }
+        #endif
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         if let window { LoomGPUIHost.attach(window) }
         #endif
