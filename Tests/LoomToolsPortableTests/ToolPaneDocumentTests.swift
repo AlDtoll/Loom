@@ -17,9 +17,7 @@ final class ToolPaneDocumentTests: XCTestCase {
         func button(_ id: String) -> Element? {
             for (name, value) in pane.values { view.set(name, value) }
             _ = view.flush()
-            var found: Element?
-            view.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-            return found
+            return LoomInputLookup.element(id: id, in: view.root)
         }
         func tap(_ id: String) throws {
             let element = button(id)
