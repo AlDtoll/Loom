@@ -212,7 +212,6 @@ pub struct Effects {
     pub replicas: Option<Replicas>,
     pub morphology: Option<super::Morphology>,
     pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
-    pub one_sided: bool,
     pub(crate) pointer_color: Option<Ink>,
     pub(super) glass_group: Option<f64>,
     pub glass: Option<super::GlassStyle>,
