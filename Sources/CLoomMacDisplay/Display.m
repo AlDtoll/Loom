@@ -53,28 +53,64 @@ static CGPathRef shape(CGRect box, const double corners[4], CGFloat inset) {
     CGFloat x = CGRectGetMinX(box), y = CGRectGetMinY(box), r = CGRectGetMaxX(box), b = CGRectGetMaxY(box);
     CGMutablePathRef path = CGPathCreateMutable();
     if (CGRectIsEmpty(box)) return path;
-    CGPathMoveToPoint(path, NULL, x + MAX(0,corners[0]-inset), y);
-    CGPathAddArcToPoint(path,NULL,r,y,r,b,MAX(0,corners[1]-inset));
-    CGPathAddArcToPoint(path,NULL,r,b,x,b,MAX(0,corners[2]-inset));
-    CGPathAddArcToPoint(path,NULL,x,b,x,y,MAX(0,corners[3]-inset));
-    CGPathAddArcToPoint(path,NULL,x,y,r,y,MAX(0,corners[0]-inset));
+    CGFloat tl = MAX(0, corners[0] - inset), tr = MAX(0, corners[1] - inset);
+    CGFloat br = MAX(0, corners[2] - inset), bl = MAX(0, corners[3] - inset);
+    CGPathMoveToPoint(path, NULL, x + tl, y);
+    CGPathAddLineToPoint(path, NULL, r - tr, y);
+    if (tr > 0) CGPathAddArcToPoint(path, NULL, r, y, r, y + tr, tr);
+    CGPathAddLineToPoint(path, NULL, r, b - br);
+    if (br > 0) CGPathAddArcToPoint(path, NULL, r, b, r - br, b, br);
+    CGPathAddLineToPoint(path, NULL, x + bl, b);
+    if (bl > 0) CGPathAddArcToPoint(path, NULL, x, b, x, b - bl, bl);
+    CGPathAddLineToPoint(path, NULL, x, y + tl);
+    if (tl > 0) CGPathAddArcToPoint(path, NULL, x, y, x + tl, y, tl);
     CGPathCloseSubpath(path);
     return path;
 }
 
+static BOOL uniformCorners(const double radii[4], double *radius, CACornerMask *mask) {
+    double value = 0;
+    CACornerMask bits = 0;
+    static const CACornerMask corner[4] = {
+        kCALayerMinXMinYCorner, kCALayerMaxXMinYCorner,
+        kCALayerMaxXMaxYCorner, kCALayerMinXMaxYCorner
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (radii[i] > 0) {
+            if (value > 0 && radii[i] != value) return NO;
+            value = radii[i];
+            bits |= corner[i];
+        }
+    }
+    *radius = value;
+    *mask = value > 0 ? bits : (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
+    return YES;
+}
+
+static void applyCorners(CALayer *layer, double radius, CACornerMask mask, BOOL smooth) {
+    layer.cornerRadius = radius;
+    layer.maskedCorners = mask;
+    if (@available(macOS 10.15, *)) {
+        layer.cornerCurve = smooth ? kCACornerCurveContinuous : kCACornerCurveCircular;
+    }
+}
+
 static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
-    if (s->radii[0] == s->radii[1] && s->radii[0] == s->radii[2] && s->radii[0] == s->radii[3]) {
+    double radius = 0;
+    CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+    if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
         layer.mask = nil;
-        layer.cornerRadius = s->radii[0];
-        layer.masksToBounds = s->radii[0] > 0;
+        applyCorners(layer, radius, mask, (s->flags & 1) != 0);
+        layer.masksToBounds = radius > 0;
     } else {
-        CAShapeLayer *mask = CAShapeLayer.layer;
-        CGPathRef path = shape(bounds,s->radii,0);
-        mask.frame = bounds;
-        mask.path = path;
+        CAShapeLayer *shapeMask = CAShapeLayer.layer;
+        CGPathRef path = shape(bounds, s->radii, 0);
+        shapeMask.frame = bounds;
+        shapeMask.path = path;
         CGPathRelease(path);
-        layer.cornerRadius = 0;
-        layer.mask = mask;
+        applyCorners(layer, 0, kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner, NO);
+        layer.masksToBounds = NO;
+        layer.mask = shapeMask;
     }
 }
 
@@ -246,7 +282,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     layer.position = frame.origin;
     CGColorRef color = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:s->color[3]].CGColor;
     switch (s->kind) {
-        case 28: case 31:
+        case 28: case 31: {
             layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
             if (s->kind == 31) {
                 BOOL hosted = (s->flags & 4) && display.providesSearchFields;
@@ -255,11 +291,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             } else {
                 layer.backgroundColor = (s->flags & 4) && display.providesSearchFields ? nil : color;
             }
-            layer.cornerRadius = s->radii[0];
-            if (@available(macOS 10.15, *)) {
-                layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
-            }
+            double radius = 0;
+            CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+            uniformCorners(s->radii, &radius, &mask);
+            applyCorners(layer, radius, mask, (s->flags & 1) != 0);
             break;
+        }
         case 1: case 2: {
             CAShapeLayer *ink = (CAShapeLayer *)layer;
             CGPathRef path = shape(bounds,s->radii,s->kind == 2 ? s->args[0]/2 : 0);
@@ -288,24 +325,24 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         case 4: {
-            if (@available(macOS 10.15, *)) {
-                layer.cornerCurve = s->flags & 1 ? kCACornerCurveContinuous : kCACornerCurveCircular;
-            }
             layer.edgeAntialiasingMask = s->flags & 4 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerTopEdge | kCALayerBottomEdge;
             layer.backgroundColor = s->flags & 2 ? color : NULL;
             layer.borderWidth = s->args[0];
             layer.borderColor = s->args[0] > 0 ? [NSColor colorWithSRGBRed:s->args[1] green:s->args[2] blue:s->args[3] alpha:s->args[4]].CGColor : NULL;
-            layer.masksToBounds = YES;
-            if (s->radii[0]==s->radii[1] && s->radii[0]==s->radii[2] && s->radii[0]==s->radii[3]) {
+            double radius = 0;
+            CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+            if (uniformCorners(s->radii, &radius, &mask) && !((s->flags & 8) && radius > 0)) {
                 layer.mask = nil;
-                layer.cornerRadius = s->radii[0];
+                applyCorners(layer, radius, mask, (s->flags & 1) != 0);
+                layer.masksToBounds = YES;
             } else {
-                CAShapeLayer *mask = CAShapeLayer.layer;
-                mask.frame = bounds;
-                CGPathRef path = shape((CGRect){CGPointZero,bounds.size},s->radii,0);
-                mask.path = path; CGPathRelease(path);
-                layer.cornerRadius = 0;
-                layer.mask = mask;
+                CAShapeLayer *shapeMask = CAShapeLayer.layer;
+                shapeMask.frame = bounds;
+                CGPathRef path = shape((CGRect){CGPointZero, bounds.size}, s->radii, 0);
+                shapeMask.path = path; CGPathRelease(path);
+                applyCorners(layer, 0, kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner, NO);
+                layer.masksToBounds = NO;
+                layer.mask = shapeMask;
             }
             break;
         }
@@ -414,7 +451,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         }
         case 23: {
             clipSurface(layer,bounds,s);
-            layer.masksToBounds = YES;
+            if (!layer.mask) layer.masksToBounds = YES;
             NSMutableArray *filters = [NSMutableArray array];
             if (s->args[0] > 0) {
                 CIFilter *blur = [CIFilter filterWithName:@"CIGaussianBlur"];
@@ -455,7 +492,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         }
         case wallpaperPattern: {
             clipSurface(layer,bounds,s);
-            layer.masksToBounds = YES;
+            if (!layer.mask) layer.masksToBounds = YES;
             CALayer *image = display->_prepared[key];
             NSUInteger count = length / (4 * sizeof(double));
             NSMutableArray<CALayer *> *tiles = [NSMutableArray arrayWithCapacity:count];

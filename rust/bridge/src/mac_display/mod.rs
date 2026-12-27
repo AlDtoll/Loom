@@ -251,6 +251,19 @@ fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
     Some(rows)
 }
 
+fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
+    let mut value = 0.;
+    for r in radii {
+        if r > 0. {
+            if value > 0. && r != value {
+                return None;
+            }
+            value = r;
+        }
+    }
+    Some(value)
+}
+
 fn within_instance(
     instances: &[loom_runtime::session::Instance],
     mut child: u32,
@@ -431,6 +444,27 @@ impl Presenter {
                 instance: cmd.instance,
                 ..Node::default()
             };
+            let corner_curve = || -> Option<&str> {
+                let props = item.properties.slice(s.session.properties())?;
+                let value = props
+                    .iter()
+                    .rev()
+                    .find(|p| p.action.is_none() && p.key == 109)?
+                    .value;
+                let Value::Record(record) = value else { return None };
+                let values = s.session.values();
+                let (keys, fields) = values.record(record).ok()?;
+                keys.iter()
+                    .zip(fields)
+                    .find_map(|(&k, &v)| match (values.string(k), v) {
+                        (Ok("curve"), Value::String(id)) => values.string(id).ok(),
+                        _ => None,
+                    })
+            };
+            let path_corners = corner_curve() == Some("path");
+            let native_radius = |shell: Shell| {
+                uniform_radius(shell.radii).filter(|&r| !(path_corners && r > 0.))
+            };
             let box_edges = || -> Option<(bool, bool)> {
                 let props = item.properties.slice(s.session.properties())?;
                 let last = |key| {
@@ -449,7 +483,7 @@ impl Presenter {
                 style.shell(shell);
                 style.flags |= 2 | u32::from(hard) << 2;
                 style.color = color;
-                if shell.radii.iter().all(|&r| r == shell.radii[0])
+                if native_radius(shell).is_some()
                     && let Some(next) = scene.commands.get(edge)
                     && next.instance == cmd.instance
                     && let Step::Border { shell: panel, stroke } = next.step
@@ -463,6 +497,7 @@ impl Presenter {
             let style = &mut node.style;
             style.rect(canvas);
             let mut gradient_clip = None;
+            let mut shape_fill = None;
             let mut end = None;
             match cmd.step {
                 Step::Spark { .. } => continue,
@@ -479,6 +514,9 @@ impl Presenter {
                 Step::Backdrop { shell, filter } => {
                     style.kind = 23;
                     style.shell(shell);
+                    if path_corners {
+                        style.flags |= 8;
+                    }
                     style.args[..3].copy_from_slice(&[
                         filter.blur,
                         filter.saturation,
@@ -555,7 +593,7 @@ impl Presenter {
                             [center[0] + angle.cos() / 2., center[1] + angle.sin() / 2.],
                         ),
                     };
-                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) {
+                    if native_radius(shell).is_some_and(|r| r > 0.) {
                         let (hard, clip) = box_edges()?;
                         if clip {
                             let mut panel = Style::default();
@@ -570,6 +608,9 @@ impl Presenter {
                         style.args[4] = 9.;
                     }
                     style.shell(shell);
+                    if path_corners {
+                        style.flags |= 8;
+                    }
                     style.args[..4].copy_from_slice(&[start[0], start[1], end[0], end[1]]);
                 }
                 Step::Pixels {
@@ -618,8 +659,8 @@ impl Presenter {
                     {
                         continue;
                     }
-                    let uniform = shell.radii.iter().all(|&r| r == shell.radii[0]);
-                    let (hard, clip) = if uniform && shell.radii[0] > 0. {
+                    let native = native_radius(shell);
+                    let (hard, clip) = if native.is_some_and(|r| r > 0.) {
                         box_edges()?
                     } else {
                         (false, false)
@@ -634,9 +675,10 @@ impl Presenter {
                     if clip && item.kind != Kind::SearchField as u8 {
                         clipped_fill(style, shell, color, hard, i + 1);
                     } else {
-                        style.kind = if uniform { 28 } else { 1 };
+                        style.kind = if native.is_some() { 28 } else { 1 };
                         style.shell(shell);
-                        if uniform && item.kind == Kind::SearchField as u8
+                        if native.is_some()
+                            && item.kind == Kind::SearchField as u8
                             && scene.commands.get(i + 1).is_some_and(|next| {
                                 next.instance == cmd.instance
                                     && matches!(next.step, Step::Control { kind: Kind::SearchField, frame } if frame == shell.frame)
@@ -656,7 +698,7 @@ impl Presenter {
                         );
                         return None;
                     }
-                    style.kind = if shell.radii.iter().all(|&r| r == shell.radii[0]) { 31 } else { 2 };
+                    style.kind = if native_radius(shell).is_some() { 31 } else { 2 };
                     style.shell(shell);
                     style.color = stroke.color;
                     style.args[0] = metrics.stroke(stroke.width);
@@ -722,7 +764,18 @@ impl Presenter {
                             style.kind = 4;
                             style.shell(shell);
                             if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
-                                clipped_fill(style, shell, color, hard, stop as usize);
+                                if native_radius(shell).is_some() {
+                                    clipped_fill(style, shell, color, hard, stop as usize);
+                                } else {
+                                    let mut fill = Style::default();
+                                    fill.kind = 1;
+                                    fill.shell(shell);
+                                    fill.color = color;
+                                    shape_fill = Some(fill);
+                                }
+                            }
+                            if path_corners {
+                                style.flags |= 8;
                             }
                         }
                         Effect::Composite(_) => {
@@ -1069,6 +1122,9 @@ impl Presenter {
                     }
                     style.kind = 42;
                     style.shell(shell);
+                    if path_corners {
+                        style.flags |= 8;
+                    }
                     style.args[0] = pattern.opacity;
                     style.args[1] = f64::from(pattern.blends);
                     style.args[2] = f64::from(cmd.element);
@@ -1144,6 +1200,20 @@ impl Presenter {
                 *index += 1;
             } else {
                 owner.children.push(id);
+            }
+            if let Some(fill) = shape_fill {
+                let (fill_key, fill_id) = reserve(node.identity, fill.kind)?;
+                node.children.push(fill_id);
+                tree.keys.insert(fill_key, fill_id);
+                tree.nodes.push((
+                    fill_id,
+                    Node {
+                        identity: node.identity,
+                        instance: node.instance,
+                        style: fill,
+                        ..Node::default()
+                    },
+                ));
             }
             if let Some(end) = end {
                 groups.push((end, tree.nodes.len()));
@@ -1349,4 +1419,14 @@ fn shadow_group_wraps_element_fill_nested_groups_and_children_only() {
     assert_eq!(shadow_group_end(&commands, &instances, 1, commands.len(), 1), 4);
     assert_eq!(shadow_group_end(&commands, &instances, 1, 3, 1), 3);
     assert_eq!(shadow_group_end(&commands, &instances, 4, commands.len(), 1), 4);
+}
+
+#[test]
+fn uniform_radius_accepts_masked_corners_and_rejects_mixed_radii() {
+    assert_eq!(uniform_radius([0.; 4]), Some(0.));
+    assert_eq!(uniform_radius([8.; 4]), Some(8.));
+    assert_eq!(uniform_radius([4., 0., 0., 4.]), Some(4.));
+    assert_eq!(uniform_radius([0., 4., 4., 0.]), Some(4.));
+    assert_eq!(uniform_radius([10., 10., 0., 0.]), Some(10.));
+    assert_eq!(uniform_radius([12., 12., 4., 12.]), None);
 }
