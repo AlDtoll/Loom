@@ -6,6 +6,7 @@ mod backdrop;
 pub use backdrop::{BackdropFilter, Fade};
 pub use effects::Replicas;
 mod chart;
+pub use loom_vectors::path::Path as PathData;
 pub use chart::{ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage};
 mod affine;
 mod flight;

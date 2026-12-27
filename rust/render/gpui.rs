@@ -17,6 +17,8 @@ pub use capture::Capture;
 
 #[path = "runtime_batch.rs"]
 mod runtime_batch;
+#[path = "scene_batch.rs"]
+mod scene_batch;
 
 use loom_render::clip::RoundedRect;
 
@@ -233,7 +235,6 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
 }
 
 struct Batch<'a> {
-    scene_content: bool,
     runtime: Option<RuntimeFrame<'a>>,
     list: DisplayList<'a>,
     effects: bool,
@@ -246,7 +247,6 @@ struct Batch<'a> {
 impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
-            scene_content: false,
             runtime: None,
             list,
             effects,

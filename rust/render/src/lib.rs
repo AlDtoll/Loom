@@ -6,7 +6,8 @@ pub mod geometry;
 pub use loom_runtime::model::{Frame, TableRange};
 pub mod bindings;
 pub mod border;
-mod extent;
+pub use loom_runtime::{display as drawing, layout::tree::Kind};
+pub mod extent;
 pub mod glass;
 pub mod inline;
 pub mod list;
@@ -29,5 +30,5 @@ pub mod scene_drawing;
 pub mod scene_pictures;
 
 mod scene_masks;
-mod scene_content;
+pub mod scene_content;
 mod scene_strokes;

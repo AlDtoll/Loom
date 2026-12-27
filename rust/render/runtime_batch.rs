@@ -11,13 +11,7 @@ pub(super) fn submit(
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
     if let Some(scene) = frame.display.drawing() {
-        let (size, _) = frame.display.surface().ok_or(Error::Surface)?;
-        let viewport = super::Frame { width: size.width, height: size.height, ..Default::default() };
-        let drawing = loom_render::scene_drawing::SceneDrawing::new(scene, viewport, frame.resources, frame.display)?;
-        let mut batch = Batch::new(drawing.list(), effects);
-        batch.runtime = Some(drawing.frame(frame));
-        batch.scene_content = true;
-        return batch.submit();
+        return super::scene_batch::submit(frame, scene, effects);
     }
     let display = frame.display;
     if let Some(clip) = solid_clip {
@@ -66,12 +60,6 @@ fn plain_layers(
     parent: Option<Affine>,
 ) -> Result<(), Error> {
     let display = frame.display;
-    if batch.scene_content && batch.runtime.is_some_and(|root| std::ptr::eq(root.display, display)) {
-        for (offset, layer) in range.slice(&display.layers).ok_or(Error::Index)?.iter().enumerate() {
-            draw(batch, frame, layer, display.ops(range.start as usize + offset), parent_alpha, parent)?;
-        }
-        return Ok(());
-    }
     let layout = frame.resources.layout();
     let pose = |layer: &DisplayLayer| {
         layout.map_or_else(Pose::default, |l| {
@@ -170,7 +158,7 @@ fn plain_layers(
     Ok(())
 }
 
-fn draw(
+pub(super) fn draw(
     batch: &mut Batch<'_>,
     input: RuntimeFrame<'_>,
     layer: &DisplayLayer,
@@ -319,16 +307,20 @@ fn draw(
         let [x, y, w, h] = placement(t.bounds(layer.frame));
         host::loom_clip_push(x, y, w, h);
         batch.hosted_depth += 1;
-        let answer = layers(
-            batch,
-            page,
-            super::TableRange {
-                start: 0,
-                count: page.display.layers.len() as u32,
-            },
-            opacity,
-            Some(origin),
-        );
+        let answer = if let Some(scene) = page.display.drawing() {
+            super::scene_batch::page(batch, page, scene, origin, opacity)
+        } else {
+            layers(
+                batch,
+                page,
+                super::TableRange {
+                    start: 0,
+                    count: page.display.layers.len() as u32,
+                },
+                opacity,
+                Some(origin),
+            )
+        };
         batch.hosted_depth -= 1;
         host::loom_clip_pop();
         answer?;
@@ -336,7 +328,7 @@ fn draw(
     Ok(())
 }
 
-fn drawing(
+pub(super) fn drawing(
     batch: &mut Batch<'_>,
     list: DisplayList<'_>,
     opacity: f64,

@@ -560,6 +560,10 @@ impl PageLayout {
         Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
     }
 
+    pub fn moves(&self, element: u32) -> bool {
+        self.movers.shown(element).is_some()
+    }
+
     pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
         let Some((size, grid)) = display.surface() else { return false };
         into.clear();
