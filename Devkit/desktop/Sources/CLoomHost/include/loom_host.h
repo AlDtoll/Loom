@@ -475,6 +475,9 @@ void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint3
 void loom_host_redraw(void);
 void loom_host_drawing(void);
 void loom_host_page_fallback(const char *_Nonnull page, const char *_Nonnull reason);
+typedef struct { uint32_t id; double width, height; uint64_t ticket; bool is_template; } LoomPageImage;
+typedef LoomPageImage (*LoomPageImageSource)(const char *_Nonnull name, const char *_Nonnull mode, double width, double height, double scale, uint32_t current);
+void loom_host_page_image_source(LoomPageImageSource _Nullable source);
 void loom_host_page_begin(void);
 bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, uint32_t background);
 bool loom_host_page_child(const char *_Nonnull name, uint64_t handle);
