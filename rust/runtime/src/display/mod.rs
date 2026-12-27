@@ -33,6 +33,7 @@ pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
 pub(crate) use scene::sprite::Note as SpriteNote;
+mod linear_bar;
 mod slider;
 mod segments;
 pub use segments::SegmentTitles;

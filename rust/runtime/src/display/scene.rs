@@ -1348,8 +1348,8 @@ impl PageLayout {
             let place = pen.toggle_position(self.identity(e), toggle.on, self.movers.loops());
             return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
         }
-        if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider) {
-            return slider.draw(super::list::inset(frame, self.insets(e)), grid, paint, &self.theme, pen);
+        if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider.as_ref()) {
+            return slider.draw(frame, self.insets(e), grid, paint, &self.theme, pen);
         }
         if kind == Kind::CodeField {
             let count = self.layout.tree.style(e).columns.max(1);
