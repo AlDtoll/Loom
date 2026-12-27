@@ -48,6 +48,7 @@ pub struct Stroke {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Effect {
     Transform(Affine),
+    Project { matrix: u32, anchor: [f64; 2] },
     Replicate { copies: super::Replicas, frame: Frame },
     Mix(Mixing),
     Opacity(f64),
@@ -81,6 +82,7 @@ pub struct Command {
 pub struct Scene {
     pub commands: Vec<Command>,
     pub masks: Vec<MaskOperand>,
+    pub matrices: Vec<loom_motion::transforms::Matrix>,
     pub paths: Vec<Arc<str>>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub gradients: Vec<SceneGradient>,
@@ -116,6 +118,7 @@ impl Scene {
         self.paths.clear();
         self.glass.clear();
         self.masks.clear();
+        self.matrices.clear();
         self.gradients.clear();
         self.stops.clear();
         self.dashes.clear();
@@ -165,6 +168,11 @@ impl Pen<'_> {
             }
         }
     }
+}
+
+fn all_source() -> Frame {
+    let extent = f64::from(f32::MAX);
+    Frame { x: -extent, y: -extent, width: 2. * extent, height: 2. * extent }
 }
 
 fn faded(mut color: Rgba, by: f64) -> Rgba {
@@ -516,6 +524,15 @@ impl Traversal<'_> {
             }
             pen.open(Effect::Transform(pose));
         }
+        if let Some(matrix) = effects.and_then(|fx| fx.matrix.as_deref()) {
+            let mirrored = self.layout.tree.n(e).has(bit::RTL);
+            let unit = effects.and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(mirrored));
+            let anchor = [frame.x + unit[0] * frame.width, frame.y + unit[1] * frame.height];
+            let index = pen.into.matrices.len() as u32;
+            pen.into.matrices.push(*matrix);
+            pen.open(Effect::Project { matrix: index, anchor });
+            clip = all_source();
+        }
         let shell = self.shell(e, kind, &paint, effects, shown.map(|shown| shown.radii), frame);
         let mut stencil = None;
         if !transparent {
@@ -562,8 +579,7 @@ impl Traversal<'_> {
         if !leaf && !empty(next) {
             if let Some(copies) = effects.and_then(|e| e.replicas).filter(|r| r.count > 1) {
                 pen.open(Effect::Replicate { copies, frame });
-                let extent = f64::from(f32::MAX);
-                next = Frame { x: -extent, y: -extent, width: 2. * extent, height: 2. * extent };
+                next = all_source();
             }
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };

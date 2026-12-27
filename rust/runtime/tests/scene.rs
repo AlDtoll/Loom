@@ -339,3 +339,28 @@ fn ink_replay_keeps_the_whole_stencil_and_rejects_crossing_groups() {
     scene.commands.clear();
     assert!(plan.replay(&scene,bounds).unwrap().is_empty());
 }
+
+#[test]
+fn projective_groups_preserve_affine_columns_perspective_and_the_pivot() {
+    let bytes = hex_bytes(include_str!("fixtures/surface-matrix.txt"));
+    let mut page = Page::open(&bytes);
+    fn matrix(page: &Page<'_>) -> ([f64;16], [f64;2]) {
+        page.groups().into_iter().find_map(|(_, effect, _)| match effect {
+            Effect::Project{matrix,anchor}=>Some((page.scene.matrices[matrix as usize].0,anchor)), _=>None
+        }).unwrap()
+    }
+    let (m, anchor) = matrix(&page);
+    assert_eq!(m,[1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,0.,12.,0.,1.]);
+    assert!(anchor.iter().all(|p| p.is_finite()));
+    let full = [1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,-0.002,8.,9.,10.,1.];
+    page.set(0,Input::Record(&[("matrix", Input::List(&full.map(Input::Double)))]));
+    assert_eq!(matrix(&page),(full,anchor));
+    page.set(0,Input::List(&[]));
+    assert!(page.scene.matrices.is_empty());
+    page.set(1,Input::Double(90.));
+    let (m,still)=matrix(&page);
+    assert_eq!(still,anchor);
+    assert!((m[6]-1.).abs()<1e-12);
+    assert!((m[7]+1./400.).abs()<1e-12);
+    assert_eq!(m[15],1.);
+}

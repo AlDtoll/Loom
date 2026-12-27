@@ -184,6 +184,7 @@ pub struct Effects {
     pub anchor: Option<Anchor>,
     pub backdrop: Option<BackdropFilter>,
     pub replicas: Option<Replicas>,
+    pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
     pub missing: u16,
@@ -351,6 +352,43 @@ fn gradient(fields: &Fields<'_>, theme: &mut Theme) -> Result<Option<Shades>> {
     let mut stops: Vec<_> = places.into_iter().zip(inks).collect();
     stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     Ok(Some(Shades { shape, stops }))
+}
+
+fn surface_matrix(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
+    use loom_motion::transforms::{Affine, Matrix};
+    let list = match fields.record {
+        Value::List(range) => fields.values.list(range)?,
+        Value::Record(_) => match fields.find("matrix")?.or(fields.find("value")?) {
+            Some(Value::List(range)) => fields.values.list(range)?,
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    let number = |i| fields.values.double(list[i]).unwrap_or(0.);
+    Ok(match list.len() {
+        6 => Some(Matrix::affine(Affine(std::array::from_fn(number)))),
+        16 => Some(Matrix(std::array::from_fn(number))),
+        _ => None,
+    })
+}
+
+fn rotation_3d(fields: &Fields<'_>) -> Result<Option<loom_motion::transforms::Matrix>> {
+    use loom_motion::transforms::Matrix;
+    let raw = fields.find("value")?.or(fields.find("angle")?).unwrap_or(fields.record);
+    let Some(angle) = fields.values.double(raw).filter(|n| n.is_finite() && *n != 0.) else {
+        return Ok(None);
+    };
+    let mut axis = [0.; 3];
+    let name = fields.input("axis")?;
+    let name = name.text().unwrap_or("y");
+    let i = if name.eq_ignore_ascii_case("x") { 0 } else if name.eq_ignore_ascii_case("z") { 2 } else { 1 };
+    axis[i] = angle;
+    let distance = fields.find("perspective")?.and_then(|v| fields.values.double(v)).unwrap_or(500.);
+    let mut matrix = Matrix::IDENTITY;
+    if distance.is_normal() && distance > 0. {
+        matrix.0[11] = -1. / distance;
+    }
+    Ok(Some(matrix.rotated(angle.abs() / 180. * std::f64::consts::PI, axis)))
 }
 
 fn corners(fields: &Fields<'_>, radius: f64) -> Result<Option<Corners>> {
@@ -659,6 +697,8 @@ impl Effects {
     ) -> Result<Option<Self>> {
         let mut found = Self::default();
         let (mut plain, mut radius) = (0.0, 0.0);
+        let mut matrix = None;
+        let mut spin = None;
         let mut bends = None;
         let mut scrub = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
@@ -783,9 +823,9 @@ impl Effects {
                     found.anchor = Some(anchor(&fields, value)?);
                 }
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
-                key::ROTATION_3D
-                | key::PARTICLES
-                | key::TRANSFORM
+                key::ROTATION_3D => spin = rotation_3d(&fields)?,
+                key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
+                key::TRANSFORM | key::PARTICLES
                 | key::SHADER
                 | key::MATCHED_GEOMETRY
                 | key::SPEED
@@ -798,6 +838,10 @@ impl Effects {
         if let Some(record) = bends {
             found.corners = corners(&Fields { values, record }, radius)?;
         }
+        found.matrix = match (matrix, spin) {
+            (Some(base), Some(rotation)) => Some(base.concat(rotation)),
+            (matrix, spin) => matrix.or(spin),
+        }.map(std::sync::Arc::new);
         found.plain_shadow = plain;
         if found.shadow.is_none() && plain > 0.0 {
             found.shadow = Some(Shadow {

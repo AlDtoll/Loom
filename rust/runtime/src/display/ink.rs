@@ -112,6 +112,10 @@ impl InkPlan {
                     };
                     damage = damage.map(|rect| inverse.bounds(rect));
                 }
+                Effect::Project { matrix, .. } => {
+                    scene.matrices.get(matrix as usize).ok_or(Error::InvalidReference)?;
+                    damage = None;
+                }
                 Effect::Replicate { .. } | Effect::Blur(_) | Effect::Shadow { .. } => damage = None,
                 Effect::Mix(_) | Effect::Opacity(_) => {}
             }
