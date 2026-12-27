@@ -11,18 +11,21 @@ enum LoomRustCompare {
         let width: Int
         let height: Int
 
-        init?(_ layer: CALayer, scale: CGFloat) {
-            width = Int((layer.bounds.width * scale).rounded())
-            height = Int((layer.bounds.height * scale).rounded())
+        init?(_ layers: [CALayer], scale: CGFloat) {
+            let size = layers.first?.bounds.size ?? .zero
+            width = Int((size.width * scale).rounded())
+            height = Int((size.height * scale).rounded())
             guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
                   let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
             context.translateBy(x: 0, y: CGFloat(height))
             context.scaleBy(x: scale, y: -scale)
             self.context = context
-            let opacity = layer.opacity
-            layer.opacity = 1
-            layer.render(in: context)
-            layer.opacity = opacity
+            for layer in layers {
+                let opacity = layer.opacity
+                layer.opacity = 1
+                layer.render(in: context)
+                layer.opacity = opacity
+            }
         }
 
         var bytes: Data? { context.makeImage()?.dataProvider?.data as Data? }
@@ -34,11 +37,11 @@ enum LoomRustCompare {
         }
     }
 
-    static func difference(_ swift: CALayer, _ rust: CALayer, scale: CGFloat, page: String) -> String? {
+    static func difference(_ swift: [CALayer], _ rust: CALayer, scale: CGFloat, page: String) -> String? {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let folder, let first = Picture(swift, scale: scale), let second = Picture(rust, scale: scale) else { return nil }
+        guard let folder, let first = Picture(swift, scale: scale), let second = Picture([rust], scale: scale) else { return nil }
         guard first.width == second.width, first.height == second.height else { return "sizes \(first.width)x\(first.height) and \(second.width)x\(second.height)" }
         guard let left = first.bytes, let right = second.bytes, left.count == right.count else { return nil }
         if left == right { return "" }

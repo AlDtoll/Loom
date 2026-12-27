@@ -205,6 +205,10 @@ final class LoomRustPage {
         root.anchorPoint = .zero
         root.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "backgroundColor": NSNull()]
         display = LoomMacDisplay(root: root)
+        display.maskImage = { [weak view] name, use in
+            if let image = view?.renderer.theme.images?(name) { use(image) }
+        }
+        display.shaderSource = { ($0.sublayers?.first as? LoomLayer)?.shader?.source }
         display.resourceLayer = { [weak self] kind, identity, instance, _, frame in self?.resource(kind, identity, instance, frame) }
         LoomRustPage.pages[host] = Unowned(page: self)
     }
@@ -253,7 +257,7 @@ final class LoomRustPage {
         guard let page, let bytes = LoomRustHandle.bytes(LoomRustElement(page.id, instance)) else { return nil }
         let id = identity << 8 | UInt64(kind.rawValue)
         let theme = view.renderer.theme.identity
-        if let old = drawn[id], old.request == bytes, old.size == frame.size, old.theme == theme { return old.layer }
+        if let old = drawn[id], old.request == bytes, old.size == frame.size, old.theme == theme, old.renderer.scale == view.renderer.scale { return old.layer }
         var reader = LoomRustReader(bytes)
         guard let rows = reader.rows() else { return nil }
         if kind == .glass { return surface(id, rows, bytes, frame, theme) }
@@ -265,10 +269,14 @@ final class LoomRustPage {
         renderer.textSystem = view.textSystem
         renderer.images = view.renderer.images
         renderer.trust = view.trust
+        renderer.shaderLibrary = view.renderer.shaderLibrary
+        renderer.portableShaders = view.renderer.portableShaders
         renderer.hostedLayers = view.renderer.hostedLayers
         made.element.place(frame.size)
         if made.element.kind == .text { _ = view.textSystem.measureText(made.element, maxWidth: frame.width) }
+        if made.element.kind == .segments || made.element.kind == .stepSlider { _ = view.textSystem.measureControl(made.element, maxWidth: frame.width) }
         renderer.render(made.element, removed: [], animation: 0, rootFrame: CGRect(origin: .zero, size: frame.size))
+        if kind == .shader, (layer.sublayers?.first as? LoomLayer)?.shader == nil { return nil }
         drawn[id] = Drawn(request: bytes, size: frame.size, theme: theme, element: made.element, ancestors: made.ancestors, renderer: renderer, layer: layer)
         return layer
     }
@@ -404,6 +412,7 @@ final class LoomRustPage {
         isLive = false
         root.removeFromSuperlayer()
         view.content.opacity = 1
+        view.belowView?.content.opacity = 1
         stopFrames?()
         stopFrames = nil
         for old in drawn.values where old.renderer.glassFactory != nil {
@@ -452,6 +461,7 @@ final class LoomRustPage {
         if display.present(page: page.id, scale: view.renderer.scale) == .fallback { return fail("draw", display.fallbackReason) }
         view.plugin(LoomTabGroupPlugin.self)?.show(in: self)
         view.content.opacity = 0
+        view.belowView?.content.opacity = 0
         root.backgroundColor = view.content.backgroundColor
         if !isLive { LoomRustFallbacks.noteLive(runtime.document.rustSignature) }
         isLive = true
@@ -470,7 +480,7 @@ final class LoomRustPage {
     private func compare() {
         guard isLive, view.window != nil else { return }
         let name = view.runtime.document.rustSignature
-        guard let difference = LoomRustCompare.difference(view.content, root, scale: view.renderer.scale, page: name) else { return }
+        guard let difference = LoomRustCompare.difference([view.belowView?.content, view.content, view.raisedView?.content].compactMap { $0 }, root, scale: view.renderer.scale, page: name) else { return }
         LoomRustFallbacks.noteCompared(name, difference)
     }
 
