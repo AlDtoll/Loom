@@ -31,6 +31,7 @@ struct Run {
     lines: Vec<TextLine>,
     ranges: Vec<TableRange>,
     frame: Frame,
+    local: Frame,
     color: u32,
 }
 
@@ -140,6 +141,7 @@ impl Labels {
         cache: &mut Paragraphs,
         request: &TextRequest<'_>,
         frame: Frame,
+        local: Frame,
         sample: Option<TextMorph>,
         block: ShapedText,
         output: &mut TextOutput<'_>,
@@ -167,6 +169,7 @@ impl Labels {
         let target = Run {
             value: request.text.clone(),
             frame,
+            local,
             lines: output.take_lines(),
             block,
             ranges,
@@ -203,15 +206,16 @@ impl Labels {
         output: &mut TextOutput<'_>,
     ) -> Result<(), Error> {
         let lines = old.lines.len().max(new.lines.len());
-        let dx = new.frame.x - old.frame.x;
-        let dy = new.frame.y - old.frame.y;
-        let (sx, sy) = if dx.abs() <= new.frame.width.max(old.frame.width)
-            && dy.abs() <= new.frame.height.max(old.frame.height)
+        let mut sx = new.frame.x - old.frame.x;
+        let mut sy = new.frame.y - old.frame.y;
+        let dx = old.local.x - new.local.x;
+        let dy = old.local.y - new.local.y;
+        if dx.abs() <= old.local.width.max(new.local.width)
+            && dy.abs() <= old.local.height.max(new.local.height)
         {
-            (0., 0.)
-        } else {
-            (dx, dy)
-        };
+            sx += dx;
+            sy += dy;
+        }
         if old.block.truncated || new.block.truncated || old.ranges.len() + new.ranges.len() > 600 {
             for (run, entering) in [(old, false), (new, true)] {
                 for (index, mut line) in run.lines.iter().copied().enumerate() {

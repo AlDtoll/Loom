@@ -336,6 +336,7 @@ impl NativePage {
                                 &mut self.paragraphs,
                                 &request,
                                 layer.frame,
+                                snapshot.layout.layout.tree.nodes.get(layer.element as usize).ok_or(Error::Index)?.frame,
                                 snapshot.layout.text_morph(layer.element),
                                 block,
                                 output,
