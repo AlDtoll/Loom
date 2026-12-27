@@ -824,7 +824,7 @@ impl PageLayout {
             line_width: None,
             phase: None,
             shadow_opacity: None,
-            rect_mask: None,
+            window: None,
         }
     }
 
@@ -1572,9 +1572,23 @@ impl Traversal<'_> {
             page.matching.note(e, shift.unwrap_or(&Shift::NONE).t.bounds(frame), shell.radii);
         }
         let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
-        if let Some(mask) = shown.and_then(|shown| shown.rect_mask) {
-            let region = Frame { x: frame.x + mask.x, y: frame.y + mask.y, ..mask };
-            pen.open(Effect::Clip(Shell { frame: region, radii: [0.; 4], smooth: false }));
+        if let Some(window) = shown.and_then(|shown| shown.window) {
+            if window.is_inverted {
+                let operand = pen.into.masks.len() as u32;
+                pen.into.masks.push(MaskOperand::Path {
+                    data: window.outside(frame).into(),
+                    outline: Vec::new(),
+                    stroke: 0.,
+                    cap: Cap::Butt,
+                    join: Join::Miter,
+                    even_odd: true,
+                });
+                pen.open(Effect::Mask { kind: MaskKind::Path, bounds: frame, stencil: u32::MAX, operand });
+            } else {
+                let mask = window.frame;
+                let region = Frame { x: frame.x + mask.x, y: frame.y + mask.y, ..mask };
+                pen.open(Effect::Clip(Shell { frame: region, radii: [window.radius; 4], smooth: window.smooth.unwrap_or(shell.smooth) && window.radius > 0. }));
+            }
         }
         let mut stencil = None;
         if !transparent && (effects.is_some() || paint.opacity != 1.0 || entrance.is_some()) {

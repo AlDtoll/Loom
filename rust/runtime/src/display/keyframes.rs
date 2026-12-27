@@ -104,6 +104,7 @@ pub struct Keyframes {
     colors: Vec<Colors>,
     pub(super) path: Option<super::motion::path_motion::PathTrack>,
     rect_mask: Option<super::rect_mask::RectMask>,
+    round_mask: Option<super::rect_mask::RoundMask>,
     restart: u64,
     settle: f64,
     pub(crate) is_partial: bool,
@@ -119,6 +120,7 @@ impl Keyframes {
         !self.is_partial
             && self.path.is_none()
             && self.rect_mask.is_none()
+            && self.round_mask.is_none()
             && self.numbers.iter().all(|n| {
                 n.values
                     .first()
@@ -170,6 +172,7 @@ impl Keyframes {
         let frames = |name| field(&found, name).map_or_else(|| list(alias(name)), |_| list(name));
         let mut count = 0;
         let mut numbers = Vec::new();
+        let mut masks = Vec::new();
         let mut is_partial = LISTS.iter().filter(|&&name| !matches!(name, "maskRect" | "path")).any(|name| list(name).is_some_and(|list| list.len() >= 2));
         is_partial |= field(&found, "fall").is_some();
         for name in NAMES {
@@ -181,6 +184,7 @@ impl Keyframes {
             count = count.max(played.len());
             match Channel::named(name) {
                 Some(channel) => numbers.push((name, channel, played)),
+                None if name.starts_with("mask") => masks.push((name, played)),
                 None => is_partial = true,
             }
         }
@@ -277,15 +281,29 @@ impl Keyframes {
             let items = &items[..items.len().min(MOST_FRAMES)];
             super::rect_mask::RectMask::new(values, items, segments("maskRect", items.len()))
         });
+        let round_mask = (!masks.is_empty()).then(|| {
+            let curve = field(&found, "maskCurve").and_then(|value| text(values, value));
+            super::rect_mask::RoundMask::new(
+                masks.into_iter().map(|(name, values)| (name, segments(name, values.len()), values)),
+                curve.and_then(|curve| match curve {
+                    "continuous" => Some(true),
+                    "circular" => Some(false),
+                    _ => None,
+                }),
+                field(&found, "maskInvert").is_some_and(|value| truthy(values, value)),
+            )
+        });
+        is_partial |= round_mask.as_ref().is_some_and(super::rect_mask::RoundMask::is_partial);
         let restart = field(&found, "restart").map_or(0, |value| fingerprint(values, value).unwrap_or(1));
         Some(Self {
-            only_numbers: path.is_none() && rect_mask.is_none() && !sampled && !rich && colors.is_empty() && !is_partial,
+            only_numbers: path.is_none() && rect_mask.is_none() && round_mask.is_none() && !sampled && !rich && colors.is_empty() && !is_partial,
             is_partial: is_partial || rich || sampled,
             settle: finite("settle").map_or(0.0, |settle| settle.min(60.0).min(limits.duration)),
             options,
             numbers,
             colors,
             rect_mask,
+            round_mask,
             path,
             restart,
         })
@@ -314,8 +332,11 @@ impl Playing {
         value.is_finite().then_some(value)
     }
 
-    pub fn rect_mask(&self, progress: Option<f64>) -> Option<crate::model::Frame> {
-        self.source.rect_mask.as_ref()?.sample(progress)
+    pub fn window(&self, progress: Option<f64>, size: [f64; 2]) -> Option<super::rect_mask::Window> {
+        match &self.source.round_mask {
+            Some(mask) => Some(mask.sample(progress, size)),
+            None => self.source.rect_mask.as_ref()?.sample(progress),
+        }
     }
 
     pub fn has(&self, seen: impl Fn(Channel) -> bool) -> bool {
@@ -493,6 +514,7 @@ fn departure_track(channel: Channel) -> Playing {
         colors: Vec::new(),
         path: None,
         rect_mask: None,
+        round_mask: None,
         restart: 0,
         settle: 0.,
         is_partial: false,

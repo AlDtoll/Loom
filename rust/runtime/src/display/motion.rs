@@ -138,7 +138,7 @@ pub struct Shown {
     pub line_width: Option<f64>,
     pub phase: Option<f64>,
     pub shadow_opacity: Option<f64>,
-    pub rect_mask: Option<Frame>,
+    pub window: Option<super::rect_mask::Window>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -585,7 +585,7 @@ fn play(playing: &Playing, traits: &Traits, shown: &mut Shown, theme: &Theme, bl
     let has_shadow = shown.shadow.is_some();
     let sees = |channel| traits.sees(channel, has_shadow);
     let has_colors = playing.has_colors(traits.is_shape);
-    if shown.rect_mask.is_none() && !has_colors && !playing.has(sees) {
+    if shown.window.is_none() && !has_colors && !playing.has(sees) {
         return false;
     }
     let sample = |channel| if sees(channel) { playing.value(channel, progress) } else { None };
@@ -831,7 +831,7 @@ impl PageLayout {
         let mut keeps_shown = false;
         if let Some(playing) = &motion.playing {
             let progress = motions.scrub.or_else(|| playing.progress(played));
-            shown.rect_mask = playing.rect_mask(progress);
+            shown.window = playing.window(progress, [shown.frame.width, shown.frame.height]);
             if traits.is_path || matches!(effects.mask, Some(super::MaskOperand::Path { .. })) {
                 motion.keyed_path = progress.and_then(|u| playing.source.path.as_ref()?.sample(u));
             }
@@ -856,7 +856,7 @@ impl PageLayout {
         if lag == 0.0 && tail == 0.0 {
             movers.naps.visit(e);
         }
-        (wake.is_some() || is_scrubbed || keeps_shown || shown.rect_mask.is_some()).then_some((shown, wake))
+        (wake.is_some() || is_scrubbed || keeps_shown || shown.window.is_some()).then_some((shown, wake))
     }
 
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {

@@ -2369,6 +2369,23 @@ fn the_box_of_a_text_field_is_marked_so_the_app_can_leave_it_out() {
 }
 
 #[test]
+fn a_moving_round_mask_cuts_an_element_from_outside_or_from_inside() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d06000c000723666630303030086475726174696f6e096d61736b43757276650a6d61736b4865696768740a6d61736b526164697573096d61736b5769647468056d61736b580863697263756c617207233030666630300a6d61736b496e766572740a746f704c656164696e670206020304050607060203040a0506000000000003110004110005010a0003c8010b0003a0014800080003d00f05080602032803500602030a031006020328035006020314030000110004110005090a0003c8010b0003a0014800080103d00f0508060203280350020602030a0310060203280350000200010200050b020001020000070000");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let nodes: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| !is_root(*id)).map(|(_, node)| (node.style.kind, node.style.frame, node.style.radii[0])).collect();
+    assert_eq!(nodes.iter().map(|node| node.0).collect::<Vec<_>>(), [4, 28, 21, 28]);
+    assert!(nodes[0].1.iter().zip([50., 30., 20., 20.]).all(|(shown, asked)| (shown - asked).abs() < 0.1) && (nodes[0].2 - 5.).abs() < 0.1);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
 fn an_element_level_with_a_row_has_a_layer_the_app_can_move() {
     extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
         true
