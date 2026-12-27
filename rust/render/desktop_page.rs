@@ -13,6 +13,8 @@ mod desktop_morph;
 mod desktop_rows;
 #[path = "desktop_text.rs"]
 mod desktop_text;
+#[path = "desktop_text_cache.rs"]
+mod desktop_text_cache;
 #[path = "desktop_protection.rs"]
 mod protection;
 use super::{Error, Presenter, Revision, Scene, Surface, TableRange, resources};
@@ -40,6 +42,8 @@ pub struct NativePage {
     public: Option<loom_render::runtime::Display>,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
+    text_cache: desktop_text_cache::PreparedTextCache,
+    palette: Option<(u64, loom_render::runtime::Theme)>,
     labels: desktop_morph::Labels,
     counters: desktop_counter::Counters,
     pictures: resources::NamedPictures,
@@ -332,29 +336,51 @@ impl NativePage {
                 .prepare(&mut self.resources.images, snapshot)
                 .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
+            self.text_cache.begin(desktop_text_cache::Environment {
+                session: snapshot.session_id,
+                resources: snapshot.resources,
+                scale: snapshot.layout.layout.scale.to_bits(),
+                theme: snapshot.layout.theme.generation(),
+                dark: snapshot.layout.theme.dark,
+            });
             self.labels.begin(snapshot.session_id);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, snapshot).map_err(|e| ("step labels".into(), e))?;
-            let mut palette = snapshot.layout.theme.clone();
+            let theme_gen = snapshot.layout.theme.generation();
+            if self.palette.as_ref().is_none_or(|(known, _)| *known != theme_gen) {
+                self.palette = None;
+            }
+            let palette_slot = &mut self.palette;
             let mut resource = None;
 
-            self.resources
+            let prepared = self.resources
                 .text
-                .prepare_layers(snapshot, |layer, field_lines, mut request, output| {
+                .prepare_layers_cached(
+                    snapshot,
+                    &mut self.text_cache,
+                    |cache, key, output| cache.reuse(key, output),
+                    |cache, layer, field_lines, mut request, cache_key, output| {
                     if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
                         desktop_tokens::prepare(snapshot, layer, &mut request, output, &mut self.blocks, &mut self.paragraphs, |batch| self.pictures.prepare(batch, snapshot))?;
                     }
                     let search = loom_render::search_field::SearchField::read(snapshot, layer, &request)?;
+                    let blocks_before = self.blocks.len();
+                    let mut used_inline = false;
+                    let (_, palette) = palette_slot
+                        .get_or_insert_with(|| (theme_gen, snapshot.layout.theme.clone()));
                     match desktop_rows::shape(
                         &mut self.paragraphs,
                         &mut self.blocks,
                         &request,
                         output,
-                        &mut palette,
+                        palette,
                         field_lines,
                         search.as_ref(),
                         snapshot.layout.layout.scale,
-                        |batch| self.pictures.prepare(batch, snapshot),
+                        |batch| {
+                            used_inline = true;
+                            self.pictures.prepare(batch, snapshot)
+                        },
                         |kind, name| {
                             let message = format!(
                                 "{kind} {}",
@@ -395,7 +421,28 @@ impl NativePage {
                                 output,
                             )?;
                         }
-                        Ok(block) => self.blocks.push(block),
+                        Ok(block) => {
+                            if let Some(cache_key) = cache_key
+                                && !used_inline
+                                && search.is_none()
+                                && output.written_pictures().is_empty()
+                                && self.blocks.len() <= blocks_before + 1
+                            {
+                                let quote_header = (self.blocks.len() == blocks_before + 1)
+                                    .then(|| self.blocks.pop())
+                                    .flatten();
+                                if let Some((block, header)) =
+                                    cache.store(cache_key, output, block, quote_header)
+                                {
+                                    if let Some(header) = header {
+                                        self.blocks.push(header);
+                                    }
+                                    self.blocks.push(block);
+                                }
+                            } else {
+                                self.blocks.push(block);
+                            }
+                        }
                         Err(Error::Resource) if !strict => {
                             if self.reported.insert("text rows".into()) {
                                 eprintln!("missing text rows in desktop page");
@@ -404,10 +451,11 @@ impl NativePage {
                         Err(error) => return Err(error),
                     }
                     Ok(())
-                })
-                .map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
+                });
+            self.text_cache.finish();
             self.labels.finish();
             self.counters.finish();
+            prepared.map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
         }
         let mut panel_resource = None;
         self.scenes
