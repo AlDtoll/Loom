@@ -61,7 +61,7 @@ pub(crate) struct ScopeData {
     let_values: RefCell<HashMap<String, Ast>>,
     locals: RefCell<HashMap<String, i32>>,
     local_types: RefCell<HashMap<String, LoomType>>,
-    params: RefCell<HashMap<String, (Ast, Scope)>>,
+    params: RefCell<HashMap<String, (Rc<Ast>, Scope)>>,
     value_numbers: RefCell<HashMap<String, i32>>,
     component_slots: RefCell<Option<Rc<ComponentSlots>>>,
     caller: RefCell<Option<Scope>>,
@@ -139,14 +139,14 @@ impl Scope {
     }
 
     pub(crate) fn set_param(&self, name: &str, value: Ast, scope: Scope) {
-        self.0.params.borrow_mut().insert(name.to_owned(), (value, scope));
+        self.0.params.borrow_mut().insert(name.to_owned(), (Rc::new(value), scope));
     }
 
-    pub(crate) fn params(&self) -> HashMap<String, (Ast, Scope)> {
+    pub(crate) fn params(&self) -> HashMap<String, (Rc<Ast>, Scope)> {
         self.0.params.borrow().clone()
     }
 
-    pub(crate) fn set_params(&self, params: HashMap<String, (Ast, Scope)>) {
+    pub(crate) fn set_params(&self, params: HashMap<String, (Rc<Ast>, Scope)>) {
         *self.0.params.borrow_mut() = params;
     }
 
@@ -230,7 +230,7 @@ impl Scope {
         self.0.parent.as_ref().is_some_and(|p| p.declares_own(name))
     }
 
-    pub(crate) fn lookup_param(&self, name: &str) -> Option<(Ast, Scope)> {
+    pub(crate) fn lookup_param(&self, name: &str) -> Option<(Rc<Ast>, Scope)> {
         if self.0.locals.borrow().contains_key(name) {
             return None;
         }
