@@ -38,9 +38,8 @@ struct LoomBidiLine {
             let end = NSMaxRange(full)
             return end < text.length || end > NSMaxRange(range) ? (end, false) : (head, upstream)
         }
-        guard full.location > 0 else { return (head, upstream) }
-        if text.character(at: full.location - 1) == 10 { return (full.location - 1, false) }
-        return (full.location, true)
+        let ending = LoomTextEditor.breakLength(before: full.location, in: text)
+        return full.location == 0 ? (head, upstream) : (full.location - ending, ending == 0)
     }
 
     func step(from current: CGFloat, right: Bool, text: NSString) -> (index: Int, upstream: Bool)? {

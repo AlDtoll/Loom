@@ -61,9 +61,10 @@ extension LoomTextEditor {
         if !extending, range.length > 0 { return forward ? NSMaxRange(range) : range.location }
         let text = characters
         if forward {
-            return head >= text.length ? text.length : NSMaxRange(text.rangeOfComposedCharacterSequence(at: head))
+            let next = head >= text.length ? text.length : NSMaxRange(text.rangeOfComposedCharacterSequence(at: head))
+            return next < text.length && Self.breakLength(before: next + 1, in: text) == 2 ? next + 1 : next
         }
-        return head == 0 ? 0 : text.rangeOfComposedCharacterSequence(at: head - 1).location
+        return Self.breakLength(before: head, in: text) == 2 ? head - 2 : head == 0 ? 0 : text.rangeOfComposedCharacterSequence(at: head - 1).location
     }
 
     func visualTarget(right: Bool, extending: Bool) -> Int {
@@ -162,8 +163,9 @@ extension LoomTextEditor {
         head = reversed ? filtered.location : NSMaxRange(filtered)
     }
 
-    private func breakLength(before end: Int) -> Int {
-        let text = characters
+    private func breakLength(before end: Int) -> Int { Self.breakLength(before: end, in: characters) }
+
+    static func breakLength(before end: Int, in text: NSString) -> Int {
         guard end > 0, end <= text.length, let last = Unicode.Scalar(text.character(at: end - 1)), TextEditorTypesetParagraph.lineBreaks.contains(last) else { return 0 }
         return last == "\n" && end > 1 && text.character(at: end - 2) == 13 ? 2 : 1
     }
