@@ -222,6 +222,8 @@ pub(super) fn shape(
     cache: &mut Paragraphs,
     request: &loom_render::page_text::TextRequest<'_>,
     output: &mut loom_render::page_text::TextOutput<'_>,
+    theme: &mut loom_render::runtime::Theme,
+    missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<resources::ShapedText, Error> {
     use super::{desktop_text, face};
     use loom_render::text::{FirstLineIndent, LineGrid, Value};
@@ -230,7 +232,7 @@ pub(super) fn shape(
         start: 0,
         count: request.text.len().try_into().map_err(|_| Error::Limit)?,
     };
-    let spans = desktop_text::spans(request, font, bytes)?;
+    let spans = desktop_text::spans(request, font, bytes, theme, missing)?;
     let mut limit = 0;
     let mut cut = Cut::End;
     let mut fixed = None;
