@@ -448,14 +448,23 @@ impl Presenter {
                                 return None;
                             }
                         }
-                        Effect::Project { .. } | Effect::Replicate { .. } => {
-                            let kind = if matches!(effect, Effect::Project { .. }) {
-                                "projective transform"
-                            } else {
-                                "replica group"
-                            };
-                            self.reason = format!("Unsupported {kind} at element {}", cmd.element);
-                            return None;
+                        Effect::Project { matrix, anchor } => {
+                            style.kind = 24;
+                            style.args[..2].copy_from_slice(&anchor);
+                            node.operands.extend(scene.matrices.get(matrix as usize)?.0);
+                        }
+                        Effect::Replicate { copies, frame } => {
+                            style.kind = 25;
+                            style.rect(frame);
+                            style.flags = u32::from(copies.count);
+                            style.args = [
+                                copies.offset[0],
+                                copies.offset[1],
+                                copies.rotation,
+                                copies.scale,
+                                copies.delay,
+                                copies.opacity_step,
+                            ];
                         }
                         Effect::AlphaFilter(_) => {
                             self.reason =

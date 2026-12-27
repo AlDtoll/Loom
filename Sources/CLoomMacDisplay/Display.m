@@ -192,10 +192,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     if (!layer) {
         layer = (s->kind == 1 || s->kind == 2 || s->kind == 20) ? CAShapeLayer.layer : CALayer.layer;
         if (s->kind >= 15 && s->kind <= 17) layer = CAGradientLayer.layer;
+        if (s->kind == 25) layer = CAReplicatorLayer.layer;
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21;
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19 || s->kind == 21 || s->kind == 25;
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
@@ -275,6 +276,30 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (@available(macOS 10.14, *)) gradient.type = kCAGradientLayerConic;
             }
             clipSurface(layer,bounds,s);
+            break;
+        }
+        case 24: {
+            if (length != 16 * sizeof(double)) return false;
+            const double *m = (const double *)bytes;
+            CGPoint pivot = CGPointMake(s->args[0],s->args[1]);
+            layer.bounds = (CGRect){pivot,bounds.size};
+            layer.position = pivot;
+            layer.transform = (CATransform3D){
+                m[0],m[1],m[2],m[3], m[4],m[5],m[6],m[7],
+                m[8],m[9],m[10],m[11], m[12],m[13],m[14],m[15]
+            };
+            break;
+        }
+        case 25: {
+            CAReplicatorLayer *copies = (CAReplicatorLayer *)layer;
+            copies.anchorPoint = CGPointMake(0.5,0.5);
+            copies.position = CGPointMake(CGRectGetMidX(frame),CGRectGetMidY(frame));
+            copies.instanceCount = s->flags;
+            CATransform3D transform = CATransform3DMakeTranslation(s->args[0],s->args[1],0);
+            transform = CATransform3DRotate(transform,s->args[2],0,0,1);
+            copies.instanceTransform = CATransform3DScale(transform,s->args[3],s->args[3],1);
+            copies.instanceDelay = s->args[4];
+            copies.instanceAlphaOffset = s->args[5];
             break;
         }
         case 23: {
