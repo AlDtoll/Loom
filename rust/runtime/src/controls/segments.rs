@@ -166,6 +166,19 @@ impl Layout {
             .or_else(|| slots.len().checked_sub(1))
     }
 
+    pub(crate) fn pill(&self, offset: f64, position: f64) -> Option<Frame> {
+        let slot = self.selection(offset, position)?;
+        if !self.style.overlapping {
+            return Some(slot);
+        }
+        Some(Frame {
+            x: slot.x + 3.,
+            y: slot.y + 3.,
+            width: slot.width - 6.,
+            height: slot.height - 6.,
+        })
+    }
+
     pub(crate) fn selection(&self, offset: f64, position: f64) -> Option<Frame> {
         let last = self.count().checked_sub(1)?;
         let clamped = swift_min(swift_max(position, 0.), last as f64);

@@ -205,7 +205,7 @@ impl SegmentTitles {
             SegmentSelection::index(self.value, self.labels.len(), self.overlapping)
                 .map(|i| i as f64)
         })?;
-        layout.selection(0., position)
+        layout.pill(0., position)
     }
 
     pub fn label(&self, layout: &Layout, size: Size, slot: Frame, scale: f64) -> Frame {
@@ -376,7 +376,7 @@ impl super::Scene {
     ) -> Option<Frame> {
         let (titles, _) = page.segment_titles(element)?;
         if let Some(strip) = self.strips.get(&page.identity(element)) {
-            layout.selection(strip.state.scroll_offset, strip.position?)
+            layout.pill(strip.state.scroll_offset, strip.position?)
         } else {
             titles.selected(layout)
         }
@@ -465,5 +465,20 @@ fn icon_strip_extends_the_title_and_mirrors_as_one_item() {
         let layout = titles.layout(Frame::default(), rtl, &[size.width]);
         let icon = titles.contents(&layout, 0, text, Frame::default(), 2., Some(0));
         assert_eq!((icon.x, icon.width), (x, 18.));
+    }
+}
+
+#[test]
+fn overlapping_pill_leaves_the_platter_visible_around_it() {
+    for (overlapping, inset) in [(false, 3.), (true, 3.)] {
+        let titles = SegmentTitles {
+            labels: vec!["All".into()],
+            overlapping,
+            ..Default::default()
+        };
+        let frame = Frame { width: 54., height: 40., ..Default::default() };
+        let layout = titles.layout(frame, false, &[30.]);
+        let pill = titles.selected(&layout).unwrap();
+        assert_eq!((pill.x, pill.y, pill.height), (inset, inset, 34.));
     }
 }
