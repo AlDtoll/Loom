@@ -229,6 +229,14 @@ fn compare_value(reader: &Reader<'_>, id: usize, values: Values<'_>, actual: Val
     Err(format!(" {want} vs {got}"))
 }
 
+fn slot(doc: &Document<'_>, name: &str) -> Result<SlotId> {
+    doc.slots
+        .iter()
+        .position(|s| doc.constants.string(s.name) == Some(name))
+        .map(|i| SlotId(i as u32))
+        .ok_or_else(|| "unknown state slot".into())
+}
+
 fn slots<'a>(
     doc: &Document<'_>,
     fields: &[(&str, usize)],
@@ -236,14 +244,7 @@ fn slots<'a>(
 ) -> Result<Vec<(SlotId, Input<'a>)>> {
     fields
         .iter()
-        .map(|(name, i)| {
-            let slot = doc
-                .slots
-                .iter()
-                .position(|s| doc.constants.string(s.name) == Some(*name))
-                .ok_or("unknown state slot")?;
-            Ok((SlotId(slot as u32), items[*i]))
-        })
+        .map(|(name, i)| Ok((slot(doc, name)?, items[*i])))
         .collect()
 }
 
@@ -314,15 +315,18 @@ pub fn with_state(
         nodes: Vec::new(),
     };
     r.parse(0)?;
-    let arg = r.parse(0)?;
-    let count = r.nodes.len();
     let doc = decode(bytes, DecodeProfile::Bundled).map_err(|e| e.to_string())?;
-    inputs(
-        &r.nodes[..count],
-        0,
-        vec![Input::Null; count],
-        &mut |items| run(&slots(&doc, r.record(arg)?, items)?),
-    )
+    loom_runtime::session::packet::recorded(r.bytes, |state| {
+        let Input::Record(fields) = state else {
+            return Err("expected record".into());
+        };
+        let initial = fields
+            .iter()
+            .map(|&(name, value)| Ok((slot(&doc, name)?, value)))
+            .collect::<Result<Vec<_>>>()?;
+        run(&initial)
+    })
+    .ok_or("invalid initial state")?
 }
 
 pub fn step_with<'a>(

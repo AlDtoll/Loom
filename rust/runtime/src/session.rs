@@ -18,6 +18,7 @@ mod rows;
 use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;
 use std::ops::Range;
+pub mod packet;
 mod pending;
 mod restricted;
 pub use restricted::OpenError;
