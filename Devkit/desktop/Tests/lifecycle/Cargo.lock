@@ -3176,6 +3176,7 @@ dependencies = [
  "loom-physics-2d",
  "loom-physics-ffi",
  "loom-pixels",
+ "loom-raster-3d",
  "loom-regex",
  "loom-render",
  "loom-runtime",

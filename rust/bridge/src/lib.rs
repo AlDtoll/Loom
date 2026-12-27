@@ -14,6 +14,7 @@ pub use page::with_page_snapshot;
 mod physics_2d;
 mod pixels;
 mod radial;
+mod raster;
 mod regex;
 mod signatures;
 mod spelling;
