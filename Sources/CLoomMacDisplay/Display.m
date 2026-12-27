@@ -732,6 +732,47 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (input.superlayer != source) [source addSublayer:input];
                 display->_inputs[key] = input;
             }
+            if (s->kind >= LoomMacResourceText && s->kind <= LoomMacResourceVector) {
+                CALayer *item = content.sublayers.firstObject;
+                if (item) {
+                    item.backgroundColor = NULL;
+                    item.cornerRadius = 0;
+                    item.borderWidth = 0;
+                    item.borderColor = NULL;
+                    item.mask = nil;
+                    if (s->kind == LoomMacResourceText) item.masksToBounds = NO;
+                    BOOL dirty = NO;
+                    for (CALayer *sub in item.sublayers) {
+                        NSString *cls = NSStringFromClass(sub.class);
+                        if ([sub isKindOfClass:CAGradientLayer.class]
+                            || [cls hasSuffix:@"LoomBorderLayer"]
+                            || [cls hasSuffix:@"LoomBoxFillLayer"]
+                            || [cls hasSuffix:@"LoomWallpaperLayer"]
+                            || [cls hasSuffix:@"LoomShimmerLayer"]
+                            || [cls hasSuffix:@"LoomShimmerBandLayer"]
+                            || [cls hasSuffix:@"LoomShimmerOutsideLayer"]) {
+                            dirty = YES;
+                            break;
+                        }
+                    }
+                    if (dirty) {
+                        NSMutableArray<CALayer *> *keep = [NSMutableArray array];
+                        for (CALayer *sub in item.sublayers) {
+                            NSString *cls = NSStringFromClass(sub.class);
+                            if (![sub isKindOfClass:CAGradientLayer.class]
+                                && ![cls hasSuffix:@"LoomBorderLayer"]
+                                && ![cls hasSuffix:@"LoomBoxFillLayer"]
+                                && ![cls hasSuffix:@"LoomWallpaperLayer"]
+                                && ![cls hasSuffix:@"LoomShimmerLayer"]
+                                && ![cls hasSuffix:@"LoomShimmerBandLayer"]
+                                && ![cls hasSuffix:@"LoomShimmerOutsideLayer"]) {
+                                [keep addObject:sub];
+                            }
+                        }
+                        item.sublayers = keep;
+                    }
+                }
+            }
             if (s->kind == LoomMacResourceControl && s->flags == 9) {
                 CALayer *field = content.sublayers.firstObject;
                 field.backgroundColor = NULL;
