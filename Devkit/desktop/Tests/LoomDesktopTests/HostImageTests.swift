@@ -997,9 +997,8 @@ final class HostImageTests: LayerWindowTestCase {
     }
 
     func testAPictureOfAnotherScaleStaysOnlyAsLongAsItIsShown() throws {
-        let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
-        let stage = try DesktopStage(window, title: "Kept")
-        stage.show()
+        let peers = Peers(), (red, green) = try pictures()
+        try openWindow("Kept")
         let view = try show(.light, peers, in: window, source: shelf("peer:1"))
         func draw(_ scale: Float, _ count: Int = 130) {
             for _ in 0..<count { frame(Float(size.width), Float(size.height), scale, LoomHostClock.now) }
