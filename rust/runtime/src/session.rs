@@ -3,6 +3,7 @@ mod view_size;
 mod changes;
 mod edits;
 mod kept_rows;
+pub(crate) use kept_rows::Kept;
 mod list_ops;
 mod locals;
 mod row_edit;
@@ -22,6 +23,8 @@ mod settle;
 use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;
 use std::ops::Range;
+mod packed;
+pub(crate) use packed::{Amounts, same_bytes};
 pub mod packet;
 mod pending;
 mod restricted;
@@ -35,6 +38,7 @@ use crate::host::{Effect, Hosts, Kind, Subscription};
 use crate::model::*;
 use crate::values::{Arena, Error, Result, Values};
 use crate::vm::{Budget, Machine};
+use std::sync::Arc;
 use updates::Write;
 
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +50,7 @@ pub enum Input<'a> {
     Text(&'a str),
     List(&'a [Input<'a>]),
     Record(&'a [(&'a str, Input<'a>)]),
+    Rows(&'a packed::Rows<'a>),
 }
 
 impl Input<'_> {
@@ -89,13 +94,25 @@ impl Input<'_> {
                 if items.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
                 }
+                let mut plain = items.iter();
+                if let Some(list) = arena.import_plain(items.len(), || match *plain.next()? {
+                    Input::Null => Some(Value::Null),
+                    Input::Bool(value) => Some(Value::Bool(value)),
+                    Input::Int(value) => Some(Value::Int(value)),
+                    Input::Double(value) => Some(Value::Double(value)),
+                    _ => None,
+                })? {
+                    *left = left.checked_sub(16 * items.len()).ok_or(limit)?;
+                    return Ok(list);
+                }
                 if items.len() >= 256 && matches!(items[0], Input::Record(_)) {
-                    arena.reserve_rows(items, *left, depth)?;
+                    arena.reserve_rows(items);
                 }
                 arena.import_items(None, items.len(), |a, i| {
                     items[i].import(constants, a, left, depth + 1)
                 })?
             }
+            Self::Rows(rows) => rows.import(constants, arena, left, depth)?,
             Self::Record(fields) => {
                 if fields.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
@@ -160,7 +177,9 @@ impl Input<'_> {
                 if let Some(shape) =
                     arena.shared_shape(constants, fields.iter().map(|&(name, _)| Ok(name)))?
                 {
-                    return arena.import_items(Some(shape), fields.len(), field);
+                    let made = arena.import_items(Some(shape), fields.len(), field)?;
+                    arena.learn_kept(shape, fields.iter().map(|&(name, _)| name));
+                    return Ok(made);
                 }
                 let from = arena.pending.len();
                 for i in 0..fields.len() {
@@ -274,6 +293,7 @@ struct FrameState {
     rearranged: Option<Rearranged>,
     leaving: usize,
     reused: Vec<Range<u32>>,
+    kept: Vec<kept_rows::Kept>,
     lists: HashMap<InstanceId, rows::List>,
     animation_ms: u32,
     pending: pending::Pending,
@@ -370,7 +390,7 @@ pub struct Session<'a> {
     projecting: bool,
     environment_revision: u64,
     slot_revisions: Vec<u64>,
-    document: Document<'a>,
+    document: Arc<Document<'a>>,
     hosts: Hosts<'a>,
     live_sources: bool,
     source_floor: u64,
@@ -1070,7 +1090,7 @@ impl<'a> Session<'a> {
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
     ) -> Result<Self> {
-        Self::create(document, trust, initial, &[], false, None)
+        Self::create(document.into(), trust, initial, &[], false, None)
     }
 
     pub fn open_with_host(
@@ -1079,18 +1099,18 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
     ) -> Result<Self> {
-        Self::create(document, trust, initial, bindings, true, None)
+        Self::create(document.into(), trust, initial, bindings, true, None)
     }
 
     pub fn open_with_environment(
-        document: Document<'a>,
+        document: impl Into<Arc<Document<'a>>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
     ) -> Result<Self> {
         Self::create(
-            document,
+            document.into(),
             trust,
             initial,
             bindings,
@@ -1110,7 +1130,7 @@ impl<'a> Session<'a> {
     }
 
     fn create(
-        document: Document<'a>,
+        document: Arc<Document<'a>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
@@ -1131,7 +1151,7 @@ impl<'a> Session<'a> {
     }
 
     fn start(
-        document: Document<'a>,
+        document: Arc<Document<'a>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
@@ -1352,6 +1372,11 @@ impl<'a> Session<'a> {
 
     pub(crate) fn altered(&self) -> Option<&[u32]> {
         self.frame.altered.as_deref()
+    }
+
+    pub(crate) fn kept(&self) -> &[kept_rows::Kept] {
+        let known = self.frame.changed.is_some() || self.frame.altered.is_some();
+        if known { &self.frame.kept } else { &[] }
     }
 
     pub fn rearranged(&self) -> Option<&Rearranged> {
