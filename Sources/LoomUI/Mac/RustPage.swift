@@ -1,4 +1,3 @@
-#if DEBUG
 import AppKit
 import CLoomMacDisplay
 import LoomCore
@@ -317,7 +316,7 @@ final class LoomRustPage {
             let size = withExtendedLifetime(made.ancestors) { view.textSystem.imageSize(made.element) }
             packet.value(.list([.double(Double(size.width)), .double(Double(size.height))]))
         case 2:
-            guard let name = request.text(), let args = request.values(), let value = view.runtime.answer(function: name, args) else { return nil }
+            guard let name = request.text(), let args = request.values(), let value = view.runtime.answer(function: name, args) ?? (name == "time.media" ? .double(LoomTraceClock.uptime()) : nil) else { return nil }
             packet.value(value)
         case 3:
             guard let code = request.byte(), let args = request.values(), let value = view.runtime.answer(builtin: code, args) else { return nil }
@@ -993,4 +992,3 @@ enum LoomRustFallbacks {
         writeNames(beside: path)
     }
 }
-#endif
