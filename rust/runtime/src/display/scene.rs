@@ -552,6 +552,10 @@ impl PageLayout {
         self.effects.get(&element)?.mask.as_ref()
     }
 
+    pub fn has_wallpaper(&self, element: u32) -> bool {
+        self.effects.get(&element).is_some_and(|fx| fx.wallpaper.is_some())
+    }
+
     pub fn gradient_paint(&self, element: u32) -> Option<(&Shades, &super::Theme)> {
         Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
     }
