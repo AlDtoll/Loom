@@ -136,3 +136,21 @@ mod tests {
         assert_eq!(list.paths[0].coordinates, list.paths[1].coordinates);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn partial_path_retains_complete_verbs_and_enforces_the_source_limit() {
+    let mut paths = ScenePaths::default();
+    let style = PathStyle::Fill { even_odd: false };
+    paths
+        .path("M0 0 L5 7 C1 2", Frame::default(), false, style, 0xff)
+        .unwrap();
+    assert_eq!(paths.verbs, [0, 1]);
+    assert_eq!(paths.coordinates, [0., 0., 5., 7.]);
+    let oversized = " ".repeat(loom_vectors::path::MAX_BYTES + 1);
+    assert!(matches!(
+        paths.path(&oversized, Frame::default(), false, style, 0xff),
+        Err(Error::Limit)
+    ));
+    assert_eq!(paths.paths.len(), 1);
+}
