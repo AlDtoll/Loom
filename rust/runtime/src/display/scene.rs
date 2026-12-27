@@ -2023,10 +2023,17 @@ impl PageLayout {
             return;
         }
         if let Some(glass) = effects.and_then(|e| e.glass) {
+        let shader = effects.and_then(|effects| effects.shader.as_ref());
+        let mut filled = false;
             let mut panel = glass.shell(shell);
-            let start = pen.into.commands.len() as u32;
             let baked = glass.baked && !pen.into.reduced_transparency;
             let fill = if baked {
+            let plain = effects.is_some_and(|fx| fx.gradient.is_none()) && shader.is_none();
+            if glass.lens && shader.is_none() || baked && plain {
+                self.surface_fill(kind, paint, effects, shell, moved, pen);
+                filled = true;
+            }
+            let start = pen.into.commands.len() as u32;
                 let limit = panel.frame.width.min(panel.frame.height) / 2.;
                 let radius = panel.radii[0].round().min(limit).max(0.);
                 panel.radii = [radius; 4];
@@ -2074,7 +2081,6 @@ impl PageLayout {
                 pen.put(Step::Backdrop { shell, filter });
             }
         }
-        let shader = effects.and_then(|effects| effects.shader.as_ref());
         let shader_frame = ShaderFrame {
             time: self.movers.time,
             media_offset: self.movers.media_offset,
@@ -2084,7 +2090,9 @@ impl PageLayout {
         if let Some(shader) = shader.filter(|shader| shader.replaces_fill()) {
             return shader.fill(self.identity(pen.element), shell, shader_frame, pen);
         }
-        self.surface_fill(kind, paint, effects, shell, moved, pen);
+        if !filled {
+            self.surface_fill(kind, paint, effects, shell, moved, pen);
+        }
         if let Some(shader) = shader {
             shader.fill(self.identity(pen.element), shell, shader_frame, pen);
         }

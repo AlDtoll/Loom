@@ -2014,6 +2014,36 @@ ZStack {{
 }
 
 #[test]
+fn a_background_lies_under_real_glass_and_over_a_flat_panel() {
+    use loom_runtime::{
+        display::Step,
+        page::{Page, Surface},
+    };
+    let order = |glass: &str| {
+        let bytes = compiled(&format!(
+            r##"
+ZStack {{ Text("2") }}.frame(width: 40, height: 40).background("#3388cc").glass({glass})
+"##
+        ));
+        let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let scene = page.snapshot().unwrap().display.drawing().unwrap();
+        let blue = [51. / 255., 136. / 255., 204. / 255., 1.];
+        let own = scene.commands.iter().position(|c| {
+            matches!(c.step, Step::Fill { color, .. } if (0..4).all(|i| (color[i] - blue[i]).abs() < 1e-6))
+        });
+        let [(range, _)] = scene.glass[..] else { panic!("one glass panel") };
+        (own.unwrap(), range.start as usize, (range.start + range.count) as usize)
+    };
+    for glass in ["radius: 12, interactive: false", r#"radius: 12, look: "baked""#] {
+        let (own, start, _) = order(glass);
+        assert!(own < start, "{glass}");
+    }
+    let (own, _, end) = order("radius: 12, forceBlur: true");
+    assert!(own >= end);
+}
+
+#[test]
 fn progressive_3d_refinement_survives_root_offset_and_sibling_shifts() {
     use loom_render::{
         bindings::{PageScene, Prepared},
