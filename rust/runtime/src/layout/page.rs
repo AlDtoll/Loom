@@ -128,6 +128,7 @@ pub(super) mod side {
     pub(super) const IMAGE_FADE: u16 = 1 << 7;
     pub(super) const STEP_SCALE: u16 = 1 << 8;
     pub(super) const LEGEND: u16 = 1 << 9;
+    pub(super) const REFRESHED: u16 = 1 << 10;
 }
 
 #[derive(Clone, Copy)]
@@ -1604,7 +1605,21 @@ impl PageLayout {
         self.raised += usize::from(next.paint.depth != 0.0);
         self.raised -= usize::from(paint.depth != 0.0);
         *paint = next.paint;
-        let old = if next.pose_still {
+        let mut next_pose = next.pose;
+        let mut pose_still = next.pose_still;
+        if side & side::REFRESHED != 0 {
+            let prior = if side & side::POSE != 0 {
+                self.poses.get(&e).copied().unwrap_or_default()
+            } else {
+                Pose::default()
+            };
+            if next_pose.keep_equal_signs(prior) {
+                pose_still = next_pose.is_still();
+            }
+        } else {
+            side |= side::REFRESHED;
+        }
+        let old = if pose_still {
             if side & side::POSE != 0 {
                 side &= !side::POSE;
                 self.poses.remove(&e)
@@ -1613,10 +1628,10 @@ impl PageLayout {
             }
         } else {
             side |= side::POSE;
-            self.poses.insert(e, next.pose)
+            self.poses.insert(e, next_pose)
         };
         self.bound[e as usize].side = side;
-        let mut spreads = old != (!next.pose_still).then_some(next.pose);
+        let mut spreads = old != (!pose_still).then_some(next_pose);
         spreads |= match next.effects {
             Some(effects)
                 if self

@@ -5,8 +5,8 @@ use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::layout::tree::Kind;
-use loom_runtime::model::{Trust, Value};
-use loom_runtime::session::{Event, Session};
+use loom_runtime::model::{SlotId, Trust, Value};
+use loom_runtime::session::{Event, Input, Session};
 use loom_runtime::values::Values;
 
 const PAGE: &[u8] = include_bytes!("../../../Tests/Fixtures/format/format.v6.loomb");
@@ -458,4 +458,24 @@ fn settling_lazy_rows_invalidates_without_layout_boundaries_like_swift() {
     let scroll = scroll_of(&page, &session);
     assert_eq!(page.layout.content(scroll), Size { width: 400.0, height: 10064.0 });
     assert_eq!(page.layout.offset(scroll).y, 9420.0);
+}
+
+#[test]
+fn pose_update_keeps_prior_zero_sign_like_swift() {
+    for hex in [
+        "4c4f4f4d0400030004666c69700178000201010203000002060100080400030207050003000a010a0100080700040000000000e05840010106020501070a00040000000000e058400101060200020300030001002c01012d000300000200020a0003c8010b0003c80101000100000700",
+        "4c4f4f4d0400030004666c69700178000201010203000003060100080400030207050003000a010a0100080700040000000000e05840010106020501070a00040000000000e058400101060201010000050300030001002c01012d000300001100020a0003020b0003020013000001010f000126010201020200020a0003c8010b0003c8010200030400000700",
+    ] {
+        let raw = bytes(hex);
+        let document = decode(&raw, DecodeProfile::Bundled).unwrap();
+        let mut session = Session::open(document, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let viewport = Size { width: 200.0, height: 200.0 };
+        page.show(&mut session, &mut Cells::default(), viewport).unwrap();
+        let text = page.element(1).unwrap();
+        assert_eq!(page.pose(text).offset[0].to_bits(), 0.0_f64.to_bits());
+        session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
+        page.show(&mut session, &mut Cells::default(), viewport).unwrap();
+        assert_eq!(page.pose(text).offset[0].to_bits(), 0.0_f64.to_bits());
+    }
 }
