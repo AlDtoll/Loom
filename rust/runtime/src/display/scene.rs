@@ -684,7 +684,8 @@ impl PageLayout {
             let Some(parent) = tree.nodes.get(e as usize) else { break };
             if !parent.kind.transparent() {
                 let paint = self.paints.get(e as usize)?;
-                if self.dynamic_layer(e) || paint.background != Ink::NONE || paint.clips || paint.opacity < 1. || paint.border > 0.
+                let shares_origin = tree.style(e).has(flag::FRACTIONAL) && !paint.clips && self.posed(e, parent.frame).is_none();
+                if !shares_origin && (self.dynamic_layer(e) || paint.background != Ink::NONE || paint.clips || paint.opacity < 1. || paint.border > 0.
                     || paint.depth != 0. || self.posed(e, parent.frame).is_some()
                     || self.effects.get(&e).is_some_and(|fx| {
                         fx.shadow.is_some() || fx.gradient.is_some() || fx.glass.is_some() ||
@@ -692,7 +693,7 @@ impl PageLayout {
                         fx.motions.as_ref().is_some_and(|m| m.duration > 0. || m.color.is_some() || m.keyframes.is_some())
                     })
                     || self.entrances.affects_reach(e)
-                    || matches!(parent.kind, Kind::Scroll | Kind::HScroll | Kind::Button) {
+                    || matches!(parent.kind, Kind::Scroll | Kind::HScroll | Kind::Button)) {
                     break;
                 }
                 base[0] -= parent.frame.x;

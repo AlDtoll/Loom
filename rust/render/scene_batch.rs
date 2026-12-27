@@ -535,14 +535,8 @@ impl Painter<'_> {
             match effect {
                 Effect::Transform(t) => {
                     look.origin = scene.turn_origin(at);
-                    if even(canvas.t) && !even(placed(t))
-                        && let Some([x, y]) = self.layout.and_then(|p| p.fractional_origin(own, look.origin))
-                    {
-                        let scale = super::stage(|s| f64::from(s.scale));
-                        let (left, top) = canvas.t.apply(x, y);
-                        let anchor = Edges { left, top, right: left, bottom: top }.device(scale, false);
-                        canvas.t.tx += anchor.left / scale - left;
-                        canvas.t.ty += anchor.top / scale - top;
+                    if !even(placed(t)) {
+                        canvas = self.anchored(own, look.origin, canvas);
                     }
                     canvas.t = placed(t).then(canvas.t);
                 }
@@ -742,6 +736,19 @@ impl Painter<'_> {
         self.inner(batch, range.start, range.end, canvas)
     }
 
+    fn anchored(&self, element: u32, origin: [f64; 2], mut canvas: Canvas) -> Canvas {
+        if even(canvas.t)
+            && let Some([x, y]) = self.layout.and_then(|p| p.fractional_origin(element, origin))
+        {
+            let scale = super::stage(|s| f64::from(s.scale));
+            let (left, top) = canvas.t.apply(x, y);
+            let anchor = Edges { left, top, right: left, bottom: top }.device(scale, false);
+            canvas.t.tx += anchor.left / scale - left;
+            canvas.t.ty += anchor.top / scale - top;
+        }
+        canvas
+    }
+
     fn fractional(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
         even(canvas.t) && self.layout.is_some_and(|layout| {
             loom_render::clip::fractional_layer(layout, element, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)))
@@ -777,6 +784,7 @@ impl Painter<'_> {
             }
             Effect::Clip(shell) => {
                 let frame = shell.frame;
+                let canvas = self.anchored(command.element, [frame.x, frame.y], canvas);
                 if !canvas.mixing && self.fractional(command.element, frame, canvas)
                     && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
                 {
@@ -1266,6 +1274,7 @@ impl Painter<'_> {
             } => {
                 let data = scene.paths.get(path as usize).ok_or(Error::Index)?;
                 let mut frame = self.anchors.frame(at, frame);
+                let canvas = self.anchored(command.element, [frame.x, frame.y], canvas);
                 let kind = self.layout.and_then(|layout| layout.layout.tree.nodes.get(command.element as usize))
                     .map(|node| node.kind);
                 let offset = loom_render::scene_strokes::path_offset(kind, fits, &mut frame);
