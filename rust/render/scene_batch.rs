@@ -1,3 +1,5 @@
+#[path = "group_glass.rs"]
+mod group_glass;
 #[path = "slider_fill.rs"]
 mod slider_fill;
 #[path = "document_fill.rs"]
@@ -87,6 +89,7 @@ struct Look {
 mod desktop_lens;
 
 struct Painter<'a> {
+    joined: Vec<usize>,
     scene: &'a Scene,
     frame: RuntimeFrame<'a>,
     layout: Option<&'a PageLayout>,
@@ -113,6 +116,7 @@ pub(super) fn page(
         return Err(Error::Limit);
     }
     let mut painter = Painter {
+        joined: Vec::new(),
         scene,
         frame,
         layout: frame.resources.layout(),
@@ -408,6 +412,7 @@ impl Painter<'_> {
             batch.spend(1)?;
             let scene = self.scene;
             let step = scene.commands.get(at).ok_or(Error::Index)?.step;
+            self.group_glass(batch, canvas, at, range_end);
             if let Ok(found) = scene
                 .glass
                 .binary_search_by_key(&(at as u32), |(range, _)| range.start)
@@ -415,7 +420,7 @@ impl Painter<'_> {
                 let (range, style) = scene.glass[found];
                 let end = at + range.count as usize;
                 if range.count > 0 && end <= range_end {
-                    self.glass(batch, canvas, at..end, style)?;
+                    if self.joined.binary_search(&at).is_err() { self.glass(batch, canvas, at..end, style)?; }
                     at = end;
                     continue;
                 }
@@ -689,6 +694,7 @@ impl Painter<'_> {
         if first >= end {
             return Ok(());
         }
+        self.group_glass(batch, canvas, first, end);
         let command = self.scene.commands[first];
         let Step::Group { effect, end: last } = command.step else {
             return self.walk(batch, first..end, canvas);

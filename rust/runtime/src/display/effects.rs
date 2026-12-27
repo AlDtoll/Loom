@@ -209,6 +209,7 @@ pub struct Effects {
     pub morphology: Option<super::Morphology>,
     pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
     pub(crate) pointer_color: Option<Ink>,
+    pub(super) glass_group: Option<f64>,
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
     pub missing: u16,
@@ -709,7 +710,7 @@ impl Effects {
     pub(crate) fn has(key: u16) -> bool {
         matches!(
             key,
-            140 | key::SHADOW
+            140 | 199 | key::SHADOW
                 | key::ANIMATION
                 | key::KEYFRAMES..=key::MATCHED_GEOMETRY
                 | key::GRADIENT..=key::PATH_DATA
@@ -799,6 +800,7 @@ impl Effects {
         let mut scrub = None;
         for prop in props.iter().filter(|p| p.action.is_none()) {
             let value = input(values, prop.value)?;
+            if prop.key == 199 { found.glass_group = values.double(prop.value).filter(|v| v.is_finite() && *v >= 0.); }
             if let Some(ring) = &mut found.ring { ring.apply(prop.key, value); }
             if let Some(toggle) = &mut found.toggle { toggle.apply(theme, prop.key, value); }
             if prop.key == key::CORNER_RADIUS {

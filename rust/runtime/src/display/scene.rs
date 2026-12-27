@@ -111,6 +111,7 @@ pub struct Scene {
     turn_origins: Vec<(usize, [f64; 2])>,
     pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
     pub paths: Vec<Arc<str>>,
+    pub glass_groups: Vec<(TableRange, f64)>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub gradients: Vec<SceneGradient>,
     pub stops: Vec<(f64, Rgba)>,
@@ -200,6 +201,7 @@ impl Scene {
         self.commands.clear();
         self.scrubbers.clear();
         self.paths.clear();
+        self.glass_groups.clear();
         self.glass.clear();
         self.masks.clear();
         self.mask_bands.clear();
@@ -857,6 +859,7 @@ impl Traversal<'_> {
             });
         }
         let first = pen.into.commands.len();
+        let first_group = pen.into.glass_groups.len();
         let first_glass = pen.into.glass.len();
         let first_turn = pen.into.turn_origins.len();
         let first_band = pen.into.moving_masks.len();
@@ -1008,7 +1011,16 @@ impl Traversal<'_> {
                 presenting: scope.presenting,
             };
             pen.into.depth += 1;
+            let group = effects.and_then(|fx| fx.glass_group).map(|spacing| {
+                let index = pen.into.glass_groups.len();
+                let start = pen.into.commands.len() as u32;
+                pen.into.glass_groups.push((TableRange { start, count: 0 }, spacing));
+                index
+            });
             self.show_children(e, inner, grid, pen.into);
+            if let Some(index) = group && let Some((range, _)) = pen.into.glass_groups.get_mut(index) {
+                range.count = (pen.into.commands.len() as u32).saturating_sub(range.start);
+            }
             pen.into.depth -= 1;
             self.leave(outer);
             mask_scope = Scope {clip, ..inner};
@@ -1027,6 +1039,7 @@ impl Traversal<'_> {
         if pen.into.commands.len() == first { pen.into.turn_origins.truncate(first_turn); }
         if is_flat {
             pen.into.commands.truncate(first);
+            pen.into.glass_groups.truncate(first_group);
             pen.into.glass.truncate(first_glass);
             pen.into.turn_origins.truncate(first_turn);
             pen.into.moving_masks.truncate(first_band);

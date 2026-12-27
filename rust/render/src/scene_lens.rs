@@ -102,3 +102,7 @@ pub fn program_with_path(
     let mut bytes = Vec::new();
     program.encode_into(&mut bytes).then_some(bytes)
 }
+
+#[path = "group_lens.rs"]
+mod group_lens;
+pub use group_lens::{Panel, group_program};
