@@ -77,6 +77,67 @@ impl Style {
     }
 }
 
+#[derive(Clone, Default)]
+enum PathRows {
+    #[default]
+    Empty,
+    Shared(std::sync::Arc<[[f64; 7]]>),
+    Owned(Vec<[f64; 7]>),
+}
+
+impl PathRows {
+    fn as_slice(&self) -> &[[f64; 7]] {
+        match self {
+            Self::Empty => &[],
+            Self::Shared(rows) => rows,
+            Self::Owned(rows) => rows,
+        }
+    }
+
+    fn as_ptr(&self) -> *const [f64; 7] {
+        self.as_slice().as_ptr()
+    }
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    fn push(&mut self, row: [f64; 7]) {
+        match self {
+            Self::Owned(rows) => rows.push(row),
+            Self::Shared(rows) => {
+                let mut owned = Vec::with_capacity(rows.len() + 1);
+                owned.extend_from_slice(rows);
+                owned.push(row);
+                *self = Self::Owned(owned);
+            }
+            Self::Empty => *self = Self::Owned(vec![row]),
+        }
+    }
+
+    fn extend<I: IntoIterator<Item = [f64; 7]>>(&mut self, iter: I) {
+        match self {
+            Self::Owned(rows) => rows.extend(iter),
+            Self::Shared(rows) => {
+                let mut owned = rows.to_vec();
+                owned.extend(iter);
+                *self = Self::Owned(owned);
+            }
+            Self::Empty => *self = Self::Owned(iter.into_iter().collect()),
+        }
+    }
+}
+
+impl PartialEq for PathRows {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Empty, Self::Empty) => true,
+            (Self::Shared(a), Self::Shared(b)) if std::sync::Arc::ptr_eq(a, b) => true,
+            _ => self.as_slice() == other.as_slice(),
+        }
+    }
+}
+
 #[derive(Clone, Default, PartialEq)]
 struct Node {
     style: Style,
@@ -89,7 +150,7 @@ struct Node {
     rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
     operands: Vec<f64>,
-    path: Vec<[f64; 7]>,
+    path: PathRows,
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
 }
 
@@ -256,15 +317,33 @@ fn apply_uniform_span(
     }
 }
 
-fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
+const MAC_PATH_CACHE_SETS: usize = 64;
+const MAC_PATH_CACHE_MAX_BYTES: usize = 4096;
+
+struct CachedMacPath {
+    hash: u64,
+    text: Box<str>,
+    rows: Option<PathRows>,
+}
+
+#[derive(Default)]
+struct MacPathCache {
+    sets: Vec<[Option<CachedMacPath>; 2]>,
+    next: u64,
+}
+
+std::thread_local! {
+    static MAC_PATHS: std::cell::RefCell<MacPathCache> = std::cell::RefCell::new(MacPathCache::default());
+}
+
+fn build_mac_rows(verbs: &[u8], points: &[[f64; 2]], whole: bool) -> Option<Vec<[f64; 7]>> {
     use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, QUAD};
-    let (path, whole) = data.prefix()?;
     if !whole {
         return Some(Vec::new());
     }
-    let mut rows = Vec::with_capacity(path.verbs.len());
-    let mut points = path.points.iter();
-    for verb in path.verbs {
+    let mut rows = Vec::with_capacity(verbs.len());
+    let mut points = points.iter();
+    for &verb in verbs {
         let count = match verb {
             MOVE | LINE => 1,
             QUAD => 2,
@@ -284,6 +363,61 @@ fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
         rows.push(row);
     }
     Some(rows)
+}
+
+fn mac_path_rows(data: Outline<'_>) -> Option<PathRows> {
+    if let Outline::Text(text) = data
+        && text.len() <= MAC_PATH_CACHE_MAX_BYTES
+    {
+        use std::hash::Hasher;
+        let mut hasher = loom_runtime::hashing::WordHasher::default();
+        hasher.write(text.as_bytes());
+        let hash = hasher.finish();
+        let set = (hash as usize) & (MAC_PATH_CACHE_SETS - 1);
+        return MAC_PATHS.with(|cell| {
+            let mut cache = cell.borrow_mut();
+            let MacPathCache { sets, next } = &mut *cache;
+            if sets.is_empty() {
+                *sets = (0..MAC_PATH_CACHE_SETS).map(|_| [None, None]).collect();
+            }
+            let pair = &mut sets[set];
+            if let Some(entry) = pair[0].as_ref().filter(|e| e.hash == hash && e.text.as_ref() == text) {
+                return entry.rows.clone();
+            }
+            if let Some(entry) = pair[1].as_ref().filter(|e| e.hash == hash && e.text.as_ref() == text) {
+                return entry.rows.clone();
+            }
+            let built = data
+                .with_prefix(build_mac_rows)
+                .flatten()
+                .map(|rows| {
+                    if rows.is_empty() {
+                        PathRows::Empty
+                    } else {
+                        PathRows::Shared(std::sync::Arc::from(rows))
+                    }
+                });
+            let way = if pair[0].is_none() {
+                0
+            } else if pair[1].is_none() {
+                1
+            } else {
+                let pick = ((*next >> set) & 1) as usize;
+                *next ^= 1_u64 << set;
+                pick
+            };
+            let entry = pair[way].insert(CachedMacPath { hash, text: text.into(), rows: built });
+            entry.rows.clone()
+        });
+    }
+    data.with_prefix(build_mac_rows).flatten().map(|rows| {
+        if rows.is_empty() { PathRows::Empty } else { PathRows::Owned(rows) }
+    })
+}
+
+#[cfg(test)]
+fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
+    mac_path_rows(data).map(|rows| rows.as_slice().to_vec())
 }
 
 fn read_shimmer_band(
@@ -1742,7 +1876,7 @@ impl Presenter {
                                     style.flags |= 4;
                                     style.color = [1.; 4];
                                 }
-                                node.path = mac_path(Outline::Text(data))?;
+                                node.path = mac_path_rows(Outline::Text(data))?;
                                 if !outline.is_empty() {
                                     style.flags |= (*cap as u32) << 4 | (*join as u32) << 6;
                                     node.path.extend(outline.iter().map(|&width| [6., width, 0., 0., 0., 0., 0.]));
@@ -2041,7 +2175,7 @@ impl Presenter {
                     stroke,
                 } => {
                     let data = scene.outline(path)?;
-                    node.path = mac_path(data)?;
+                    node.path = mac_path_rows(data)?;
                     style.kind = 20;
                     style.rect(snap_frame(frame));
                     style.flags =
