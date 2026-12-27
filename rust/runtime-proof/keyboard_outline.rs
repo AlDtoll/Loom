@@ -19,7 +19,7 @@ impl KeyboardOutline {
         input: &mut Reader<'_>,
         op: usize,
         time: f64,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         match input.text(op)? {
             "focus" => {
                 let args = input.parse(0)?;
@@ -51,16 +51,17 @@ impl KeyboardOutline {
                     }
                 }
             }
-            "observe" => {
+            op @ ("observe" | "handle") => {
+                let page_answers = op == "handle";
                 let args = input.parse(0)?;
                 let Item::List(keys) = &input.nodes[args].item else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let &[name, key, modifiers, ..] = keys.as_slice() else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 if input.text(name) != Ok("key") {
-                    return Ok(());
+                    return Ok(false);
                 }
                 let key = input.text(key)?;
                 let shift = input.record(modifiers)?.iter().any(|&(name, value)| {
@@ -68,6 +69,9 @@ impl KeyboardOutline {
                         && matches!(input.nodes[value].item, Item::Scalar(Input::Bool(true)))
                 });
                 let focus = self.index(session);
+                if page_answers && (focus.is_none() || matches!(key, "tab" | "escape")) {
+                    return Ok(false);
+                }
                 self.controls
                     .sync(session, page)
                     .map_err(|e| format!("keyboard scene: {e:?}"))?;
@@ -76,11 +80,12 @@ impl KeyboardOutline {
                 } else if focus.is_some() {
                     KeyInput::Key(key)
                 } else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let mut state = Controls::default();
                 state.focus = focus;
-                session
+                let mut operated = false;
+                let stepped = session
                     .project(|s| {
                         self.controls
                             .step(
@@ -95,18 +100,28 @@ impl KeyboardOutline {
                                     modifiers: 0,
                                 },
                             )
-                            .map(|_| ())
-                    })
-                    .map_err(|e| format!("keyboard step: {e:?}"))?;
+                            .map(|changes| {
+                                operated = changes.iter().any(|change| {
+                                    matches!(change, Change::Activate { .. } | Change::Adjust { .. } | Change::Consumed)
+                                })
+                            })
+                    });
+                match stepped {
+                    Ok(()) => {}
+                    Err(loom_runtime::values::Error::UnboundFunction(_)) => operated = true,
+                    Err(e) => return Err(format!("keyboard step: {e:?}")),
+                }
+                let answered = operated && page_answers;
                 self.focused = state
                     .focus
                     .and_then(|i| session.instances().get(i as usize))
                     .map(|n| n.identity);
+                return Ok(answered);
             }
             "tap" | "type" => self.focused = None,
             _ => {}
         }
-        Ok(())
+        Ok(false)
     }
 
     fn index(&self, session: &Session<'_>) -> Option<u32> {

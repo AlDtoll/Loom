@@ -855,7 +855,7 @@ impl Report {
             let mut slides = loom_runtime::layout::slides::Slides::default();
             let mut outline = keyboard_outline::KeyboardOutline::default();
             for at in 0..*n {
-                let command = packet(stream)?;
+                let mut command = packet(stream)?;
                 let text = packet(stream)?;
                 if at > 0 && session.is_none() {
                     self.index += 1;
@@ -863,6 +863,7 @@ impl Report {
                 }
                 let result = (|| {
                     let mut asked = Vec::new();
+                    let mut answered = false;
                     if let Some(s) = session.as_mut() {
                         let mut input = Reader {
                             bytes: &command,
@@ -877,7 +878,7 @@ impl Report {
                         }
                         if capture.is_some() {
                             let before = s.revision();
-                            outline.record(s, &mut page, &mut input, op, host.now / 1000.)?;
+                            answered = outline.record(s, &mut page, &mut input, op, host.now / 1000.)?;
                             if s.revision() != before {
                                 host.collect(s, &reader)?;
                             }
@@ -894,14 +895,17 @@ impl Report {
                                     if let Some(ticks) = display.drawing().and_then(|scene| scene.physics_ticks(end)) {
                                         pure.physics.store(ticks.time.to_bits(), std::sync::atomic::Ordering::Relaxed);
                                     }
+                                    s.advance_physics(display.drawing(), end).map_err(|e| format!("physics: {e:?}"))?;
                                     s.advance_scene(end).map_err(|e| format!("scene clock: {e:?}"))?;
                                     host.collect_from(s, &reader, prior)?;
-                                    s.advance_physics(display.drawing(), end).map_err(|e| format!("physics: {e:?}"))?;
                                 }
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,
                             _ => {}
                         }
+                    }
+                    if answered {
+                        command = observed(&command)?;
                     }
                     let mut shown = false;
                     let mut pager_turns = Vec::new();
@@ -1096,6 +1100,15 @@ struct Resources<'a> {
     locale: Option<locale::LocaleHost>,
     strings: std::sync::Arc<loom_runtime::environment::Translations>,
     initials: Vec<([Input<'a>; 3], Vec<(u32, u32, bool)>)>,
+}
+
+fn observed(command: &[u8]) -> Result<Vec<u8>> {
+    let length = command.get(1..5).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes).ok_or("short command")?;
+    let arguments = command.get(5 + length as usize..).ok_or("short command")?;
+    let mut observed = vec![5, 7, 0, 0, 0];
+    observed.extend(b"observe");
+    observed.extend(arguments);
+    Ok(observed)
 }
 
 impl<'a> Resources<'a> {
