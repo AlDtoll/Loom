@@ -1,3 +1,5 @@
+#[path = "time_fills.rs"]
+mod time_fills;
 use loom_runtime::{
     controls::step_slider::{self, Geometry, StepSlider},
     layout::{box_model::Size, style::flag, tree::bit},
@@ -76,7 +78,7 @@ impl StepFills {
         let values = page.session.values();
         for cmd in &scene.commands {
             let Step::Control {
-                kind: Kind::StepSlider,
+                kind: kind @ (Kind::StepSlider | Kind::TimePicker),
                 frame,
             } = cmd.step
             else {
@@ -103,6 +105,13 @@ impl StepFills {
                     .find(|p| p.key == key && p.action.is_none())
                     .map_or(Value::Null, |p| p.value)
             };
+            if kind == Kind::TimePicker {
+                let disabled = values.truth(prop(58)).map_err(|_| Error::Index)?;
+                let clock = Self::time(page, prop(66), disabled, frame, &mut line)?;
+                budget = budget.checked_sub(clock.commands.len()).ok_or(Error::Limit)?;
+                items.push((cmd.instance, clock));
+                continue;
+            }
             let Value::List(range) = prop(65) else {
                 continue;
             };
@@ -224,7 +233,7 @@ impl StepFills {
                 next = i.saturating_add(track.stride());
                 let label = line(&text, 12., 400.)?;
                 let size = Size {
-                    width: label.width,
+                    width: label.width.ceil(),
                     height: label.height,
                 };
                 let target = place(if count == 1 {

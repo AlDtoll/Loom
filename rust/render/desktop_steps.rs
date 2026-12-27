@@ -36,7 +36,7 @@ pub(super) fn prepare(
         let line = block.measured_line(0, false)?;
         let label = Label {
             block: block.handle(),
-            width: line.width.ceil(),
+            width: line.width,
             height: (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor(),
             ascent: f64::from(metrics.ascent).floor(),
         };
