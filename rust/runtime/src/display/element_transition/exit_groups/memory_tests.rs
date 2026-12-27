@@ -297,3 +297,16 @@ fn a_style_refreshed_by_a_new_theme_is_noticed() {
     pair.compare(&[]);
     assert!(pair.remembers.scene.exits.sources.len() < before);
 }
+
+#[test]
+fn non_lazy_for_each_children_leave_with_structural_animation() {
+    let mut page = PageLayout::default();
+    let host = page.layout.tree.create_default(Kind::HStack);
+    let each = page.layout.tree.create_default(Kind::ForEach);
+    let item = page.layout.tree.create_default(Kind::Rect);
+    page.layout.tree.set_children(each, &[item]);
+    page.layout.tree.set_children(host, &[each]);
+    assert!(!page.leaves_alone(item));
+    page.structural_animation = 0.2;
+    assert!(page.leaves_alone(item));
+}
