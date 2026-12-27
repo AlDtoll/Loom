@@ -1129,6 +1129,16 @@ impl Shader {
         }))
     }
 
+    pub(super) fn argument(&self, slot: usize) -> [f32; 4] {
+        self.arguments.get(slot).copied().unwrap_or_default()
+    }
+
+    pub(super) fn set_argument(&mut self, slot: usize, value: [f32; 4]) {
+        if let Some(argument) = self.arguments.get_mut(slot) {
+            *argument = value;
+        }
+    }
+
     pub(super) fn replaces_fill(&self) -> bool {
         self.fills && BUILTIN_FILLS.contains(&&*self.name)
     }
