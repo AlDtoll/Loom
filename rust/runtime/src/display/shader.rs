@@ -34,6 +34,23 @@ const MAX_APP_SCATTER_BLOCKS: usize = 1_048_576;
 
 pub type ShaderArguments = [[f32; 4]; SLOTS];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextureWrap {
+    Clamp,
+    Repeat,
+    Mirror,
+    Zero,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShaderTexture {
+    pub width: u32,
+    pub height: u32,
+    pub wrap: TextureWrap,
+    pub linear: bool,
+    pub values: Arc<[f32]>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum ClockKey {
     Null,
@@ -200,6 +217,7 @@ pub struct Shader {
     blurs: Vec<super::FillBlur>,
     clock: Option<ClockSpec>,
     mosaic: Option<(Arc<[f32]>, u32)>,
+    textures: [Option<ShaderTexture>; 2],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -211,6 +229,7 @@ pub struct SceneShader {
     pub blurs: Vec<super::FillBlur>,
     pub starts: Vec<f32>,
     pub columns: u32,
+    pub textures: [Option<ShaderTexture>; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -356,6 +375,139 @@ fn exact_usize(values: Values<'_>, value: Value) -> Option<usize> {
     Some(n as usize)
 }
 
+fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTexture, bool)>> {
+    let Value::Record(_) = item else {
+        return Ok(None);
+    };
+    let fields = Fields { values, record: item };
+    let wrap = match fields.find("wrap")? {
+        None => TextureWrap::Clamp,
+        Some(Value::String(id)) => match values.string(id)? {
+            "clamp" => TextureWrap::Clamp,
+            "repeat" => TextureWrap::Repeat,
+            "mirror" => TextureWrap::Mirror,
+            "zero" => TextureWrap::Zero,
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    let filter = match fields.find("filter")? {
+        None => "linear",
+        Some(Value::String(id)) => match values.string(id)? {
+            "linear" => "linear",
+            "nearest" => "nearest",
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    for forbidden in ["asset", "element", "glyphs"] {
+        if fields.find(forbidden)?.is_some() {
+            return Ok(None);
+        }
+    }
+    if let Some(list) = fields.list("values")? {
+        if fields.find("noise")?.is_some() || fields.find("grid")?.is_some() {
+            return Ok(None);
+        }
+        let (Some(width), Some(height)) = (
+            fields.find("width")?.and_then(|v| exact_usize(values, v)),
+            fields.find("height")?.and_then(|v| exact_usize(values, v)),
+        ) else {
+            return Ok(None);
+        };
+        if width == 0
+            || height == 0
+            || width > SHADER_SIDE_LIMIT
+            || height > SHADER_SIDE_LIMIT
+            || width.saturating_mul(height) > MOSAIC_VALUE_LIMIT
+            || list.len() != width * height
+        {
+            return Ok(None);
+        }
+        let mut numbers = Vec::with_capacity(list.len());
+        for &entry in list {
+            let Some(number) = values.double(entry).filter(|v| v.is_finite()) else {
+                return Ok(None);
+            };
+            let f = number as f32;
+            if !f.is_finite() {
+                return Ok(None);
+            }
+            numbers.push(f);
+        }
+        return Ok(Some((
+            ShaderTexture {
+                width: width as u32,
+                height: height as u32,
+                wrap,
+                linear: false,
+                values: Arc::from(numbers),
+            },
+            true,
+        )));
+    }
+    if let Some(seed_value) = fields.find("noise")? {
+        let Some(seed_n) = values.double(seed_value) else {
+            return Ok(None);
+        };
+        if !seed_n.is_finite() || seed_n < 0.0 || seed_n.fract() != 0.0 || seed_n > f64::from(u32::MAX) {
+            return Ok(None);
+        }
+        let (Some(width), Some(height)) = (
+            fields.find("width")?.and_then(|v| exact_usize(values, v)),
+            fields.find("height")?.and_then(|v| exact_usize(values, v)),
+        ) else {
+            return Ok(None);
+        };
+        if width == 0
+            || height == 0
+            || width > SHADER_SIDE_LIMIT
+            || height > SHADER_SIDE_LIMIT
+            || width.saturating_mul(height) > MAX_APP_SCATTER_BLOCKS
+        {
+            return Ok(None);
+        }
+        let mut rng = seed_n as u32;
+        let count = width * height;
+        let mut numbers = Vec::with_capacity(count);
+        for _ in 0..count {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            numbers.push((rng >> 24) as f32 / 255.0);
+        }
+        return Ok(Some((
+            ShaderTexture {
+                width: width as u32,
+                height: height as u32,
+                wrap,
+                linear: filter != "nearest",
+                values: Arc::from(numbers),
+            },
+            false,
+        )));
+    }
+    Ok(None)
+}
+
+fn read_textures(values: Values<'_>, value: Value) -> Result<([Option<ShaderTexture>; 2], bool)> {
+    let Value::List(range) = value else {
+        return Ok(([None, None], true));
+    };
+    let items = values.list(range)?;
+    if items.len() > 2 {
+        return Ok(([None, None], true));
+    }
+    let mut out = [None, None];
+    let mut partial = false;
+    for (slot, &item) in out.iter_mut().zip(items) {
+        if let Some((tex, _)) = parse_texture(values, item)? {
+            *slot = Some(tex);
+        } else {
+            partial = true;
+        }
+    }
+    Ok((out, partial))
+}
+
 fn mosaic_values(values: Values<'_>, value: Value, trusted: bool) -> Result<Option<(Arc<[f32]>, u32)>> {
     if !trusted {
         return Ok(None);
@@ -367,58 +519,13 @@ fn mosaic_values(values: Values<'_>, value: Value, trusted: bool) -> Result<Opti
     if items.is_empty() || items.len() > 2 {
         return Ok(None);
     }
-    let first = items[0];
-    let Value::Record(_) = first else {
+    let Some((tex, is_values)) = parse_texture(values, items[0])? else {
         return Ok(None);
     };
-    let fields = Fields { values, record: first };
-    if let Some(wrap) = fields.find("wrap")? {
-        let Value::String(id) = wrap else { return Ok(None) };
-        if !matches!(values.string(id)?, "clamp" | "repeat" | "mirror" | "zero") {
-            return Ok(None);
-        }
-    }
-    if let Some(filter) = fields.find("filter")? {
-        let Value::String(id) = filter else { return Ok(None) };
-        if !matches!(values.string(id)?, "linear" | "nearest") {
-            return Ok(None);
-        }
-    }
-    for forbidden in ["asset", "noise", "element", "grid", "glyphs"] {
-        if fields.find(forbidden)?.is_some() {
-            return Ok(None);
-        }
-    }
-    let Some(list) = fields.list("values")? else {
-        return Ok(None);
-    };
-    let (Some(width), Some(height)) = (
-        fields.find("width")?.and_then(|v| exact_usize(values, v)),
-        fields.find("height")?.and_then(|v| exact_usize(values, v)),
-    ) else {
-        return Ok(None);
-    };
-    if width == 0
-        || height == 0
-        || width > SHADER_SIDE_LIMIT
-        || height > SHADER_SIDE_LIMIT
-        || width.saturating_mul(height) > MOSAIC_VALUE_LIMIT
-        || list.len() != width * height
-    {
+    if !is_values {
         return Ok(None);
     }
-    let mut numbers = Vec::with_capacity(list.len());
-    for &item in list {
-        let Some(number) = values.double(item).filter(|v| v.is_finite()) else {
-            return Ok(None);
-        };
-        let f = number as f32;
-        if !f.is_finite() {
-            return Ok(None);
-        }
-        numbers.push(f);
-    }
-    Ok(Some((Arc::from(numbers), width as u32)))
+    Ok(Some((tex.values, tex.width)))
 }
 
 fn scatter_grid(
@@ -541,9 +648,17 @@ impl Shader {
         } else {
             None
         };
+        let (textures, partial_textures) = if fills {
+            match fields.find("textures")? {
+                Some(v) if v != Value::Null => read_textures(fields.values, v)?,
+                _ => ([None, None], false),
+            }
+        } else {
+            ([None, None], false)
+        };
         let mut is_partial = truthy("animatesArgs")? || given("place")?;
         if fills {
-            is_partial |= has_instances || given("passes")? || given("textures")?;
+            is_partial |= has_instances || given("passes")? || partial_textures;
         } else if name != "mosaic" {
             is_partial |= given("textures")?;
         }
@@ -564,6 +679,7 @@ impl Shader {
             blurs,
             clock,
             mosaic,
+            textures,
             is_partial,
         }))
     }
@@ -597,6 +713,7 @@ impl Shader {
             blurs: self.blurs.clone(),
             starts: Vec::new(),
             columns: 0,
+            textures: self.textures.clone(),
         });
         pen.put(Step::Shader { shell, shader });
     }
@@ -671,6 +788,7 @@ impl Shader {
             blurs: self.blurs.clone(),
             starts,
             columns,
+            textures: [None, None],
         });
         pen.open(Effect::Shader { shell, shader });
     }
