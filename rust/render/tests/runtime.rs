@@ -915,13 +915,23 @@ import g3d
 state x = 0
 state elapsed = 0
 state countTicks = 0
+state destination = 0
+state closest = 0
+state unreachable = false
 on tick(dt) {
     x = g3d.position("cube")[0]
     elapsed = g3d.time()
     countTicks += 1
+    let path = g3d.navPath(0, 0, 0, 9, 0, 2)
+    destination = path[count(path) - 1][0]
+    closest = g3d.navNearest(9, 0, 2)[2]
+    unreachable = g3d.navPath(0, 0, 0, nil, nil, nil) == nil
 }
 Scene3D(shadows: false) {
     Mesh(.box).position([2, 0, 0]).id("cube")
+    Mesh(.box).size([6,1,6]).position([0,-0.5,0]).navmesh()
+    Mesh(.box).size([2,1,6]).position([4,-0.5,0]).navmesh()
+    Mesh(.box).size([6,1,6]).position([8,-0.5,0]).navmesh()
 }.frame(width: 64, height: 64)
 "#;
     let bytes = loom_compiler::compile(
@@ -966,6 +976,11 @@ Scene3D(shadows: false) {
         let state = frame.session.state();
         let number = |index: usize| frame.session.values().double(state[index]).unwrap();
         assert_eq!(number(2), ticks);
+        if ticks > 0. {
+            assert_eq!(number(3), 9.);
+            assert_eq!(number(4), 2.);
+            assert!(frame.session.values().truth(state[5]).unwrap());
+        }
         assert_eq!(number(1), time);
         assert_eq!(number(0), if ticks == 0. { 0. } else { 2. });
         scenes.prepare_frame(&frame, 1., true).unwrap();

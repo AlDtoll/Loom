@@ -204,38 +204,11 @@ impl DocumentScene {
         if s != session_id || rev != session.revision() {
             return None;
         }
-        if matches!(name, "g3d.navPath" | "g3d.navNearest") {
-            self.driver
-                .scene
-                .update_navigation(&mut self.driver.navigation);
-        }
         let values = session.values();
-        if !matches!(
-            name,
-            "g3d.navPath" | "g3d.navNearest" | "g3d.path" | "g3d.reachable" | "g3d.nearestFree"
-        ) {
+        if !matches!(name, "g3d.path" | "g3d.reachable" | "g3d.nearestFree") {
             return self.world_query(values, name, args);
         }
         let n = |i| args.get(i).and_then(|&v| number(values, v));
-        let pos = |i| Some([n(i)?, n(i + 1)?, n(i + 2)?]);
-        match name {
-            "g3d.navNearest" => {
-                return self
-                    .driver
-                    .navigation
-                    .nearest(pos(0)?)
-                    .map(GameAnswer::Point);
-            }
-            "g3d.navPath" => {
-                return self
-                    .driver
-                    .navigation
-                    .path(pos(0)?, pos(3)?)
-                    .map(|path| GameAnswer::Path(path.iter().copied().map(rounded).collect()));
-            }
-            "g3d.path" | "g3d.reachable" | "g3d.nearestFree" => (),
-            _ => return None,
-        }
         let Value::String(label) = *args.first()? else {
             return None;
         };
@@ -291,11 +264,35 @@ impl DocumentScene {
     }
 
     pub fn world_query(
-        &self,
+        &mut self,
         values: Values<'_>,
         name: &str,
         args: &[Value],
     ) -> Option<GameAnswer> {
+        if matches!(name, "g3d.navPath" | "g3d.navNearest") {
+            self.driver
+                .scene
+                .update_navigation(&mut self.driver.navigation);
+        }
+        let n = |i| args.get(i).and_then(|&v| number(values, v));
+        let pos = |i| Some([n(i)?, n(i + 1)?, n(i + 2)?]);
+        match name {
+            "g3d.navNearest" => {
+                return self
+                    .driver
+                    .navigation
+                    .nearest(pos(0)?)
+                    .map(GameAnswer::Point);
+            }
+            "g3d.navPath" => {
+                return self
+                    .driver
+                    .navigation
+                    .path(pos(0)?, pos(3)?)
+                    .map(|path| GameAnswer::Path(path.iter().copied().map(rounded).collect()));
+            }
+            _ => (),
+        }
         let text = |i: usize| match *args.get(i)? {
             Value::String(id) => values.string(id).ok(),
             _ => None,
