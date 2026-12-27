@@ -54,9 +54,10 @@ def inline_names(frame):
     for command in DISPLAY.finditer(frame):
         for match in SPAN_IMAGE.finditer(frame, command.start(), command.end()):
             name = base64.b64decode(match[2], validate=True).decode()
-            media = name.startswith(("image:", "lottie:")) and name.split(":", 1)[1]
-            if match[1] == b"saW1hZ2U=" or media or re.fullmatch(r"-?[0-9]+", name):
-                yield name
+            if match[1] == b"sZW1vamk=":
+                if name in ("image:", "lottie:") or re.fullmatch(r"(emoji|sticker):[0-9]+", name):
+                    continue
+            yield name
 
 
 def requests(projection, steps, inline=None):

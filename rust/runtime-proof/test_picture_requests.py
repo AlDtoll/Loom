@@ -29,6 +29,13 @@ class PictureRequestsTests(unittest.TestCase):
                  b"0\t@1\tdisplay.14\t[text,[" + b",".join(map(span, names)) + b"]]\n")
         self.assertEqual(list(inline_names(frame)), ["11", "22", "9223372036854775807", "-19"])
 
+    def test_host_named_emoji_include_opaque_keys_but_skip_benchmark_frames(self):
+        names = [b"monoforum.avatar.9", b"auctionBidGift", b"story-strip-avatar:24:2",
+                 b"selectColorCollectionIcon:", b"emoji:12", b"sticker:3", b"lottie:"]
+        spans = [b"r[[sZW1vamk=,s" + base64.b64encode(name) + b"]]" for name in names]
+        frame = b"0\t@1\tdisplay.0\t[text,[" + b",".join(spans) + b"]]\n"
+        self.assertEqual(list(inline_names(frame)), [name.decode() for name in names[:4]])
+
     def test_inline_images_and_timed_media_are_distinct_host_keys(self):
         def field(key, value):
             return b"[s" + base64.b64encode(key) + b",s" + base64.b64encode(value) + b"]"
