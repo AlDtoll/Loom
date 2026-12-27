@@ -1,4 +1,5 @@
 import gzip
+import json
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
@@ -70,6 +71,24 @@ class PictureCatalogTests(unittest.TestCase):
         self.assertEqual(prepare_recording(self.output, [], self.folder, pages, records), 1)
         self.assertEqual((self.output / "bundles/42/1/day" / self.key).read_bytes(), self.packet)
         self.assertFalse((self.output / "bundles/12").exists())
+
+    def test_sample_images_extend_the_recording_without_replacing_a_host_binding(self):
+        samples = self.folder / "samples"
+        samples.mkdir()
+        (samples / "host.gz").write_bytes(gzip.compress(self.packet))
+        page = "generated/a.loom"
+        records = [dict(page="/new/" + page, bundle="/bundles/42", recorded=True)]
+        original = {page: dict(images=[self.entry])}
+        index = samples / "page-keys.json"
+        index.write_text(json.dumps(original))
+        with self.assertRaisesRegex(ValueError, "conflicting host images"):
+            prepare_recording(self.output, [], self.folder, original, records, [samples])
+        self.assertFalse(self.output.exists())
+        index.write_text(json.dumps({page: dict(images=[dict(self.entry, name="peer:2")])}))
+        self.assertEqual(prepare_recording(self.output, [], self.folder, original, records, [samples]), 1)
+        folder = self.output / "bundles/42/1/day"
+        self.assertEqual((folder / self.key).read_bytes(), (self.folder / "host").read_bytes())
+        self.assertEqual((folder / "peer:2".encode().hex()).read_bytes(), self.packet)
 
     def test_recording_rejects_ambiguous_bundles_and_escaping_paths(self):
         record = dict(page="/new/generated/a.loom", bundle="/bundles/42", recorded=True)
