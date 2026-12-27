@@ -1902,3 +1902,36 @@ ZStack(alignment: .topLeading) {
     assert!(snap.layout.display_scene(snap.display, &mut scene));
     assert!(scene.commands.iter().all(|c| !matches!(c.step, Step::Fill { .. })));
 }
+
+#[test]
+fn shadow_opacity_uses_single_precision_like_swift() {
+    use loom_render::runtime::packed;
+    use loom_runtime::{
+        display::{Effect, Scene, Step},
+        page::{Page, Surface},
+    };
+    let source = r##"
+ZStack {
+    Path("M0 0L20 0L20 20L0 20Z").fill("#ffffff")
+        .frame(width: 20, height: 20)
+        .shadow(radius: 5, color: "#ffffff", x: 0, y: 0, opacity: 0.9)
+    Rect().fill("#ffffff").frame(width: 20, height: 20).shadow(6)
+}.frame(width: 40, height: 40)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 40., height: 40. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let mut scene = Scene::default();
+    let snap = page.snapshot().unwrap();
+    assert!(snap.layout.display_scene(snap.display, &mut scene));
+    let effect_alpha = scene.commands.iter().find_map(|c| match c.step {
+        Step::Group { effect: Effect::Shadow { color, .. }, .. } => Some(packed(color, 1.) & 0xff),
+        _ => None,
+    });
+    let box_alpha = scene.commands.iter().find_map(|c| match c.step {
+        Step::Shadow { color, .. } => Some(packed(color, 1.) & 0xff),
+        _ => None,
+    });
+    assert_eq!(effect_alpha, Some(229));
+    assert_eq!(box_alpha, Some(46));
+}
