@@ -69,7 +69,7 @@ pub fn slot_picture(
         );
     }
     #[cfg(feature = "capture")]
-    if std::env::var_os("LOOM_PROOF_SLOT_ROOT").is_some() {
+    if std::env::var_os("LOOM_PROOF_SLOT_ROOT").is_some() || std::env::var_os("LOOM_PROOF_BENCH_PICTURES").is_some() {
         return hosted_frames::fixture(name, width.max(height) * scale, seconds);
     }
     let _ = seconds;
