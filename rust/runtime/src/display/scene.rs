@@ -991,6 +991,11 @@ impl Traversal<'_> {
             }
             return;
         }
+        if effects.is_some_and(|fx| {
+            fx.one_sided && fx.matrix.as_deref().is_some_and(|m| m.faces_away())
+        }) {
+            return;
+        }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
         let swap = self.open_swap(e, scope, frame, &mut pen);

@@ -212,6 +212,7 @@ pub struct Effects {
     pub replicas: Option<Replicas>,
     pub morphology: Option<super::Morphology>,
     pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
+    pub one_sided: bool,
     pub(crate) pointer_color: Option<Ink>,
     pub(super) glass_group: Option<f64>,
     pub glass: Option<super::GlassStyle>,
@@ -1087,5 +1088,8 @@ mod tests {
         assert!(!Effects::triggers(Kind::Rect, key::GRADIENT, Value::Null, Input::Null));
         assert!(!Effects::triggers(Kind::Scroll, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
         assert!(Effects::triggers(Kind::Rect, key::ANCHOR, Value::Int(1), Input::Text("bottom")));
+        assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Null, Input::Null));
+        assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(true), Input::Bool(true)));
+        assert!(Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(false), Input::Bool(false)));
     }
 }
