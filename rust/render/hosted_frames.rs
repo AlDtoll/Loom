@@ -19,18 +19,27 @@ fn sample(name: &str, edge: f64, seconds: f64) -> Option<HostPicture> {
     }
     let mut parts = name.strip_prefix("lottie:")?.split(':');
     let file = parts.next()?;
-    let policy = parts.next();
+    let (mut menu, mut once, mut still_frame, mut looping) = (false, false, false, false);
+    for (index, flag) in parts.enumerate() {
+        match flag {
+            "menu" if index == 0 => menu = true,
+            "once" => once = true,
+            "still" => still_frame = true,
+            "loop" => looping = true,
+            "tint" | "plain" => (),
+            _ => return None,
+        }
+    }
     if file.is_empty()
         || file.len() > 128
         || !file.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        || parts.next().is_some()
-        || !matches!(policy, None | Some("loop" | "once" | "still"))
     {
         return None;
     }
     let root = PathBuf::from(std::env::var_os("LOOM_PROOF_SLOT_ROOT")?)
         .canonicalize()
         .ok()?;
+    let root = if menu { root.join("menu") } else { root };
     let path = root.join(file).with_extension("tgs").canonicalize().ok()?;
     if path.parent()? != root {
         return None;
@@ -56,10 +65,13 @@ fn sample(name: &str, edge: f64, seconds: f64) -> Option<HostPicture> {
         if id == 0 {
             return None;
         }
-        let time = if policy == Some("still") {
+        let time = if menu || (still_frame && !once) {
             0.
         } else {
-            loom_media_clock(id, seconds, policy != Some("once"))
+            let play_once = !looping
+                && std::env::var("LOOM_PROOF_SLOT_ONCE")
+                    .is_ok_and(|names| names.split(',').any(|name| name == file));
+            loom_media_clock(id, seconds, !once && !play_once)
         };
         let result = loom_media_take_frame(id, time, edge);
         loom_media_close(id);

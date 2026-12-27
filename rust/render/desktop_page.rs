@@ -126,11 +126,12 @@ impl NativePage {
             let mut shape = paint
                 .corners(snapshot.layout, layer)
                 .map_err(|e| format!("hosted corners: {e:?}"))?;
-            let tint = snapshot
-                .layout
-                .paint(layer.element)
-                .tint
-                .shown()
+            let style = snapshot.layout.paint(layer.element);
+            let tint = style.tint.shown()
+                .or_else(|| {
+                    slot.source.split(':').skip(2).any(|flag| flag == "tint")
+                        .then(|| style.foreground.shown()).flatten()
+                })
                 .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.));
             placement
                 .parts(

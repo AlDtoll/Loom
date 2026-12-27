@@ -1,7 +1,9 @@
 import argparse
+import functools
 import gzip
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -117,6 +119,18 @@ def compare(left, right, steps, scale, sizes):
     return dict(status="equal", steps=steps, nonuniformFrames=varied)
 
 
+@functools.lru_cache(maxsize=1)
+def animation_defaults(root):
+    policy = root / "packages/LocalAnimations/Sources/LocalAnimations/LocalAnimatedStickerPolicy.swift"
+    if not policy.is_file():
+        return ""
+    names = []
+    for options, playback in re.findall(r"case\s+([^:]+):\s*return\s+\.(\w+)", policy.read_text()):
+        if playback in ("once", "onceEnd"):
+            names.extend(re.findall(r"\.(\w+)", options))
+    return ",".join(names)
+
+
 def page(row, swift, rust, timeout, corpus):
     bundle = Path(row["bundle"])
     result = dict(page=row["page"], bundle=str(bundle), status="unavailable")
@@ -140,6 +154,7 @@ def page(row, swift, rust, timeout, corpus):
     assets = Path(__file__).resolve().parents[4] / "Resources/tgs"
     if assets.is_dir():
         env.setdefault("LOOM_PROOF_SLOT_ROOT", str(assets))
+        env.setdefault("LOOM_PROOF_SLOT_ONCE", animation_defaults(assets.parents[1]))
     sizes = []
     for scale in (1, 2):
         try:
