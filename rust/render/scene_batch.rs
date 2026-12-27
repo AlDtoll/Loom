@@ -1105,10 +1105,7 @@ impl Painter<'_> {
                     let picture = Picture {
                         handle,
                         time: 0.,
-                        shape: BoxShape {
-                            frame,
-                            ..Default::default()
-                        },
+                        shape: self.frame.resources.scene_shape(command.instance, command.element, frame)?,
                         image: frame,
                         tint: None,
                         opacity: canvas.alpha as f32,

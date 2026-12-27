@@ -24,6 +24,22 @@ pub trait Bindings {
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
 
+    fn scene_shape(&self, instance: u32, element: u32, frame: Frame) -> Result<BoxShape, Error> {
+        let mut shape = BoxShape { frame, ..Default::default() };
+        if let Some(layout) = self.layout() {
+            if layout.element(instance as usize) != Some(element)
+                || layout.layout.tree.nodes.get(element as usize).is_none()
+            {
+                return Err(Error::Index);
+            }
+            if layout.paint(element).clips {
+                let layer = DisplayLayer { instance, element, frame, clip: frame, opacity: 1., ops: 0 };
+                (shape.radii, shape.smooth) = self.corners(&layer)?;
+            }
+        }
+        Ok(shape)
+    }
+
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
         &[]
     }

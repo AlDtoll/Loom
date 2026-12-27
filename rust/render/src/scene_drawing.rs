@@ -207,10 +207,7 @@ impl SceneDrawing {
                     drawing.pictures.push(Picture {
                         handle,
                         time: 0.,
-                        shape: BoxShape {
-                            frame,
-                            ..Default::default()
-                        },
+                        shape: resources.scene_shape(item.instance, item.element, frame)?,
                         image: frame,
                         tint: None,
                         opacity: 1.,
