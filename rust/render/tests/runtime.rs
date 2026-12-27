@@ -2272,3 +2272,75 @@ StepSlider(value: 1, steps: ["Off", "On", "Max"], markers: [11, 15]).offTint("#1
     assert_eq!(list.quads[1].color, 0x123456ff);
     assert_ne!(list.text[2].tint, Some(0x123456ff));
 }
+
+#[test]
+fn hosted_media_exit_follows_ancestor_transition_when_ancestor_leaves() {
+    use loom_render::hosted_exit::{Exits, MediaFrame};
+    use loom_runtime::{
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state show = true
+ZStack {
+    if show {
+        ZStack {
+            Media("anim").frame(width: 48, height: 48)
+        }.transition("|fade/0.25/easeOut")
+    }
+}.frame(width: 64, height: 64)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface {
+        viewport: Size { width: 64., height: 64. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let media_instance = snap
+        .session
+        .instances()
+        .iter()
+        .enumerate()
+        .find_map(|(idx, _)| {
+            let e = snap.layout.element(idx)?;
+            (snap.layout.layout.tree.n(e).kind == loom_render::Kind::Media).then_some(idx)
+        })
+        .expect("media instance");
+    let (departure, owner_parent) = snap.layout.media_departure(media_instance).expect("ancestor departure");
+    assert_ne!(departure.element, departure.owner);
+    assert!(owner_parent.is_some());
+    let sinks = departure.sinks;
+    let mut exits = Exits::default();
+    exits.begin(&snap).unwrap();
+    exits
+        .remember(
+            departure,
+            MediaFrame {
+                source: "anim".into(),
+                mode: "fill".into(),
+                current: 0xffffffff,
+                width: 48.,
+                height: 48.,
+                picture: None,
+                sinks,
+                followers: Vec::new(),
+                owner_parent,
+            },
+        )
+        .unwrap();
+    surface.now = 0.05;
+    let next = page
+        .step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room)
+        .unwrap();
+    exits.begin(&next).unwrap();
+    let mut seen = Vec::new();
+    exits
+        .sample(|frame, _| {
+            seen.push(frame.source.clone());
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert_eq!(seen, vec!["anim"]);
+}

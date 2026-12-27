@@ -253,6 +253,30 @@ impl PageLayout {
         self.entrances.running
     }
 
+    pub fn media_departure(&self, instance: usize) -> Option<(Departure, Option<u64>)> {
+        let mut at = self.element(instance)?;
+        while at != NIL {
+            if self.entrances.has_style(at) || self.leaves_alone(at) {
+                let root = self.instance(at)? as usize;
+                let departure = self.departure(instance, root, 0.)?;
+                let mut parent = self.layout.tree.n(at).parent;
+                let owner_parent = loop {
+                    if parent == NIL {
+                        break None;
+                    }
+                    if !self.layout.tree.n(parent).kind.transparent() {
+                        break Some(self.identity(parent).0);
+                    }
+                    parent = self.layout.tree.n(parent).parent;
+                };
+                return Some((departure, owner_parent));
+            }
+            at = self.layout.tree.n(at).parent;
+        }
+        self.departure(instance, instance, 0.)
+            .map(|departure| (departure, None))
+    }
+
     pub fn departure(&self, instance: usize, removed_root: usize, animation: f64) -> Option<Departure> {
         let (e, root) = (self.element(instance)?, self.element(removed_root)?);
         let mut explicit = None;

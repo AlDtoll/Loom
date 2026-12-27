@@ -93,19 +93,19 @@ fn encode(
 
 #[derive(Default)]
 struct Occurrences {
-    first: Option<InstanceId>,
-    duplicates: VecDeque<InstanceId>,
+    first: Option<u32>,
+    duplicates: VecDeque<u32>,
 }
 
 impl Occurrences {
-    fn push(&mut self, id: InstanceId) {
+    fn push(&mut self, id: u32) {
         if self.first.is_none() {
             self.first = Some(id);
         } else {
             self.duplicates.push_back(id);
         }
     }
-    fn pop(&mut self) -> Option<InstanceId> {
+    fn pop(&mut self) -> Option<u32> {
         self.first.take().or_else(|| self.duplicates.pop_front())
     }
 }
@@ -129,6 +129,7 @@ pub(crate) struct Identities {
     moved: Option<HashMap<Address, Occurrences>>,
     next: u64,
     left: usize,
+    found: Option<u32>,
 }
 
 impl Identities {
@@ -140,6 +141,17 @@ impl Identities {
             moved: None,
             next,
             left: STATE_BYTES,
+            found: None,
+        }
+    }
+
+    pub(crate) fn found(&self) -> Option<usize> {
+        self.found.map(|at| at as usize)
+    }
+
+    pub(crate) fn skip(&mut self, from: usize, to: usize) {
+        if self.moved.is_none() && self.matched == from + 1 {
+            self.matched = to;
         }
     }
 
@@ -180,13 +192,13 @@ impl Identities {
         if self.moved.is_none() {
             let rest = &self.known[self.matched..];
             let mut moved = HashMap::<_, Occurrences>::with_capacity(rest.len());
-            for known in rest {
+            for (at, known) in rest.iter().enumerate() {
                 let address = Address {
                     parent: known.parent.map(|p| p.1),
                     node: known.node,
                     row: self.row(known).map(<[u8]>::to_vec),
                 };
-                moved.entry(address).or_default().push(known.identity);
+                moved.entry(address).or_default().push((self.matched + at) as u32);
             }
             self.moved = Some(moved);
         }
@@ -227,6 +239,7 @@ impl Identities {
         index: usize,
         values: Values<'_>,
     ) -> Result<InstanceId> {
+        self.found = None;
         if !self.known.is_empty() {
             let i = &instances[index];
             let parent = i.parent.map(|p| instances[p as usize].identity);
@@ -242,7 +255,7 @@ impl Identities {
                 && self.row(known) == row
             {
                 self.matched += 1;
-                Some(known.identity)
+                Some(self.matched as u32 - 1)
             } else {
                 let address = Address {
                     parent,
@@ -252,8 +265,9 @@ impl Identities {
                 self.moved().get_mut(&address).and_then(Occurrences::pop)
             };
             self.keys.truncate(start);
-            if let Some(id) = found {
-                return Ok(id);
+            if let Some(at) = found {
+                self.found = Some(at);
+                return Ok(self.known[at as usize].identity);
             }
         }
         let id = InstanceId(self.next);

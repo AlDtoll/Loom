@@ -959,6 +959,15 @@ impl PageLayout {
                 dirty.elements.extend(known);
                 dirty.rows = true;
             }
+            None if next && session.animation_ms() == 0 && session.altered().is_some() => {
+                let known = dirty.some.drain(..).map(|index| self.elements[index as usize]);
+                dirty.elements.extend(known);
+                let instances = session.instances();
+                let altered = session.altered().unwrap_or_default().iter();
+                let known = altered.filter_map(|&at| self.by_identity.get(&instances[at as usize].identity));
+                dirty.elements.extend(known);
+                dirty.rows = true;
+            }
             _ => dirty.all = true,
         }
         dirty.revision = revision;

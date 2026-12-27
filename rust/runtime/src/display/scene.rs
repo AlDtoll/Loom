@@ -1182,7 +1182,7 @@ impl Traversal<'_> {
         }
         let layer = self.layer(e, own);
         let mut ignored = None;
-        let target_wake = if leaf { &mut ignored } else { &mut *wake };
+        let target_wake = if leaf || empty(scope.clip) { &mut ignored } else { &mut *wake };
         let shown = self.moved(e, kind, layer, &scope, target_wake);
         let opacity = shown.map_or(self.paints[e as usize].opacity, |s| s.opacity)
             * self.entrances.pose(e).map_or(1.0, |p| p.opacity);
@@ -1592,7 +1592,8 @@ impl Traversal<'_> {
                 if !self.paints[child as usize].masks
                     && inner.chosen.is_none_or(|chosen| self.holds(child, chosen))
                 {
-                    self.move_culled(child, inner, &mut pen.into.wake, pen.into.depth + 1);
+                    let mut quiet = None;
+                    self.move_culled(child, inner, &mut quiet, pen.into.depth + 1);
                 }
             }
             if scrolls {
