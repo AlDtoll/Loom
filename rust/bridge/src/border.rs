@@ -1068,16 +1068,62 @@ extern "C" fn loom_picture_draw(
     image_count: usize,
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(program, count, |program| {
-            lend(images, image_count, |images| {
-                crate::picture::draw(
-                    width,
-                    height,
-                    opaque,
-                    if count == 0 { Some(&[]) } else { program },
-                    if image_count == 0 { Some(&[]) } else { images },
-                )
-            })
+        picture_program(
+            crate::picture::Destination::Empty(width, height),
+            opaque,
+            program,
+            count,
+            images,
+            image_count,
+        )
+    })
+}
+
+fn picture_program(
+    destination: crate::picture::Destination,
+    opaque: bool,
+    program: *const f64,
+    count: usize,
+    images: *const u64,
+    image_count: usize,
+) -> LoomBridgeAnswer {
+    lend(program, count, |program| {
+        lend(images, image_count, |images| {
+            crate::picture::draw(
+                destination,
+                opaque,
+                if count == 0 { Some(&[]) } else { program },
+                if image_count == 0 { Some(&[]) } else { images },
+            )
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_paint(
+    id: u64,
+    opaque: bool,
+    clip: crate::picture::ClipBounds,
+    mask: *const f32,
+    mask_count: usize,
+    program: *const f64,
+    count: usize,
+    images: *const u64,
+    image_count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(mask, mask_count, |mask| {
+            if mask_count != 0 && mask.is_none() {
+                return FAILED_ANSWER;
+            }
+            picture_program(
+                crate::picture::Destination::Clipped(id, clip, mask.filter(|_| mask_count > 0)),
+                opaque,
+                program,
+                count,
+                images,
+                image_count,
+            )
         })
     })
 }
@@ -1096,6 +1142,48 @@ extern "C" fn loom_picture_read(id: u64, output: *mut u8, length: usize) -> bool
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn incremental_paint_preserves_the_source_and_checks_mask_bounds() {
+        let original = [0, 0, 0, 255, 0, 0, 0, 255];
+        let start = loom_picture_bgra(2, 1, 8, original.as_ptr(), 8);
+        let mut program = vec![0., 1., 1., 1., 1., 0., 0., 1.];
+        for _ in 0..2 {
+            program.extend([1., 0., 0., 1., 0., 0.]);
+        }
+        program.extend([0., 0., 0., 2., 1., 1., 0.5, 2., 1., 0., 0., 2., 1.]);
+        let mask = [1.0, 0.5];
+        let clip = crate::picture::ClipBounds {
+            first_column: 1,
+            end_column: 2,
+            first_row: 0,
+            end_row: 1,
+            crisp: true,
+        };
+        let paint = |count| {
+            loom_picture_paint(
+                start.id,
+                false,
+                clip,
+                mask.as_ptr(),
+                count,
+                program.as_ptr(),
+                program.len(),
+                std::ptr::null(),
+                0,
+            )
+        };
+        assert_eq!(paint(1).state, REFUSED);
+        let painted = paint(2);
+        assert_eq!(painted.state, DONE);
+        let mut bytes = [0; 8];
+        assert!(loom_picture_read(start.id, bytes.as_mut_ptr(), 8));
+        assert_eq!(bytes, original);
+        assert!(loom_picture_read(painted.id, bytes.as_mut_ptr(), 8));
+        assert_eq!(bytes, [0, 0, 0, 255, 128, 0, 0, 255]);
+        assert!(loom_bridge_free(start.id));
+        assert!(loom_bridge_free(painted.id));
+    }
 
     #[test]
     fn pictures_have_typed_lifetimes_and_packed_rows() {
