@@ -381,3 +381,40 @@ fn a_removed_container_does_not_leave_its_badge_in_a_surviving_ancestor() {
     page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
     assert!(scene.exits.samples.is_empty());
 }
+
+#[test]
+fn a_leaving_child_moves_with_its_recentered_container() {
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::model::{Node, NodeId, TableRange};
+    let bytes = conditional_page();
+    let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let inner = doc.root;
+    let outer = NodeId(doc.tree.nodes.len() as u32);
+    doc.tree.nodes.push(Node {
+        kind: Kind::ZStack as u8,
+        locals: 0,
+        properties: TableRange { start: 0, count: 0 },
+        children: TableRange { start: doc.tree.children.len() as u32, count: 1 },
+    });
+    doc.tree.children.push(inner);
+    doc.root = outer;
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let size = Size { width: 100., height: 100. };
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    let container = page.layout.tree.children(page.root())[0];
+    let before = page.layout.tree.n(container).frame;
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    let after = page.layout.tree.n(container).frame;
+    assert_ne!((before.x, before.y), (after.x, after.y));
+    page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+    let [sample] = scene.exits.samples.as_slice() else {
+        panic!("expected one leaving sample");
+    };
+    assert_eq!(sample.pose.offset.x, after.x - before.x);
+    assert_eq!(sample.pose.offset.y, after.y - before.y);
+}

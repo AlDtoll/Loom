@@ -33,6 +33,7 @@ pub struct Source {
     scale: Option<ExitScale>,
     host: Host,
     parent: Host,
+    parent_origin: [f64; 2],
     pub fades: Vec<(Range<usize>, ExitOpacity)>,
     pub id: u64,
     pub start: usize,
@@ -58,7 +59,7 @@ pub struct Sample {
 pub struct ExitGroups {
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
-    active: Vec<HostedExit<(u32, Frame, bool, Host, Option<ExitScale>, Host, Followers)>>,
+    active: Vec<HostedExit<(u32, Frame, bool, Host, Option<ExitScale>, Host, [f64; 2], Followers)>>,
     places: Vec<Place>,
     trails: Vec<Followers>,
     screen: Option<(InstanceId, Size, Grid)>,
@@ -154,23 +155,63 @@ impl PageLayout {
         found
     }
 
-    fn shown_frame(&self, element: u32) -> Frame {
-        let tree = &self.layout.tree;
-        let mut frame = tree.n(element).frame;
-        let mut e = tree.n(element).parent;
-        while e != NIL {
-            let node = tree.n(e);
-            if !node.kind.transparent() {
-                frame.x += node.frame.x;
-                frame.y += node.frame.y;
-                if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
-                    let offset = tree.offset(e);
-                    frame.x -= offset.x;
-                    frame.y -= offset.y;
+    fn placed_frame(&self, element: u32) -> Frame {
+        let own = self.layout.tree.n(element).frame;
+        match self.movers.shown(element) {
+            Some(shown) => {
+                let layer = self.layer(element, own);
+                Frame {
+                    x: own.x + shown.frame.x - layer.x,
+                    y: own.y + shown.frame.y - layer.y,
+                    width: own.width + shown.frame.width - layer.width,
+                    height: own.height + shown.frame.height - layer.height,
                 }
             }
-            e = node.parent;
+            None => own,
         }
+    }
+
+    fn content_origin(&self, mut element: u32) -> [f64; 2] {
+        let tree = &self.layout.tree;
+        let mut origin = [0., 0.];
+        while element != NIL {
+            let node = tree.n(element);
+            if !node.kind.transparent() {
+                let arrival = self.matching.arriving_frame(element);
+                let frame = arrival.unwrap_or_else(|| self.placed_frame(element));
+                origin[0] += frame.x;
+                origin[1] += frame.y;
+                if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
+                    let offset = tree.offset(element);
+                    let slide = self.movers.updates.slide(element);
+                    origin[0] -= offset.x + slide[0];
+                    origin[1] -= offset.y + slide[1];
+                }
+                if arrival.is_some() {
+                    break;
+                }
+            }
+            element = node.parent;
+        }
+        origin
+    }
+
+    fn shown_frame(&self, element: u32) -> Frame {
+        let tree = &self.layout.tree;
+        let own = tree.n(element).frame;
+        let layer = self.layer(element, own);
+        if let Some(arrival) = self.matching.arriving_frame(element) {
+            return Frame {
+                x: arrival.x + (layer.x - own.x),
+                y: arrival.y + (layer.y - own.y),
+                width: (arrival.width + (layer.width - own.width)).max(0.),
+                height: (arrival.height + (layer.height - own.height)).max(0.),
+            };
+        }
+        let mut frame = self.movers.shown(element).map_or(layer, |shown| shown.frame);
+        let origin = self.content_origin(tree.n(element).parent);
+        frame.x += origin[0];
+        frame.y += origin[1];
         frame
     }
 
@@ -237,6 +278,7 @@ impl ExitGroups {
                 source.host,
                 source.scale.take(),
                 source.parent,
+                source.parent_origin,
                 followers(&places, source),
             );
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(update), data, now) {
@@ -248,11 +290,16 @@ impl ExitGroups {
             let mut gone = true;
             exit.sample(
                 now,
-                |&(element, frame, sinks, host, ref zoom, owner, ref trail), pose| {
+                |&(element, frame, sinks, host, ref zoom, owner, origin, ref trail), mut pose| {
                     gone = !page.present(element, id)
                         && owner.is_none_or(|(parent, key)| page.present(parent, key))
                         && host.is_none_or(|(parent, key)| page.present(parent, key));
                     if gone && pose.opacity > 0. && pose.scale > 0. {
+                        if let Some((parent, _)) = owner {
+                            let current = page.content_origin(parent);
+                            pose.offset.x += current[0] - origin[0];
+                            pose.offset.y += current[1] - origin[1];
+                        }
                         self.samples.push(Sample {
                             host: host.map(|(e, _)| e),
                             zoom: zoom.as_ref().and_then(|scale| scale.sample(now)),
@@ -366,11 +413,14 @@ impl ExitGroups {
         let duration = if page.entrances.has_style(element) { 0. } else { page.structural_animation };
         let index = self.sources.len();
         let departure = self.memory.departure(page, element, instance, duration, index)?;
+        let parent = page.layout.tree.host(element).map(|e| (e, page.identity(e).0));
+        let parent_origin = parent.map_or([0.; 2], |(parent, _)| page.content_origin(parent));
         self.sources.push(Source {
             scale: page.exit_scale(command, element, now),
             scope,
             host,
-            parent: page.layout.tree.host(element).map(|e| (e, page.identity(e).0)),
+            parent,
+            parent_origin,
             fades: Vec::new(),
             id: departure.element.0,
             start: range.start,
