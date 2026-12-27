@@ -57,7 +57,7 @@ public final class LoomAnimationTimeline {
 
     private let render: ([LoomAnimationUpdate]) -> Void
     private let handle = loom_clock_timeline_new()
-    private var layers: [Unmanaged<LoomAnimationLayer>?] = []
+    private var held: [LoomAnimationLayer?] = []
     private var running = 0
     private var tokens: [UInt64: (layer: LoomAnimationLayer?, done: ((Bool) -> Void)?)] = [:]
     private var released: [UInt64] = []
@@ -80,14 +80,13 @@ public final class LoomAnimationTimeline {
     deinit { _ = loom_clock_timeline_free(handle) }
 
     public var hasAnimations: Bool { running > 0 }
-    package var placesMade: Int { layers.count }
+    package var placesMade: Int { held.count }
 
     public func makeLayer(_ state: LoomLayerState = .init()) -> LoomAnimationLayer {
         let layer = LoomAnimationLayer(state, timeline: self)
         let made = step([0] + [layer.model.positionX, layer.model.positionY, layer.model.opacity].map(\.bitPattern), changes: 0)
         layer.place = made.id
-        let index = Int(layer.place & 0xffff_ffff)
-        if index == layers.count { layers.append(.passUnretained(layer)) } else { layers[index] = .passUnretained(layer) }
+        if layer.index == held.count { held.append(nil) }
         return layer
     }
 
@@ -95,7 +94,7 @@ public final class LoomAnimationTimeline {
         guard layer.timeline === self else { return }
         layer.timeline = nil
         let gone = step([1, layer.place], changes: 0)
-        layers[Int(layer.place & 0xffff_ffff)] = nil
+        (layer.running, held[layer.index]) = (0, nil)
         let cancelled = gone.completions.compactMap { tokens.removeValue(forKey: $0.token)?.done }
         if !cancelled.isEmpty { submit(.cancellation(cancelled)) }
     }
@@ -144,8 +143,11 @@ public final class LoomAnimationTimeline {
     }
 
     func forget(_ place: UInt64) {
-        layers[Int(place & 0xffff_ffff)] = nil
         released.append(place)
+    }
+
+    private func letGo(_ layer: LoomAnimationLayer) {
+        if layer.running == 0 { held[layer.index] = nil }
     }
 
     private func giveBackDroppedPlaces() {
@@ -166,7 +168,7 @@ public final class LoomAnimationTimeline {
         shown.removeAll(keepingCapacity: true)
         for entry in 0 ..< updates + models {
             let at = 5 + 2 * entry
-            let layer = layers[Int(reply[at] >> 8)]!.takeUnretainedValue()
+            let layer = held[Int(reply[at] >> 8)]!
             let property: LoomAnimationProperty
             switch reply[at] & 0xff {
             case 0: property = .positionX
@@ -198,12 +200,22 @@ public final class LoomAnimationTimeline {
                 (token, tokens[lastToken]) = (lastToken, (change.timing == nil ? nil : change.layer, change.completion))
             }
             change.words(token: token, into: &input, timeline: self)
+            guard change.layer.timeline === self else { continue }
+            held[change.layer.index] = change.layer
+            if change.timing != nil { change.layer.running += 1 }
         }
         let result = step(input, changes: transaction.changes.count)
         if !shown.isEmpty {
             render(shown)
             shown.removeAll(keepingCapacity: true)
         }
-        for done in result.completions { tokens.removeValue(forKey: done.token)?.done?(done.finished) }
+        let finished = result.completions.map { (entry: tokens.removeValue(forKey: $0.token), success: $0.finished) }
+        for (entry, _) in finished {
+            guard let layer = entry?.layer, layer.timeline === self else { continue }
+            layer.running -= 1
+            letGo(layer)
+        }
+        for change in transaction.changes where change.layer.timeline === self { letGo(change.layer) }
+        for (entry, success) in finished { entry?.done?(success) }
     }
 }
