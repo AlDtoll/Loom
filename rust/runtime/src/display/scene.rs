@@ -104,6 +104,7 @@ pub struct Scene {
     pub patterns: Vec<Pattern>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
+    spinners: Map<InstanceId, super::spinner::Spinner>,
     rings: Map<InstanceId, super::infinite::Motion>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
@@ -456,6 +457,7 @@ impl PageLayout {
         }
         into.shown = shown;
         into.begin_wallpapers();
+        into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
@@ -1162,6 +1164,13 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if kind == Kind::Spinner {
+            let spinner = pen.into.spinners.entry(self.identity(e)).or_default();
+            let moving = self.movers.loops().is_some();
+            let now = spinner.sample(self.movers.time.unwrap_or(0.), !moving);
+            let color = self.theme.color(paint.foreground.or(paint.tint), "text");
+            return super::spinner::fins(super::list::inset(frame, self.insets(e)), color, now, moving, pen);
+        }
         if let Some(ring) = self.effects.get(&e).and_then(|fx| fx.ring) {
             let color = self.theme.color(paint.foreground.or(paint.tint), "accent");
             return ring.draw(self.identity(e), frame, color, self.movers.loops(), pen);
