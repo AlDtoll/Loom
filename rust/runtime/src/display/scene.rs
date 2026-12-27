@@ -942,16 +942,18 @@ impl Traversal<'_> {
         self.compose_effects(e, scope, grid, into);
     }
 
-    fn move_inside(&mut self, e: u32, stage: Option<Stage>, wake: &mut Option<f64>) {
+    fn move_inside(&mut self, e: u32, scope: &Scope, wake: &mut Option<f64>) {
         for at in 0..self.layout.tree.children(e).len() {
             let child = self.layout.tree.children(e)[at];
             let node = self.layout.tree.n(child);
             let (kind, frame) = (node.kind, node.frame);
+            let mut inner = *scope;
             if !kind.transparent() {
                 let layer = self.layer(child, frame);
-                self.moved(child, kind, layer, stage, wake);
+                self.moved(child, kind, layer, scope, wake);
+                inner.origin = [frame.x, frame.y];
             }
-            self.move_inside(child, stage, wake);
+            self.move_inside(child, &inner, wake);
         }
     }
 
@@ -1002,7 +1004,8 @@ impl Traversal<'_> {
         let effects = effects.as_deref();
         if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
             if !unseen && entrance.is_some() && self.movers.lending {
-                self.move_inside(e, scope.stage, &mut into.wake);
+                let inner = Scope { origin: [frame.x, frame.y], ..scope };
+                self.move_inside(e, &inner, &mut into.wake);
             }
             return;
         }
