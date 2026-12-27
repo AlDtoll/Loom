@@ -31,10 +31,20 @@ enum LoomRustCompare {
                 layer.opacity = piece.opacity
                 context.saveGState()
                 context.translateBy(x: piece.origin.x, y: piece.origin.y)
+                let kept = Picture.sort(layer)
                 layer.render(in: context)
+                for (parent, parts) in kept { parent.sublayers = parts }
                 context.restoreGState()
                 layer.opacity = opacity
             }
+        }
+
+        private static func sort(_ layer: CALayer) -> [(CALayer, [CALayer])] {
+            guard let parts = layer.sublayers else { return [] }
+            let inside = parts.flatMap(sort)
+            guard zip(parts, parts.dropFirst()).contains(where: { $0.zPosition > $1.zPosition }) else { return inside }
+            layer.sublayers = parts.enumerated().sorted { ($0.element.zPosition, $0.offset) < ($1.element.zPosition, $1.offset) }.map(\.element)
+            return inside + [(layer, parts)]
         }
 
         var bytes: Data? { context.makeImage()?.dataProvider?.data as Data? }
