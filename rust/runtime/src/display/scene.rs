@@ -1,3 +1,4 @@
+mod body;
 use super::mask::MaskOperand;
 use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
@@ -97,6 +98,7 @@ pub struct Scene {
     moving_masks: Vec<u32>,
     pub filters: Vec<super::Morphology>,
     pub matrices: Vec<loom_motion::transforms::Matrix>,
+    turn_origins: Vec<(usize, [f64; 2])>,
     pub paths: Vec<Arc<str>>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub gradients: Vec<SceneGradient>,
@@ -171,7 +173,13 @@ impl Scene {
         }
     }
 
+    pub fn turn_origin(&self, command: usize) -> [f64; 2] {
+        self.turn_origins.binary_search_by_key(&command, |&(at, _)| at)
+            .map_or([0.; 2], |index| self.turn_origins[index].1)
+    }
+
     fn clear(&mut self) {
+        self.turn_origins.clear();
         self.commands.clear();
         self.paths.clear();
         self.glass.clear();
@@ -196,6 +204,7 @@ impl Scene {
 
 #[derive(Clone, Copy)]
 struct Scope {
+    physics: Option<body::Container>,
     clip: Frame,
     ink: Ink,
     chosen: Option<u32>,
@@ -472,7 +481,7 @@ impl PageLayout {
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
-            let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage };
+            let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
         }
@@ -621,7 +630,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None };
+            let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None };
             Traversal::Displayed(self).compose(self.root(), scope, grid, into);
         }
         into.is_complete() && display.is_complete()
@@ -739,6 +748,7 @@ impl Traversal<'_> {
         }
         let first = pen.into.commands.len();
         let first_glass = pen.into.glass.len();
+        let first_turn = pen.into.turn_origins.len();
         let first_band = pen.into.moving_masks.len();
         let mut is_flat = false;
         let turn = shown.map(|shown| shown.turn).filter(|&turn| turn != Turn::STILL);
@@ -746,6 +756,13 @@ impl Traversal<'_> {
             Some(_) => turn.map(|turn| self.turned(e, turn, frame)),
             None if transparent => None,
             None => self.posed(e, frame),
+        };
+        let pose = if let Some(container) = scope.physics.filter(|_| effects.is_some_and(|fx| fx.body)) {
+            let turn = self.turn(e);
+            let base = self.turned(e, Turn { scale: turn.scale, ..Turn::STILL }, frame);
+            container.pose(frame, turn, base).or(pose)
+        } else {
+            pose
         };
         let pose = match entrance {
             Some(p) if p.scale != 1. || p.offset.x != 0. || p.offset.y != 0. => {
@@ -766,6 +783,7 @@ impl Traversal<'_> {
                 None if scope.stage.is_some() || matches!(self, Self::Displayed(_)) => is_flat = true,
                 None => return,
             }
+            pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y]));
             pen.open(Effect::Transform(pose));
         }
         if let Some(matrix) = effects.and_then(|fx| fx.matrix.as_deref()) {
@@ -849,6 +867,8 @@ impl Traversal<'_> {
                     _ => None,
                 },
                 origin: if transparent { scope.origin } else { [content.x - offset.x - slide[0], content.y - offset.y - slide[1]] },
+                physics: effects.and_then(|fx| fx.physics_scale)
+                    .map(|scale| body::Container::new(content, scale)).or(scope.physics),
                 stage: scope.stage,
             };
             pen.into.depth += 1;
@@ -865,9 +885,11 @@ impl Traversal<'_> {
             self.show_stencil(group, e, mask_scope, grid, pen.into);
         }
         pen.close(above);
+        if pen.into.commands.len() == first { pen.into.turn_origins.truncate(first_turn); }
         if is_flat {
             pen.into.commands.truncate(first);
             pen.into.glass.truncate(first_glass);
+            pen.into.turn_origins.truncate(first_turn);
             pen.into.moving_masks.truncate(first_band);
         } else if !empty(crossing(frame, clip)) && let Some((group, MaskKind::Sweep | MaskKind::Shimmer)) = stencil
             && matches!(pen.into.commands.get(group as usize).map(|c| c.step), Some(Step::Group { effect: Effect::Mask { .. }, .. }))
