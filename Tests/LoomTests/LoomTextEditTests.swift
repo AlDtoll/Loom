@@ -37,7 +37,7 @@ final class LoomTextEditTests: XCTestCase {
             for offset in 0...edit.length {
                 let snapped = edit.snapped(offset), first = edit.characters(before: offset)
                 var right = first, left = edit.character(at: offset) < snapped ? first + 1 : first
-                let kinds = characters.indices.map { LoomTextEdit.isWord(characters, $0) ? 1 : LoomTextEdit.isEmoji(characters[$0]) ? 2 : 0 }
+                let kinds = characters.indices.map { LoomTextEdit.wordKind(characters, $0) }
                 right += kinds[right...].prefix { $0 == 0 }.count
                 right += kinds[right...].prefix { $0 == kinds[right] }.count
                 left -= kinds[..<left].reversed().prefix { $0 == 0 }.count

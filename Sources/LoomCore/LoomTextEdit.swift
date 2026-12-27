@@ -137,17 +137,16 @@ public struct LoomTextEdit: Equatable, Sendable {
         c.unicodeScalars.first.map { (0x5D0...0x5F2).contains($0.value) || (0xFB1D...0xFB4F).contains($0.value) } ?? false
     }
 
-    public static func isEmoji(_ c: Character) -> Bool {
-        let scalars = c.unicodeScalars
-        return scalars.contains { $0.properties.isEmojiPresentation } || scalars.count > 1 && scalars.contains { $0.value > 0x7F && $0.properties.isEmoji }
-    }
+    public static func isEmoji(_ c: Character) -> Bool { c.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value > 0x7F && $0.properties.isEmoji && c.unicodeScalars.count > 1 } }
+
+    public static func wordKind<Text: BidirectionalCollection<Character>>(_ characters: Text, _ at: Text.Index) -> Int { isWord(characters, at) ? 1 : isEmoji(characters[at]) ? 2 : 0 }
 
     public func word(from offset: Int, forward: Bool) -> Int {
         var at = index(character(at: offset))
         if !forward, at < index(offset) { at = text.index(after: at) }
         var run = 0
         while let next = forward ? at < text.endIndex ? at : nil : at > text.startIndex ? text.index(before: at) : nil {
-            let kind = Self.isWord(text, next) ? 1 : Self.isEmoji(text[next]) ? 2 : 0
+            let kind = Self.wordKind(text, next)
             guard kind == run || run == 0 else { break }
             (run, at) = (kind, forward ? text.index(after: at) : next)
         }
