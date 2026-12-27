@@ -1,11 +1,8 @@
 import LoomCore
 
-/// `loomc check` only: a translated `Text` boxed in a fixed width and a fixed height, with no rule for its lines. A longer
-/// translation wraps to more lines than the box is tall, and the lines below it are cut. An ordinary compile never runs this.
 enum FixedTextCheck {
     static let message = "Translated text in a fixed width and height: a longer language wraps to more lines than the frame holds, and they are cut. Drop the fixed height so the text can grow, or end it with .lineLimit(n) where an ellipsis is meant (loom docs text)"
 
-    /// One site for each translated text in a fixed box, in the order of the document's nodes.
     static func sites(_ document: Document) -> [LoomSourceSite] {
         guard let sites = document.symbols?.nodeSites else { return [] }
         var found: [LoomSourceSite] = [], seen = Set<LoomSourceSite>()
