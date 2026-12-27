@@ -971,13 +971,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private static func outranksText(_ e: Element) -> Bool { takesPressFirst(e) || e.kind == .textField && !e.style.disabled }
 
-    func link(at p: CGPoint) -> (Element, String)? {
-        markedText(at: p).flatMap { e, local in type.marks(e, at: local, slop: 1).lazy.filter { $0.shown > 0 }.compactMap(\.link).first.map { (e, $0) } }
-    }
+    func link(at p: CGPoint) -> (Element, String)? { markedText(at: p).flatMap(link) }
 
-    private func spoiler(at p: CGPoint) -> Element? {
-        markedText(at: p).flatMap { e, local in type.marks(e, at: local).contains { $0.spoiler && $0.shown == 0 } ? e : nil }
-    }
+    private func link(_ e: Element, _ local: CGPoint) -> (Element, String)? { type.marks(e, at: local, slop: 1).lazy.filter { $0.shown > 0 }.compactMap(\.link).first.map { (e, $0) } }
+
+    private func spoiler(at p: CGPoint) -> Element? { markedText(at: p).flatMap(spoiler) }
+
+    private func spoiler(_ e: Element, _ local: CGPoint) -> Element? { type.marks(e, at: local).contains { $0.spoiler && $0.shown == 0 } ? e : nil }
 
     private func uncover(_ e: Element) {
         type.spoilers.reveal(e)
@@ -1016,9 +1016,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return false
         }
         if let (e, local) = field { return isBusy(e) || clears(e, at: local) || token(e, at: local) != nil ? 0 : 2 }
-        let isConcealed = isOverText && spoiler(at: p).map(isBusy) == false
+        let marked = isOverText ? markedText(at: p) : nil, isConcealed = marked.flatMap(spoiler).map(isBusy) == false
         if let pointerCursor, !isConcealed { return (LoomPointerShape.textAction(textActionHit(at: p)?.cursor) ?? pointerCursor(p)).map(CursorName.kind) }
-        if isOverText, let shape = LoomPointerShape.overText(isConcealed: isConcealed, action: textActionHit(at: p)?.cursor, isLink: link(at: p).map { isBusy($0.0) } == false,
+        if isOverText, let shape = LoomPointerShape.overText(isConcealed: isConcealed, action: textActionHit(at: p)?.cursor, isLink: marked.flatMap(link).map { isBusy($0.0) } == false,
                                                              isSelectable: hitTextInteraction(at: p, matching: Self.selectable).map { !isBusy($0) && type.selectable($0).covers($1) } == true) { return CursorName.kind(shape) }
         if let (e, local) = shaped, !isBusy(e) {
             name = LoomPointerShape.name(of: e, isOverStep: painter.track(e).stepRects.contains { $0.contains(local) }) ?? ""
