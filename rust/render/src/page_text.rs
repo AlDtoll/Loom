@@ -91,7 +91,7 @@ impl PageText {
         self.entries.clear();
         self.lines.clear();
         self.pictures.clear();
-        crate::page_paint::visible_ops(s.display, |layer, op| {
+        crate::scene_content::visit_text(s.display, |layer, op| {
             let Op::Text {
                 frame,
                 color,

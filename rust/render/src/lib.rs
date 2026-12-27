@@ -29,3 +29,4 @@ pub mod scene_drawing;
 pub mod scene_pictures;
 
 mod scene_masks;
+mod scene_content;

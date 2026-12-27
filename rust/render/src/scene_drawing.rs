@@ -88,6 +88,7 @@ impl SceneDrawing {
         scene: &Scene,
         viewport: Frame,
         resources: &dyn crate::runtime::Bindings,
+        display: &Display,
     ) -> Result<Self, Error> {
         if !scene.is_complete() || scene.commands.len() > MAX_COMMANDS {
             return Err(Error::Limit);
@@ -95,6 +96,7 @@ impl SceneDrawing {
         if scene.guarded || !scene.missing.is_empty() {
             return Err(Error::Effect);
         }
+        let fields = super::scene_content::FieldLabels::read(scene, display)?;
         let mut drawing = Self::default();
         for (at, item) in scene.commands.iter().enumerate() {
             let cmd = match item.step {
@@ -218,6 +220,10 @@ impl SceneDrawing {
                         Some(color) => drawing.paths.path(scene.paths.get(path as usize).ok_or(Error::Index)?, frame, fits, PathStyle::Fill { even_odd }, packed(color, 1.))?,
                         None => drawing.quad(Quad::default()),
                     }
+                }
+                Step::Control { kind: Kind::TextField, frame } => {
+                    let label = fields.get(item.instance).ok_or(Error::Resource)?;
+                    drawing.content(item.instance, item.element, frame, viewport, Some(label))
                 }
                 Step::Content(op) => {
                     let frame = match op {
