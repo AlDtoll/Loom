@@ -83,7 +83,7 @@ pub fn dump(s: &Scene) -> String {
             v.push(r.opacity);
             v.extend(r.matrix);
             v.push(r.clamp);
-            format!("1 {} {}", ds(&v), flag(r.backdrop_aware))
+            format!("1 {}", ds(&v))
         }
         None => "0".into(),
     });

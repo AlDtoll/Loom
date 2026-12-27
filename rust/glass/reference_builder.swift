@@ -119,7 +119,7 @@ func dump(_ s: MetalGlassScene) -> String {
     for key in fillKeys { out.append(s.inputs.color(key).map { "1 " + ds($0) } ?? "0") }
     out.append(s.inputs.shadowOffset.map { "1 " + ds($0) } ?? "0")
     if let r = s.rim {
-        out.append("1 " + ds([r.keyAngle, r.fillAngle, r.keySpread, r.fillSpread, r.keyHeight, r.fillHeight, r.keyAmount, r.fillAmount, r.curvature, r.diffuseAmountScale, r.diffuseHeightScale, r.diffuseSpreadScale] + r.keyColor + r.fillColor + [r.opacity] + r.matrix + [r.clamp]) + " " + b(r.backdropAware))
+        out.append("1 " + ds([r.keyAngle, r.fillAngle, r.keySpread, r.fillSpread, r.keyHeight, r.fillHeight, r.keyAmount, r.fillAmount, r.curvature, r.diffuseAmountScale, r.diffuseHeightScale, r.diffuseSpreadScale] + r.keyColor + r.fillColor + [r.opacity] + r.matrix + [r.clamp]))
     } else { out.append("0") }
     if let t = s.tint { out.append("1 " + ds(t.matrix + [t.clamp, t.fillOffset] + t.distances + t.alphas + t.bezier)) } else { out.append("0") }
     if let f = s.foreground {

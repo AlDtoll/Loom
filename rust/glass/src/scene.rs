@@ -100,7 +100,6 @@ pub struct Rim {
     pub opacity: f64,
     pub matrix: [f64; 20],
     pub clamp: f64,
-    pub backdrop_aware: bool,
 }
 
 impl Default for Rim {
@@ -126,7 +125,6 @@ impl Default for Rim {
                 -0.0563, -0.1893, 1.1574, 0.0, 0.1471, 0.0, 0.0, 0.0, 1.0, 0.0,
             ],
             clamp: 1.0,
-            backdrop_aware: false,
         }
     }
 }
