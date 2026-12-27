@@ -6,12 +6,11 @@ import LoomCore
 @_spi(PixelProof) import LoomRenderer
 import LoomTools
 import LoomUI
-
 enum PixelCapture {
     static let surfaces = NSMapTable<LoomRuntime, Screen>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .weakMemory)
     static weak var painting: Screen?
-    static var scale = 0
-    static var time = 0.0
+    static var scale = 0, time = 0.0
+    static let whiteHost = ProcessInfo.processInfo.environment["LOOM_PROOF_WHITE_HOST"] != nil
     static var paintedScale: Float?
     static func install(_ value: String?) throws {
         guard let value, let factor = Int(value), [1, 2].contains(factor) else { throw LoomToolError("expected pixel scale 1 or 2") }
@@ -41,6 +40,7 @@ enum PixelCapture {
         paintedScale = nil
         guard loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { w,h,s,_ in
             guard let screen = PixelCapture.painting else { return }
+            if PixelCapture.whiteHost { loom_quad(0, 0, w, h, 0, 0, 0, 0, 0xffffffff, 0, 0) }
             screen.frame(CGSize(width: Double(w), height: Double(h)), scale: Double(s), time: PixelCapture.time)
             PixelCapture.paintedScale = s
         }, { _,_,_,_,_,_ in }, { _,_,_,_,_ in }, { _,_,_ in }, { _ in false }),
@@ -56,7 +56,7 @@ enum PixelCapture {
               (floor(height)...ceil(height)).contains(CGFloat(image.height)) else {
             throw LoomToolError("snapshot dimensions differ from the requested viewport")
         }
-        var header = Data("LPX1".utf8)
+        var header = Data((whiteHost ? "LPXW" : "LPX1").utf8)
         for number in [step, scale, image.width, image.height] {
             let word = UInt32(number)
             header.append(contentsOf: [0, 8, 16, 24].map { UInt8(truncatingIfNeeded: word >> $0) })

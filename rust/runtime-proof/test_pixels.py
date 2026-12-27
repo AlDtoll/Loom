@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from first_causes import cause, write_causes
-from pixels import capture, compare, select_pages
+from first_causes import cause, visible, write_causes
+from pixels import capture, compare, projected_ink, select_pages
 
 
 def frame(step, scale, width, height, pixels):
@@ -29,6 +29,28 @@ class PixelComparison(unittest.TestCase):
             diff = compare(io.BytesIO(stream), io.BytesIO(changed), 2, scale, [])
             self.assertEqual((diff["step"], diff["x"], diff["y"]), (1, width - 1, height - 1))
             self.assertEqual((diff["swiftRGBA"], diff["rustRGBA"]), ([0, 1, 2, 3], [0, 1, 2, 4]))
+
+    def test_second_host_checks_ink_and_requires_both_recorders(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "steps.gz"
+            def packet(data):
+                return struct.pack("<I", len(data)) + data
+            spacer = packet(b"open") + packet(b"0\t@0\tdisplay.0\t[sc3BhY2Vy]")
+            source.write_bytes(gzip.compress(spacer))
+            self.assertFalse(projected_ink(source))
+            source.write_bytes(gzip.compress(spacer + packet(b"set") + packet(b"1\t@0\tdisplay.1\t[text,[]]")))
+            self.assertTrue(projected_ink(source))
+        plain = frame(0, 1, 2, 1, bytes(8))
+        ink = b"LPXW" + plain[4:-1] + b"\xff"
+        with self.assertRaises(ValueError):
+            compare(io.BytesIO(ink), io.BytesIO(plain), 1, 1, [], b"LPXW")
+        second = compare(io.BytesIO(ink), io.BytesIO(ink), 1, 1, [], b"LPXW")
+        self.assertEqual(second["nonuniformFrames"], 1)
+        row = {"1": dict(nonuniformFrames=0), "2": dict(nonuniformFrames=0)}
+        row["1"]["whiteHost"] = second
+        self.assertFalse(visible(row))
+        row["2"]["whiteHost"] = second
+        self.assertTrue(visible(row))
 
     def test_compressed_replay_and_exit_status(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from first_causes import first_cause, page_name
+from first_causes import first_cause, page_name, visible
 
 
 @contextmanager
@@ -81,13 +81,13 @@ def read(stream, count, side, step):
     return data
 
 
-def compare(left, right, steps, scale, sizes):
+def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
     varied = 0
     for step in range(steps):
         frames = []
         for side, stream in (("Swift", left), ("Rust", right)):
             magic, index, factor, width, height = struct.unpack("<4sIIII", read(stream, 20, side, step))
-            if magic != b"LPX1" or index != step or factor != scale:
+            if magic != signature or index != step or factor != scale:
                 raise ValueError(f"{side} frame header at step {step}")
             if not (0 < width <= 8192 and 0 < height <= 8192 and width * height <= 16777216):
                 raise ValueError(f"{side} dimensions at step {step}: {width}x{height}")
@@ -131,6 +131,19 @@ def animation_defaults(root):
     return ",".join(names)
 
 
+def projected_ink(source):
+    paint = re.compile(rb"\tdisplay\.\d+\t\[(?:text|fill|ellipse|corners|stroke|vector|image),")
+    with gzip.open(source, "rb") as stream:
+        while length := stream.read(4):
+            stream.seek(struct.unpack("<I", length)[0], 1)
+            size, = struct.unpack("<I", stream.read(4))
+            if size > 64 << 20:
+                return True
+            if paint.search(stream.read(size)):
+                return True
+    return False
+
+
 def page(row, swift, rust, timeout, corpus):
     bundle = Path(row["bundle"])
     result = dict(page=row["page"], bundle=str(bundle), status="unavailable")
@@ -159,23 +172,40 @@ def page(row, swift, rust, timeout, corpus):
     page_path = Path(row["page"])
     if page_path.parent == corpus / "generated" and (scenarios / page_path.name).is_file():
         env["LOOM_PROOF_BENCH_PICTURES"] = "1"
-    sizes = []
-    for scale in (1, 2):
+    env.pop("LOOM_PROOF_WHITE_HOST", None)
+    source = directory / "steps.gz"
+
+    def replay(scale, sizes, environment):
         try:
             with ExitStack() as stack:
-                source = directory / "steps.gz"
-                right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, env, source))
+                right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, environment, source))
                 if not right.peek(1):
                     raise ValueError("Rust emitted no frame")
-                left = stack.enter_context(capture([swift, "pixels", bundle, str(scale)], timeout, env))
-                outcome = compare(left, right, steps, scale, sizes)
+                left = stack.enter_context(capture([swift, "pixels", bundle, str(scale)], timeout, environment))
+                signature = b"LPXW" if "LOOM_PROOF_WHITE_HOST" in environment else b"LPX1"
+                outcome = compare(left, right, steps, scale, sizes, signature)
                 if outcome["status"] == "different":
                     raise Difference(outcome)
-            result[str(scale)] = outcome
+            return outcome
         except Difference as exc:
-            result[str(scale)] = exc.args[0]
+            return exc.args[0]
         except (OSError, EOFError, ValueError) as exc:
-            result[str(scale)] = dict(status="unavailable", error=str(exc))
+            return dict(status="unavailable", error=str(exc))
+
+    sizes = []
+    for scale in (1, 2):
+        result[str(scale)] = replay(scale, sizes, env)
+    if (all(result[s]["status"] == "equal" for s in ("1", "2"))
+            and any(not result[s]["nonuniformFrames"] for s in ("1", "2"))
+            and projected_ink(source)):
+        light_sizes = []
+        for scale in (1, 2):
+            original = result[str(scale)]
+            light = replay(scale, light_sizes, dict(env, LOOM_PROOF_WHITE_HOST="1"))
+            if light["status"] == "equal":
+                original["whiteHost"] = light
+            else:
+                result[str(scale)] = dict(light, host="white", original=original)
     statuses = {result[s]["status"] for s in ("1", "2")}
     result["status"] = "different" if "different" in statuses else "equal" if statuses == {"equal"} else "unavailable"
     return result
@@ -250,7 +280,7 @@ def main():
             counts[result["status"]] += 1
             if result.get("recorded") is False:
                 unrecorded += 1
-            elif result["status"] == "equal" and all(result[s]["nonuniformFrames"] for s in ("1", "2")):
+            elif result["status"] == "equal" and visible(result):
                 nonuniform += 1
     total = sum(counts.values()) - unrecorded
     print(f'{nonuniform}/{total} recorded pages equal at both scales with nonuniform drawing, '

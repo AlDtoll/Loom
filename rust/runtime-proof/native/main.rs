@@ -20,6 +20,7 @@ fn main() -> Result<(), String> {
         .and_then(|s| s.parse().ok())
         .filter(|s| [1, 2].contains(s))
         .ok_or("invalid scale")?;
+    let background = std::env::var_os("LOOM_PROOF_WHITE_HOST").map(|_| 0xffffffff);
     let mut window = None;
     let mut page = NativePage::default();
     let _fonts = Capture::open(1., 1., scale as f32).map_err(|e| format!("open: {e:?}"))?;
@@ -36,7 +37,7 @@ fn main() -> Result<(), String> {
         Some(&mut |step, size, snapshot| {
             if viewport != Some(size) {
                 window = Some(
-                    Capture::open(size.width as f32, size.height as f32, scale as f32)
+                    Capture::open_on(size.width as f32, size.height as f32, scale as f32, background)
                         .map_err(|e| format!("open: {e:?}"))?,
                 );
                 viewport = Some(size);
@@ -69,7 +70,7 @@ fn main() -> Result<(), String> {
                     return Err(format!("frame {step} dimensions differ from the requested viewport"));
                 }
             }
-            let mut header = Vec::from(*b"LPX1");
+            let mut header = Vec::from(if background.is_some() { *b"LPXW" } else { *b"LPX1" });
             for n in [
                 u32::try_from(step).map_err(|_| "too many steps")?,
                 scale,

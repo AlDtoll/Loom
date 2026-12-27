@@ -79,9 +79,14 @@ def cause(outcome, bundle, scale):
     return int(checkpoint[1]) if checkpoint else 0, diagnostic
 
 
+def visible(row):
+    return all(row[s]["nonuniformFrames"] or row[s].get("whiteHost", {}).get("nonuniformFrames", 0)
+               for s in ("1", "2"))
+
+
 def first_cause(row, bundle):
     if row["status"] == "equal":
-        if all(row.get(s, {}).get("nonuniformFrames", 1) > 0 for s in ("1", "2")):
+        if "1" not in row or visible(row):
             return None
         return "uniform frames"
     issues = [cause(row[s], bundle, int(s)) for s in ("1", "2")
