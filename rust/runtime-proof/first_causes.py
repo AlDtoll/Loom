@@ -51,6 +51,9 @@ def cause(outcome, bundle, scale):
                 kind += f" within Swift projected {op} bounds"
         return outcome["step"], kind
     message = outcome.get("error", "unknown capture failure")
+    slot = re.search(r"hosted slot .+ at step (\d+): Swift unbound \d+, Rust unbound \d+", message)
+    if slot:
+        return int(slot[1]), "hosted slot"
     match = re.search(r"frame (\d+): ([^\n]+)", message)
     if match:
         kind = match[2].rstrip('"')
@@ -75,7 +78,7 @@ def cause(outcome, bundle, scale):
     diagnostic = message.split("Error: ")[-1].strip('"')
     if diagnostic.startswith("Rust emitted no frame") or diagnostic.startswith("incomplete Rust pixel stream"):
         diagnostic = "Rust capture without a complete frame"
-    checkpoint = re.search(r"at checkpoint (\d+)", message)
+    checkpoint = re.search(r"at (?:checkpoint|step) (\d+)", message)
     return int(checkpoint[1]) if checkpoint else 0, diagnostic
 
 

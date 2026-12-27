@@ -104,6 +104,10 @@ class PixelComparison(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no pages"):
                 select_pages(rows, previous, ["unknown"])
 
+    def test_first_cause_keeps_the_unbound_media_checkpoint(self):
+        row = dict(status="unavailable", error="hosted slot rows at step 14: Swift unbound 0, Rust unbound 1")
+        self.assertEqual(cause(row, Path("."), 1), (14, "hosted slot"))
+
     def test_missing_property_uses_its_resource_name(self):
         outcome = dict(status="unavailable", error='Error: "frame 3: missing display property 164 on element 8"')
         self.assertEqual(cause(outcome, Path("."), 2), (3, "missing display property preventsCapture"))
