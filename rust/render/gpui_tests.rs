@@ -1137,3 +1137,55 @@ mod vector_tests;
 
 #[path = "page_tests.rs"]
 mod page_tests;
+
+#[test]
+fn retained_text_pieces_reassemble_the_original_line() {
+    let _guard = media::tests::exclusive();
+    for scale in [1., 2.] {
+        let mut capture = Capture::open(96., 72., scale).unwrap();
+        let mut fixture = Fixture::read_at(
+            "text 1 20 14 .SystemUIFont office 88bbffff 1234 ffffffff",
+            f64::from(scale),
+        );
+        fixture.prepare_resources().unwrap();
+        let revision = Revision {
+            session: 1,
+            display: 1,
+            resources: 1,
+        };
+        let whole = capture.render(revision, fixture.list()).unwrap().unwrap();
+        assert!(whole.pixels().any(|p| p.0[3] != 0));
+        let block = &fixture.text_blocks[0];
+        let mut pieces = Vec::new();
+        let mut lines = Vec::new();
+        for start in 0..10 {
+            let piece = block.piece(TableRange { start, count: 1 }, false).unwrap();
+            for line in piece.lines(&fixture.text) {
+                lines.push(line.unwrap());
+            }
+            pieces.push(piece);
+        }
+        let commands = (0..lines.len() as u32)
+            .map(Command::Text)
+            .collect::<Vec<_>>();
+        let split = DisplayList {
+            commands: &commands,
+            text: &lines,
+            ..Default::default()
+        };
+        let split = capture
+            .render(
+                Revision {
+                    display: 2,
+                    ..revision
+                },
+                split,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(whole == split);
+        drop(pieces);
+        drop(fixture);
+        assert!(capture.expose().unwrap() == whole);
+    }
+}
