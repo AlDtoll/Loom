@@ -228,7 +228,7 @@ impl SceneDrawing {
                     }
                 }
                 Step::Control { kind: Kind::TextField | Kind::SearchField | Kind::TokenField, frame } => {
-                    let label = fields.get(item.instance).ok_or(Error::Resource)?;
+                    let label = fields.at(item.instance, frame).ok_or(Error::Resource)?;
                     drawing.content(item.instance, item.element, frame, viewport, Some(label))
                 }
                 Step::Content(op) => {

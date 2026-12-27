@@ -1,4 +1,5 @@
 use crate::{
+    Frame,
     list::Error,
     runtime::{Display, DisplayLayer, Op},
 };
@@ -9,7 +10,7 @@ use loom_runtime::{
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub struct FieldLabels(HashMap<u32, Op>);
+pub struct FieldLabels(HashMap<u32, (Frame, Op)>);
 
 impl FieldLabels {
     pub fn read(scene: &Scene, display: &Display) -> Result<Self, Error> {
@@ -33,15 +34,37 @@ impl FieldLabels {
                     .get(layer.ops as usize..end)
                     .ok_or(Error::Index)?;
                 if let Some(op) = ops.iter().find(|op| matches!(op, Op::Text { .. })) {
-                    labels.0.insert(layer.instance, *op);
+                    labels.0.insert(layer.instance, (layer.frame, *op));
                 }
             }
         }
         Ok(labels)
     }
 
-    pub fn get(&self, instance: u32) -> Option<Op> {
-        self.0.get(&instance).copied()
+    pub fn at(&self, instance: u32, frame: Frame) -> Option<Op> {
+        let &(base, op) = self.0.get(&instance)?;
+        if base == frame {
+            return Some(op);
+        }
+        match op {
+            Op::Text { frame: area, color, align } => {
+                let left = area.x - base.x;
+                let top = area.y - base.y;
+                let right = ((base.x + base.width) - (area.x + area.width)).max(0.);
+                let bottom = ((base.y + base.height) - (area.y + area.height)).max(0.);
+                Some(Op::Text {
+                    frame: Frame {
+                        x: frame.x + left,
+                        y: frame.y + top,
+                        width: (frame.width - left - right).max(0.),
+                        height: (frame.height - top - bottom).max(0.),
+                    },
+                    color,
+                    align,
+                })
+            }
+            _ => Some(op),
+        }
     }
 }
 
@@ -68,19 +91,15 @@ pub(crate) fn visit_text(
         step,
     } in &scene.commands
     {
-        let op = match step {
-            Step::Content(op @ Op::Text { .. }) => op,
+        let (frame, op) = match step {
+            Step::Content(op @ Op::Text { frame, .. }) => (frame, op),
             Step::Control {
                 kind: Kind::TextField | Kind::SearchField | Kind::TokenField,
-                ..
-            } => match fields.get(instance) {
-                Some(op) => op,
+                frame,
+            } => match fields.at(instance, frame) {
+                Some(op) => (frame, op),
                 None => continue,
             },
-            _ => continue,
-        };
-        let frame = match (step, op) {
-            (Step::Control {frame, ..}, _) | (_, Op::Text {frame, ..}) => frame,
             _ => continue,
         };
         let layer = DisplayLayer {
@@ -94,4 +113,46 @@ pub(crate) fn visit_text(
         visit(&layer, op)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::Align;
+
+    #[test]
+    fn field_label_tracks_animated_control_frame() {
+        let base = Frame { x: 70., y: 20., width: 200., height: 30. };
+        let area = Frame { x: 78., y: 20., width: 184., height: 30. };
+        let animated = Frame { x: 40., y: 20., width: 230., height: 30. };
+        let mut display = Display::default();
+        display.layers.push(DisplayLayer {
+            element: 1,
+            instance: 5,
+            frame: base,
+            clip: base,
+            opacity: 1.,
+            ops: 0,
+        });
+        display.ops.push(Op::Text { frame: area, color: [1.; 4], align: Align::Start });
+        let mut scene = Scene::default();
+        scene.commands.push(Command {
+            element: 1,
+            instance: 5,
+            step: Step::Control { kind: Kind::TextField, frame: animated },
+        });
+        let labels = FieldLabels::read(&scene, &display).unwrap();
+        assert_eq!(
+            labels.at(5, animated),
+            Some(Op::Text {
+                frame: Frame { x: 48., y: 20., width: 214., height: 30. },
+                color: [1.; 4],
+                align: Align::Start,
+            })
+        );
+        assert_eq!(
+            labels.at(5, base),
+            Some(Op::Text { frame: area, color: [1.; 4], align: Align::Start })
+        );
+    }
 }

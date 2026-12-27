@@ -1643,7 +1643,7 @@ impl Painter<'_> {
                     );
                 }
                 if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
-                match self.fields.get(command.instance) {
+                match self.fields.at(command.instance, frame) {
                     Some(label) if matches!(kind, Kind::TextField | Kind::SearchField | Kind::TokenField) => {
                         let layer = self.layer(command.element, command.instance, frame);
                         self.draw(batch, &layer, &[label], canvas)
