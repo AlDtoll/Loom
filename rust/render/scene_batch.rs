@@ -1668,14 +1668,14 @@ impl Painter<'_> {
             } => {
                 let data = scene.outline(path).ok_or(Error::Index)?;
                 let mut frame = self.anchors.frame(at, frame);
-                let canvas = if !canvas.shifted {
+                let mut canvas = if !canvas.shifted {
                     self.anchored(command.element, [frame.x, frame.y], canvas)
                 } else {
                     canvas
                 };
                 let kind = self.layout.and_then(|layout| layout.layout.tree.nodes.get(command.element as usize))
                     .map(|node| node.kind);
-                let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame);
+                let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame, &mut canvas.t);
                 let Some(trace) = parsed(data, offset) else {
                     return Ok(());
                 };
