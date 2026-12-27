@@ -70,7 +70,7 @@ impl Traces {
         self.points.clear();
     }
 
-    fn trace(&mut self, draw: impl FnOnce(&mut Tracer<'_>)) -> PathSource {
+    pub(super) fn trace(&mut self, draw: impl FnOnce(&mut Tracer<'_>)) -> PathSource {
         let (verb, point) = (self.verbs.len(), self.points.len());
         let mut tracer = Tracer { into: self, whole: true };
         draw(&mut tracer);

@@ -186,7 +186,8 @@ pub struct Effects {
     pub(super) camera: Option<Box<super::scene::camera_view::View>>,
     pub(super) physics: Option<Box<physics::Config>>,
     pub(super) body: Option<Box<physics::Body>>,
-    pub(super) spring: Option<Box<physics::Spring>>,
+    pub(super) soft: Option<Arc<physics::soft::Spec>>,
+    pub(super) links: Option<Arc<Vec<physics::links::Link>>>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
     pub(super) ring: Option<super::infinite::Ring>,
     pub(super) toggle: Option<super::toggle::Toggle>,
@@ -984,9 +985,14 @@ impl Effects {
                     found.camera = super::scene::camera_view::View::read(&fields)?.map(Box::new);
                 }
                 key::BODY if matches!(prop.value, Value::Record(_)) => {
-                    found.body = Some(Box::new(physics::Body::read(&fields, kind == Kind::Circle)?));
+                    let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
+                        .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
+                    found.soft = physics::soft::Spec::read(&fields, id.text().unwrap_or(""))?.map(Arc::new);
+                    if found.soft.is_none() {
+                        found.body = Some(Box::new(physics::Body::read(&fields)?));
+                    }
                 }
-                key::JOINT => found.spring = physics::Spring::read(&fields)?.map(Box::new),
+                key::JOINT => found.links = physics::links::Link::read_all(&fields, theme)?.map(Arc::new),
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::BACKFACE => found.one_sided = !value.truthy(),
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
@@ -1067,7 +1073,7 @@ impl Effects {
     }
 
     pub(crate) fn roams(&self) -> bool {
-        self.motions.is_some() || self.matrix.is_some() || self.replicas.is_some_and(|r| r.count > 1)
+        self.motions.is_some() || self.matrix.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
     }
 }
 

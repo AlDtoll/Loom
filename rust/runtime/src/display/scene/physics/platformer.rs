@@ -176,6 +176,7 @@ mod tests {
         use super::super::{Body, Config};
         let config = Config {
             gravity: V2::new(0., 1000.),
+            seed: 1,
             scale: 50.,
             bounds: false,
             paused: false,
@@ -191,7 +192,7 @@ mod tests {
                 keys: true,
                 values: [None; OPTIONS.len()],
             }),
-            circle: false,
+            shape: None,
             radius: None,
             velocity: V2::ZERO,
             spin: 0.,
@@ -202,8 +203,12 @@ mod tests {
             density: 1.,
             friction: 0.6,
             restitution: 0.,
+            rolling: 0.,
+            bullet: false,
             sensor: false,
+            one_way: false,
             collide: true,
+            sides: (1, u32::MAX),
         };
         let frame = Frame {
             x: 0.,
@@ -216,8 +221,16 @@ mod tests {
         let mut sims = Simulations::default();
         let sample = |sims: &mut Simulations, time| {
             sims.begin(world, frame, config, Trust::App, time);
-            sims.place(world, hero, body, None, frame, V2::new(1., 2.), 0.)
-                .unwrap();
+            let item = super::super::Item {
+                body,
+                links: None,
+                name: crate::layout::tree::NIL,
+                circle: false,
+                corner: 0.,
+                size: [frame.width, frame.height],
+                layout: [0.; 2],
+            };
+            sims.place(world, hero, item, V2::new(1., 2.), 0.).unwrap();
             sims.finish();
             sims.controller(world, hero).unwrap()
         };

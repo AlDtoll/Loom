@@ -187,6 +187,7 @@ dependencies = [
  "loom-game",
  "loom-glass",
  "loom-motion",
+ "loom-physics",
  "loom-physics-2d",
  "loom-regex",
  "loom-scene-2d",

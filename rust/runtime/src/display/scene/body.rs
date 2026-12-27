@@ -15,6 +15,10 @@ impl Container {
         }
     }
 
+    pub(super) fn center(self, frame: Frame) -> [f64; 2] {
+        [frame.x + frame.width * 0.5 - self.origin[0], frame.y + frame.height * 0.5 - self.origin[1]]
+    }
+
     pub(super) fn pose(
         self,
         frame: Frame,

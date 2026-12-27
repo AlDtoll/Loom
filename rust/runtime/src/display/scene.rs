@@ -1020,6 +1020,18 @@ impl Traversal<'_> {
             }
             return;
         }
+        let softened = if let Some((world, container)) = scope.physics
+            && let Some(spec) = effects.and_then(|fx| fx.soft.as_ref())
+        {
+            let (id, offset) = (self.identity(e), self.turn(e).offset);
+            let size = [frame.width, frame.height];
+            into.simulations.place_soft(world, id, spec, size, container.center(frame), offset)
+        } else {
+            None
+        };
+        if softened.as_ref().is_some_and(|soft| soft.outline.is_none()) {
+            return;
+        }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
         let swap = self.open_swap(e, scope, frame, &mut pen);
@@ -1053,14 +1065,25 @@ impl Traversal<'_> {
             let turn = self.turn(e);
             let base = self.turned(e, Turn { scale: turn.scale, ..Turn::STILL }, frame);
             container.pose(frame, turn, base, |position,angle| {
-                let spring = effects.and_then(|fx| fx.spring.as_deref()).copied();
                 let id = self.identity(e);
-                let pose = pen.into.simulations.place(world,id,*body,spring,frame,position,angle)?;
+                let item = physics::Item {
+                    body: *body,
+                    links: effects.and_then(|fx| fx.links.clone()),
+                    name: self.layout.tree.n(e).name,
+                    circle: kind == Kind::Circle,
+                    corner: self.paints[e as usize].radius,
+                    size: [frame.width, frame.height],
+                    layout: container.center(frame),
+                };
+                let pose = pen.into.simulations.place(world, id, item, position, angle)?;
                 if self.game_queries.is_some() && let Some(record) = pen.into.simulations.controller(world, id) {
                     pen.into.game.controller(world, self.layout.tree.n(e).name, record);
                 }
                 Some(pose)
             }).or(pose)
+        } else if let Some(soft) = &softened {
+            let base = self.turned(e, Turn { scale: self.turn(e).scale, ..Turn::STILL }, frame);
+            Some(base.then(Affine::moved(soft.shift[0], soft.shift[1])))
         } else {
             pose
         };
@@ -1099,6 +1122,18 @@ impl Traversal<'_> {
         let mut stencil = None;
         if !transparent {
             stencil = self.open_effects(e, &paint, effects, shell, entrance, &mut pen);
+        }
+        if let Some(outline) = softened.and_then(|soft| soft.outline) {
+            let operand = pen.into.masks.len() as u32;
+            pen.into.masks.push(MaskOperand::Path {
+                data: outline.into(),
+                outline: Vec::new(),
+                stroke: 0.,
+                cap: Cap::Butt,
+                join: Join::Miter,
+                even_odd: false,
+            });
+            pen.open(Effect::Mask { kind: MaskKind::Path, bounds: frame, stencil: u32::MAX, operand });
         }
         let ink = paint.foreground.or(scope.ink);
         let spread = effects.map_or(0.0, Effects::spread);
@@ -1230,7 +1265,12 @@ impl Traversal<'_> {
                 children.clip = inverse.bounds(inner.clip);
                 pen.open(Effect::Transform(t));
             }
+            let ties = scope.stage.is_some() && self.effects.has_ties() && effects.is_some_and(|fx| fx.physics.is_some());
+            let ties = ties.then(|| self.open_ties(e, &mut pen));
             self.show_children(e, children, grid, pen.into);
+            if let Some(ties) = ties {
+                self.close_ties(e, content, ties, pen.into);
+            }
             pen.close(above);
             if let Some(index) = group && let Some((range, _)) = pen.into.glass_groups.get_mut(index) {
                 range.count = (pen.into.commands.len() as u32).saturating_sub(range.start);
@@ -1277,6 +1317,101 @@ impl Traversal<'_> {
         {
             pen.into.moving_masks.push(group);
         }
+    }
+
+    fn find_ties(&self, e: u32, chains: &mut usize, softs: &mut Vec<u32>) {
+        for &child in self.layout.tree.children(e) {
+            if self.layout.tree.style(child).has(flag::HIDDEN) {
+                continue;
+            }
+            match self.effects.get(&child) {
+                Some(fx) if fx.soft.is_some() => softs.push(child),
+                Some(fx) if fx.body.is_some() => {
+                    *chains += fx.links.iter().flat_map(|links| links.iter()).filter(|link| link.is_chain()).count();
+                }
+                _ => self.find_ties(child, chains, softs),
+            }
+        }
+    }
+
+    fn open_ties(&self, e: u32, pen: &mut Pen<'_>) -> (usize, Vec<u32>) {
+        let (mut chains, mut softs) = (0, Vec::new());
+        self.find_ties(e, &mut chains, &mut softs);
+        let first = pen.into.commands.len();
+        for _ in 0..chains + softs.len() {
+            let path = pen.trace(|_| {});
+            pen.put(Step::Path { path, frame: Frame::default(), fits: false, fill: None, even_odd: false, stroke: None });
+        }
+        (first, softs)
+    }
+
+    fn close_ties(&self, e: u32, content: Frame, (first, softs): (usize, Vec<u32>), into: &mut Scene) {
+        let world = self.identity(e);
+        into.simulations.connect(world, |name| self.anchor(e, name, [0.; 2]));
+        let line = |width, color, join| Some(Stroke {
+            width,
+            color,
+            dash: Default::default(),
+            phase: 0.,
+            trim: None,
+            cap: Cap::Round,
+            join,
+        });
+        let mut at = first;
+        let Scene { simulations, commands, traces, paths, .. } = into;
+        let mut put = |element: Option<u32>, path, fill, stroke| {
+            if let Some(command) = commands.get_mut(at) {
+                if let Some(element) = element {
+                    (command.element, command.instance) = (element, self.instance_of(element));
+                }
+                command.step = Step::Path { path: paths.len() as u32, frame: content, fits: false, fill, even_odd: false, stroke };
+                paths.push(path);
+            }
+            at += 1;
+        };
+        for chain in simulations.chains(world) {
+            let path = traces.trace(|tracer| {
+                for (index, &point) in chain.points.iter().enumerate() {
+                    if index == 0 { tracer.start(point) } else { tracer.line(point) }
+                }
+            });
+            put(None, path, None, line(chain.width, self.theme.color(chain.ink, "secondaryText"), Join::Round));
+        }
+        for (id, form) in simulations.softs(world) {
+            let Some(&element) = softs.iter().find(|&&element| self.identity(element) == id) else { continue };
+            let paint = &self.paints[element as usize];
+            let shown = self.fill_ink(self.layout.tree.n(element).kind, paint).1;
+            let path = traces.trace(|tracer| form.trace(tracer));
+            let tint = |color| faded(color, paint.opacity);
+            let (fill, stroke) = match form {
+                physics::soft::Form::Body(_) => (shown.map(tint), None),
+                physics::soft::Form::Particles(..) => (Some(tint(shown.unwrap_or([0., 0., 0., 1.]))), None),
+                physics::soft::Form::Edges(_, width) => {
+                    let color = shown.unwrap_or_else(|| self.theme.color(Ink::NONE, "systemTeal"));
+                    (None, line(width, tint(color), Join::Miter))
+                }
+            };
+            put(Some(element), path, fill, stroke);
+        }
+    }
+
+    fn anchor(&self, e: u32, name: u32, origin: [f64; 2]) -> Option<loom_physics_2d::math::V2> {
+        let mut found = None;
+        for &child in self.layout.tree.children(e) {
+            if self.effects.get(&child).is_some_and(|fx| fx.body.is_some() || fx.soft.is_some()) {
+                continue;
+            }
+            let node = self.layout.tree.n(child);
+            let clear = node.kind.transparent();
+            let at = if clear { origin } else { [origin[0] + node.frame.x, origin[1] + node.frame.y] };
+            if node.name == name && !clear {
+                let [x, y] = self.turn(child).offset;
+                let center = [at[0] + node.frame.width / 2. + x, at[1] + node.frame.height / 2. + y];
+                found = Some(loom_physics_2d::math::V2::new(center[0] as f32, center[1] as f32));
+            }
+            found = self.anchor(child, name, at).or(found);
+        }
+        found
     }
 
     fn holds_cut(&self, e: u32, depth: usize) -> bool {

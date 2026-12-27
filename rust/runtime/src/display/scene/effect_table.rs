@@ -5,6 +5,7 @@ pub(crate) struct EffectTable {
     elements: Vec<Option<Arc<Effects>>>,
     active: usize,
     cuts: usize,
+    ties: usize,
 }
 
 fn cuts(effects: &Effects) -> bool {
@@ -12,6 +13,10 @@ fn cuts(effects: &Effects) -> bool {
         effects.mixing,
         Some(Mixing::Copy | Mixing::SourceOut | Mixing::DestinationOut)
     )
+}
+
+fn ties(effects: &Effects) -> bool {
+    effects.soft.is_some() || effects.links.is_some()
 }
 
 impl EffectTable {
@@ -27,14 +32,20 @@ impl EffectTable {
         self.cuts != 0
     }
 
+    pub(super) fn has_ties(&self) -> bool {
+        self.ties != 0
+    }
+
     pub(crate) fn insert(&mut self, element: u32, effects: Arc<Effects>) {
         let index = element as usize;
         if index >= self.elements.len() {
             self.elements.resize(index + 1, None);
         }
         self.cuts += usize::from(cuts(&effects));
+        self.ties += usize::from(ties(&effects));
         if let Some(old) = self.elements[index].replace(effects) {
             self.cuts -= usize::from(cuts(&old));
+            self.ties -= usize::from(ties(&old));
         } else {
             self.active += 1;
         }
@@ -43,6 +54,7 @@ impl EffectTable {
     pub(crate) fn remove(&mut self, &element: &u32) -> Option<Arc<Effects>> {
         let old = self.elements.get_mut(element as usize)?.take()?;
         self.cuts -= usize::from(cuts(&old));
+        self.ties -= usize::from(ties(&old));
         self.active -= 1;
         Some(old)
     }
