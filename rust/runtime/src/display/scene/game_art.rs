@@ -83,10 +83,60 @@ fn layer(f: &Fields<'_>) -> Option<TileLayer> {
         height,
         gids: game::decode_gids(codes.text()?, count)?,
         visible: f.input("visible").ok()?.truthy(),
+        collides: f.find("collides").ok()?.is_none() || f.input("collides").ok()?.truthy(),
         opacity: f.input("opacity").ok()?.double()?.clamp(0., 1.) as f32,
         name: f.input("name").ok()?.text()?.to_owned(),
         ..TileLayer::default()
     })
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct TileQueries {
+    world: Option<(super::InstanceId, [f64; 2])>,
+    maps: Vec<(Layout, Arc<GameArt>)>,
+}
+
+impl TileQueries {
+    pub(super) fn clear(&mut self) {
+        self.world = None;
+        self.maps.clear();
+    }
+
+    pub(super) fn begin(&mut self, id: super::InstanceId, frame: Frame) {
+        self.world.get_or_insert((id, [frame.x, frame.y]));
+    }
+
+    pub(super) fn add(
+        &mut self,
+        id: super::InstanceId,
+        frame: Frame,
+        offset: [f64; 2],
+        art: &Arc<GameArt>,
+    ) {
+        let Some((world, [x, y])) = self.world else { return };
+        let origin = [frame.x - x + offset[0], frame.y - y + offset[1]];
+        if world == id && let Some(layout) = Layout::new(&art.map, origin, art.scale) {
+            self.maps.push((layout, art.clone()));
+        }
+    }
+
+    pub(crate) fn query(&self, values: crate::values::Values<'_>, args: &[Value]) -> crate::values::Result<Option<Value>> {
+        let coord = |index| args.get(index).and_then(|&v| values.double(v)).unwrap_or(f64::NAN);
+        let layer = match args.get(2) {
+            Some(Value::String(id)) => Some(values.string(*id)?),
+            _ => None,
+        };
+        Ok(self.tile([coord(0), coord(1)], layer).map(|gid| Value::Int(gid.into())))
+    }
+
+    fn tile(&self, point: [f64; 2], layer: Option<&str>) -> Option<u32> {
+        self.world?;
+        Some(self.maps.iter().find_map(|(layout, art)| {
+            let [x, y] = layout.tile(point)?;
+            let index = loom_scene_2d::layer_index(&art.map, layer)?;
+            Some(art.map.layers.get(index)?.gid(x.into(), y.into()) & game::GID_MASK)
+        }).unwrap_or(0))
+    }
 }
 
 impl GameArt {
@@ -280,6 +330,45 @@ pub(super) fn place(
 mod tests {
     use super::*;
     use crate::display::Scene;
+
+    #[test]
+    fn tile_queries_follow_the_first_world_and_mask_flip_bits() {
+        let layer = |name: &str, collides, gid| TileLayer {
+            name: name.into(),
+            width: 1,
+            height: 1,
+            gids: vec![gid],
+            collides,
+            ..Default::default()
+        };
+        let art = Arc::new(GameArt {
+            map: Tilemap {
+                width: 1,
+                height: 1,
+                tile_width: 8,
+                tile_height: 4,
+                layers: vec![layer("sky", false, 2), layer("ground", true, 0xe0000007)],
+                ..Default::default()
+            },
+            atlases: vec![],
+            scale: 2.,
+            draw: None,
+        });
+        let mut queries = TileQueries::default();
+        let frame = Frame { x: 40., y: 20., width: 16., height: 8. };
+        let world = crate::identity::InstanceId(1);
+        queries.begin(world, frame);
+        queries.add(crate::identity::InstanceId(2), frame, [0.; 2], &art);
+        queries.add(world, frame, [3., 1.], &art);
+        assert_eq!(queries.tile([0., 0.], None), Some(0));
+        assert_eq!(queries.tile([3., 1.], None), Some(7));
+        assert_eq!(queries.tile([18., 8.], Some("sky")), Some(2));
+        assert_eq!(queries.tile([19., 8.], None), Some(0));
+        assert_eq!(queries.tile([3., 1.], Some("missing")), Some(0));
+        assert_eq!(queries.tile([f64::NAN, f64::INFINITY], None), Some(0));
+        queries.clear();
+        assert_eq!(queries.tile([3., 1.], None), None);
+    }
 
     #[test]
     fn tile_parts_cover_whole_texels_and_skip_hidden_chunks() {

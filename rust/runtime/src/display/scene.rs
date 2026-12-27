@@ -110,6 +110,7 @@ pub struct Scene {
     sprite_notes: Vec<sprite::Note>,
     sprites: Map<InstanceId,sprite::Track>,
     simulations: physics::Simulations,
+    tiles: game_art::TileQueries,
     turn_origins: Vec<(usize, [f64; 2])>,
     pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
     pub paths: Vec<Arc<str>>,
@@ -208,6 +209,7 @@ impl Scene {
         self.timer_wall = None;
         self.swaps.clear();
         self.sprite_notes.clear();
+        self.tiles.clear();
         self.turn_origins.clear();
         self.commands.clear();
         self.scrubbers.clear();
@@ -546,6 +548,9 @@ impl PageLayout {
         }
         if !into.sprite_notes.is_empty() && self.sprite_notes.is_empty() {
             std::mem::swap(&mut self.sprite_notes, &mut into.sprite_notes);
+        }
+        if let Some(queries) = &self.tile_queries && let Ok(mut target) = queries.lock() {
+            target.clone_from(&into.tiles);
         }
         if into.simulations.finish() {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
@@ -956,6 +961,11 @@ impl Traversal<'_> {
             None if transparent => None,
             None => self.posed(e, frame),
         };
+        if let Some((world, _)) = scope.physics
+            && let Some(art) = effects.and_then(|fx| fx.game_art.as_ref())
+        {
+            pen.into.tiles.add(world, frame, self.turn(e).offset, art);
+        }
         let pose = if let Some((world, container)) = scope.physics
             && let Some(body) = effects.and_then(|fx| fx.body.as_deref()) {
             let turn = self.turn(e);
@@ -1089,6 +1099,7 @@ impl Traversal<'_> {
                 physics: effects.and_then(|fx| fx.physics.as_deref()).map(|cfg| {
                     let id = self.identity(e);
                     if let Some(stage) = scope.stage {
+                        pen.into.tiles.begin(id, content);
                         pen.into.simulations.begin(id,content,*cfg,self.physics_trust,stage.time);
                     }
                     (id,body::Container::new(content,cfg.scale))

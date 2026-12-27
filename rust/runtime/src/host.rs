@@ -169,9 +169,11 @@ pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
     (binding.kind == Kind::Action).then_some((binding.min_arguments, binding.max_arguments))
 }
 
+pub(crate) type TileLink = std::sync::Arc<std::sync::Mutex<crate::display::TileQueries>>;
 type SceneLink = std::sync::Weak<dyn SceneHost>;
 
 pub(crate) struct Hosts<'a> {
+    pub(crate) tile_queries: Option<TileLink>,
     scene: std::sync::OnceLock<std::sync::Mutex<SceneLink>>,
     functions: Vec<std::ops::Range<usize>>,
     overloads: Vec<Resolved<'a>>,
@@ -204,12 +206,16 @@ impl<'a> Hosts<'a> {
         }
         let mut functions = Vec::with_capacity(document.functions.len());
         let mut overloads = Vec::new();
+        let mut tile_queries = None;
         for &id in &document.functions {
             let start = overloads.len();
             let name = document
                 .constants
                 .string(id)
                 .ok_or(Error::InvalidReference)?;
+            if name == "p2d.tile" {
+                tile_queries.get_or_insert_with(TileLink::default);
+            }
             if let Some(group) = names.get(name) {
                 overloads.extend(group.iter().map(|&binding| Resolved {
                     kind: binding.kind,
@@ -227,6 +233,7 @@ impl<'a> Hosts<'a> {
         Ok(Self {
             functions,
             overloads,
+            tile_queries,
             scene: Default::default(),
             environment: None,
         })
@@ -298,6 +305,12 @@ impl<'a> Hosts<'a> {
             .get(function as usize)
             .and_then(|id| doc.constants.string(*id))
             .ok_or(Error::InvalidReference)?;
+        if name == "p2d.tile" && let Some(link) = &self.tile_queries {
+            let values = Values { constants: &doc.constants, arena };
+            if let Some(tile) = link.lock().map_err(|_| Error::PageFault)?.query(values, args)? {
+                return Ok(tile);
+            }
+        }
         if name.starts_with("g3d.") && let Some(scene) = self.scene()?
             && let Some(answer) = library_answer(scene.as_ref(), name, args, &doc.constants, arena)?
         {

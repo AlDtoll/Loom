@@ -115,6 +115,12 @@ class PixelComparison(unittest.TestCase):
                 self.assertIn("MissingReply(9)", result[scale]["error"])
 
     def test_arguments_recorded_while_drawing_still_require_every_call_and_pixel(self):
+        self.check_scene_arguments("g3d.gravity")
+
+    def test_live_tile_actions_still_require_every_call_and_pixel(self):
+        self.check_scene_arguments("p2d.setTile")
+
+    def check_scene_arguments(self, action):
         from contextlib import contextmanager
         from unittest.mock import patch
         from pixels import page
@@ -135,10 +141,10 @@ class PixelComparison(unittest.TestCase):
                     command[4].write_bytes(bytes([scale]))
                 if command[0] == "rust":
                     if command[2] == bundle / "hosts":
-                        raise ValueError("host arguments g3d.gravity 0 vs null")
+                        raise ValueError(f"host arguments {action} 0 vs null")
                     self.assertEqual(command[2].read_bytes(), bytes([scale]))
                     if scale == 1:
-                        raise ValueError("host arguments g3d.gravity 1 vs null")
+                        raise ValueError(f"host arguments {action} 1 vs null")
                 data = bytearray()
                 for i in range(2):
                     color = int(command[0] == "rust" and i == 1)
@@ -150,9 +156,9 @@ class PixelComparison(unittest.TestCase):
                 result = page(row, "swift", "rust", 5, bundle)
             self.assertEqual(recordings, [1, 2])
             for scale in ("1", "2"):
-                self.assertIn("g3d.gravity 0 vs null", result[scale]["projectionError"])
+                self.assertIn(f"{action} 0 vs null", result[scale]["projectionError"])
             self.assertEqual(result["1"]["status"], "unavailable")
-            self.assertIn("g3d.gravity 1 vs null", result["1"]["error"])
+            self.assertIn(f"{action} 1 vs null", result["1"]["error"])
             self.assertEqual(result["2"]["status"], "different")
             self.assertEqual(result["2"]["step"], 1)
 
