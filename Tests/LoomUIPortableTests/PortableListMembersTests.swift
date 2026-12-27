@@ -235,11 +235,11 @@ final class PortableListMembersTests: HeldMotionTestCase {
         let row = "Rect().frame(width: 50, height: row == 0 ? space : 20)"
         let view = try view("meta structuralAnimation = 0.2\nstate space = 0\nScrollView { List { for row in range(0, 10) key row { \(row) } } }.frame(height: 100)")
         let seen = updates(of: view)
-        for (duration, space) in [(0.2, 10), (0, 20)] {
-            view.structuralAnimation = duration
+        for (duration, space, slides) in [(nil, 5, 1), (0.2, 10, 2), (0, 20, 2)] as [(Double?, Int, Int)] {
+            view.structuralAnimation = duration ?? view.structuralAnimation
             change(view, "space", .int(space))
             view.updateNow()
-            XCTAssertEqual(seen().count, 1, "\(duration)")
+            XCTAssertEqual(seen().count, slides, "\(String(describing: duration))")
         }
     }
 
