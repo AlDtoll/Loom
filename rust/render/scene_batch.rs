@@ -340,6 +340,7 @@ fn clipped(
 
 fn turned(
     [x, y]: [f64; 2],
+    clip: Option<BoxShape>,
     batch: &mut Batch<'_>,
     canvas: Canvas,
     body: &mut dyn FnMut(&mut Batch<'_>, Canvas) -> Result<(), Error>,
@@ -371,6 +372,11 @@ fn turned(
         let shape = clip.points(scale);
         let [x, y, w, h] = placement(shape.frame);
         let [a, b, c, d] = shape.radii;
+        host::soft::loom_turn_clip(x, y, w, h, a, b, c, d);
+    }
+    if let Some(clip) = clip {
+        let [x, y, w, h] = placement(t.bounds(clip.frame));
+        let [a, b, c, d] = clip.radii.map(|r| (f64::from(r) * t.magnitude()) as f32);
         host::soft::loom_turn_clip(x, y, w, h, a, b, c, d);
     }
     let done = host::soft::loom_turn_end(
@@ -640,7 +646,7 @@ impl Painter<'_> {
             let mut body = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.inner(batch, range.start, range.end, inner)
             };
-            if turned(look.origin, batch, canvas, &mut body)? {
+            if turned(look.origin, None, batch, canvas, &mut body)? {
                 return Ok(());
             }
         }
@@ -655,6 +661,12 @@ impl Painter<'_> {
             }
         }
         self.inner(batch, range.start, range.end, canvas)
+    }
+
+    fn fractional(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
+        even(canvas.t) && self.layout.is_some_and(|layout| {
+            loom_render::clip::fractional_layer(layout, element, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)))
+        })
     }
 
     fn inner(
@@ -684,6 +696,15 @@ impl Painter<'_> {
                 }
             }
             Effect::Clip(shell) => {
+                let frame = shell.frame;
+                if !canvas.mixing && self.fractional(command.element, frame, canvas)
+                    && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
+                {
+                    let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.walk(batch, body.clone(), inner);
+                    if turned([frame.x, frame.y], Some(shape(shell)), batch, canvas, &mut draw)? {
+                        return Ok(());
+                    }
+                }
                 clipped(batch, canvas, shape(shell), |batch| {
                     self.walk(batch, body, canvas)
                 })?;
@@ -1098,6 +1119,15 @@ impl Painter<'_> {
         let command = scene.commands[at];
         match step {
             Step::Group { .. } => Err(Error::Group),
+            Step::Fill { shell, color } if self.fractional(command.element, shell.frame, canvas) => {
+                let color = packed(color, canvas.alpha);
+                if color & 255 != 0 && shell.frame.width > 0. && shell.frame.height > 0. {
+                    let quad = Quad { shape: shape(shell), color, ..Default::default() };
+                    super::transform::contour(quad, 0., canvas.t);
+                    host::loom_path_fill(color, false);
+                }
+                Ok(())
+            }
             Step::Fill { shell, color } => fill(batch, canvas, shape(shell), color),
             Step::Shadow {
                 shell,
@@ -1270,7 +1300,7 @@ impl Painter<'_> {
             let mut draw = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.draw(batch, &layer, ops, inner)
             };
-            if turned([frame.x, frame.y], batch, canvas, &mut draw)? {
+            if turned([frame.x, frame.y], None, batch, canvas, &mut draw)? {
                 return Ok(());
             }
         }

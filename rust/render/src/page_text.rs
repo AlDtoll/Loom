@@ -442,21 +442,14 @@ mod text_clipping_tests {
 
 
 pub fn between_pixels(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, bounds: Frame, scale: f64) -> bool {
-    use loom_runtime::layout::{style::flag, tree::Kind};
+    use loom_runtime::layout::tree::Kind;
     let tree = &layout.layout.tree;
     tree.nodes.get(layer.element as usize).is_some_and(|n| n.kind == Kind::Text)
-        && tree.style(layer.element).has(flag::FRACTIONAL)
-        && off_grid(bounds, scale)
+        && crate::clip::fractional_layer(layout, layer.element, bounds, scale)
 }
 
-fn off_grid(bounds: Frame, scale: f64) -> bool {
-    [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height]
-        .into_iter()
-        .any(|edge| {
-            let at = edge * scale;
-            (at - at.round()).abs() >= 0.01
-        })
-}
+#[cfg(test)]
+use crate::clip::off_grid;
 
 #[test]
 fn fractional_text_checks_all_four_device_edges() {
