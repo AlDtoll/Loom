@@ -1267,3 +1267,44 @@ mod picture_tests {
         );
     }
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_open(frame: crate::picture_layer::Rect) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::picture_layer::open(frame))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_image(
+    id: u64,
+    image: u64,
+    frame: crate::picture_layer::Rect,
+    transform: crate::picture_layer::Transform,
+    flags: u32,
+    tint: u32,
+    clip: crate::picture_layer::Corners,
+) -> bool {
+    guard(false, || {
+        crate::picture_layer::image(id, image, frame, transform, flags, tint, clip)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_corners(
+    id: u64,
+    transform: crate::picture_layer::Transform,
+    clip: crate::picture_layer::Corners,
+) -> bool {
+    guard(false, || crate::picture_layer::corners(id, transform, clip))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_group(id: u64, operation: u32, opacity: f32) -> bool {
+    guard(false, || {
+        crate::picture_layer::group(id, operation, opacity)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_bitmap(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::picture_layer::bitmap(id))
+}
