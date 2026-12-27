@@ -2761,3 +2761,51 @@ ZStack(alignment: .topLeading) {
     assert!((starts[1] - 0.25).abs() < 1e-6);
     assert!((starts[2] - 0.0).abs() < 1e-6);
 }
+
+#[test]
+fn animated_path_border_uses_shown_edge_color() {
+    use loom_render::drawing::Step;
+    use loom_runtime::model::SlotId;
+    use loom_runtime::page::{Page, Surface};
+    use loom_runtime::session::{Event, Input};
+    let source = r##"
+state dim = false
+Path("M0 0L40 0L40 40L0 40Z")
+    .border(dim ? "#ffffff3d" : "#ffffff", width: 3)
+    .frame(width: 40, height: 40)
+    .animation(duration: 0.2, curve: "linear")
+    .colorAnimation(duration: 0)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface {
+        viewport: Size { width: 40., height: 40. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let alpha = |snap: &loom_runtime::page::Snapshot<'_, '_>| {
+        snap.display
+            .drawing()
+            .expect("drawing")
+            .commands
+            .iter()
+            .find_map(|c| match c.step {
+                Step::Path { stroke: Some(stroke), .. } => Some(stroke.color[3]),
+                _ => None,
+            })
+            .expect("path stroke")
+    };
+    assert!((alpha(&page.snapshot().unwrap()) - 1.0).abs() < 1e-6);
+    surface.now = 0.1;
+    let first = page
+        .step(&[Event::Set(SlotId(0), Input::Bool(true))], &[], surface, &mut Room)
+        .unwrap();
+    assert!((alpha(&first) - 1.0).abs() < 1e-6);
+    surface.now = 0.2;
+    let mid = page.step(&[], &[], surface, &mut Room).unwrap();
+    let mid_alpha = alpha(&mid);
+    assert!(mid_alpha > 0.5 && mid_alpha < 0.8, "mid_alpha={mid_alpha}");
+    surface.now = 0.35;
+    let done = page.step(&[], &[], surface, &mut Room).unwrap();
+    assert!((alpha(&done) - (0x3d as f64 / 255.0)).abs() < 1e-6);
+}
