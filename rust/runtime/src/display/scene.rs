@@ -449,6 +449,10 @@ impl PageLayout {
         Some(shown)
     }
 
+    pub fn mask_operand(&self, element: u32) -> Option<&MaskOperand> {
+        self.effects.get(&element)?.mask.as_ref()
+    }
+
     pub fn gradient_paint(&self, element: u32) -> Option<(&Shades, &super::Theme)> {
         Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
     }

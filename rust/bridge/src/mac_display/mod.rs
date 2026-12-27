@@ -207,10 +207,25 @@ impl Presenter {
                             style.kind = 8;
                             style.args[0] = r;
                         }
-                        Effect::Mask { kind, bounds, .. } => {
+                        Effect::Mask {
+                            kind,
+                            bounds,
+                            operand,
+                            ..
+                        } => {
                             if let Some(shell) = kind.shell(bounds) {
                                 style.kind = 14;
                                 style.shell(shell);
+                            } else if let Some(loom_runtime::display::MaskOperand::Image {
+                                name,
+                                ..
+                            }) = self.scene.masks.get(operand as usize)
+                            {
+                                style.kind = 18;
+                                style.rect(bounds);
+                                style.args[0] = f64::from(cmd.element);
+                                node.resource = s.resources;
+                                node.name = name.to_string();
                             } else {
                                 self.reason =
                                     format!("Unsupported {kind:?} mask at element {}", cmd.element);

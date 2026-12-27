@@ -9,6 +9,30 @@ extern Answer loom_ca_open(void) __attribute__((weak_import));
 extern uint32_t loom_ca_present(uint64_t,uint64_t,double,uintptr_t,Sink) __attribute__((weak_import));
 extern bool loom_bridge_free(uint64_t) __attribute__((weak_import));
 
+typedef struct { size_t width, height; double center[4]; uint32_t sliced; } BitmapInfo;
+extern BitmapInfo loom_ca_bitmap_info(uint64_t,uint64_t,uint32_t) __attribute__((weak_import));
+extern bool loom_picture_read(uint64_t,uint8_t *,size_t) __attribute__((weak_import));
+
+static CALayer *decodedLayer(uint64_t handle, uint64_t page, uint32_t element) {
+    if (!handle || !loom_ca_bitmap_info || !loom_picture_read) return nil;
+    BitmapInfo b = loom_ca_bitmap_info(handle,page,element);
+    if (!b.width || !b.height || b.width > SIZE_MAX / 4 / b.height) return nil;
+    NSMutableData *data = [NSMutableData dataWithLength:b.width * b.height * 4];
+    if (!loom_picture_read(handle,data.mutableBytes,data.length)) return nil;
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = CGImageCreate(b.width,b.height,8,32,b.width*4,space,kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,provider,NULL,false,kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    if (!image) return nil;
+    CALayer *layer = CALayer.layer;
+    layer.contents = (__bridge id)image;
+    CGImageRelease(image);
+    layer.contentsGravity = b.sliced ? kCAGravityResize : kCAGravityResizeAspect;
+    layer.contentsCenter = CGRectMake(b.center[0],b.center[1],b.center[2],b.center[3]);
+    return layer;
+}
+
 static CGPathRef shape(CGRect box, const double corners[4], CGFloat inset) {
     box = CGRectInset(box, inset, inset);
     CGFloat x = CGRectGetMinX(box), y = CGRectGetMinY(box), r = CGRectGetMaxX(box), b = CGRectGetMaxY(box);
@@ -27,7 +51,7 @@ static NSUInteger frameDepth;
 static BOOL beganFrame;
 
 @implementation LoomMacDisplay {
-    uint64_t _handle;
+    uint64_t _handle, _presentingPage;
     BOOL _enabled;
     CALayer *_root;
     NSMutableDictionary<NSNumber *,CALayer *> *_layers;
@@ -72,6 +96,16 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     CGRect frame = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
     switch (event) {
         case 0: {
+            if (s->kind == 18 || (s->kind == LoomMacResourcePicture && display.decodedPicture)) {
+                NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+                uint64_t handle = display.decodedPicture ? display.decodedPicture(name) : 0;
+                CALayer *image = decodedLayer(handle,s->kind == 18 ? display->_presentingPage : 0,(uint32_t)s->args[0]);
+                if (image) { display->_prepared[key] = image; return true; }
+                if (s->kind == 18) {
+                    display->_fallbackReason = [NSString stringWithFormat:@"Missing decoded mask %@ for instance %u",name,instance];
+                    return false;
+                }
+            }
             if (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl) return true;
             if (s->kind == LoomMacResourceText && s->args[2]) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
@@ -112,7 +146,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14;
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18;
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
@@ -186,6 +220,12 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             break;
         }
+        case 18: {
+            CALayer *mask = display->_prepared[key];
+            mask.frame = bounds;
+            layer.mask = mask;
+            break;
+        }
         case 14: {
             CAShapeLayer *mask = (CAShapeLayer *)layer.mask ?: CAShapeLayer.layer;
             mask.frame = bounds;
@@ -234,6 +274,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     else if (!loom_ca_open || !loom_ca_present || !loom_bridge_free) _fallbackReason = @"Mac display bridge is unavailable";
     else {
         if (!_handle) _handle = loom_ca_open().id;
+        _presentingPage = page;
         uint32_t result = loom_ca_present(_handle,page,scale,(uintptr_t)(__bridge void *)self,apply);
         if (result < 2) return result;
         if (!_fallbackReason) _fallbackReason = @"Unsupported drawing command or unavailable page handle";
