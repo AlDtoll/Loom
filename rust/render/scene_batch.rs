@@ -1199,6 +1199,22 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let frame = ops[0].frame();
         let layer = self.layer(element, instance, frame);
+        if let [Op::Text { .. }] = ops
+            && let Some(layout) = self.layout
+            && even(canvas.t)
+            && loom_render::page_text::between_pixels(
+                layout, &layer, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)),
+            )
+        {
+            let local = Canvas { t: moved(frame.x, frame.y).then(canvas.t), ..canvas };
+            let mut draw = |batch: &mut Batch<'_>, mut inner: Canvas| {
+                inner.t = moved(-frame.x, -frame.y).then(inner.t);
+                self.draw(batch, &layer, ops, inner)
+            };
+            if turned(batch, local, &mut draw)? {
+                return Ok(());
+            }
+        }
         self.draw(batch, &layer, ops, canvas)
     }
 
