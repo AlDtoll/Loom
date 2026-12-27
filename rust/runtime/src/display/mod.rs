@@ -12,6 +12,7 @@ mod fill_blur;
 pub use fill_blur::FillBlur;
 pub(crate) mod pointer_color;
 mod voice_blob;
+pub mod glass_wave;
 mod fire_timer;
 mod radial;
 mod checkmark;

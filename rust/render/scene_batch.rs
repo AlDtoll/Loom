@@ -1,3 +1,5 @@
+#[path = "glass_wave.rs"]
+mod glass_wave;
 #[path = "glass_tabs.rs"]
 mod glass_tabs;
 #[path = "group_glass.rs"]
@@ -1330,6 +1332,7 @@ impl Painter<'_> {
                 self.content(batch, command.element, command.instance, &[op], canvas)
             }
             Step::Control { kind, frame } => {
+                if kind == Kind::GlassWave && let Some(wave) = self.scene.wave(command.instance) { return glass_wave::draw(batch, canvas, frame, wave); }
                 if self.frame.has_hosted_content(command.instance) {
                     let layer = self.layer(command.element, command.instance, frame);
                     return self.draw(batch, &layer, &[], canvas);
