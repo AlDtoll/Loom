@@ -217,11 +217,14 @@ impl PageLayout {
     }
 
     pub fn display_at(&mut self, stage: super::Stage, viewport: Size, grid: Grid, into: &mut Display) -> bool {
+        self.matching.begin(stage, viewport, grid);
         self.begin_entrances(Some(stage), viewport, grid, &mut None);
         if self.has_entrances() || !into.flights.is_empty() {
             into.shown = None;
         }
-        self.display(viewport, grid, into)
+        let changed = self.display(viewport, grid, into);
+        self.matching.end();
+        changed
     }
 
     pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) -> bool {
@@ -265,15 +268,26 @@ impl PageLayout {
     }
 
     fn show_element(&mut self, e: u32, scope: &Scope, grid: Grid, into: &mut Display) {
-        if let Some(pose) = self.entrances.pose(e) {
+        let entrance = self.entrances.pose(e);
+        if entrance.is_some() || self.matching.named(e) {
             let mut frame = self.layout.tree.n(e).frame;
             for by in into.above.iter().rev() {
                 frame.x += by[0];
                 frame.y += by[1];
             }
+            if scope.skips && self.matching.named(e) {
+                let curve = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                self.matching.sample(e, frame, curve);
+            }
+            let matched = self.matching.transform(e);
+            if entrance.is_none() && matched.is_none() {
+                return self.show_body(e, scope, grid, into);
+            }
             let first = into.layers.len() as u32;
             let index = into.flights.len();
-            into.flights.push(self.flight_group(e, pose, frame, first));
+            let mut group = self.flight_group(e, entrance.unwrap_or(loom_motion::element_transition::Pose { opacity:1., scale:1.,offset:Default::default(),blur_own:1.,blur_radius:0. }), frame, first);
+            if let Some(t) = matched { group.transform = group.transform.then(t); }
+            into.flights.push(group);
             self.show_body(e, scope, grid, into);
             let count = into.layers.len() as u32 - first;
             if count == 0 {

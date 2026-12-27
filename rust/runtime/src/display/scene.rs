@@ -681,6 +681,10 @@ impl Traversal<'_> {
             }
             _ => pose,
         };
+        let pose = match self.matching.transform(e) {
+            Some(travel) => Some(pose.map_or(travel, |p| p.then(travel))),
+            None => pose,
+        };
         if let Some(pose) = pose {
             match pose.inverse() {
                 Some(back) => clip = back.bounds(clip),

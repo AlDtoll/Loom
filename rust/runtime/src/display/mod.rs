@@ -9,6 +9,8 @@ mod chart;
 pub use chart::{ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage};
 mod affine;
 mod flight;
+mod matched;
+pub(crate) use matched::Matches;
 pub use flight::FlightGroup;
 mod effects;
 mod element_transition;
