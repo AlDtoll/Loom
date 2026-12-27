@@ -583,6 +583,25 @@ pub(super) fn call(
     }
 }
 
+pub(crate) fn canonical_str(
+    a: &mut Arena,
+    s: &str,
+    clear: bool,
+) -> Result<Value> {
+    if !clear && (s == "clear" || s == "none") {
+        return Ok(Value::Null);
+    }
+    let Some(color) = Color::parse(s) else {
+        return Ok(Value::Null);
+    };
+    if let Color::Token(token) = color {
+        return a.push_text(token);
+    }
+    let mut out = String::new();
+    color.write(&mut out);
+    a.push_text(&out)
+}
+
 pub(crate) fn canonical(
     c: &Constants<'_>,
     a: &mut Arena,

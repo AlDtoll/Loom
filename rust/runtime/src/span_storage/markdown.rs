@@ -1,8 +1,16 @@
-use crate::builtins::spans::{emphasis, markdown};
+use crate::builtins::spans::{emphasis, markdown, rich};
 use crate::model::Value;
 use crate::values::{Arena, Error, Result, Values};
+use std::borrow::Cow;
 
-impl Values<'_> {
+impl<'a> Values<'a> {
+    fn borrowed_text(self, value: Value) -> Result<Cow<'a, str>> {
+        match value {
+            Value::String(id) => Ok(Cow::Borrowed(self.string(id)?)),
+            other => Ok(Cow::Owned(self.text(other)?)),
+        }
+    }
+
     pub fn with_markdown_runs<T>(
         self,
         style: Value,
@@ -10,30 +18,44 @@ impl Values<'_> {
         spans: Value,
         paint: impl FnOnce(String, Value, Values<'_>) -> T,
     ) -> Result<T> {
-        let (mode, ink, link) = match style {
+        let (mode, ink, link): (Cow<'_, str>, Value, Cow<'_, str>) = match style {
             Value::Null | Value::Bool(false) => return Ok(paint(text, spans, self)),
-            Value::Bool(true) => ("semibold".into(), Value::Null, String::new()),
+            Value::Bool(true) => (Cow::Borrowed("semibold"), Value::Null, Cow::Borrowed("")),
             Value::Record(_) => {
                 let weight = self.lookup(style, "weight")?;
                 let mode = if self.truth(self.lookup(style, "links")?)? {
-                    "links".into()
+                    Cow::Borrowed("links")
                 } else if weight == Value::Null {
-                    "semibold".into()
+                    Cow::Borrowed("semibold")
                 } else {
-                    self.text(weight)?
+                    self.borrowed_text(weight)?
                 };
                 let link = self.lookup(style, "link")?;
                 let link = if link == Value::Null {
-                    String::new()
+                    Cow::Borrowed("")
                 } else {
-                    self.text(link)?
+                    self.borrowed_text(link)?
                 };
                 (mode, self.lookup(style, "color")?, link)
             }
-            other => (self.text(other)?, Value::Null, String::new()),
+            other => (self.borrowed_text(other)?, Value::Null, Cow::Borrowed("")),
         };
         if mode.is_empty() {
             return Ok(paint(text, spans, self));
+        }
+        if spans == Value::Null && !markdown::has_marker(&mode, &text) {
+            return Ok(paint(text, Value::Null, self));
+        }
+        if let Value::Spans(id) = spans {
+            let source = self.string(self.spans(id)?.text)?;
+            if !markdown::has_marker(&mode, source) {
+                let text = if text == source {
+                    text
+                } else {
+                    source.to_owned()
+                };
+                return Ok(paint(text, spans, self));
+            }
         }
         let mut arena = Arena::default();
         let c = self.constants;
@@ -49,7 +71,7 @@ impl Values<'_> {
                 markdown::compose(c, &mut arena, plain, &mode, ink, &link)?
             }
         } else {
-            let input = self.transfer(spans, &mut arena, 0)?;
+            let input = rich::parse_from(self, c, &mut arena, spans)?;
             markdown::compose(c, &mut arena, input, &mode, ink, &link)?
         };
         let Value::Spans(id) = parsed else {

@@ -202,33 +202,211 @@ fn style(c: &Constants<'_>, a: &mut Arena, item: Value, ends: Option<&[u32]>) ->
         a.record_ordered(c, &keys, &values)
     }
 }
-pub(crate) fn attribute_bytes(v: Values<'_>, style: Value) -> Result<u32> {
-    let mut bytes = 0usize;
-    for key in ["link", "emoji", "image", "style", "name", "weight"] {
-        if let Value::String(id) = v.lookup(style, key)? {
-            let text = v.string(id)?;
-            if key != "weight"
-                || !matches!(
-                    text,
-                    "regular"
-                        | "medium"
-                        | "semibold"
-                        | "bold"
-                        | "heavy"
-                        | "black"
-                        | "light"
-                        | "thin"
-                        | "ultralight"
-                )
-            {
-                bytes += text.len()
+fn string_value_from(
+    src: Values<'_>,
+    dst: &mut Arena,
+    v: Value,
+    max: usize,
+    empty: bool,
+) -> Result<Value> {
+    if v == Value::Null {
+        return Ok(v);
+    }
+    if let Value::String(id) = v {
+        let s = src.string(id)?;
+        return if s.len() <= max && (empty || !s.is_empty()) {
+            dst.push_text(s)
+        } else {
+            Ok(Value::Null)
+        };
+    }
+    let s = src.text(v)?;
+    if s.len() > max || !empty && s.is_empty() {
+        return Ok(Value::Null);
+    }
+    dst.string(s)
+}
+
+fn quote_from(src: Values<'_>, c: &Constants<'_>, dst: &mut Arena, value: Value) -> Result<Value> {
+    use Value::*;
+    let Record(_) = value else { return Ok(Null) };
+    let id = src.lookup(value, "id")?;
+    let id = if id == Null {
+        dst.string(std::string::String::new())?
+    } else {
+        string_value_from(src, dst, id, STRING_BYTES, true)?
+    };
+    let color = match src.lookup(value, "color")? {
+        String(sid) => color::canonical_str(dst, src.string(sid)?, false)?,
+        _ => Null,
+    };
+    let color = if color == Null {
+        dst.push_text("accent")?
+    } else {
+        color
+    };
+    let space = src
+        .double(src.lookup(value, "space")?)
+        .filter(|x| x.is_finite())
+        .unwrap_or(4.0)
+        .clamp(0.0, 40.0);
+    let mut fields = vec![("id", id), ("color", color), ("space", Double(space))];
+    for key in [
+        "secondary",
+        "tertiary",
+        "icon",
+        "header",
+        "link",
+        "code",
+        "collapsible",
+    ] {
+        let item = src.lookup(value, key)?;
+        let made = match key {
+            "secondary" | "tertiary" => match item {
+                String(sid) => color::canonical_str(dst, src.string(sid)?, false)?,
+                _ => Null,
+            },
+            "code" | "collapsible" => {
+                if src.truth(item)? {
+                    Bool(true)
+                } else {
+                    Null
+                }
             }
+            "header" if item != Null => {
+                let text = src.text(item)?;
+                if crate::builtins::text::utf16_count(&text) <= 256 {
+                    string_value_from(src, dst, item, STRING_BYTES, true)?
+                } else if text.is_ascii() {
+                    let end = (0..text.len())
+                        .filter(|&i| i == 0 || &text.as_bytes()[i - 1..=i] != b"\r\n")
+                        .nth(256)
+                        .unwrap_or(text.len());
+                    dst.string(text[..end].to_owned())?
+                } else {
+                    return Err(Error::Unsupported("quote header grapheme boundaries"));
+                }
+            }
+            _ => string_value_from(src, dst, item, STRING_BYTES, false)?,
+        };
+        if made != Null {
+            fields.push((key, made))
         }
     }
-    let quote = v.lookup(style, "quote")?;
-    for key in ["id", "icon", "header", "link"] {
-        if let Value::String(id) = v.lookup(quote, key)? {
-            bytes += v.string(id)?.len()
+    locale::record(c, dst, &fields)
+}
+
+fn style_from(src: Values<'_>, c: &Constants<'_>, dst: &mut Arena, item: Value) -> Result<Value> {
+    use Value::*;
+    let Record(id) = item else { return Ok(Null) };
+    let (src_keys, src_values) = src.record(id)?;
+    let mut keys = Vec::with_capacity(src_keys.len());
+    let mut values = Vec::with_capacity(src_keys.len());
+    for (&key, &val) in src_keys.iter().zip(src_values) {
+        let name = src.string(key)?;
+        let made = match name {
+            "weight" | "name" | "link" | "emoji" | "image" | "style" => {
+                let max = match name {
+                    "name" => 128,
+                    "style" => 64,
+                    _ => STRING_BYTES,
+                };
+                string_value_from(src, dst, val, max, name == "weight")?
+            }
+            "italic" | "mono" | "rounded" | "badge" | "block" | "pill" | "strike" | "underline"
+            | "code" | "spoiler" => {
+                if src.truth(val)? {
+                    Bool(true)
+                } else {
+                    Null
+                }
+            }
+            "size" | "kern" | "backgroundPadding" => {
+                let lower = if name == "kern" {
+                    -100.0
+                } else if name == "size" {
+                    1.0
+                } else {
+                    0.0
+                };
+                let upper = if name == "kern" {
+                    100.0
+                } else if name == "size" {
+                    200.0
+                } else {
+                    16.0
+                };
+                src.double(val)
+                    .filter(|n| n.is_finite() && (name != "kern" || *n != 0.0))
+                    .map_or(Null, |n| Double(n.clamp(lower, upper)))
+            }
+            "color" | "background" => match val {
+                String(sid) => color::canonical_str(dst, src.string(sid)?, name == "color")?,
+                _ => Null,
+            },
+            "quote" => quote_from(src, c, dst, val)?,
+            _ => Null,
+        };
+        if made != Null {
+            let String(key_id) = dst.push_text(name)? else {
+                return Err(Error::InvalidReference);
+            };
+            keys.push(key_id);
+            values.push(made);
+        }
+    }
+    if keys.is_empty() {
+        Ok(Null)
+    } else {
+        dst.record_ordered(c, &keys, &values)
+    }
+}
+
+pub(crate) fn attribute_bytes(v: Values<'_>, style: Value) -> Result<u32> {
+    let Value::Record(id) = style else {
+        return Ok(0);
+    };
+    let (keys, fields) = v.record(id)?;
+    let mut bytes = 0usize;
+    for (&key, &val) in keys.iter().zip(fields) {
+        match v.string(key)? {
+            "link" | "emoji" | "image" | "style" | "name" => {
+                if let Value::String(sid) = val {
+                    bytes += v.string(sid)?.len();
+                }
+            }
+            "weight" => {
+                if let Value::String(sid) = val {
+                    let text = v.string(sid)?;
+                    if !matches!(
+                        text,
+                        "regular"
+                            | "medium"
+                            | "semibold"
+                            | "bold"
+                            | "heavy"
+                            | "black"
+                            | "light"
+                            | "thin"
+                            | "ultralight"
+                    ) {
+                        bytes += text.len();
+                    }
+                }
+            }
+            "quote" => {
+                if let Value::Record(qid) = val {
+                    let (qkeys, qfields) = v.record(qid)?;
+                    for (&qk, &qv) in qkeys.iter().zip(qfields) {
+                        if matches!(v.string(qk)?, "id" | "icon" | "header" | "link")
+                            && let Value::String(sid) = qv
+                        {
+                            bytes += v.string(sid)?.len();
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
     u32::try_from(bytes).map_err(|_| Error::Limit("span attributes"))
@@ -310,6 +488,64 @@ pub(crate) fn plain_utf16_count(v: Values<'_>, value: Value) -> Result<usize> {
 
 pub(crate) fn parse(c: &Constants<'_>, a: &mut Arena, value: Value) -> Result<Value> {
     parse_with_headers(c, a, value, &[])
+}
+
+pub(crate) fn parse_from(
+    src: Values<'_>,
+    c: &Constants<'_>,
+    dst: &mut Arena,
+    value: Value,
+) -> Result<Value> {
+    use Value::*;
+    if let Spans(_) = value {
+        return src.transfer(value, dst, 0);
+    }
+    let items = if let List(r) = value {
+        let items = src.list(r)?;
+        if let [String(id)] = items {
+            let String(copied) = dst.push_text(src.string(*id)?)? else {
+                return Err(Error::InvalidReference);
+            };
+            return dst.store_spans(c, copied, &[], true);
+        }
+        &items[..items.len().min(MAX_RUNS)]
+    } else {
+        &[]
+    };
+    let mut combined = std::string::String::new();
+    let mut runs = Vec::with_capacity(items.len());
+    let mut length = 0;
+    for &item in items {
+        let content = content(src, item)?;
+        let text = crate::builtins::text::text(src, content)?;
+        if text.is_empty() {
+            continue;
+        }
+        if combined.len() + text.len() > STRING_BYTES {
+            return Err(Error::Limit("combined span text"));
+        }
+        let units = crate::builtins::text::utf16_count(&text) as u32;
+        combined.push_str(&text);
+        let style = style_from(src, c, dst, item)?;
+        let v = Values {
+            constants: c,
+            arena: dst,
+        };
+        runs.push(SpanRun {
+            location: length,
+            length: units,
+            attributes: style,
+            attribute_bytes: attribute_bytes(v, style)?,
+        });
+        length += units;
+    }
+    if runs.len() == 1 && runs[0].attributes == Null {
+        runs.clear();
+    }
+    let String(text) = dst.string(combined)? else {
+        return Err(Error::InvalidReference);
+    };
+    dst.store_spans(c, text, &runs, runs.is_empty())
 }
 
 pub(crate) fn parse_with_headers(
