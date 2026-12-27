@@ -219,22 +219,31 @@ impl RoundedRect {
                 if end_side {
                     add(left, y0, right, y1, true)?;
                 }
-                if x0 >= x1 {
+                if x0 >= x1 || x1 <= v.left || x0 >= v.right {
+                    continue;
+                }
+                let first = y0.max(v.top);
+                let end = y1.min(v.bottom);
+                if first >= end {
                     continue;
                 }
                 let side = if end_side { -1. } else { 1. };
+                let step = ((end - first) / 16_384.).ceil().max(1.);
+                let last_row = ((end - first) / step).ceil().max(1.) - 1.;
+                let last_y = first + last_row * step;
+                let worst = (side * self.edge(end_side, first + 0.5))
+                    .max(side * self.edge(end_side, last_y + 0.5));
+                let near_v = side * if end_side { v.right } else { v.left };
+                if near_v >= worst {
+                    add(x0, first, x1, end, true)?;
+                    continue;
+                }
                 let start = (x0 * side).min(x1 * side);
                 let limit = (x0 * side).max(x1 * side);
                 let i = usize::from(!end_side);
                 let bend = view.radii[i].max(view.radii[3 - i]);
                 let bends =
                     bend > 0. && side * (if end_side { v.left } else { v.right }) - bend < limit;
-                let first = y0.max(v.top);
-                let end = y1.min(v.bottom);
-                let step = ((end - first) / 16_384.).ceil().max(1.);
-                if first >= end {
-                    continue;
-                }
                 let mut close = |from, to, high: f64| {
                     let x = side * high.round().clamp(start, limit);
                     add(x0, from, x, to, end_side)?;

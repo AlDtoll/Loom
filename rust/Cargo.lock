@@ -217,6 +217,11 @@ dependencies = [
 [[package]]
 name = "loom-runtime-proof"
 version = "0.1.0"
+dependencies = [
+ "loom-motion",
+ "loom-runtime",
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-scene-2d"
@@ -272,6 +277,9 @@ version = "0.1.0"
 [[package]]
 name = "loom-svg"
 version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
 
 [[package]]
 name = "loom-terrain-particles"

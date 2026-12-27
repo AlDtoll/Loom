@@ -374,14 +374,7 @@ pub(super) fn draw(
                         shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
                         color: super::faded(background.color, opacity), ..Default::default()
                     })
-                })).and_then(|_| lines.iter().copied().try_for_each(|mut line| {
-                    if let Some(t) = exact {
-                        line = line.transformed(t)?;
-                    } else if !line.valid() {
-                        return Err(Error::Geometry);
-                    }
-                    batch.text(line, opacity)
-                })).and_then(|_| fills(batch, over));
+                })).and_then(|_| batch.text_lines(lines, exact, opacity)).and_then(|_| fills(batch, over));
                 if clip.is_some() {
                     host::loom_clip_pop();
                 }

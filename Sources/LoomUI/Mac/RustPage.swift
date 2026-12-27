@@ -206,6 +206,9 @@ final class LoomRustPage {
         let offset: CGPoint
         weak var rows: Element?
         let row: Row?
+        let count: Int
+
+        var isSameList: Bool { rows.map { $0.rowCount == count } ?? false }
 
         var distance: CGFloat? {
             guard let element, element.rendered else { return nil }
@@ -213,6 +216,11 @@ final class LoomRustPage {
                 return row.place - (rows.rowOffsets[row.index] + place.top - element.scrollPosition)
             }
             return element.kind == .hscroll ? element.scrollOffset.x - offset.x : element.scrollPosition - offset.y
+        }
+
+        var request: Value? {
+            guard let distance = distance.map({ $0 - bounce }), abs(distance) > 0.01 else { return nil }
+            return .list([.int(instance), .double(Double(distance))])
         }
 
         var bounce: CGFloat {
@@ -493,9 +501,9 @@ final class LoomRustPage {
             seen[scroll.node] = index + 1
             guard let same = known[scroll.node], index < same.count else { continue }
             let lists = scroll.row.map { row in view.runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === same[index] } } ?? []
-            let place = Place(element: same[index], instance: scroll.instance, offset: scroll.offset, rows: lists.count == 1 ? lists[0] : nil, row: scroll.row)
+            let place = Place(element: same[index], instance: scroll.instance, offset: scroll.offset, rows: lists.count == 1 ? lists[0] : nil, row: scroll.row, count: lists.first?.rowCount ?? 0)
             places.append(place)
-            if let distance = place.distance.map({ $0 - place.bounce }), abs(distance) > 0.01 { result.append(.list([.int(scroll.instance), .double(Double(distance))])) }
+            if let request = place.request { result.append(request) }
         }
         return result
     }
@@ -630,7 +638,7 @@ final class LoomRustPage {
             for index in slots.indices where slots[index] != sent[index] { events.append(contentsOf: LoomRustPage.change(index, from: sent[index], to: slots[index])) }
             sent = slots
             self.surface = surface
-            guard let moved = events.isEmpty ? distances(&elements) : [], step(events, moved) else { return fail("step", reason) }
+            guard let moved = events.isEmpty ? distances(&elements) : places.filter(\.isSameList).compactMap(\.request), step(events, moved) else { return fail("step", reason) }
         }
         for _ in 0 ..< 3 {
             guard let scrolls = distances(&elements) else { return fail("scroll", reason) }

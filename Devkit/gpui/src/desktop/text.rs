@@ -126,6 +126,8 @@ struct Line {
     reach_top: f32,
     reach_right: f32,
     reach_bottom: f32,
+    max_size: f32,
+    has_layout: bool,
 }
 
 #[derive_ReprC]
@@ -479,6 +481,10 @@ impl Drop for FrozenLine {
 
 pub fn block(id: u32) -> Option<Rc<Block>> {
     STATE.with_borrow(|s| s.blocks.get(&id).cloned())
+}
+
+pub fn ink(id: u32, line: usize, x: f32, baseline: f32, scale: f32) -> Option<Bounds<Pixels>> {
+    STATE.with_borrow(|s| s.blocks.get(&id)?.ink(line, x, baseline, scale))
 }
 
 pub fn count() -> u32 {
@@ -1397,6 +1403,7 @@ impl Line {
     fn new(row: Row, width: f32, segments: Vec<Segment>) -> Self {
         let (mut left, mut right) = (0.0_f32, width.max(0.0));
         let (mut min_gy, mut max_gy, mut max_size) = (0.0_f32, 0.0_f32, 0.0_f32);
+        let mut has_layout = false;
         for s in &segments {
             left = left.min(s.x).min(s.x + s.width);
             right = right.max(s.x).max(s.x + s.width);
@@ -1404,6 +1411,7 @@ impl Line {
                 max_size = max_size.max(style.size);
             }
             if let Some(layout) = &s.layout {
+                has_layout = true;
                 for run in &layout.runs {
                     for glyph in run.glyphs.iter() {
                         let gx = s.x + f32::from(glyph.position.x);
@@ -1425,6 +1433,8 @@ impl Line {
             reach_top: min_gy - pad,
             reach_right: right + pad,
             reach_bottom: max_gy + pad,
+            max_size,
+            has_layout,
         }
     }
 
@@ -1865,6 +1875,10 @@ impl Block {
     }
 
     fn drawn_line(&self, line: usize) -> Option<(&Line, &[Segment])> {
+        if !matches!(self.source, Storage::Piece(..)) {
+            let line = self.lines.get(line)?;
+            return line.has_layout.then_some((line.as_ref(), line.segments.as_slice()));
+        }
         self.drawing(line).map(|(line, segments, _)| (line, segments)).filter(|(_, segments)| segments.iter().any(|s| s.layout.is_some()))
     }
 
@@ -1875,6 +1889,15 @@ impl Block {
     }
 
     pub fn ink(&self, line: usize, x: f32, baseline: f32, scale: f32) -> Option<Bounds<Pixels>> {
+        if !matches!(self.source, Storage::Piece(..)) {
+            let line = self.lines.get(line)?;
+            if !line.has_layout {
+                return None;
+            }
+            let side = line.max_size;
+            let pad = REACH * side;
+            return Some(boxed([line.reach_left + pad, line.reach_top + pad - side, line.reach_right - pad, line.reach_bottom - pad + 0.3 * side], x, baseline, scale));
+        }
         let (line, segments) = self.drawn_line(line)?;
         let side = segments.iter().flat_map(|s| &s.styles).map(|(_, style)| style.size).fold(0., f32::max);
         let pad = REACH * side;

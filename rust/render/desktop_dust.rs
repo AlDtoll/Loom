@@ -217,6 +217,99 @@ fn eval_seed(
     }
 }
 
+fn for_each_seed_slice<E>(
+    seeds: &mut VecDeque<Seed>,
+    offset: usize,
+    count: usize,
+    from: i64,
+    mut visit: impl FnMut(&mut [Seed], i64) -> Result<(), E>,
+) -> Result<(), E> {
+    let (a, b) = seeds.as_mut_slices();
+    let end = offset + count;
+    if end <= a.len() {
+        visit(&mut a[offset..end], from)
+    } else if offset >= a.len() {
+        visit(&mut b[offset - a.len()..end - a.len()], from)
+    } else {
+        let first_len = a.len() - offset;
+        visit(&mut a[offset..], from)?;
+        visit(&mut b[..count - first_len], from + first_len as i64)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_identity_inside(
+    word: Frame,
+    stream: u64,
+    rate: f64,
+    time: f64,
+    rgb: u32,
+    color_a: f64,
+    opacity: f64,
+    dots: &mut Vec<LoomSpeck>,
+) -> Result<usize, Error> {
+    let births = area(word) * rate;
+    let last = (time * births).floor() as i64;
+    let first = ((time - 1.) * births).floor() as i64;
+    if first >= last {
+        return Ok(0);
+    }
+    if last.saturating_sub(first) > MAX_SPECKS as i64 {
+        return Err(Error::Limit);
+    }
+    let from = first + 1;
+    let span_w = word.width - 4.;
+    let span_h = word.height - 4.;
+    let word_right = word.x + word.width;
+    let word_bottom = word.y + word.height;
+    let before = dots.len();
+    let base_x = word.x + 2.;
+    let base_y = word.y + 2.;
+    let half_side = SIDE / 2.;
+    let mut run_slice = |slice: &mut [Seed], start_num: i64| {
+        let mut number = start_num;
+        for seed in slice.iter_mut() {
+            let age = time - number as f64 / births;
+            number += 1;
+            let alpha = (seed.base_alpha + twinkle(age)).min(1.);
+            if alpha <= 0. {
+                continue;
+            }
+            let left = base_x + seed.u0 * span_w;
+            let top = base_y + seed.u1 * span_h;
+            let travel = seed.vel * age;
+            let (sin, cos) = seed.unit_vector();
+            let x = left + cos * travel - half_side;
+            let y = top + sin * travel - half_side;
+            if x >= word.x && y >= word.y && x + SIDE <= word_right && y + SIDE <= word_bottom {
+                let ink = rgb | u32::from((color_a * (alpha * opacity) * 255.).round() as u8);
+                dots.push(LoomSpeck {
+                    x: x as f32,
+                    y: y as f32,
+                    w: ((x + SIDE) - x) as f32,
+                    h: ((y + SIDE) - y) as f32,
+                    color: ink,
+                });
+            }
+        }
+        Ok::<(), Error>(())
+    };
+    if stream >= 1 && stream <= MAX_STREAMS as u64 {
+        SEEDS.with_borrow_mut(|cache| {
+            let (seeds, offset, count) = cache.prepare(stream, from, last);
+            for_each_seed_slice(seeds, offset, count, from, |slice, start_num| {
+                run_slice(slice, start_num)
+            })
+        })?;
+    } else {
+        for number in from..=last {
+            let mut seed = Seed::new(stream, number);
+            run_slice(std::slice::from_mut(&mut seed), number)?;
+        }
+    }
+    Ok(dots.len() - before)
+}
+
 fn specks(
     word: Frame,
     stream: u64,
@@ -241,16 +334,19 @@ fn specks(
     if stream >= 1 && stream <= MAX_STREAMS as u64 {
         return SEEDS.with_borrow_mut(|cache| {
             let (seeds, offset, count) = cache.prepare(stream, from, last);
-            for (i, seed) in seeds.range_mut(offset..offset + count).enumerate() {
-                let number = from + i as i64;
-                let age = time - number as f64 / births;
-                if let Some((x, y, alpha)) =
-                    eval_seed(seed, word, span_w, span_h, word_right, word_bottom, age)
-                {
-                    draw(x, y, alpha)?;
+            for_each_seed_slice(seeds, offset, count, from, |slice, start_num| {
+                let mut number = start_num;
+                for seed in slice.iter_mut() {
+                    let age = time - number as f64 / births;
+                    number += 1;
+                    if let Some((x, y, alpha)) =
+                        eval_seed(seed, word, span_w, span_h, word_right, word_bottom, age)
+                    {
+                        draw(x, y, alpha)?;
+                    }
                 }
-            }
-            Ok(())
+                Ok(())
+            })
         });
     }
     for number in from..=last {
@@ -358,6 +454,20 @@ pub(super) fn paint(
                     .saturating_sub(((time - 1.) * births).floor() as i64)
                     .max(0) as usize;
                 let checked = batch.remaining >= max_count;
+                if is_identity && inside_clip && checked {
+                    let emitted = emit_identity_inside(
+                        word,
+                        index as u64 + 1,
+                        rate,
+                        time,
+                        rgb,
+                        color_a,
+                        opacity,
+                        &mut dots,
+                    )?;
+                    batch.remaining -= emitted;
+                    continue;
+                }
                 let mut emitted = 0usize;
                 specks(word, index as u64 + 1, rate, time, |x, y, alpha| {
                     if checked {

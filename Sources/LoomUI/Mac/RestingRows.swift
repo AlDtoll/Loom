@@ -51,13 +51,15 @@ struct LoomRestingRows {
         element.touched = false
         element.dirty = []
         element.rendered = true
-        for child in element.children where child.touched || !child.rendered || !child.dirty.isEmpty { settle(child) }
+        for child in element.children where isFresh(child) { settle(child) }
     }
+
+    static func isFresh(_ element: Element) -> Bool { element.touched || !element.rendered || !element.dirty.isEmpty }
 }
 
 extension Renderer {
     func leavesUndrawn(_ row: Element) -> Bool {
-        guard !walkingPin, lifted == nil, row.parent?.pinnedRow?.row !== row, !restingRows.isAwake(row), needsNoLayers(row) else {
+        guard !walkingPin, lifted == nil, row.parent?.pinnedRow?.row !== row, !restingRows.isAwake(row), needsNoLayers(row, onlyFresh: restingRows.rests(row)) else {
             if restingRows.rests(row) { detach(row) }
             return false
         }
@@ -69,8 +71,9 @@ extension Renderer {
         return true
     }
 
-    private func needsNoLayers(_ element: Element) -> Bool {
-        LoomRestingRows.needsNoLayer(element) && !isHostedElsewhere(element) && element.children.allSatisfy(needsNoLayers)
+    private func needsNoLayers(_ element: Element, onlyFresh: Bool) -> Bool {
+        LoomRestingRows.needsNoLayer(element) && !isHostedElsewhere(element)
+            && element.children.allSatisfy { onlyFresh && !LoomRestingRows.isFresh($0) || needsNoLayers($0, onlyFresh: onlyFresh) }
     }
 
     func restRows(_ on: Bool, in root: Element) {

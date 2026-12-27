@@ -26,6 +26,7 @@ pub trait Bindings {
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
+    fn effect(&self, _name: &str) -> Option<&crate::bindings::SceneEffect> { None }
 
     fn scene_shape(&self, instance: u32, element: u32, frame: Frame) -> Result<BoxShape, Error> {
         let mut shape = BoxShape { frame, ..Default::default() };
