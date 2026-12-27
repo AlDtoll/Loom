@@ -251,7 +251,7 @@ impl NativePage {
             if image.id == 0 {
                 return missing(&saved.source);
             }
-            let mut picture = picture.ok_or_else(|| format!("hosted exit {}", saved.source))?;
+            let Some(mut picture) = picture else { return Ok(()) };
             picture.handle = image.id;
             if !saved.sinks
                 && let Some(&(before, _)) = order.iter().find(|&&(_, id)| saved.followers.contains(&id))
