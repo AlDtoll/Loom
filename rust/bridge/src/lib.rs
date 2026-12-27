@@ -126,3 +126,5 @@ mod tests {
         assert_eq!(*held, "kept");
     }
 }
+
+mod picture;

@@ -1041,3 +1041,97 @@ mod page_tests {
         }
     }
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_bgra(
+    width: usize,
+    height: usize,
+    stride: usize,
+    pixels: *const u8,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(pixels, length, |pixels| {
+            crate::picture::upload(width, height, stride, pixels)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_draw(
+    width: usize,
+    height: usize,
+    opaque: bool,
+    program: *const f64,
+    count: usize,
+    images: *const u64,
+    image_count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(program, count, |program| {
+            lend(images, image_count, |images| {
+                crate::picture::draw(
+                    width,
+                    height,
+                    opaque,
+                    if count == 0 { Some(&[]) } else { program },
+                    if image_count == 0 { Some(&[]) } else { images },
+                )
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_read(id: u64, output: *mut u8, length: usize) -> bool {
+    guard(false, || {
+        let Some(bitmap) = find::<loom_render::picture::PictureBitmap>(id) else {
+            return false;
+        };
+        let pixels = bitmap.bgra();
+        pixels.len() == length && fill(pixels.as_ptr(), length, output, length, read) == DONE
+    })
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn pictures_have_typed_lifetimes_and_packed_rows() {
+        let bgra = [3, 2, 1, 4, 9, 9, 7, 6, 5, 8, 9, 9];
+        let image = loom_picture_bgra(1, 2, 6, bgra.as_ptr(), bgra.len());
+        assert_eq!((image.state, image.length), (DONE, 8));
+        let mut packed = [0; 8];
+        assert!(loom_picture_read(
+            image.id,
+            packed.as_mut_ptr(),
+            packed.len()
+        ));
+        assert_eq!(packed, [3, 2, 1, 4, 7, 6, 5, 8]);
+        let blank = loom_picture_draw(1, 1, true, std::ptr::null(), 0, &image.id, 1);
+        assert_eq!(blank.state, DONE);
+        assert!(loom_bridge_free(image.id));
+        assert!(!loom_picture_read(
+            image.id,
+            packed.as_mut_ptr(),
+            packed.len()
+        ));
+        assert_eq!(
+            loom_picture_draw(1, 1, false, std::ptr::null(), 0, &image.id, 1).state,
+            REFUSED
+        );
+        assert!(!loom_picture_read(
+            blank.id,
+            packed.as_mut_ptr(),
+            packed.len()
+        ));
+        assert!(loom_picture_read(blank.id, packed.as_mut_ptr(), 4));
+        assert_eq!(&packed[..4], &[0, 0, 0, 255]);
+        assert!(loom_bridge_free(blank.id));
+        assert_eq!(
+            loom_picture_draw(8193, 1, false, std::ptr::null(), 0, std::ptr::null(), 0).state,
+            REFUSED
+        );
+    }
+}
