@@ -146,7 +146,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                     return missingPicture(display,key,name,YES);
                 }
             }
-            if (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl) return true;
+            if (s->kind != LoomMacResourceShader && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             CALayer *content = display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
             if (!content && s->kind == LoomMacResourcePicture) {

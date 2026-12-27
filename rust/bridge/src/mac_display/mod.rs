@@ -722,13 +722,18 @@ impl Presenter {
                         }
                     }
                 }
-                step => {
-                    let kind = match step {
-                        Step::Pattern { .. } => "wallpaper pattern",
-                        Step::Shader { .. } => "shader",
-                        _ => "drawing command",
-                    };
-                    self.reason = format!("Unsupported {kind} at element {}", cmd.element);
+                Step::Shader { shell, shader } => {
+                    let program = scene.shaders.get(shader as usize)?;
+                    style.kind = 29;
+                    style.shell(shell);
+                    style.args[5] = scale;
+                    node.resource = s.resources;
+                    node.name = program.name.to_string();
+                    node.operands.push(f64::from(program.seconds));
+                    node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
+                }
+                Step::Pattern { .. } => {
+                    self.reason = format!("Unsupported wallpaper pattern at element {}", cmd.element);
                     return None;
                 }
             }
