@@ -458,9 +458,8 @@ impl PageLayout {
         let shown = |ink: Ink| (ink, ink.shown().map(|ink| theme.rgba(ink)));
         match kind {
             Kind::Circle | Kind::Rect => shown(paint.background.or(paint.foreground)),
-            Kind::TextField => (paint.background, Some(theme.color(paint.background, "surface"))),
-            Kind::SearchField => {
-                (paint.background, Some(theme.color_or(paint.background, "searchField", "surface")))
+            Kind::TextField | Kind::SearchField => {
+                (paint.background, crate::controls::field_display::surface(kind, paint.background, theme))
             }
             Kind::Divider
             | Kind::Slider
@@ -847,10 +846,10 @@ impl PageLayout {
             None if rounds(kind) => [paint.radius.clamp(0.0, half); 4],
             None => [0.0; 4],
         };
-        let radii = match kind {
-            Kind::TextField if radii == [0.0; 4] => [half.min(6.0); 4],
-            Kind::SearchField if radii == [0.0; 4] => [frame.height / 2.0; 4],
-            _ => radii,
+        let radii = if radii == [0.0; 4] {
+            [crate::controls::field_display::default_radius(kind, frame); 4]
+        } else {
+            radii
         };
         Shell { frame, radii, smooth: corners.is_some_and(|corners| corners.smooth) }
     }

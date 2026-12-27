@@ -456,6 +456,11 @@ impl PageLayout {
         let r = frame;
         let half = r.width.min(r.height) / 2.0;
         let shown = |ink: Ink| ink.shown().map(|ink| theme.rgba(ink));
+        let radius = if paint.radius == 0.0 {
+            crate::controls::field_display::default_radius(kind, frame)
+        } else {
+            paint.radius
+        };
         match kind {
             Kind::Circle | Kind::Rect => {
                 if let Some(color) = shown(paint.background.or(paint.foreground)) {
@@ -470,14 +475,16 @@ impl PageLayout {
             }
             Kind::Divider => ops.extend(self.content_op(e, kind, paint, frame, foreground, grid)),
             _ => {
-                if let Some(color) = shown(paint.background) {
+                let color = crate::controls::field_display::surface(kind, paint.background, theme)
+                    .or_else(|| shown(paint.background));
+                if let Some(color) = color {
                     ops.push(if paint.corners {
                         Op::Corners { frame: r, color }
                     } else {
                         Op::Fill {
                             frame: r,
                             color,
-                            radius: paint.radius,
+                            radius,
                             ellipse: false,
                         }
                     });
@@ -489,7 +496,7 @@ impl PageLayout {
                 frame: r,
                 color: theme.color(paint.border_ink, "separator"),
                 width: grid.stroke(paint.border),
-                radius: if kind == Kind::Circle { half } else { paint.radius },
+                radius: if kind == Kind::Circle { half } else { radius },
             });
         }
         if kind != Kind::Divider {
