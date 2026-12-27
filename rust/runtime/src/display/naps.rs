@@ -140,7 +140,13 @@ impl PageLayout {
         if self.is_far(e, clip, origin) {
             return true;
         }
-        if self.layout.tree.n(e).kids.count != 0 {
+        if self
+            .layout
+            .tree
+            .children(e)
+            .iter()
+            .any(|&child| self.layout.tree.n(child).has(bit::ROAMS))
+        {
             return false;
         }
         let Some(fx) = self.effects.get(&e) else { return false };
