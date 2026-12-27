@@ -61,8 +61,9 @@ def capture(command, timeout, env, source=None):
                 process.wait(timeout=0.1)
             except subprocess.TimeoutExpired:
                 raise exc
-            errors.seek(0)
-            detail = errors.read(1024).decode(errors="replace").strip()
+            length = errors.seek(0, os.SEEK_END)
+            errors.seek(max(0, length - 4096))
+            detail = errors.read(4096).decode(errors="replace").strip()
             if detail:
                 raise ValueError(f"{exc}: {detail}") from exc
             raise

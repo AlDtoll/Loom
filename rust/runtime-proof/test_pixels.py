@@ -104,6 +104,15 @@ class PixelComparison(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no pages"):
                 select_pages(rows, previous, ["unknown"])
 
+    def test_long_picture_logs_keep_the_final_error_and_checkpoint(self):
+        command = [Path(sys.executable), "-c",
+                   "import sys; print('warning' * 2000, file=sys.stderr); sys.exit('frame 12: picture avatar:1: Resource')"]
+        with self.assertRaisesRegex(ValueError, "frame 12: picture avatar:1"):
+            with capture(command, 5, os.environ) as stream:
+                self.assertEqual(stream.read(), b"")
+        legacy = dict(status="unavailable", error='incomplete Rust pixel stream at checkpoint 6: missing picture "photo:3"')
+        self.assertEqual(cause(legacy, Path("."), 1), (6, "named picture (photo:)"))
+
     def test_first_cause_keeps_the_unbound_media_checkpoint(self):
         row = dict(status="unavailable", error="hosted slot rows at step 14: Swift unbound 0, Rust unbound 1")
         self.assertEqual(cause(row, Path("."), 1), (14, "hosted slot"))
