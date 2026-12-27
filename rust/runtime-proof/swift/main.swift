@@ -303,8 +303,10 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                               kind == "pure" ? .null : answer ?? .null])
             }
             var header = Data()
-            coreValue(.list([.int(1 + script.steps.count), .double(size.width), .double(size.height),
-                             .bool(scenario.theme == "dark"), .list(calls + extraCalls), .bool(scenario.direction == "rtl")]), into: &header)
+            var fields: [Value] = [.int(1 + script.steps.count), .double(size.width), .double(size.height),
+                             .bool(scenario.theme == "dark"), .list(calls + extraCalls), .bool(scenario.direction == "rtl")]
+            if !scenario.strings.isEmpty { fields.append(.record(scenario.strings)) }
+            coreValue(.list(fields), into: &header)
             packet(header, to: hosts)
         }
         if !bench && !core && !pixels {

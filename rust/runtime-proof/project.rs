@@ -667,6 +667,7 @@ impl Report {
                     Input::Bool(dark),
                     _,
                     Input::Bool(rtl),
+                    extra @ ..,
                 ],
             ) = items[root]
             else {
@@ -743,13 +744,18 @@ impl Report {
                     replies,
                 })
                 .collect();
+            let strings = match extra {
+                [] => &[][..],
+                [Input::Record(fields)] => fields,
+                _ => return Err("invalid scenario strings".into()),
+            };
             let mut page = PageLayout::default();
             page.layout.scale = if capture.is_some() { scale } else { 2.0 };
             page.layout.right_to_left = *rtl;
             page.row_keep = Some(4.0);
             page.theme = Theme::standard(*dark);
             let mut session = None;
-            let mut environment = Some(facts.environment()?.with_pure_host(&media).with_source_host(&sources));
+            let mut environment = Some(facts.environment(strings)?.with_pure_host(&media).with_source_host(&sources));
             let mut display = Display::default();
             for at in 0..*n {
                 let command = packet(stream)?;
@@ -933,7 +939,7 @@ pub(crate) fn replay(bundle: &Path, mode: &str, hosts: &Path, scale: f64, mut ca
 
 struct Resources<'a> {
     locale: Option<locale::LocaleHost>,
-    strings: Vec<(&'a str, &'a str)>,
+    strings: std::sync::Arc<loom_runtime::environment::Translations>,
     initials: Vec<([Input<'a>; 3], Vec<(u32, u32, bool)>)>,
 }
 
@@ -986,10 +992,12 @@ impl<'a> Resources<'a> {
                 boundaries,
             ));
         }
-        Ok(Self { strings, initials, locale: locale::LocaleHost::configured() })
+        let strings = loom_runtime::environment::Translations::new(strings)
+            .map_err(|e| format!("translations: {e:?}"))?;
+        Ok(Self { strings: std::sync::Arc::new(strings), initials, locale: locale::LocaleHost::configured() })
     }
 
-    fn environment(&self) -> Result<Environment<'_>> {
+    fn environment<'b>(&'b self, overrides: &[(&'b str, Input<'b>)]) -> Result<Environment<'b>> {
         let facts = self
             .initials
             .iter()
@@ -999,7 +1007,12 @@ impl<'a> Resources<'a> {
                 answer: Answer::Graphemes(clusters, &[]),
             })
             .collect::<Vec<_>>();
-        let env = Environment::new(&self.strings, &facts).map_err(|e| format!("environment: {e:?}"))?;
+        let strings = overrides.iter().map(|&(key, value)| match value {
+            Input::Text(text) => Ok((key, text)),
+            _ => Err("invalid translation"),
+        }).collect::<std::result::Result<Vec<_>, _>>()?;
+        let env = Environment::new(&strings, &facts).map_err(|e| format!("environment: {e:?}"))?
+            .with_translations(self.strings.clone());
         Ok(match &self.locale {
             Some(host) => env.with_fact_host(locale::OPCODES, host),
             None => env,
