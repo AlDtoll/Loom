@@ -497,6 +497,7 @@ impl PageLayout {
             let scope = Scope { physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage, presenting: stage.is_some() };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
+            self.draw_outline(into);
         }
         if let Some(stage) = stage && !into.sample_masks(stage.time).is_empty() {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));

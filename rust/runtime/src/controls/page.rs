@@ -559,6 +559,39 @@ mod tests {
     }
 
     #[test]
+    fn focus_alone_adds_and_clears_the_final_stroke() {
+        let bytes = include_bytes!("../../../../Tests/Fixtures/format/format.v6.loomb");
+        let session =
+            Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        use crate::display::{Display, Grid, Stage, Step};
+        let mut view = ControlPage::default();
+        let size = Size {
+            width: 400.,
+            height: 700.,
+        };
+        page.layout(&session, &mut Measure, size).unwrap();
+        view.sync(&session, &mut page).unwrap();
+        let scene = view.scene().unwrap();
+        assert_eq!(scene.focus_order.len(), 2);
+        let row = scene.focus_order[0];
+        let mut display = Display::default();
+        let stage = Stage::at(0.);
+        let grid = Grid::default();
+        page.display_at(stage, size, grid, &mut display);
+        page.focus_outline(&session, Some(row), &mut view).unwrap();
+        assert!(page.display_at(stage, size, grid, &mut display));
+        let last = display.drawing().unwrap().commands.last().unwrap();
+        assert_eq!(last.instance, row);
+        assert!(matches!(&last.step, Step::Border { stroke, .. } if stroke.width == 2.));
+        page.focus_outline(&session, Some(row), &mut view).unwrap();
+        assert!(!page.display_at(stage, size, grid, &mut display));
+        page.focus_outline(&session, None, &mut view).unwrap();
+        assert!(page.display_at(stage, size, grid, &mut display));
+        assert!(display.drawing().is_none());
+    }
+
+    #[test]
     fn traversal_and_pointer_reach_the_same_row_across_a_flush() {
         let bytes = include_bytes!("../../../../Tests/Fixtures/format/format.v6.loomb");
         let mut session =

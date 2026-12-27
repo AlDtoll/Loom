@@ -415,6 +415,7 @@ impl<'doc> Page<'doc> {
                 )?;
                 let mut changed = before != session.revision();
                 for &change in changes {
+                    changed |= matches!(change, Change::Focus(_));
                     if let Change::RowSwipe(gesture) = change {
                         changed |= self.layout.track_row(gesture,session,host,surface.reduces_motion)?;
                     }
@@ -555,6 +556,9 @@ impl<'doc> Page<'doc> {
             reduces_motion: surface.reduces_motion,
             ..crate::display::Stage::at(surface.now)
         };
+        if let Some(state) = &mut self.interaction {
+            self.layout.focus_outline(&self.session, state.controls.focus, &mut state.view)?;
+        }
         if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display) {
             self.display.append_field_labels(&self.layout, &self.session)?;
         }

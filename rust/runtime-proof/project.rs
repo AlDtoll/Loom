@@ -1,3 +1,5 @@
+#[path = "keyboard_outline.rs"]
+mod keyboard_outline;
 use super::{
     Binding, Input, Item, Reader, Result, Session, Trust, Value, compare_value, inputs, run_step,
 };
@@ -808,6 +810,7 @@ impl Report {
             let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
             let mut slides = loom_runtime::layout::slides::Slides::default();
+            let mut outline = keyboard_outline::KeyboardOutline::default();
             for at in 0..*n {
                 let command = packet(stream)?;
                 let text = packet(stream)?;
@@ -822,6 +825,7 @@ impl Report {
                             nodes: vec![],
                         };
                         let op = input.parse(0)?;
+                        if capture.is_some() { outline.record(s, &mut page, &mut input, op, host.now / 1000.)?; }
                         match input.text(op)? {
                             "advance" => {
                                 let id = input.parse(0)?;
@@ -897,6 +901,7 @@ impl Report {
                     if let Some(capture) = capture {
                         let stage = loom_runtime::display::Stage::at(host.now / 1000.0);
                         let grid = loom_runtime::display::Grid { factor: 1., backing: scale };
+                        outline.update(&mut page, s)?;
                         if slides.display(&mut page, stage, size, grid, &mut display) {
                             display.append_field_labels(&page, s).map_err(|e| format!("field labels: {e:?}"))?;
                         }

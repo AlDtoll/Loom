@@ -458,7 +458,7 @@ impl PageLayout {
             let node = self.layout.tree.n(e);
             node.kids.count != 0 && self.posed(e, node.frame).is_some()
         });
-        if self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
+        if self.outline.is_none() && self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
             let node = self.layout.tree.n(layer.element);
             let paint = &self.paints[layer.element as usize];
             matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)

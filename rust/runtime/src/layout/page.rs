@@ -171,6 +171,7 @@ pub struct PageLayout {
     pub theme: Theme,
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) spaces: GradientSpaces,
+    pub(crate) outline: Option<super::focus_outline::FocusOutline>,
     worn: u64,
     pub(super) passes: u64,
     pub(super) rested: Option<Rest>,
@@ -229,6 +230,7 @@ impl Default for PageLayout {
             theme: Theme::standard(false),
             wallpaper: Default::default(),
             spaces: Default::default(),
+            outline: None,
             worn: 0,
             passes: 0,
             rested: None,
@@ -619,6 +621,13 @@ impl PageLayout {
             failure: None,
         };
         measurer.answer(e, width).map(|answer| answer.size)
+    }
+
+    pub(super) fn set_outline(&mut self, next: Option<super::focus_outline::FocusOutline>) {
+        if self.outline != next {
+            self.outline = next;
+            self.worn = self.worn.wrapping_add(1);
+        }
     }
 
     pub fn wear(&mut self, theme: Theme, session: &Session<'_>) -> Result<()> {
