@@ -17,6 +17,8 @@ The output path must be new. Each row identifies the source and bundle. Each bac
 
 The Swift recorder plays each script on LoomRenderer.Screen and paints it into the desktop host. Rust plays the prepared commands through the runtime-proof session, builds its own Display with the requested backing scale, and sends the display to the gpui presenter. Unbound drawing resources can prevent a Rust capture. The comparison measures the desktop capture path on the machine running both executables.
 
+Each page and scale runs in a fresh pair of processes. The runner sets LOOM_CAPTURE_RETAIN_RESOURCES=1 for both. In a gpui capture build this keeps image and text handles alive while a single screen is being replayed across headless windows. Rebuild the desktop library linked to the Swift recorder when this behavior changes.
+
 Each native frame is LPX1 followed by four little-endian u32 fields giving the zero-based checkpoint, backing scale, physical width and physical height. Exactly width × height × 4 tightly packed RGBA8 bytes follow in top-to-bottom order. The comparator checks every channel, including alpha. PNG metadata and compression do not participate.
 
 Run first_causes.py RESULTS.jsonl FIRST-CAUSES.tsv after a complete comparison. Each recorded page that failed to match contributes once, at the earliest observed failing checkpoint across the two backing scales. Named picture and hosted-slot errors retain their names in RESULTS.jsonl. Pixel differences include the topmost recorded Swift drawing operation whose bounding rectangle contains the sample, when available. This locates the difference in the reference projection. Overlapping operations, transforms and masks can affect which operation produced the final color.

@@ -158,7 +158,7 @@ def page(row, swift, rust, timeout, corpus):
         return dict(result, error=str(exc))
     directory = corpus / "projection" / bundle.name
     profile = corpus / "telegram/profile"
-    env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
+    env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1", LOOM_CAPTURE_RETAIN_RESOURCES="1")
     if profile.parent in Path(row["page"]).parents or "/Devkit/desktop/fixtures/" in row["page"]:
         env["LOOM_PROOF_PROFILE"] = str(profile)
         env["LOOM_PROOF_STRINGS"] = str(directory.parent / "strings")
