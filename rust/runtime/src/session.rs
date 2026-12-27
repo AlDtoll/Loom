@@ -474,6 +474,20 @@ impl Turn<'_, '_> {
                 .ok_or(Error::InvalidReference)?,
             None => locals,
         };
+        if let Some(plan) = self.doc.program.expr_plan(expr)
+            && let Some(value) = crate::vm::try_eval::<false>(
+                self.doc,
+                &mut self.state.arena,
+                self.hosts,
+                &self.state.slots,
+                locals,
+                &mut self.budget,
+                &mut self.state.reads,
+                plan,
+            )?
+        {
+            return Ok(value);
+        }
         let mark = self.state.arena.mark();
         let value = Machine {
             hosts: self.hosts,
@@ -485,7 +499,7 @@ impl Turn<'_, '_> {
             reads: &mut self.state.reads,
             stack: &mut self.state.stack,
         }
-        .eval(expr, locals)?;
+        .eval_slow(expr, locals)?;
         self.state
             .arena
             .reclaim_since(&self.doc.constants, mark, value)
