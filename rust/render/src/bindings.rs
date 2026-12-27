@@ -53,6 +53,10 @@ impl Prepared<'_> {
 }
 
 impl Bindings for Prepared<'_> {
+    fn segment_icon(&self, element: u32, tab: usize, index: usize) -> Option<&crate::page_images::ImageAsset> {
+        self.image_rows?.0.segment_icons.get(&(element, tab, index))
+    }
+
     fn step_fills(&self, instance: u32) -> Option<DisplayList<'_>> {
         self.steps.iter().find(|p| p.0 == instance).map(|p| p.1.list())
     }

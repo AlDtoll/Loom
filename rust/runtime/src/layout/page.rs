@@ -1223,8 +1223,9 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         let titles = crate::display::SegmentTitles::read(self.session.values(), props).ok()?;
         let widths = self.segment_widths.as_mut()?.entry(e).or_default();
         widths.clear();
-        for label in &titles.labels {
-            widths.push(self.host.segment_width(label, titles.font_size())?);
+        for (index, label) in titles.labels.iter().enumerate() {
+            let width = self.host.segment_width(label, titles.font_size())?;
+            widths.push(titles.item(index, Size { width, height: 0. }).width);
         }
         let mut measured = widths.iter().copied();
         titles.measure(tree.style(e), max_width, |_, _| measured.next())

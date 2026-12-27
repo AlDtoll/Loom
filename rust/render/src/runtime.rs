@@ -20,6 +20,7 @@ pub struct HostedPage<'a> {
 }
 
 pub trait Bindings {
+    fn segment_icon(&self, _element: u32, _tab: usize, _index: usize) -> Option<&crate::page_images::ImageAsset> { None }
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
