@@ -94,6 +94,9 @@ dependencies = [
 [[package]]
 name = "loom-motion"
 version = "0.1.0"
+dependencies = [
+ "loom-animation-clock",
+]
 
 [[package]]
 name = "loom-physics"
