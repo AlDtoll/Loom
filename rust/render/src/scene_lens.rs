@@ -106,3 +106,7 @@ pub fn program_with_path(
 #[path = "group_lens.rs"]
 mod group_lens;
 pub use group_lens::{Panel, group_program};
+
+#[path = "segmented_lens.rs"]
+mod segmented_lens;
+pub use segmented_lens::{Coverage, segment_program};

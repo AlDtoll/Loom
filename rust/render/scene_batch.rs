@@ -1,3 +1,5 @@
+#[path = "glass_tabs.rs"]
+mod glass_tabs;
 #[path = "group_glass.rs"]
 mod group_glass;
 #[path = "slider_fill.rs"]
@@ -420,6 +422,11 @@ impl Painter<'_> {
                 let (range, style) = scene.glass[found];
                 let end = at + range.count as usize;
                 if range.count > 0 && end <= range_end {
+                    if end < range_end && scene.commands[end].element == scene.commands[at].element && self.glass_tabs(batch, canvas, end, style) {
+                        batch.spend(1)?;
+                        at = end + 1;
+                        continue;
+                    }
                     if self.joined.binary_search(&at).is_err() { self.glass(batch, canvas, at..end, style)?; }
                     at = end;
                     continue;
