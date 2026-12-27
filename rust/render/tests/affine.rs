@@ -57,7 +57,7 @@ fn moving_growing_or_fading_a_gradient_keeps_its_picture() {
             center: [0.46 * width / width, 0.43],
             radius: Some([0.52 * width / width, 0.51]),
         }
-        .placement(t, alpha)
+        .placement(t, alpha, &[], 2.)
         .unwrap();
         assert_eq!(p.opacity, alpha as f32);
         assert!(!p.transformed);
@@ -148,4 +148,28 @@ fn slice_edges_lie_on_whole_pixels_of_the_screen() {
         ..Affine::IDENTITY
     };
     assert_eq!(turn.snapped(3., 5., 2.), (3., 5.));
+}
+
+#[test]
+fn a_radial_gradient_under_a_round_clip_takes_the_corners_of_the_clip() {
+    use loom_render::{
+        TableRange,
+        clip::RoundedRect,
+        list::{BoxShape, Gradient, GradientPicture},
+    };
+    let frame = Frame { x: 0., y: 0., width: 60., height: 60. };
+    let picture = GradientPicture {
+        shape: BoxShape { frame, ..Default::default() },
+        gradient: Gradient { angle: 0., stops: TableRange { start: 0, count: 0 } },
+        center: [0.5; 2],
+        radius: Some([0.5; 2]),
+    };
+    let round = RoundedRect::pixels(BoxShape { frame, radii: [30.; 4], ..Default::default() }, 2.);
+    let plain = picture.placement(Affine::IDENTITY, 1., &[], 2.).unwrap();
+    let clipped = picture.placement(Affine::IDENTITY, 1., &[round], 2.).unwrap();
+    assert_eq!((plain.clip, plain.area), ([0.; 4], frame));
+    assert_eq!((clipped.clip, clipped.area), ([30.; 4], frame));
+    let half = RoundedRect::pixels(BoxShape { frame: Frame { width: 30., ..frame }, radii: [10.; 4], ..Default::default() }, 2.);
+    let cut = picture.placement(Affine::IDENTITY, 1., &[half], 2.).unwrap();
+    assert_eq!((cut.area.width, cut.local[0], cut.clip), (30., 0.5, [10.; 4]));
 }

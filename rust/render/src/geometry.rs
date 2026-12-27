@@ -163,9 +163,17 @@ pub struct GradientPlacement {
 }
 
 impl crate::list::GradientPicture {
-    pub fn placement(self, transform: Affine, opacity: f64) -> Option<GradientPlacement> {
+    pub fn placement(self, transform: Affine, opacity: f64, clips: &[crate::clip::RoundedRect], scale: f64) -> Option<GradientPlacement> {
         let frame = self.shape.frame;
-        let area = transform.bounds(frame);
+        let transformed = !transform.straight();
+        let magnitude = transform.magnitude();
+        let shown = crate::list::BoxShape {
+            frame: transform.bounds(frame),
+            radii: self.shape.radii.map(|v| if transformed { 0. } else { (f64::from(v) * magnitude) as f32 }),
+            smooth: self.shape.smooth,
+        }
+        .clipped(clips, scale);
+        let area = shown.frame;
         if frame.width <= 0. || frame.height <= 0. || area.width <= 0. || area.height <= 0. {
             return None;
         }
@@ -188,16 +196,6 @@ impl crate::list::GradientPicture {
             ..Affine::IDENTITY
         });
         let steady = |v: f64| ((v * 1_048_576.).round() / 1_048_576. + 0.) as f32;
-        let transformed = !transform.straight();
-        let (corners, clip) = if transformed {
-            (self.shape.radii, [0.; 4])
-        } else {
-            let magnitude = transform.magnitude();
-            (
-                [0.; 4],
-                self.shape.radii.map(|v| (f64::from(v) * magnitude) as f32),
-            )
-        };
         Some(GradientPlacement {
             area,
             center: self.center.map(steady),
@@ -207,8 +205,8 @@ impl crate::list::GradientPicture {
                 .unwrap_or([0.; 2]),
             local: [local.a, local.b, local.c, local.d, local.tx, local.ty].map(steady),
             size: [frame.width as f32, frame.height as f32],
-            corners,
-            clip,
+            corners: if transformed { self.shape.radii } else { [0.; 4] },
+            clip: shown.radii,
             transformed,
             opacity: if self.radius.is_some() {
                 opacity as f32

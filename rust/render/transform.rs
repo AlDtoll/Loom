@@ -84,7 +84,7 @@ impl Batch<'_> {
         opacity: f64,
     ) -> Result<(), Error> {
         let p = self.list.gradients[i as usize];
-        let Some(placed) = p.placement(transform, opacity) else {
+        let Some(placed) = p.placement(transform, opacity, &self.clips[..self.depth], stage(|s| f64::from(s.scale))) else {
             return Ok(());
         };
         if placed.transformed && p.radius.is_some() {
