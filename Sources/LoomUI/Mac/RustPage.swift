@@ -157,7 +157,7 @@ struct LoomRustReader {
 }
 
 final class LoomRustPage {
-    static let isOn = ProcessInfo.processInfo.environment["TG_RUST_UI"] == "1" && ProcessInfo.processInfo.environment["TG_ISOLATED_PROFILE"]?.isEmpty == false
+    static let isOn = ProcessInfo.processInfo.environment["TG_RUST_UI"] == "1"
     private static var pages: [UInt64: Unowned] = [:]
     private static var lastHost: UInt64 = 0
 
