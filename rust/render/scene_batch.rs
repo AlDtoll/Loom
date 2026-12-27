@@ -432,11 +432,31 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         canvas: Canvas,
     ) -> Result<(), Error> {
+        if batch.hosted_depth > 0 || self.scene.swap_parts().is_empty() {
+            return self.walk_steps(batch, range, canvas);
+        }
+        batch.marks.depth += 1;
+        let end = range.end;
+        let result = self.walk_steps(batch, range, canvas);
+        batch.marks.note(end);
+        batch.marks.depth -= 1;
+        result
+    }
+
+    fn walk_steps(
+        &mut self,
+        batch: &mut Batch<'_>,
+        range: std::ops::Range<usize>,
+        canvas: Canvas,
+    ) -> Result<(), Error> {
         let mut at = range.start;
         let range_end = range.end;
         while at < range.end {
             batch.spend(1)?;
             let scene = self.scene;
+            if batch.marks.depth > 0 {
+                batch.marks.note(at);
+            }
             let command = scene.commands.get(at).ok_or(Error::Index)?;
             if batch.hosted_depth == 0 && !self.departing.is_empty() {
                 for (drawn, &(before, picture)) in self
@@ -550,6 +570,7 @@ impl Painter<'_> {
         let result = super::swap_groups::draw(
             batch,
             swap,
+            self.scene.swap_parts_of(index),
             [place.tx, place.ty],
             swap.snapshot.map(|(frame, _)| canvas.t.bounds(frame)).unwrap_or_default(),
             turn,
