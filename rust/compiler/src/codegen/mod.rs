@@ -4,6 +4,7 @@ mod cps;
 mod effect_options;
 mod exprs;
 mod game;
+mod growing_lists;
 mod idle;
 mod inspection;
 pub use inspection::{ComponentCall, DebugSymbols, SourceSite};
@@ -386,6 +387,7 @@ pub(crate) struct Codegen<'a> {
     vector_indices: HashMap<Rc<[u8]>, usize>,
     linted_theme: HashSet<(i32, u64, String)>,
     linted_input: HashSet<(i32, u64, String)>,
+    prelude_components: BTreeMap<String, Rc<Component>>,
     prelude_types_only: bool,
     source_is_module: bool,
     in_3d: bool,
@@ -677,6 +679,7 @@ fn codegen<'a>(
         graph = Some(linked_graph);
     }
     let prelude_types_only = file.types.is_empty();
+    let mut prelude_components = BTreeMap::new();
     if let Some(prelude) = prelude {
         let texts = graph.as_mut().map(|g| std::mem::take(&mut g.texts)).unwrap_or_default();
         let prelude = prelude.resolve(source, &texts)?;
@@ -711,22 +714,14 @@ fn codegen<'a>(
         if !prelude.state.is_empty() {
             graph.get_or_insert_with(ModuleGraph::default).add_prelude_constants(prelude.state);
         }
-        if let Some(g) = graph.as_mut() {
-            for (name, component) in &prelude.components {
-                file.components.entry(name.clone()).or_insert_with(|| component.clone());
-            }
-            g.prelude = prelude.components;
-        } else {
-            for (name, component) in prelude.components {
-                file.components.entry(name).or_insert(component);
-            }
-        }
+        prelude_components = prelude.components;
     }
     let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
     codegen.module_resolver = resolver;
     codegen.source_id = source_id;
     codegen.warnings = warnings;
     codegen.source_is_module = source_is_module;
+    codegen.prelude_components = prelude_components;
     codegen.prelude_types_only = prelude_types_only;
     codegen.pixels = pixels;
     codegen.scale_slot = codegen.file.state.len() as i32;
@@ -809,6 +804,7 @@ impl<'a> Codegen<'a> {
             vector_indices: HashMap::new(),
             linted_theme: HashSet::new(),
             linted_input: HashSet::new(),
+            prelude_components: BTreeMap::new(),
             prelude_types_only: false,
             source_is_module: false,
             in_3d: false,
@@ -1130,7 +1126,9 @@ impl<'a> Codegen<'a> {
         let host_lists = matches!(self.module_values.get("@prelude.growingLists"), Some(Value::List(_)));
         if (!host_lists || self.performance_checks) && !self.dynamic_repeat_warnings.is_empty() {
             let written = written_slots(&self.actions);
-            self.warn_about_eager_repeats(root, &written);
+            let growing = self.module_values.get("@prelude.growingLists").and_then(Value::as_list)
+                .map(|words| growing_lists::places(&self.file, self.modules.as_deref(), words));
+            self.warn_about_eager_repeats(root, &written, growing.as_ref());
         }
         if !self.unscrolled_lists.is_empty() {
             let mut pending = vec![root];
@@ -1495,7 +1493,7 @@ impl<'a> Codegen<'a> {
         index
     }
 
-    fn warn_about_eager_repeats(&mut self, root: i32, written: &HashSet<i32>) {
+    fn warn_about_eager_repeats(&mut self, root: i32, written: &HashSet<i32>, growing: Option<&HashSet<String>>) {
         let mut pending: Vec<(i32, Option<NodeKind>)> = vec![(root, None)];
         let mut warned: HashSet<String> = HashSet::new();
         while let Some((index, parent)) = pending.pop() {
@@ -1506,7 +1504,7 @@ impl<'a> Codegen<'a> {
             {
                 let constant = self.constant_repeat_slots.get(&index).is_none_or(|s| written.contains(s));
                 let site = format!("{}:{}:{}", warning.file.as_deref().unwrap_or(""), warning.line, warning.column);
-                if constant && warned.insert(site) {
+                if constant && growing.is_none_or(|places| places.contains(&site)) && warned.insert(site) {
                     self.warnings.push(warning.clone());
                 }
             }

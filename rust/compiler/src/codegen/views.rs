@@ -629,12 +629,11 @@ impl Codegen<'_> {
         let site = self.view_sites.as_ref().and_then(|sites| {
             if loc.offset < PRELUDE_BASE { Some(loc.offset) } else { sites.caller }
         });
-        let from_prelude = scope.module() != 0 && !self.file.components.contains_key(&linked);
-        let component = if from_prelude {
-            self.modules.as_ref().and_then(|m| m.prelude.get(name).cloned())
-        } else {
-            self.file.components.get(&linked).cloned()
-        };
+        let declared = self.file.components.get(&linked).or_else(|| self.prelude_components.get(&linked));
+        let component = match declared {
+            None if scope.module() != 0 => self.prelude_components.get(name),
+            component => component,
+        }.cloned();
         if let Some(component) = component {
             if OPAQUE_SCREENS.contains(&name)
                 && component.loc.offset / PRELUDE_BASE == 1

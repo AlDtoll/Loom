@@ -58,7 +58,7 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     };
     let output = Path::new(output);
 
-    let profile = driver::Profile::load(
+    let mut profile = driver::Profile::load(
         (profile != "-").then(|| Path::new(profile)),
         (modules != "-").then(|| Path::new(modules)),
         None,
@@ -66,6 +66,7 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     )?;
     fs::create_dir(output)?;
     let show_dump = env::var_os("LOOM_DUMP").is_some();
+    profile.performance_checks = env::var_os("LOOM_PERFORMANCE_CHECKS").is_some();
     let show_map = env::var_os("LOOM_SOURCE_MAP").is_some();
     for (index, line) in io::stdin().lock().lines().enumerate() {
         let target = output.join(index.to_string());
