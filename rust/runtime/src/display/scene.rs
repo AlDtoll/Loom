@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod linear_tests;
 mod body;
+pub(super) mod camera_view;
 pub(super) mod game_art;
 pub(crate) mod sprite;
 pub(super) mod physics;
@@ -1097,7 +1098,17 @@ impl Traversal<'_> {
                 pen.into.glass_groups.push((TableRange { start, count: 0 }, spacing));
                 index
             });
-            self.show_children(e, inner, grid, pen.into);
+            let above = pen.level();
+            let mut children = inner;
+            if let Some(camera) = effects.and_then(|fx| fx.camera.as_deref())
+                && let Some(t) = camera.transform(self, e, content, grid)
+                && let Some(inverse) = t.inverse()
+            {
+                children.clip = inverse.bounds(inner.clip);
+                pen.open(Effect::Transform(t));
+            }
+            self.show_children(e, children, grid, pen.into);
+            pen.close(above);
             if let Some(index) = group && let Some((range, _)) = pen.into.glass_groups.get_mut(index) {
                 range.count = (pen.into.commands.len() as u32).saturating_sub(range.start);
             }

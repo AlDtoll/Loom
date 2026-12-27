@@ -485,7 +485,7 @@ pub(super) fn describe(
     })
 }
 
-pub(super) fn label(text: &str) -> Option<u32> {
+pub(crate) fn label(text: &str) -> Option<u32> {
     if text.is_empty() {
         return None;
     }

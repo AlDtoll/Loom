@@ -181,6 +181,7 @@ pub struct Effects {
     pub(super) checkmark: Option<bool>,
     pub(super) sprite: Option<Arc<super::scene::sprite::Sprite>>,
     pub(super) game_art: Option<Arc<super::scene::game_art::GameArt>>,
+    pub(super) camera: Option<Box<super::scene::camera_view::View>>,
     pub(super) physics: Option<Box<physics::Config>>,
     pub(super) body: Option<Box<physics::Body>>,
     pub(super) spring: Option<Box<physics::Spring>>,
@@ -941,7 +942,10 @@ impl Effects {
                         .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
                     found.sprite = super::scene::sprite::Sprite::read(&fields, id.text().unwrap_or("")).map(Arc::new);
                 }
-                key::PHYSICS => found.physics = Some(Box::new(physics::Config::read(&fields)?)),
+                key::PHYSICS => {
+                    found.physics = Some(Box::new(physics::Config::read(&fields)?));
+                    found.camera = super::scene::camera_view::View::read(&fields)?.map(Box::new);
+                }
                 key::BODY if matches!(prop.value, Value::Record(_)) => {
                     found.body = Some(Box::new(physics::Body::read(&fields, kind == Kind::Circle)?));
                 }

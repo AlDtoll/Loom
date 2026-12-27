@@ -1,4 +1,4 @@
-use super::{Frame, Grid, Pen, Pixels, Shell, Step};
+use super::{Affine, Effect, Frame, Grid, Pen, Pixels, Shell, Step};
 use crate::display::effects::Fields;
 use crate::model::Value;
 use loom_game::{self as game, PixelArt, TileLayer, Tilemap, Tileset};
@@ -169,8 +169,9 @@ impl GameArt {
             return;
         }
         let [cw, ch] = layout.chunk_size();
-        let cols = cuts(cw * scale, w);
-        let rows = cuts(ch * scale, h);
+        let transform = picture_transform(pen);
+        let cols = cuts(cw * scale * transform.map_or(1., |t| t.a), w);
+        let rows = cuts(ch * scale * transform.map_or(1., |t| t.d), h);
         for y in t..=b {
             for x in l..=r {
                 let index = y as usize * layout.columns() + x as usize;
@@ -217,12 +218,27 @@ fn parts(
         })
 }
 
+fn picture_transform(pen: &Pen<'_>) -> Option<Affine> {
+    let mut transform = None;
+    for &at in &pen.into.open {
+        if let Some(Step::Group { effect: Effect::Transform(t), .. }) =
+            pen.into.commands.get(at as usize).map(|cmd| cmd.step)
+        {
+            if t.b != 0. || t.c != 0. || t.a <= 0. || t.d <= 0. { return None; }
+            transform = Some(transform.map_or(t, |outer| t.then(outer)));
+        }
+    }
+    transform
+}
+
 pub(super) fn place(
     frame: Frame,
     scale: f64,
     pen: &mut Pen<'_>,
     draw: impl FnOnce([i64; 2]) -> Option<Atlas>,
 ) {
+    let transform = picture_transform(pen);
+    let frame = transform.map_or(frame, |t| t.bounds(frame));
     let w = (frame.width * scale - 0.01).ceil();
     let h = (frame.height * scale - 0.01).ceil();
     if !(w > 0. && h > 0. && w.is_finite() && h.is_finite()) {
@@ -242,6 +258,7 @@ pub(super) fn place(
         width: w / scale,
         height: h / scale,
     };
+    let frame = transform.and_then(Affine::inverse).map_or(frame, |t| t.bounds(frame));
     let picture = pen.into.pixels.len() as u32;
     pen.into.pixels.push(Arc::new(Pixels {
         width: width as u32,
@@ -277,6 +294,22 @@ mod tests {
             parts(1600., 0., 800., 800., 16, 2).collect::<Vec<_>>(),
             [(8, 16)]
         );
+    }
+
+    #[test]
+    fn pixel_art_is_sampled_at_camera_zoom_before_rounding_its_origin() {
+        let mut scene = Scene::default();
+        let mut pen = Pen { element: 0, instance: 0, into: &mut scene };
+        let t = Affine::scaled(1.25, 1.25).then(Affine::moved(-4., -39.5));
+        pen.open(Effect::Transform(t));
+        let frame = Frame { x: 16., y: 158., width: 8., height: 4. };
+        place(frame, 2., &mut pen, |size| {
+            assert_eq!(size, [20, 10]);
+            Atlas::new(size, [9, 41, 75, 127].repeat(200))
+        });
+        pen.close(0);
+        let expected = Frame { x: 16., y: 158., width: 10., height: 5. };
+        assert!(matches!(scene.commands[1].step, Step::Pixels { frame, .. } if t.bounds(frame) == expected));
     }
 
     #[test]

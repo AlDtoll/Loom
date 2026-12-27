@@ -1412,3 +1412,27 @@ FireTimer(deadline: 1, timeout: 1, colors: ["#00FF00", "#FF0000"], disc: 36).fra
     }).collect::<Vec<_>>();
     assert_eq!(discs, [(Frame { x: 7., y: 7., width: 36., height: 36. }, [18.; 4], [1., 0., 0., 1.])]);
 }
+
+#[test]
+fn game_camera_zooms_children_but_keeps_the_clipped_background_fixed() {
+    use loom_runtime::display::{Effect, Scene, Step};
+    let bytes = drawing_document(r##"
+Physics(bounds: false, world: [1008, 192], camera: .follow("hero", zoom: 1.25)) {
+    Rect().background("#FF0000").frame(width: 16, height: 16).offset(x: 80, y: 90).id("hero")
+}.frame(width: 368, height: 240).background("#00FF00").clip()
+"##);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 368., height: 240. };
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut scene = Scene::default();
+    page.scene(size, Grid::default(), &mut scene);
+    let commands = &scene.commands;
+    let (start, end, zoom) = commands.iter().enumerate().find_map(|(i, cmd)| match cmd.step {
+        Step::Group { effect: Effect::Transform(t), end } if t.a == 1.25 => Some((i, end as usize, t)),
+        _ => None,
+    }).unwrap();
+    assert_eq!(zoom.d, 1.25);
+    assert!(commands[..start].iter().any(|cmd| matches!(cmd.step, Step::Fill { color: [0., 1., 0., 1.], .. })));
+    assert!(commands[start..end].iter().any(|cmd| matches!(cmd.step, Step::Fill { color: [1., 0., 0., 1.], .. })));
+}
