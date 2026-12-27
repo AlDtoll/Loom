@@ -562,8 +562,12 @@ public final class Painter {
 
     public func look(_ e: Element) -> Look {
         let kept = e.renderObject, blurLimit = Double(limits.blur)
-        if let known = (kept as? Look), known.stamp == e.styleStamp, known.palette == type.generation, known.blurLimit == blurLimit { return known }
-        let made = Look(e, palette, type.generation, blurLimit: blurLimit)
+        if let known = (kept as? Look), known.stamp == e.styleStamp, known.palette == type.looks, known.blurLimit == blurLimit {
+            known.follow(session: type.surface)
+            return known
+        }
+        let made = Look(e, palette, type.looks, blurLimit: blurLimit)
+        made.follow(session: type.surface)
         if kept == nil || kept is Look { e.renderObject = made }
         made.checkmark = (kept as? Look)?.checkmark
         made.slide = (kept as? Look)?.slide
