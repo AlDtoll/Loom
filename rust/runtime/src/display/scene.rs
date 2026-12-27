@@ -369,7 +369,10 @@ impl Pen<'_> {
             if let Step::Group { end, .. } = &mut self.into.commands[at as usize].step {
                 *end = now as u32;
             }
-            if now == at as usize + 1 {
+            if now == at as usize + 1
+                && !matches!(self.into.commands[at as usize], Command { step: Step::Group { effect: Effect::Clip(_), .. }, element, .. }
+                    if self.into.exits.leaves_from(element))
+            {
                 self.into.commands.truncate(at as usize);
             }
         }
@@ -697,6 +700,35 @@ impl PageLayout {
         self.effects.get(&element).is_some_and(|fx| fx.wallpaper.is_some())
     }
 
+    fn paints_layer(&self, e: u32, kind: Kind, frame: Frame) -> bool {
+        let Some(paint) = self.paints.get(e as usize) else { return true };
+        self.dynamic_layer(e) || paint.background != Ink::NONE || paint.clips || paint.opacity < 1. || paint.border > 0.
+            || paint.depth != 0. || self.posed(e, frame).is_some()
+            || self.effects.get(&e).is_some_and(|fx| {
+                fx.shadow.is_some() || fx.gradient.is_some() || fx.glass.is_some() ||
+                fx.mask.is_some() || fx.mixing.is_some() || fx.blur > 0. ||
+                fx.motions.as_ref().is_some_and(|m| m.duration > 0. || m.color.is_some() || m.keyframes.is_some())
+            })
+            || self.watched.contains_key(&e)
+            || self.entrances.affects_reach(e)
+            || matches!(kind, Kind::Scroll | Kind::HScroll | Kind::Button)
+    }
+
+    fn layer_base(&self, element: u32, mut base: [f64; 2]) -> [f64; 2] {
+        let tree = &self.layout.tree;
+        let mut e = tree.n(element).parent;
+        for _ in 0..MAX_DEPTH {
+            let Some(node) = tree.nodes.get(e as usize) else { break };
+            if !node.kind.transparent() {
+                if self.paints_layer(e, node.kind, node.frame) { break }
+                base[0] -= node.frame.x;
+                base[1] -= node.frame.y;
+            }
+            e = node.parent;
+        }
+        base
+    }
+
     pub fn fractional_origin(&self, element: u32, origin: [f64; 2]) -> Option<[f64; 2]> {
         let tree = &self.layout.tree;
         let node = tree.nodes.get(element as usize)?;
@@ -710,15 +742,7 @@ impl PageLayout {
             if !parent.kind.transparent() {
                 let paint = self.paints.get(e as usize)?;
                 let shares_origin = tree.style(e).has(flag::FRACTIONAL) && !paint.clips && self.posed(e, parent.frame).is_none();
-                if !shares_origin && (self.dynamic_layer(e) || paint.background != Ink::NONE || paint.clips || paint.opacity < 1. || paint.border > 0.
-                    || paint.depth != 0. || self.posed(e, parent.frame).is_some()
-                    || self.effects.get(&e).is_some_and(|fx| {
-                        fx.shadow.is_some() || fx.gradient.is_some() || fx.glass.is_some() ||
-                        fx.mask.is_some() || fx.mixing.is_some() || fx.blur > 0. ||
-                        fx.motions.as_ref().is_some_and(|m| m.duration > 0. || m.color.is_some() || m.keyframes.is_some())
-                    })
-                    || self.entrances.affects_reach(e)
-                    || matches!(parent.kind, Kind::Scroll | Kind::HScroll | Kind::Button)) {
+                if !shares_origin && self.paints_layer(e, parent.kind, parent.frame) {
                     break;
                 }
                 base[0] -= parent.frame.x;
@@ -1202,7 +1226,7 @@ impl Traversal<'_> {
         if self.watched.is_empty() || !matches!(self, Self::Layout(_)) { return None }
         let start = pen.into.commands.len();
         let (index, moves) =
-            pen.into.swaps.open(self, e, scope.stage?, start, scope.origin, [frame.width, frame.height])?;
+            pen.into.swaps.open(self, e, scope.stage?, start, self.layer_base(e, scope.origin), [frame.width, frame.height])?;
         if moves { pen.again(FRAME); }
         Some(index)
     }

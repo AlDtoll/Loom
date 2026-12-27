@@ -168,7 +168,7 @@ pub struct Swap {
     pub range: TableRange,
     pub id: u64,
     pub turn: u32,
-    pub origin: [f64; 2],
+    pub base: [f64; 2],
     pub size: [f64; 2],
     pub motion: Option<Motion>,
     pub snapshot: Option<(crate::model::Frame, bool)>,
@@ -251,7 +251,7 @@ impl Swaps {
         element: u32,
         stage: Stage,
         start: usize,
-        origin: [f64; 2],
+        base: [f64; 2],
         size: [f64; 2],
     ) -> Option<(usize, bool)> {
         let watched = page.watched.get(&element)?;
@@ -288,7 +288,7 @@ impl Swaps {
             },
             id: id.0,
             turn: track.turn,
-            origin,
+            base,
             size: [size[0], height],
             motion,
             snapshot: None,

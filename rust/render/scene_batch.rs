@@ -483,7 +483,7 @@ impl Painter<'_> {
             return Ok(None);
         }
         let outer = std::mem::replace(&mut self.swap, index + 1);
-        let place = moved(swap.origin[0], swap.origin[1]).then(canvas.t);
+        let place = moved(swap.base[0], swap.base[1]).then(canvas.t);
         let turn = |[x, y]: [f64; 2]| {
             let t = canvas.t;
             [x * t.a + y * t.c, x * t.b + y * t.d]

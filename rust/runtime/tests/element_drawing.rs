@@ -309,6 +309,47 @@ fn an_exit_stays_with_its_surviving_clip() {
 }
 
 #[test]
+fn an_emptied_clip_stays_until_its_last_exit_ends() {
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::model::{Property, PropertyValue, TableRange, Value};
+    let bytes = conditional_page();
+    let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let children = doc.tree.nodes[doc.root.0 as usize].children.slice(&doc.tree.children).unwrap();
+    let shown = children.iter().position(|id| doc.tree.nodes[id.0 as usize].kind == Kind::Conditional as u8).unwrap();
+    let root = &mut doc.tree.nodes[doc.root.0 as usize];
+    root.children = TableRange { start: root.children.start + shown as u32, count: 1 };
+    let mut props = root.properties.slice(&doc.tree.properties).unwrap().to_vec();
+    props.push(Property { key: 42, value: PropertyValue::Constant(Value::Bool(true)) });
+    root.properties = TableRange { start: doc.tree.properties.len() as u32, count: props.len() as u32 };
+    doc.tree.properties.extend(props);
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let size = Size { width: 100., height: 100. };
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    let parent = page.root();
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+    assert_eq!(scene.exits.samples.len(), 1);
+    for time in [1.1, 1.2] {
+        page.scene_at(Stage::at(time), size, Grid::default(), &mut scene);
+        assert_eq!(scene.exits.samples[0].host, Some(parent));
+        let [clip] = scene.commands.as_slice() else { panic!("expected the emptied clip") };
+        assert!(matches!(clip.step, Step::Group { effect: Effect::Clip(_), end: 1 }));
+    }
+    page.scene_at(Stage::at(2.), size, Grid::default(), &mut scene);
+    assert!(scene.exits.samples.is_empty());
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    page.scene_at(Stage::at(3.), size, Grid::default(), &mut scene);
+    assert!(scene.commands.is_empty());
+}
+
+#[test]
 fn a_removed_container_does_not_leave_its_badge_in_a_surviving_ancestor() {
     use loom_runtime::layout::tree::Kind;
     use loom_runtime::model::{Node, NodeId, TableRange};

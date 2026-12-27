@@ -142,6 +142,11 @@ impl ExitGroups {
         !self.sources.is_empty() || !self.active.is_empty()
     }
 
+    pub(crate) fn leaves_from(&self, element: u32) -> bool {
+        self.sources.iter().any(|source| source.host.is_some_and(|(host, _)| host == element))
+            || self.samples.iter().any(|sample| sample.host == Some(element))
+    }
+
     pub(crate) fn update(
         &mut self,
         page: &PageLayout,
