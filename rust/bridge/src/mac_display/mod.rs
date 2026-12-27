@@ -171,7 +171,12 @@ fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
 }
 
 impl Presenter {
-    fn collect(&mut self, s: Snapshot<'_, '_>, scale: f64) -> Option<Tree> {
+    fn collect(
+        &mut self,
+        s: Snapshot<'_, '_>,
+        scale: f64,
+        command: &mut Option<(usize, u32, u32)>,
+    ) -> Option<Tree> {
         let scene = if let Some(scene) = s.display.drawing() {
             scene
         } else if s.layout.display_scene(s.display, &mut self.scene) {
@@ -210,6 +215,7 @@ impl Presenter {
         let mut stencil_starts = HashMap::new();
         let page = PagePaint::new(s.session);
         for (i, cmd) in scene.commands.iter().enumerate() {
+            *command = Some((i, cmd.element, cmd.instance));
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
@@ -668,21 +674,25 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
     let state = find::<Mutex<Presenter>>(handle)?;
     let mut state = state.try_lock().ok()?;
     state.reason.clear();
+    let mut command = None;
     let snapshot = with_page_snapshot(page, |s| {
         let stamp = (s.session_id, s.revision, s.resources, scale.to_bits());
         if Some(stamp) == state.stamp {
             return Some((stamp, None));
         }
-        Some((stamp, Some(state.collect(s, scale)?)))
-    })?;
-    let Some((stamp, next)) = snapshot else {
-        if !state.reason.is_empty() {
-            let failure = Node {
-                name: std::mem::take(&mut state.reason),
-                ..Node::default()
-            };
-            send(sink, ctx, 7, 0, &failure);
-        }
+        Some((stamp, Some(state.collect(s, scale, &mut command)?)))
+    });
+    let Some(Some((stamp, next))) = snapshot else {
+        let name = if !state.reason.is_empty() {
+            std::mem::take(&mut state.reason)
+        } else if let Some((index, element, instance)) = command {
+            format!("Invalid display operands in command {index} at element {element}, instance {instance}")
+        } else if snapshot.is_none() {
+            "Rust page snapshot unavailable".into()
+        } else {
+            "Display surface unavailable".into()
+        };
+        send(sink, ctx, 7, 0, &Node { name, ..Node::default() });
         return None;
     };
     let Some(next) = next else { return Some(0) };
