@@ -1129,7 +1129,7 @@ impl<'a> Session<'a> {
             hosts: &hosts,
             trust,
             state: &mut frame,
-            budget: Budget::frame(),
+            budget: Budget::for_trust(trust),
         };
         if live_sources {
             turn.sources(opening.as_deref(), 0, None)?;
@@ -1186,7 +1186,7 @@ impl<'a> Session<'a> {
                     )
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let mut budget = Budget::frame();
+            let mut budget = Budget::for_trust(self.trust);
             let value = Machine {
                 hosts: &self.hosts,
                 document: &self.document,
@@ -1312,7 +1312,7 @@ impl<'a> Session<'a> {
                 hosts: &self.hosts,
                 trust: self.trust,
                 state: &mut self.frame,
-                budget: Budget::frame(),
+                budget: Budget::for_trust(self.trust),
             };
             let value = input.value(&mut turn)?;
             if std::mem::discriminant(&old) == std::mem::discriminant(&value)
@@ -1718,7 +1718,7 @@ impl<'a> Session<'a> {
             hosts: &self.hosts,
             trust: self.trust,
             state: next,
-            budget: Budget::frame(),
+            budget: Budget::for_trust(self.trust),
         };
         turn.prepare_moves(&self.frame, events)?;
         for view in leaving {

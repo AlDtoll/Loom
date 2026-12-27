@@ -47,7 +47,7 @@ impl Session<'_> {
         let mut bound: HashMap<usize, Vec<PropertyValue>> = HashMap::new();
         let mut ancestors = Some(list.instance);
         let mut nodes = Vec::new();
-        let mut budget = Budget::frame();
+        let mut budget = Budget::for_trust(self.trust);
         while let Some(index) = ancestors {
             let i = &self.frame.instances[index as usize];
             ancestors = i.parent;

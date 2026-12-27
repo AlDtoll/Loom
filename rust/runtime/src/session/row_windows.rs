@@ -497,7 +497,7 @@ impl Session<'_> {
             .revision
             .checked_add(1)
             .ok_or(Error::Limit("revision"))?;
-        let mut budget = Budget::frame();
+        let mut budget = Budget::for_trust(self.trust);
         let mut edits: Vec<Edit>;
         if let [event] = events {
             let (id, range, retained) = match event {

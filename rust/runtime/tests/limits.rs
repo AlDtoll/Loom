@@ -337,3 +337,12 @@ fn a_move_runs_after_a_timer_limit() {
     .unwrap();
     assert_eq!(s.state()[1], Value::Int(1));
 }
+
+#[test]
+fn app_trust_exceeds_untrusted_frame_work_budget() {
+    let data = fixture(14);
+    let big = "a".repeat(100_000);
+    let doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    let session = Session::open_with_state(doc, Trust::App, &[(SlotId(0), Input::Text(&big))]);
+    assert!(session.is_ok(), "{:?}", session.err());
+}

@@ -59,7 +59,7 @@ impl Session<'_> {
             return Ok(());
         }
         let mut retained = 0;
-        let mut budget = Budget::frame();
+        let mut budget = Budget::for_trust(self.trust);
         for index in 0..self.frame.effects.len() {
             if let Effect::Action { function, args } = &self.frame.effects[index] {
                 let id = self

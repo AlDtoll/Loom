@@ -12,8 +12,8 @@ const TAIL_DEPTH: usize = 96;
 const DEPTH_UNIT: usize = 128;
 
 pub(crate) struct Budget {
-    deadline: Instant,
-    work: usize,
+    deadline: Option<Instant>,
+    work: Option<usize>,
     action_floor: Option<usize>,
     expression: usize,
 }
@@ -21,10 +21,23 @@ pub(crate) struct Budget {
 impl Budget {
     pub(crate) fn frame() -> Self {
         Self {
-            deadline: Instant::now() + Duration::from_secs(2),
-            work: 4_000_000,
+            deadline: Some(Instant::now() + Duration::from_secs(2)),
+            work: Some(4_000_000),
             action_floor: None,
             expression: 0,
+        }
+    }
+
+    pub(crate) fn for_trust(trust: Trust) -> Self {
+        if trust == Trust::App {
+            Self {
+                deadline: None,
+                work: None,
+                action_floor: None,
+                expression: 0,
+            }
+        } else {
+            Self::frame()
         }
     }
 
@@ -33,7 +46,7 @@ impl Budget {
     }
 
     pub(crate) fn begin_action(&mut self) {
-        self.action_floor = Some(self.work.saturating_sub(1_000_000));
+        self.action_floor = self.work.map(|work| work.saturating_sub(1_000_000));
     }
 
     pub(crate) fn end_action(&mut self) {
@@ -41,18 +54,22 @@ impl Budget {
     }
 
     pub(crate) fn check_time(&self) -> Result<()> {
-        if Instant::now() > self.deadline {
+        if self.deadline.is_some_and(|deadline| Instant::now() > deadline) {
             return Err(Error::Limit("evaluation time"));
         }
         Ok(())
     }
 
     pub(crate) fn charge(&mut self, n: usize) -> Result<()> {
-        self.work = self.work.checked_sub(n).ok_or(Error::Limit("frame work"))?;
-        if self.action_floor.is_some_and(|floor| self.work < floor) {
+        let Some(work) = self.work else {
+            return Ok(());
+        };
+        let remaining = work.checked_sub(n).ok_or(Error::Limit("frame work"))?;
+        self.work = Some(remaining);
+        if self.action_floor.is_some_and(|floor| remaining < floor) {
             return Err(Error::Limit("action work"));
         }
-        if self.work % 256 < n {
+        if remaining % 256 < n {
             self.check_time()?;
         }
         Ok(())
@@ -657,8 +674,18 @@ mod limits {
     #[test]
     fn expired_turns_stop_at_the_next_work_checkpoint() {
         let mut budget = Budget::frame();
-        budget.deadline = Instant::now() - Duration::from_secs(1);
+        budget.deadline = Some(Instant::now() - Duration::from_secs(1));
         assert_eq!(budget.charge(256), Err(Error::Limit("evaluation time")));
         assert_eq!(budget.check_time(), Err(Error::Limit("evaluation time")));
+    }
+
+    #[test]
+    fn app_trust_budget_has_no_frame_work_or_time_limit() {
+        let mut budget = Budget::for_trust(Trust::App);
+        budget.charge(10_000_000).unwrap();
+        budget.check_time().unwrap();
+        budget.expression = 4;
+        budget.instruction(4).unwrap();
+        assert_eq!(budget.instruction(1), Err(Error::Limit("instruction limit")));
     }
 }

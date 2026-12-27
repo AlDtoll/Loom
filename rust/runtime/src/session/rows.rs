@@ -368,7 +368,7 @@ impl Session<'_> {
             hosts: &self.hosts,
             trust: self.trust,
             state: &mut self.frame,
-            budget: Budget::frame(),
+            budget: Budget::for_trust(self.trust),
         };
         work(&mut turn)
     }
