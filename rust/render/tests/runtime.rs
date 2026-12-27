@@ -1393,3 +1393,22 @@ fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
         assert!(MASKS.load(Ordering::Relaxed) > before);
     }
 }
+
+#[test]
+fn expired_timer_keeps_its_final_disc_in_the_display() {
+    use loom_runtime::display::{Scene, Step};
+    let bytes = drawing_document(r##"
+FireTimer(deadline: 1, timeout: 1, colors: ["#00FF00", "#FF0000"], disc: 36).frame(width: 50, height: 50)
+"##);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 50., height: 50. };
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut scene = Scene::default();
+    page.scene(size, Grid::default(), &mut scene);
+    let discs = scene.commands.iter().filter_map(|command| match command.step {
+        Step::Fill { shell, color } => Some((shell.frame, shell.radii, color)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(discs, [(Frame { x: 7., y: 7., width: 36., height: 36. }, [18.; 4], [1., 0., 0., 1.])]);
+}

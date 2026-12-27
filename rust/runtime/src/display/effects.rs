@@ -175,6 +175,7 @@ pub struct Effects {
     pub(super) pie: Option<Arc<super::pie::Pie>>,
     pub(crate) loading_chart: Option<bool>,
     pub(super) voice: Option<Box<super::voice_blob::Voice>>,
+    pub(super) timer: Option<Box<super::fire_timer::Timer>>,
     pub(super) radial: Option<super::radial::Meter>,
     pub(super) emitter: Option<Arc<super::sparks::Emitter>>,
     pub(super) checkmark: Option<bool>,
@@ -787,6 +788,9 @@ impl Effects {
         }
         if kind == Kind::PieChart { found.pie = Some(Arc::new(super::pie::Pie::read(values, props, theme)?)); }
         if kind == Kind::VoiceBlob { found.voice = Some(Box::new(super::voice_blob::Voice::read(values, props)?)); }
+        if kind == Kind::FireTimer {
+            found.timer = Some(Box::new(super::fire_timer::Timer::read(values, props, theme)?));
+        }
         if kind == Kind::RadialProgress { found.radial = Some(super::radial::Meter::read(values, props)?); }
         if kind == Kind::InfiniteProgress { found.ring = Some(Default::default()); }
         if kind == Kind::Toggle { found.toggle = Some(super::toggle::Toggle::default()); }

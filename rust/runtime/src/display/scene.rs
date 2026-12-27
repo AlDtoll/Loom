@@ -126,6 +126,8 @@ pub struct Scene {
     pub(super) pies: Map<InstanceId, super::pie::Motion>,
     voices: Map<InstanceId, Box<super::voice_blob::Motion>>,
     voice_serial: u64,
+    timer_wall: Option<f64>,
+    timers: Map<InstanceId, super::fire_timer::Motion>,
     meters: Map<InstanceId, super::radial::Motion>,
     bars: Map<InstanceId, super::linear_bar::Motion>,
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
@@ -202,6 +204,7 @@ impl Scene {
     }
 
     fn clear(&mut self) {
+        self.timer_wall = None;
         self.swaps.clear();
         self.sprite_notes.clear();
         self.turn_origins.clear();
@@ -520,6 +523,7 @@ impl PageLayout {
         into.pies.retain(|_, p| std::mem::take(&mut p.drawn));
         into.voices.retain(|_, voice| std::mem::take(&mut voice.drawn));
         into.bars.retain(|_, bar| std::mem::take(&mut bar.drawn));
+        into.timers.retain(|_, timer| std::mem::take(&mut timer.drawn));
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
@@ -1527,6 +1531,12 @@ impl PageLayout {
             });
             let sample = model.sample(*voice, frame, self.movers.time.unwrap_or_default(), self.movers.is_calm);
             return sample.draw(frame, self.theme.color(paint.foreground.or(paint.tint), "accent"), pen);
+        }
+        if kind == Kind::FireTimer && let Some(timer) = self.effects.get(&e).and_then(|fx| fx.timer.as_deref()) {
+            let wall = *pen.into.timer_wall.get_or_insert_with(super::fire_timer::wall);
+            let state = pen.into.timers.entry(self.identity(e)).or_default().sample(timer, wall);
+            let fallback = self.theme.color(paint.foreground.or(paint.tint), "accent");
+            return timer.draw(state, frame, wall, grid, fallback, pen);
         }
         if kind == Kind::RadialProgress && let Some(meter) = self.effects.get(&e).and_then(|fx| fx.radial) {
             let now = self.movers.loops();
