@@ -1268,6 +1268,73 @@ extern "C" fn loom_picture_paint(
     })
 }
 
+fn readable_empty<T>(data: *const T, count: usize) -> *const T {
+    if count == 0 {
+        NonNull::dangling().as_ptr()
+    } else {
+        data
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_draw_into(
+    rows: crate::picture::Rows,
+    opaque: bool,
+    program: *const f64,
+    count: usize,
+    images: *const u64,
+    image_count: usize,
+    output: *mut u8,
+    length: usize,
+) -> bool {
+    guard(false, || {
+        rows.holds(length)
+            && fill_from_two(
+                (readable_empty(program, count), count),
+                (readable_empty(images, image_count), image_count),
+                (output, length),
+                |program, ids, cleared| {
+                    crate::picture::with_images(ids, |images| {
+                        rows.draw(opaque, program, images, cleared)
+                    })
+                    .unwrap_or(false)
+                },
+            ) == DONE
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_draw_one(
+    rows: crate::picture::Rows,
+    opaque: bool,
+    program: *const f64,
+    count: usize,
+    source: crate::picture::Rows,
+    pixels: *const u8,
+    pixel_count: usize,
+    output: *mut u8,
+    length: usize,
+) -> bool {
+    guard(false, || {
+        rows.holds(length)
+            && source.holds(pixel_count)
+            && fill_from_two(
+                (readable_empty(program, count), count),
+                (pixels, pixel_count),
+                (output, length),
+                |program, pixels, cleared| {
+                    loom_render::picture::PictureImage::new(
+                        pixels,
+                        source.width,
+                        source.height,
+                        source.stride,
+                    )
+                    .is_some_and(|image| rows.draw(opaque, program, &[image], cleared))
+                },
+            ) == DONE
+    })
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_coverage(
     width: usize,
@@ -1284,11 +1351,7 @@ extern "C" fn loom_picture_coverage(
         if PictureBitmap::byte_count(size).map(|n| n / 4) != Ok(length) {
             return false;
         }
-        let program = if count == 0 {
-            NonNull::dangling().as_ptr()
-        } else {
-            program
-        };
+        let program = readable_empty(program, count);
         fill(program, count, output, length, |program, output| {
             let Ok(values) = PictureBitmap::coverage(size, even_odd, program) else {
                 return false;
@@ -1313,6 +1376,65 @@ extern "C" fn loom_picture_read(id: u64, output: *mut u8, length: usize) -> bool
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn immediate_pictures_write_padded_rows_and_refuse_aliases() {
+        use crate::picture::Rows;
+        let rows = Rows {
+            width: 1,
+            height: 2,
+            stride: 8,
+        };
+        let mut result = [9; 16];
+        assert!(loom_picture_draw_into(
+            rows,
+            true,
+            null(),
+            0,
+            null(),
+            0,
+            result.as_mut_ptr(),
+            16
+        ));
+        assert_eq!(
+            result,
+            [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]
+        );
+        assert!(!loom_picture_draw_one(
+            rows,
+            false,
+            null(),
+            0,
+            rows,
+            result.as_ptr(),
+            16,
+            result.as_mut_ptr(),
+            16
+        ));
+        assert!(!loom_picture_draw_into(
+            rows,
+            false,
+            null(),
+            0,
+            null(),
+            0,
+            result.as_mut_ptr(),
+            8
+        ));
+        let bgra = [5; 16];
+        assert!(loom_picture_draw_one(
+            rows,
+            false,
+            null(),
+            0,
+            rows,
+            bgra.as_ptr(),
+            16,
+            result.as_mut_ptr(),
+            16
+        ));
+        assert_eq!(result, [0; 16]);
+    }
 
     #[test]
     fn joined_picture_masks_preserve_fractional_edges_and_winding() {
@@ -1481,6 +1603,43 @@ extern "C" fn loom_picture_layer_image_color(
 ) -> bool {
     guard(false, || {
         crate::picture_layer::image_color(id, bitmap, frame, transform, flags, tint, clip)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_gradient(
+    id: u64,
+    transform: crate::picture_layer::Transform,
+    clip: crate::picture_layer::Corners,
+    line: crate::picture_layer::GradientLine,
+    rgba: *const f32,
+    components: usize,
+    places: *const f64,
+    stops: usize,
+) -> bool {
+    guard(false, || {
+        lend(readable_empty(rgba, components), components, |colors| {
+            lend(readable_empty(places, stops), stops, |places| {
+                colors.zip(places).is_some_and(|(colors, places)| {
+                    crate::picture_layer::gradient(id, transform, clip, line, colors, places)
+                })
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_path(
+    id: u64,
+    transform: crate::picture_layer::Transform,
+    style: crate::picture_layer::PathStyle,
+    program: *const f64,
+    count: usize,
+) -> bool {
+    guard(false, || {
+        lend(readable_empty(program, count), count, |program| {
+            program.is_some_and(|p| crate::picture_layer::path(id, transform, style, p))
+        })
     })
 }
 

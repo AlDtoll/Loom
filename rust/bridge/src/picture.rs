@@ -57,14 +57,9 @@ pub(crate) fn draw(
         || {
             let program = program?;
             let handles = handles?;
-            let owned: Vec<_> = handles
-                .iter()
-                .map(|&id| find::<PictureBitmap>(id))
-                .collect::<Option<_>>()?;
-            let images: Vec<_> = owned.iter().map(|image| image.image()).collect();
-            match destination {
+            with_images(handles, |images| match destination {
                 Destination::Empty(w, h) => {
-                    PictureBitmap::draw([w, h], opaque, program, &images, None).ok()
+                    PictureBitmap::draw([w, h], opaque, program, images, None).ok()
                 }
                 Destination::Clipped(id, bounds, mask) => {
                     let bitmap = find::<PictureBitmap>(id)?;
@@ -83,11 +78,57 @@ pub(crate) fn draw(
                         is_crisp: bounds.crisp,
                         mask,
                     };
-                    bitmap.painted(opaque, program, &images, &clip).ok()
+                    bitmap.painted(opaque, program, images, &clip).ok()
                 }
-            }
+            })?
         },
     )
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Rows {
+    pub width: usize,
+    pub height: usize,
+    pub stride: usize,
+}
+
+impl Rows {
+    pub(crate) fn holds(self, length: usize) -> bool {
+        PictureBitmap::byte_count([self.width, self.height]).is_ok()
+            && self.stride >= self.width * 4
+            && self.height.checked_mul(self.stride) == Some(length)
+    }
+
+    pub(crate) fn draw(
+        self,
+        opaque: bool,
+        program: &[f64],
+        images: &[loom_render::picture::PictureImage<'_>],
+        output: &mut [u8],
+    ) -> bool {
+        PictureBitmap::draw_into(
+            [self.width, self.height],
+            self.stride,
+            opaque,
+            program,
+            images,
+            output,
+        )
+        .is_ok()
+    }
+}
+
+pub(crate) fn with_images<T>(
+    ids: &[u64],
+    work: impl FnOnce(&[loom_render::picture::PictureImage<'_>]) -> T,
+) -> Option<T> {
+    let owners = ids
+        .iter()
+        .map(|&id| find::<PictureBitmap>(id))
+        .collect::<Option<Vec<_>>>()?;
+    let images: Vec<_> = owners.iter().map(|image| image.image()).collect();
+    Some(work(&images))
 }
 
 pub fn with_decoded_picture<T>(id: u64, read: impl FnOnce(&PictureBitmap) -> T) -> Option<T> {

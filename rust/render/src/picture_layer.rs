@@ -5,6 +5,7 @@ use crate::{
     picture::PictureBitmap,
 };
 use loom_pixels::{Area, Canvas, Look, Place, Round, round_coverage};
+pub use loom_pixels::{Cap, Element, Gradient, Join, Pen, Spread};
 
 #[derive(Clone, Copy)]
 pub struct CornerClip {
@@ -128,6 +129,59 @@ impl PictureLayer {
         };
         self.0
             .draw_image(&look, &area, &inverse, &inside, clip.as_ref());
+        Ok(())
+    }
+
+    pub fn draw_gradient(
+        &mut self,
+        gradient: &Gradient<'_>,
+        clip: CornerClip,
+        transform: Affine,
+    ) -> Result<(), Error> {
+        let f = Frame {
+            x: 0.,
+            y: 0.,
+            width: gradient.size[0],
+            height: gradient.size[1],
+        };
+        if !transform.is_finite() || !frame_ok(f) {
+            return Err(Error::Geometry);
+        }
+        let Some((inverse, unit)) = device_inverse(transform) else {
+            return Ok(());
+        };
+        let area = self.covered(transform.bounds(f));
+        self.0
+            .draw_gradient(gradient, &area, &inverse, &clip.round(unit)?);
+        Ok(())
+    }
+
+    pub fn draw_path(
+        &mut self,
+        elements: &[Element],
+        transform: Affine,
+        fill: [f32; 4],
+        even_odd: bool,
+        stroke: [f32; 4],
+        pen: &Pen,
+        kept: std::ops::Range<f64>,
+    ) -> Result<(), Error> {
+        if !transform.is_finite() {
+            return Err(Error::Geometry);
+        }
+        let t = transform;
+        let place = Place {
+            a: t.a,
+            b: t.b,
+            c: t.c,
+            d: t.d,
+            tx: t.tx,
+            ty: t.ty,
+        };
+        let unit = (t.a * t.d - t.b * t.c).abs().sqrt();
+        self.0.fill_path(elements, fill, even_odd, &place, unit);
+        self.0
+            .stroke_path(elements, stroke, pen, kept, &place, unit);
         Ok(())
     }
 

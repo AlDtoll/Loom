@@ -5,7 +5,7 @@ use loom_render::{
     Frame,
     geometry::Affine,
     picture::PictureBitmap,
-    picture_layer::{CornerClip, PictureLayer},
+    picture_layer::{Cap, CornerClip, Element, Gradient, Join, Pen, PictureLayer, Spread},
 };
 use std::sync::Mutex;
 
@@ -102,6 +102,120 @@ impl Pixel {
     fn channels(self) -> [f32; 4] {
         [self.blue, self.green, self.red, self.alpha]
     }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct GradientLine {
+    kind: u32,
+    start_x: f64,
+    start_y: f64,
+    end_x: f64,
+    end_y: f64,
+}
+
+pub(crate) fn gradient(
+    id: u64,
+    transform: Transform,
+    clip: Corners,
+    line: GradientLine,
+    colors: &[f32],
+    places: &[f64],
+) -> bool {
+    let (colors, rest) = colors.as_chunks::<4>();
+    if !rest.is_empty() {
+        return false;
+    }
+    change(id, |stack| {
+        let gradient = Gradient {
+            spread: match line.kind {
+                0 => Spread::Axial,
+                1 => Spread::Radial,
+                2 => Spread::Conic,
+                _ => return None,
+            },
+            size: [clip.frame.width, clip.frame.height],
+            start: [line.start_x, line.start_y],
+            end: [line.end_x, line.end_y],
+            colors,
+            places: Some(places),
+        };
+        stack
+            .last_mut()?
+            .draw_gradient(&gradient, clip.clip()?, transform.into())
+            .ok()
+    })
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct PathStyle {
+    fill: Pixel,
+    stroke: Pixel,
+    width: f64,
+    miter: f64,
+    start: f64,
+    end: f64,
+    cap: u32,
+    join: u32,
+    even_odd: bool,
+}
+
+fn elements(mut numbers: &[f64]) -> Option<Vec<Element>> {
+    fn point(numbers: &mut &[f64]) -> Option<[f64; 2]> {
+        let (pair, tail) = numbers.split_first_chunk::<2>()?;
+        *numbers = tail;
+        pair.iter().all(|n| n.is_finite()).then_some(*pair)
+    }
+    let mut path = Vec::new();
+    while let Some((&tag, rest)) = numbers.split_first() {
+        numbers = rest;
+        path.push(match tag {
+            0. => Element::Move(point(&mut numbers)?),
+            1. => Element::Line(point(&mut numbers)?),
+            2. => Element::Curve(
+                point(&mut numbers)?,
+                point(&mut numbers)?,
+                point(&mut numbers)?,
+            ),
+            3. => Element::Close,
+            _ => return None,
+        });
+    }
+    Some(path)
+}
+
+pub(crate) fn path(id: u64, transform: Transform, style: PathStyle, numbers: &[f64]) -> bool {
+    change(id, |stack| {
+        let pen = Pen {
+            width: style.width,
+            miter_limit: style.miter,
+            cap: match style.cap {
+                0 => Cap::Butt,
+                1 => Cap::Round,
+                2 => Cap::Square,
+                _ => return None,
+            },
+            join: match style.join {
+                0 => Join::Miter,
+                1 => Join::Round,
+                2 => Join::Bevel,
+                _ => return None,
+            },
+        };
+        stack
+            .last_mut()?
+            .draw_path(
+                &elements(numbers)?,
+                transform.into(),
+                style.fill.channels(),
+                style.even_odd,
+                style.stroke.channels(),
+                &pen,
+                style.start..style.end,
+            )
+            .ok()
+    })
 }
 
 pub(crate) fn fill(
