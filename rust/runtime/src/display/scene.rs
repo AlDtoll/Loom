@@ -1089,6 +1089,7 @@ impl Traversal<'_> {
             && !(empty(own) && self.watched.contains_key(&e))
         {
             if scope.stage.is_some()
+                && !empty(reach_clip)
                 && self.reaches_into(e, widened_clip(reach_clip, CULL_MARGIN), scope.origin)
             {
                 self.move_culled(e, scope, &mut into.wake, into.depth);
@@ -1223,7 +1224,9 @@ impl Traversal<'_> {
                 && inner.chosen.is_none_or(|chosen| self.holds(child, chosen))
                 && wide.is_none_or(|clip| self.reaches_into(child, clip, inner.origin))
             {
-                self.move_culled(child, inner, wake, depth + 1);
+                let mut quiet = None;
+                let child_wake = if clips || empty(inner.clip) { &mut quiet } else { &mut *wake };
+                self.move_culled(child, inner, child_wake, depth + 1);
             }
         }
         if scrolls {

@@ -259,6 +259,33 @@ fn constant_repeating_keyframes_apply_their_value_and_request_no_frames() {
     assert!(!scene.commands.iter().any(|c| matches!(c.step, Step::Group { effect: Effect::Opacity(v), .. } if (v - 0.5).abs() < 1e-6)));
 }
 
+#[test]
+fn culled_clipped_container_does_not_wake_forever_for_child_repeats() {
+    let mut page = repeaters(3);
+    let root = page.root();
+    let kids: Vec<u32> = page.layout.tree.children(root).to_vec();
+    let (clipper, holder, dot) = (kids[0], kids[1], kids[2]);
+    page.effects.remove(&clipper);
+    page.effects.remove(&holder);
+    page.effects.remove(&dot);
+    page.paints[clipper as usize].clips = true;
+    page.layout.tree.set_children(root, &[clipper]);
+    page.layout.tree.set_children(clipper, &[holder]);
+    page.layout.tree.set_children(holder, &[dot]);
+    page.layout.tree.put(clipper, Frame { x: 0., y: 120., width: 200., height: 40. });
+    page.layout.tree.put(holder, Frame { x: 0., y: 0., width: 200., height: 40. });
+    page.layout.tree.put(dot, Frame { x: 0., y: 0., width: 12., height: 12. });
+    let slide = Input::List(&[Input::Int(0), Input::Int(20)]);
+    animate(&mut page, holder, &[("x", slide), ("duration", Input::Double(1.0)), ("repeat", Input::Bool(true))]);
+    page.layout.tree.forget_reach(clipper);
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.), Size { width: 420., height: 100. }, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+    scene = Scene::default();
+    page.scene_at(Stage::at(0.), Size { width: 0., height: 0. }, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+}
+
 fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
     use crate::display::{Effects, keyframes::Keyframes, motion::Motions};
     use crate::values::{Arena, Values};
