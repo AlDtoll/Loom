@@ -672,14 +672,15 @@ fn intervals(pattern: &[f64]) -> Option<Vec<f64>> {
 
 impl PageLayout {
     pub fn scene(&mut self, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        self.stage_scene(None, viewport, grid, into, None, false)
+        self.stage_scene(None, viewport, grid, into, None, false, true)
     }
 
     pub fn scene_at(&mut self, stage: Stage, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        self.stage_scene(Some(stage), viewport, grid, into, None, false)
+        self.stage_scene(Some(stage), viewport, grid, into, None, false, true)
     }
 
-    pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool, track_exits: bool) -> bool {
         let rules = stage.map(|stage| [stage.reduces_motion, stage.is_tracking, stage.active]);
         let shown = Some((self.stamp(), viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
@@ -754,8 +755,12 @@ impl PageLayout {
             target.clone_from(&into.game);
             target.attach_physics(&into.simulations);
         }
-        let body = into.body();
-        into.exits.update(self, stage, viewport, grid, &into.commands[..body], &mut into.wake);
+        if track_exits {
+            let body = into.body();
+            into.exits.update(self, stage, viewport, grid, &into.commands[..body], &mut into.wake);
+        } else if into.exits.holds_items() {
+            into.exits.clear();
+        }
         self.movers.updates.end();
         self.movers.naps.close();
         into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });

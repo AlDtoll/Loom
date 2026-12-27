@@ -639,6 +639,14 @@ pub(crate) fn fingerprint_int(value: i64) -> u64 {
     hasher.finish()
 }
 
+#[inline]
+pub(crate) fn fingerprint_str(value: &str) -> u64 {
+    let mut hasher = WordHasher::default();
+    std::mem::discriminant(&Value::String(crate::model::StringId(0))).hash(&mut hasher);
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
 pub(crate) fn plain_text(values: Values<'_>, value: Value) -> Result<String> {
     let mut out = String::new();
     plain_text_into(values, value, &mut out)?;
@@ -860,7 +868,7 @@ impl PageLayout {
     }
 
     pub fn set_wallpaper(&mut self, wallpaper: HostWallpaper, phase: i64) {
-        if self.wallpaper != (wallpaper.clone(), phase) {
+        if self.wallpaper.0 != wallpaper || self.wallpaper.1 != phase {
             self.wallpaper = (wallpaper, phase);
             self.worn += 1;
         }

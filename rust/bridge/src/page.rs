@@ -566,14 +566,14 @@ fn wallpaper(value: Input<'_>) -> Option<(loom_runtime::display::HostWallpaper, 
     let &[kind, phase, rotation, intensity, width, height, colors] = list(value)? else {
         return None;
     };
+    let unit = |n| number(n).filter(|n| (0.0..=1.0).contains(n));
     let colors = list(colors)?
         .iter()
         .map(|&color| {
-            let parts = list(color)?
-                .iter()
-                .map(|&n| number(n).filter(|n| (0.0..=1.0).contains(n)))
-                .collect::<Option<Vec<_>>>()?;
-            parts.try_into().ok()
+            let &[r, g, b, a] = list(color)? else {
+                return None;
+            };
+            Some([unit(r)?, unit(g)?, unit(b)?, unit(a)?])
         })
         .collect::<Option<Vec<[f64; 4]>>>()?;
     let finite = |n| number(n).filter(|n| n.is_finite());
@@ -635,11 +635,10 @@ pub(crate) fn open_hosted(
                 let colors = colors
                     .iter()
                     .map(|&(name, color)| {
-                        let parts = list(color)?
-                            .iter()
-                            .map(|&n| number(n))
-                            .collect::<Option<Vec<_>>>()?;
-                        Some((name, parts.try_into().ok()?))
+                        let &[r, g, b, a] = list(color)? else {
+                            return None;
+                        };
+                        Some((name, [number(r)?, number(g)?, number(b)?, number(a)?]))
                     })
                     .collect::<Option<Vec<(&str, [f64; 4])>>>()?;
                 let (backdrop, phase) = wallpaper(backdrop)?;
@@ -656,25 +655,17 @@ pub(crate) fn open_hosted(
                     }),
                     ..Default::default()
                 };
-                let page = Page::open_scene_only_with_environment(
+                let page = Page::open_hosted_with_environment(
                     document,
                     access,
                     &initial,
                     &bindings,
                     library.environment().with_palette(colors).ok()?,
                     surface,
+                    edges,
+                    (backdrop, phase),
                     &mut metrics,
-                )
-                .and_then(|mut page| {
-                    page.set_native_loops();
-                    page.set_host_insets(edges).map_err(loom_runtime::session::OpenError::Runtime)?;
-                    if edges.is_some() || backdrop != loom_runtime::display::HostWallpaper::Plain {
-                        page.set_wallpaper(backdrop, phase);
-                        page.step(&[], &[], surface, &mut metrics)
-                            .map_err(loom_runtime::session::OpenError::Runtime)?;
-                    }
-                    Ok(page)
-                });
+                );
                 Some(page.map(|page| LivePage {
                     scrolls: ScrollPlaces::default(),
                     page,
@@ -1123,6 +1114,7 @@ fn perform(
         hosted.asker
     });
     live.page.set_scene_only(!matches!(output, Output::Display));
+    live.page.set_skip_exits(!matches!(output, Output::Display));
     let snap = live
         .page
         .step(events, scrolls, surface, &mut live.metrics)

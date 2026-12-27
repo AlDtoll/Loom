@@ -443,7 +443,7 @@ struct Turn<'a, 'd> {
     budget: Budget,
 }
 
-impl Turn<'_, '_> {
+impl<'a> Turn<'a, '_> {
     fn values(&self) -> Values<'_> {
         Values {
             constants: &self.doc.constants,
@@ -803,7 +803,10 @@ impl Turn<'_, '_> {
         }
         let node = *self.doc.tree.node(index).ok_or(Error::InvalidReference)?;
         let id = self.add(index, node.kind, parent, scope, None)?;
-        if self.keep_element(id, scope)? {
+        let former = self.former(&node, scope);
+        if let Some(former) = &former
+            && self.keep_element(id, former, scope)?
+        {
             return Ok(());
         }
         let saved = scope.len();
@@ -819,7 +822,7 @@ impl Turn<'_, '_> {
         } else {
             scope
         };
-        let built = self.build_body(id, node, locals, saved, depth);
+        let built = self.build_body(id, node, locals, saved, former, depth);
         if node.kind == 28 && (node.locals as usize) >= saved {
             locals.truncate(saved);
         }
@@ -832,6 +835,7 @@ impl Turn<'_, '_> {
         node: Node,
         locals: &mut Vec<Value>,
         saved_scope_len: usize,
+        mut former: Option<kept_elements::Former<'a>>,
         depth: usize,
     ) -> Result<()> {
         let start = self.state.properties.len() as u32;
@@ -845,7 +849,7 @@ impl Turn<'_, '_> {
             PropertyValue::Action(a) if p.key == 277 => Some(a),
             _ => None,
         });
-        for prop in props {
+        for (at, prop) in props.iter().enumerate() {
             self.state.reads.clear();
             self.budget.charge(1)?;
             let mut action = None;
@@ -853,7 +857,13 @@ impl Turn<'_, '_> {
             let value = match prop.value {
                 PropertyValue::Expression(_) if node.kind == 16 && prop.key == 40 => Value::Null,
                 PropertyValue::Constant(v) => v,
-                PropertyValue::Expression(expr) => self.eval(expr, locals)?,
+                PropertyValue::Expression(expr) => {
+                    let kept = former.as_mut().and_then(|old| self.keep_property(old, at, locals));
+                    match kept {
+                        Some(value) => value,
+                        None => self.eval(expr, locals)?,
+                    }
+                }
                 PropertyValue::Binding(slot) => {
                     binding = Some(slot);
                     self.state.reads.push(slot);
@@ -891,7 +901,7 @@ impl Turn<'_, '_> {
                 && props.len() == 1
                 && node.locals as usize == saved_scope_len
                 && prop.key == 39;
-            if !single_local && (node.kind == 28 || matches!(prop.key, 39 | 40 | 276 | 290)) {
+            if !single_local && kept_rows::is_strict(node.kind, prop.key) {
                 self.state.dependencies.require_rebuild(&self.state.reads);
             } else {
                 self.state.dependencies.add(
@@ -912,6 +922,7 @@ impl Turn<'_, '_> {
             start,
             count: props.len() as u32,
         };
+        self.enter(former, &locals);
         let children = node
             .children
             .slice(&self.doc.tree.children)

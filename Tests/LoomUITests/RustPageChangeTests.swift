@@ -68,11 +68,29 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(rustView.rustPage?.isLive, true)
             for target in [15, 150, 260, 42] {
                 let id = "m\(target)"
-                XCTAssertTrue(swiftView.reveal(id: id, animated: false, flash: false)); XCTAssertTrue(rustView.reveal(id: id, animated: false, flash: false)); flush(rustView)
+                LoomRustPage.isOn = false; XCTAssertTrue(swiftView.reveal(id: id, animated: false, flash: false))
+                LoomRustPage.isOn = true; XCTAssertTrue(rustView.reveal(id: id, animated: false, flash: false)); flush(rustView)
                 XCTAssertEqual(rustView.rect(of: try XCTUnwrap(rustView.element(id: id))).minY, swiftView.rect(of: try XCTUnwrap(swiftView.element(id: id))).minY, accuracy: 2.0, "target \(id) Y mismatch")
                 let rustFirst = try XCTUnwrap(rustView.rustPage?.firstVisibleRow())
                 XCTAssertEqual(rustFirst.place, swiftView.rect(of: try XCTUnwrap(swiftView.element(id: "m\(rustFirst.index + 1)"))).minY, accuracy: 2.0, "first visible row mismatch after reveal(\(id))")
             }
+        }
+    }
+
+    func testDeferredInitialLazySkipsStickyScanUntilWake() throws {
+        try withRustUI {
+            let src = "state rows = []\nScrollView(anchor: .bottom) { List(spacing: 4) { for item, i in rows key item.id { if i == 0 || item.day != rows[i - 1].day { Text(item.day).sticky() }; Text(item.body).padding(8).fillWidth().id(\"s\\(item.id)\") } } }"
+            let items = Value.list((0 ..< 120).map { .record(["id": .int($0), "day": .string("Day \($0 / 10)"), "body": .string("msg \($0)")]) })
+            let (view, window) = try makeHostedView(src, state: ["rows": items], size: CGSize(width: 300, height: 240))
+            defer { window.close() }
+            let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+            XCTAssertEqual(view.rustPage?.isLive, true); XCTAssertEqual(list.rowCount, 0); XCTAssertNil(list.stickyRows)
+            _ = view.runtime.applyListOps("rows", [.patch(key: .int(110), fields: ["body": .string("edited 110")], at: 110)])
+            view.updateNow(); flush(view)
+            XCTAssertEqual(list.rowCount, 0); XCTAssertNil(list.stickyRows)
+            XCTAssertTrue(view.reveal(id: "s45", animated: false, flash: false)); flush(view)
+            XCTAssertEqual(list.rowCount, 120); XCTAssertEqual(list.stickyRows?.count, 12)
+            XCTAssertEqual(try XCTUnwrap(view.element(id: "s45")).frame.height > 0, true)
         }
     }
 
@@ -129,6 +147,47 @@ final class RustPageChangeTests: XCTestCase {
                                                                           7, 2, 0, 0, 0, 1, 0, 0, 0, 97, 5, 0, 0, 0, 0, 1, 0, 0, 0, 98, 3, 0, 1, 0, 0, 0, 0, 0, 0])
         XCTAssertEqual(LoomRustPacket(.double(-0.0)).bytes, Array("LPI1".utf8) + [4, 0, 0, 0, 0, 0, 0, 0, 128])
         XCTAssertEqual(LoomRustPacket(.spans(LoomParsedSpans(plain: "hi"))).bytes, LoomRustPacket(.list([.record(["text": .string("hi")])])).bytes)
+        XCTAssertEqual(LoomRustPacket(value).bytes, LoomRustPacket.encodeFallback(value))
+        for size in [CGSize(width: 0, height: 0), CGSize(width: -0.0, height: 123.5), CGSize(width: 412.25, height: 9999.75)] {
+            XCTAssertEqual(LoomRustPacket.size(size), LoomRustPacket(.list([.double(Double(size.width)), .double(Double(size.height))])).bytes)
+        }
+    }
+
+    func testFastPacketMatchesFallbackOnShapesStringsDoublesAndSpans() {
+        let bridged = (NSString(string: "héllo 😀 world!") as String)
+        let strings = (0 ... 34).map { String(repeating: "x", count: $0) } + ["", "a", "é", "😀", bridged]
+        var cases: [Value] = strings.map { .string($0) }
+        for count in [0, 1, 2, 7, 8, 9, 15, 16, 17, 60] {
+            let doubles = (0 ..< count).map { Value.double(Double($0) * 0.125 - 1.0) }
+            cases.append(.list(doubles))
+            cases.append(.list(doubles + [.string("tail"), .null]))
+            cases.append(.list([.int(1)] + doubles))
+        }
+        for keyLen in [0, 1, 3, 4, 5, 11, 12, 13, 25] {
+            cases.append(.record([String(repeating: "k", count: keyLen): .null]))
+        }
+        let shared = LoomShape.of(["a", "b", "longKeyNameHere", "s", "w"])
+        let alt = LoomShape.of(["id", "z"])
+        let rows: [Value] = (0 ..< 24).map { i in
+            if i % 3 == 0 {
+                return .record(LoomRecord(shape: alt, values: [.int(i), .spans(LoomParsedSpans(plain: "span \(i)"))]))
+            }
+            return .record(LoomRecord(shape: shared, values: [
+                .string(strings[i % strings.count]),
+                .bool(i % 2 == 0),
+                .double(Double(i)),
+                .spans(LoomParsedSpans(plain: "msg \(i)")),
+                .list((0 ..< (i % 18)).map { .double(Double($0)) }),
+            ]))
+        }
+        cases.append(.list(rows))
+        let wide = LoomRecord(pairs: (0 ..< 80).map { ("field_\($0)", .int($0)) })
+        cases.append(.list([.record(wide), .record(wide)]))
+        for sent in cases {
+            let fast = LoomRustPacket(sent).bytes
+            let fallback = LoomRustPacket.encodeFallback(sent)
+            XCTAssertEqual(fast, fallback)
+        }
     }
 
     func testRandomValuesComeBackFromAPacket() {
@@ -148,7 +207,9 @@ final class RustPageChangeTests: XCTestCase {
         }
         for _ in 0 ..< 500 {
             let sent = value(0)
-            var reader = LoomRustReader(Array(LoomRustPacket(sent).bytes.dropFirst(4)))
+            let bytes = LoomRustPacket(sent).bytes
+            XCTAssertEqual(bytes, LoomRustPacket.encodeFallback(sent))
+            var reader = LoomRustReader(Array(bytes.dropFirst(4)))
             XCTAssertEqual(reader.value(), sent)
             XCTAssertTrue(reader.isAtEnd)
         }
