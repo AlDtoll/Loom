@@ -172,19 +172,18 @@ def compare():
                 sys.exit("Rust driver failed")
     print(f"{args.suite}: {rows} rows, {words} equal words",flush=True)
 
-def compare_page():
+def compare_page(fixture):
     import itertools
-    fixture = crate / "tests/fixtures/room.loom"
-    binary = out / "scene-page.loomb"
+    binary = out / f"scene-{fixture.stem}.loomb"
     expected = subprocess.check_output([swift,"page",fixture,binary]).splitlines()
     actual = subprocess.check_output([rust,"page",binary]).splitlines()
     for row,(a,b) in enumerate(itertools.zip_longest(expected,actual)):
         if a != b:
             for k,(x,y) in enumerate(itertools.zip_longest((a or b"").split(),(b or b"").split())):
                 if x != y:
-                    sys.exit(f"page row {row}, word {k}, Swift {x}, Rust {y}")
-            sys.exit(f"page row {row} differs")
-    print(f"page: {len(expected)} rows, {sum(len(x.split()) for x in expected)} equal words",flush=True)
+                    sys.exit(f"{fixture.stem} row {row}, word {k}, Swift {x}, Rust {y}")
+            sys.exit(f"{fixture.stem} row {row} differs")
+    print(f"{fixture.stem}: {len(expected)} rows, {sum(len(x.split()) for x in expected)} equal words",flush=True)
 
 def benchmark():
     mismatches = []
@@ -217,6 +216,7 @@ if not args.bench_only:
     if args.suite != "page":
         compare()
     if args.suite in ("all","page"):
-        compare_page()
+        for fixture in sorted((crate / "tests/fixtures").glob("*.loom")):
+            compare_page(fixture)
 if args.bench or args.bench_only:
     benchmark()
