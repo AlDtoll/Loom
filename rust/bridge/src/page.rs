@@ -1114,6 +1114,7 @@ fn perform(
         hosted.asker
     });
     live.page.set_scene_only(!matches!(output, Output::Display));
+    live.page.set_skip_exits(!matches!(output, Output::Display));
     let snap = live
         .page
         .step(events, scrolls, surface, &mut live.metrics)

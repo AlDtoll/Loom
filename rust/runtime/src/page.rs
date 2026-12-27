@@ -132,6 +132,7 @@ impl MediaTime {
 #[derive(Default)]
 struct OpenConfig {
     scene_only: bool,
+    skip_exits: bool,
     native_loops: bool,
     host_insets: Option<[f64; 2]>,
     wallpaper: Option<(crate::display::HostWallpaper, i64)>,
@@ -244,6 +245,7 @@ impl<'doc> Page<'doc> {
             surface,
             OpenConfig {
                 scene_only: true,
+                skip_exits: true,
                 native_loops: true,
                 host_insets,
                 wallpaper: Some(wallpaper),
@@ -310,6 +312,7 @@ impl<'doc> Page<'doc> {
         }
         let mut display = Display::default();
         display.scene_only = config.scene_only;
+        display.skip_exits = config.skip_exits;
         display.skip_field_labels = !session.document().tree.nodes.iter().any(|node| {
             matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
         });
@@ -356,6 +359,13 @@ impl<'doc> Page<'doc> {
 
     pub fn set_scene_only(&mut self, on: bool) {
         self.display.scene_only = on;
+    }
+
+    pub fn set_skip_exits(&mut self, on: bool) {
+        self.display.skip_exits = on;
+        if on && let Some(scene) = self.display.drawing_mut() {
+            scene.exits.clear();
+        }
     }
 
     pub fn ensure_display(&mut self) -> Result<()> {
