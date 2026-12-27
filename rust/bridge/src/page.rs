@@ -159,6 +159,19 @@ impl Hosted {
         Some(answer)
     }
 
+    fn title(&mut self, title: &str, size: f32) -> Option<f64> {
+        let mut request = f64::INFINITY.to_le_bytes().to_vec();
+        request.extend(1i64.to_le_bytes());
+        request.extend(host::title(title, size)?);
+        if let Some(known) = self.texts.get(&request) {
+            return Some(known.size.width);
+        }
+        let [width, height] = self.sizes(host::TEXT, request.clone())?;
+        self.charge(request.len());
+        self.texts.insert(request, TextAnswer { size: Size { width, height }, reusable: true });
+        Some(width)
+    }
+
     fn picture(&mut self, instance: u32, session: &Session<'_>) -> Option<Size> {
         let request = host::element(session, instance)?;
         if let Some(known) = self.pictures.get(&request) {
@@ -305,6 +318,10 @@ impl Measurements {
 }
 
 impl TextHost for Measurements {
+    fn segment_width(&mut self, title: &str, size: f32) -> Option<f64> {
+        self.hosted.as_mut()?.title(title, size)
+    }
+
     fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
         self.measure(item, width, None)
     }

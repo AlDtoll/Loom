@@ -97,6 +97,21 @@ pub(crate) fn element_into(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8
     Some(())
 }
 
+pub(crate) fn title(title: &str, size: f32) -> Option<Vec<u8>> {
+    let mut w = Writer(Vec::with_capacity(64));
+    w.byte(3)?;
+    w.count(3)?;
+    for (key, text) in [(0u16, title), (26, "medium")] {
+        w.put(&key.to_le_bytes())?;
+        w.byte(5)?;
+        w.string(text)?;
+    }
+    w.put(&25u16.to_le_bytes())?;
+    w.byte(4)?;
+    w.floats(&[size.into()])?;
+    Some(w.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +204,19 @@ mod tests {
         assert_eq!(REFUSED.load(Ordering::Relaxed), 1);
         assert!(!answer(u64::MAX, Some(b"")));
         assert!(ANSWERS.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_width_of_segments_comes_from_the_width_of_their_titles() {
+        let hex = "4c4f4f4d040004000141014201430000000000021a0003410006030501050205031e000300e000020000000001000100000700";
+        let document: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(1, native));
+        assert_eq!(page.state, crate::DONE);
+        let width = crate::with_page_snapshot(page.id, |s| {
+            let at = s.session.instances().iter().position(|i| i.kind == 0x1a).unwrap();
+            s.layout.layout.tree.n(s.layout.element(at).unwrap()).frame.width
+        });
+        assert_eq!(width, Some(3. * (40. + 16.) + 8.));
+        assert!(crate::free(page.id));
     }
 }
