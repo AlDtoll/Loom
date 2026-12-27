@@ -1125,7 +1125,7 @@ def main() -> int:
 
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    modcache = Path("/tmp/loom-modcache")
+    modcache = out / "modules"
     modcache.mkdir(parents=True, exist_ok=True)
 
     crate = Path(__file__).resolve().parent
