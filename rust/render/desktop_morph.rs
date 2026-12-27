@@ -52,14 +52,11 @@ impl Run {
         let mut result = Vec::new();
         for &bytes in &self.ranges {
             let piece = self.block.piece(bytes, false)?;
-            let Some(pass) = piece.lines(&self.lines).next().transpose()? else {
+            let Some(source) = piece.first_line() else {
                 continue;
             };
-            let line = self
-                .lines
-                .iter()
-                .position(|l| l.baseline == pass.baseline)
-                .ok_or(Error::Index)?;
+            let line = source as usize;
+            let pass = self.lines.get(line).ok_or(Error::Index)?;
             let extent =
                 text::loom_text_extent(id, line as u32, bytes.start, bytes.start + bytes.count);
             let x = f64::from(pass.x) + f64::from(extent.left);
@@ -187,7 +184,6 @@ impl Labels {
         if let (Some(old), Some(timing)) = (&source, sample)
             && !old.ranges.is_empty()
             && !target.ranges.is_empty()
-            && old.ranges.len() + target.ranges.len() <= 600
         {
             self.draw(old, &target, timing, output)?;
         } else {
@@ -206,16 +202,7 @@ impl Labels {
         timing: TextMorph,
         output: &mut TextOutput<'_>,
     ) -> Result<(), Error> {
-        let a = old.glyphs()?;
-        let b = new.glyphs()?;
-        let hits = loom_render::text_pairs::pairs(
-            &old.value,
-            &Run::bytes(&a),
-            &new.value,
-            &Run::bytes(&b),
-        );
         let lines = old.lines.len().max(new.lines.len());
-        let mut taken = vec![false; b.len()];
         let dx = new.frame.x - old.frame.x;
         let dy = new.frame.y - old.frame.y;
         let (sx, sy) = if dx.abs() <= new.frame.width.max(old.frame.width)
@@ -225,6 +212,33 @@ impl Labels {
         } else {
             (dx, dy)
         };
+        if old.block.truncated || new.block.truncated || old.ranges.len() + new.ranges.len() > 600 {
+            for (run, entering) in [(old, false), (new, true)] {
+                for (index, mut line) in run.lines.iter().copied().enumerate() {
+                    let pose = timing.band(entering, index, lines);
+                    if pose.opacity <= 0. {
+                        continue;
+                    }
+                    if !entering {
+                        line.x += sx as f32;
+                        line.baseline += sy as f32;
+                    }
+                    line.baseline += pose.y as f32;
+                    line.opacity *= pose.opacity as f32;
+                    output.line(line)?;
+                }
+            }
+            return Ok(());
+        }
+        let a = old.glyphs()?;
+        let b = new.glyphs()?;
+        let hits = loom_render::text_pairs::pairs(
+            &old.value,
+            &Run::bytes(&a),
+            &new.value,
+            &Run::bytes(&b),
+        );
+        let mut taken = vec![false; b.len()];
         for (g, hit) in a.iter().zip(&hits) {
             if hit.is_none() {
                 let pose = timing.pose(false, g.line, lines);

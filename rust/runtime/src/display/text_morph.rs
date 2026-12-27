@@ -50,6 +50,27 @@ impl TextMorph {
         Curve::named("easeOut", self.duration(), 0.).progress(self.elapsed)
     }
 
+    pub fn band(self, entering: bool, line: usize, lines: usize) -> GlyphPose {
+        let step = if lines > 1 {
+            (0.3 / (lines - 1) as f64).min(0.03)
+        } else {
+            0.
+        };
+        let delay = line as f64 * step + if entering { 0.1 } else { 0. };
+        let duration = if entering { 0.22 } else { 0.14 };
+        let travel = Self::ease(duration, delay).progress(self.elapsed);
+        let fade = Curve::named("easeOut", duration, delay).progress(self.elapsed);
+        GlyphPose {
+            y: if entering {
+                3. - 3. * travel
+            } else {
+                -3. * travel
+            },
+            scale: 1.,
+            opacity: if entering { fade } else { 1. - fade },
+        }
+    }
+
     pub fn pose(self, entering: bool, line: usize, lines: usize) -> GlyphPose {
         let fades = self.duration().max(0.32);
         let step = if lines > 1 {
@@ -163,6 +184,19 @@ mod tests {
         assert!(labels.tick(Stage::at(1.33)));
         assert!(labels.active.is_empty());
         assert!(!labels.tick(Stage::at(2.)));
+    }
+
+    #[test]
+    fn text_morph_bands_keep_their_scale_and_stagger() {
+        let sample = TextMorph {
+            start: 0.,
+            elapsed: 0.12,
+            curve: None,
+        };
+        assert_eq!(sample.band(false, 0, 2).scale, 1.);
+        assert!(sample.band(false, 0, 2).opacity > 0.);
+        assert!(sample.band(true, 0, 2).opacity > 0.);
+        assert_eq!(sample.band(true, 1, 2).opacity, 0.);
     }
 
     #[test]

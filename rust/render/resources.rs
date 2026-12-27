@@ -45,6 +45,7 @@ mod blocks;
 pub use blocks::TextBlocks;
 
 pub struct ShapedText {
+    pub(super) truncated: bool,
     rows: usize,
     handle: u32,
     owner: PhantomData<Rc<()>>,
@@ -120,6 +121,7 @@ impl ShapedText {
         Ok(Self {
             handle,
             rows: rows.len(),
+            truncated: rows.iter().any(|row| row.cut.is_some()),
             owner: PhantomData,
         })
     }
@@ -149,6 +151,10 @@ impl ShapedText {
 }
 
 impl TextPiece {
+    pub(super) fn first_line(&self) -> Option<u32> {
+        (self.passes > 0).then(|| text::loom_text_pass(self.handle, 0).line)
+    }
+
     pub fn lines(
         &self,
         source: &[super::TextLine],
