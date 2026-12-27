@@ -70,6 +70,30 @@ pub(super) fn control(session: &mut Session<'_>, op: &str, input: Input<'_>) -> 
         return Err("missing target".into());
     };
     let index = instance(session, id)?;
+    if op == "move" {
+        let to = match args.get(1) {
+            Some(Input::Int(n)) => u32::try_from(*n).ok(),
+            Some(Input::Double(n)) if n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(n) => Some(*n as u32),
+            _ => None,
+        }.ok_or("invalid move index")?;
+        let mut row = index;
+        while let Some(parent) = session.instances()[row as usize].parent {
+            let owner = &session.instances()[parent as usize];
+            if owner.kind == 16
+                && let Some(from) = session.instances()[row as usize].row_index
+                && owner.properties.slice(session.properties()).ok_or("move properties")?
+                    .iter().any(|p| p.key == 114 && p.action.is_some())
+            {
+                if from == to {
+                    return session.step(&[]).map_err(|e| format!("move #{id}: {e:?}"));
+                }
+                return session.step(&[Event::Move { instance: parent, from, to }])
+                    .map_err(|e| format!("move #{id}: {e:?}"));
+            }
+            row = parent;
+        }
+        return Err(format!("missing reorderable row #{id}"));
+    }
     if op == "focus" {
         let blurred = [Input::Bool(false), Input::Bool(false), Input::Bool(true)];
         let focused = [Input::Bool(true), Input::Bool(true), Input::Bool(true)];

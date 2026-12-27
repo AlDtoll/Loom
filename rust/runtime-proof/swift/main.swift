@@ -210,6 +210,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                         args += [.double(x), .double(y), .double(frame.minX + x), .double(frame.minY + y), .list([])]
                     }
                     (event, arguments) = (op, .list(args))
+                case "move": (event, arguments) = (op, .list(positional + (named["to"].map { [$0] } ?? [])))
                 case "type", "menu", "focus", "select": (event, arguments) = (op, .list(positional))
                 default: event = op
                 }
