@@ -255,7 +255,8 @@ impl PageLayout {
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), [0.0; 4]);
             let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2] };
-            self.compose(self.root(), scope, grid, into);
+            let root = self.root();
+            Traversal::Layout(self).compose(root, scope, grid, into);
         }
         true
     }
@@ -276,6 +277,44 @@ impl PageLayout {
         let turned = Affine::moved(-center[0], -center[1]).then(Affine::turned(pose.rotation.to_radians()));
         let scaled = turned.then(Affine::scaled(all * across, all * down));
         Some(scaled.then(Affine::moved(center[0] + pose.offset[0], center[1] + pose.offset[1])))
+    }
+
+    pub fn display_scene(&self, display: &super::Display, into: &mut Scene) -> bool {
+        let Some((size, grid)) = display.surface() else { return false };
+        into.clear();
+        into.shown = None;
+        if self.root() != NIL {
+            let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
+            let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.; 2] };
+            Traversal::Displayed(self).compose(self.root(), scope, grid, into);
+        }
+        into.is_complete() && display.is_complete()
+    }
+}
+
+enum Traversal<'a> {
+    Layout(&'a mut PageLayout),
+    Displayed(&'a PageLayout),
+}
+
+impl std::ops::Deref for Traversal<'_> {
+    type Target = PageLayout;
+    fn deref(&self) -> &PageLayout {
+        match self { Self::Layout(page) => page, Self::Displayed(page) => page }
+    }
+}
+
+impl Traversal<'_> {
+    fn reaches_into(&mut self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
+        match self {
+            Self::Layout(page) => page.reaches_into(e, clip, origin),
+            Self::Displayed(page) => {
+                if !page.layout.tree.n(e).has(crate::layout::tree::bit::REACHED) { return true }
+                let [left, top, right, bottom] = page.reaches[e as usize].map(f64::from);
+                let [x, y] = [clip.x - origin[0], clip.y - origin[1]];
+                !(right < x || bottom < y || left > x + clip.width || top > y + clip.height)
+            }
+        }
     }
 
     fn compose(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
@@ -399,6 +438,9 @@ impl PageLayout {
         }
     }
 
+}
+
+impl PageLayout {
     pub(crate) fn clips_children(&self, e: u32, kind: Kind) -> bool {
         let clips = self.paints[e as usize].clips
             || matches!(kind, Kind::Scroll | Kind::HScroll | Kind::InfiniteProgress);

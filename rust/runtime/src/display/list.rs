@@ -109,6 +109,10 @@ impl Display {
         &self.ops[first..end]
     }
 
+    pub fn surface(&self) -> Option<(Size, Grid)> {
+        self.shown.map(|(_, size, grid)| (size, grid))
+    }
+
     pub fn is_complete(&self) -> bool {
         !self.overflow
     }

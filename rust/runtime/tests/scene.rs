@@ -181,3 +181,17 @@ fn a_moving_mask_is_reported_and_a_name_without_a_mask_is_not() {
     let [(element, _)] = page.scene.missing[..] else { panic!("one mask") };
     assert!(page.scene.commands.iter().any(|c| c.element == element && matches!(c.step, Step::Fill { .. })));
 }
+
+#[test]
+fn a_presented_display_replays_the_same_effect_tree() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    let mut display = loom_runtime::display::Display::default();
+    page.layout.display(VIEWPORT, Grid::default(), &mut display);
+    let mut replay = Scene::default();
+    assert!(page.layout.display_scene(&display, &mut replay));
+    assert_eq!(replay.commands, page.scene.commands);
+    assert_eq!(replay.stops, page.scene.stops);
+    assert_eq!(replay.gradients, page.scene.gradients);
+    assert_eq!(replay.dashes, page.scene.dashes);
+}
