@@ -386,18 +386,18 @@ fn intervals(pattern: &[f64]) -> Option<Vec<f64>> {
 
 impl PageLayout {
     pub fn scene(&mut self, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        self.stage_scene(None, viewport, grid, into)
+        self.stage_scene(None, viewport, grid, into, None, false)
     }
 
     pub fn scene_at(&mut self, stage: Stage, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
-        self.stage_scene(Some(stage), viewport, grid, into)
+        self.stage_scene(Some(stage), viewport, grid, into, None, false)
     }
 
-    fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene) -> bool {
+    pub(super) fn stage_scene(&mut self, stage: Option<Stage>, viewport: Size, grid: Grid, into: &mut Scene, entrance_wake: Option<Option<f64>>, flights: bool) -> bool {
         let rules = stage.map(|stage| [stage.reduces_motion, stage.is_tracking]);
         let shown = Some((self.stamp(), viewport, grid, rules));
         let now = stage.map_or(f64::NEG_INFINITY, |stage| stage.time);
-        if into.shown == shown && (now < into.due || now == into.drawn) {
+        if !flights && into.shown == shown && (now < into.due || now == into.drawn) {
             into.wake = into.wake.map(|wake| wake + into.drawn - now);
             into.drawn = now;
             return false;
@@ -405,7 +405,11 @@ impl PageLayout {
         into.clear();
         self.movers.time = stage.map(|stage| stage.time);
         self.movers.is_calm = stage.is_some_and(|stage| stage.reduces_motion);
-        self.begin_entrances(stage, viewport, grid, &mut into.wake);
+        if let Some(wake) = entrance_wake {
+            into.wake = wake;
+        } else {
+            self.begin_entrances(stage, viewport, grid, &mut into.wake);
+        }
         if stage.is_some() {
             self.begin_motion([viewport.width, viewport.height]);
         }
@@ -513,6 +517,7 @@ impl PageLayout {
             line_width: None,
             phase: None,
             shadow_opacity: None,
+            rect_mask: None,
         }
     }
 
@@ -702,6 +707,10 @@ impl Traversal<'_> {
             clip = all_source();
         }
         let shell = self.shell(e, kind, &paint, effects, shown.map(|shown| shown.radii), frame);
+        if let Some(mask) = shown.and_then(|shown| shown.rect_mask) {
+            let region = Frame { x: frame.x + mask.x, y: frame.y + mask.y, ..mask };
+            pen.open(Effect::Clip(Shell { frame: region, radii: [0.; 4], smooth: false }));
+        }
         let mut stencil = None;
         if !transparent {
             stencil = self.open_effects(e, &paint, effects, shell, entrance, &mut pen);

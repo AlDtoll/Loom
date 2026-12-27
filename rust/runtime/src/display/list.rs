@@ -97,6 +97,7 @@ pub struct Display {
     pub(crate) flights: Vec<super::FlightGroup>,
     pub layers: Vec<DisplayLayer>,
     pub ops: Vec<Op>,
+    drawing: Option<Box<super::Scene>>,
     above: Vec<[f64; 2]>,
     order: Vec<u32>,
     overflow: bool,
@@ -104,6 +105,10 @@ pub struct Display {
 }
 
 impl Display {
+    pub fn drawing(&self) -> Option<&super::Scene> {
+        self.drawing.as_deref()
+    }
+
     pub fn ops(&self, layer: usize) -> &[Op] {
         let first = self.layers[layer].ops as usize;
         let end = self.layers.get(layer + 1).map_or(self.ops.len(), |next| next.ops as usize);
@@ -115,7 +120,7 @@ impl Display {
     }
 
     pub fn is_complete(&self) -> bool {
-        !self.overflow
+        !self.overflow && self.drawing.as_ref().is_none_or(|scene| scene.is_complete())
     }
 }
 
@@ -217,17 +222,27 @@ impl PageLayout {
     }
 
     pub fn display_at(&mut self, stage: super::Stage, viewport: Size, grid: Grid, into: &mut Display) -> bool {
+        let mut drawing = into.drawing.take();
+        let mut entrance_wake = None;
         self.matching.begin(stage, viewport, grid);
-        self.begin_entrances(Some(stage), viewport, grid, &mut None);
-        if self.has_entrances() || !into.flights.is_empty() {
+        self.begin_entrances(Some(stage), viewport, grid, &mut entrance_wake);
+        let flights = self.has_entrances() || !into.flights.is_empty();
+        if flights {
             into.shown = None;
         }
-        let changed = self.display(viewport, grid, into);
+        let flat = self.display(viewport, grid, into);
         self.matching.end();
-        changed
+        if self.effects.is_empty() {
+            return flat || drawing.is_some();
+        }
+        let scene = drawing.get_or_insert_with(Default::default);
+        let changed = self.stage_scene(Some(stage), viewport, grid, scene, Some(entrance_wake), flights);
+        into.drawing = drawing;
+        changed || flat
     }
 
     pub fn display(&mut self, viewport: Size, grid: Grid, into: &mut Display) -> bool {
+        into.drawing = None;
         let shown = Some((self.stamp(), viewport, grid));
         if into.shown == shown {
             return false;

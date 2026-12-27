@@ -87,15 +87,23 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
 
 impl Presenter {
     fn collect(&mut self, s: Snapshot<'_, '_>, scale: f64) -> Option<Tree> {
-        if !s.layout.display_scene(s.display, &mut self.scene) {
+        let scene = if let Some(scene) = s.display.drawing() {
+            scene
+        } else if s.layout.display_scene(s.display, &mut self.scene) {
+            &self.scene
+        } else {
+            self.reason = "Incomplete display scene".into();
+            return None;
+        };
+        if !scene.is_complete() {
             self.reason = "Incomplete display scene".into();
             return None;
         }
-        if self.scene.guarded {
+        if scene.guarded {
             self.reason = "Scene requires capture protection".into();
             return None;
         }
-        if let Some((element, properties)) = self.scene.missing.first() {
+        if let Some((element, properties)) = scene.missing.first() {
             self.reason = format!("Missing display operands {properties:#x} at element {element}");
             return None;
         }
@@ -108,11 +116,11 @@ impl Presenter {
         };
         let mut tree = Tree::default();
         tree.nodes.push((0, Node::default()));
-        let mut groups = vec![(self.scene.commands.len(), 0usize)];
+        let mut groups = vec![(scene.commands.len(), 0usize)];
         let mut occurrences = HashMap::new();
         let mut stencil_starts = HashMap::new();
         let page = PagePaint::new(s.session);
-        for (i, cmd) in self.scene.commands.iter().enumerate() {
+        for (i, cmd) in scene.commands.iter().enumerate() {
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
@@ -224,7 +232,7 @@ impl Presenter {
                             } else if let Some(loom_runtime::display::MaskOperand::Image {
                                 name,
                                 ..
-                            }) = self.scene.masks.get(operand as usize)
+                            }) = scene.masks.get(operand as usize)
                             {
                                 style.kind = 18;
                                 style.rect(bounds);

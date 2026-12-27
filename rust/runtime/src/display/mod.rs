@@ -17,6 +17,7 @@ mod element_transition;
 pub(crate) use element_transition::Entrances;
 pub use element_transition::Departure;
 mod keyframes;
+mod rect_mask;
 mod list;
 mod motion;
 mod mask;

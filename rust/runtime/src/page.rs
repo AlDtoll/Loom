@@ -216,7 +216,7 @@ impl<'doc> Page<'doc> {
         }
         Ok(Snapshot {
             session_id: self.session_id,
-            moves_on: self.layout.is_moving() || self.layout.has_entrances(),
+            moves_on: self.layout.is_moving() || self.layout.has_entrances() || self.display.drawing().is_some_and(|s| s.wake.is_some()),
             pager_turns: &self.pager_turns,
             resources: self.resources,
             revision: self.revision,
@@ -470,6 +470,7 @@ impl<'doc> Page<'doc> {
         self.session.step(events)?;
         self.pager_turns.clear();
         let mut changed = prior != self.session.revision()
+            || self.display.drawing().is_some_and(|s| s.wake.is_some_and(|delay| surface.now >= self.surface.now + delay))
             || self.layout.is_moving()
             || self.layout.has_entrances() && self.surface.now != surface.now
             || Surface {

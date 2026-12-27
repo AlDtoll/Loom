@@ -10,6 +10,15 @@ pub(super) fn submit(
     effects: bool,
     solid_clip: Option<super::Frame>,
 ) -> Result<(), Error> {
+    if let Some(scene) = frame.display.drawing() {
+        let (size, _) = frame.display.surface().ok_or(Error::Surface)?;
+        let viewport = super::Frame { width: size.width, height: size.height, ..Default::default() };
+        let drawing = loom_render::scene_drawing::SceneDrawing::new(scene, viewport)?;
+        let mut batch = Batch::new(drawing.list(), effects);
+        batch.runtime = Some(drawing.frame(frame));
+        batch.scene_content = true;
+        return batch.submit();
+    }
     let display = frame.display;
     if let Some(clip) = solid_clip {
         super::solids(
@@ -57,6 +66,12 @@ fn plain_layers(
     parent: Option<Affine>,
 ) -> Result<(), Error> {
     let display = frame.display;
+    if batch.scene_content && batch.runtime.is_some_and(|root| std::ptr::eq(root.display, display)) {
+        for (offset, layer) in range.slice(&display.layers).ok_or(Error::Index)?.iter().enumerate() {
+            draw(batch, frame, layer, display.ops(range.start as usize + offset), parent_alpha, parent)?;
+        }
+        return Ok(());
+    }
     let layout = frame.resources.layout();
     let pose = |layer: &DisplayLayer| {
         layout.map_or_else(Pose::default, |l| {
