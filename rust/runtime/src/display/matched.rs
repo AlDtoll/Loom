@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 struct Travel {
     from: Frame,
+    radii: Option<[f64; 4]>,
     began: f64,
     curve: Curve,
 }
@@ -16,6 +17,7 @@ struct Travel {
 pub(crate) struct Matches {
     ids: Map<u32, Arc<str>>,
     shown: Map<u32, Frame>,
+    radii: Map<u32, [f64; 4]>,
     left: MatchedViews,
     leaving: Vec<u32>,
     taken: Vec<(u32, u32)>,
@@ -62,6 +64,9 @@ impl Matches {
         if !self.sampled.is_empty() {
             self.sampled.remove(&e);
         }
+        if shown.is_none() && !self.radii.is_empty() {
+            self.radii.remove(&e);
+        }
     }
 
     pub fn begin(&mut self, stage: Stage, size: Size, grid: Grid) {
@@ -72,6 +77,7 @@ impl Matches {
                 .is_none_or(|(old, g, t)| old != size || g != grid || t > stage.time)
         {
             self.shown.clear();
+            self.radii.clear();
             self.left.clear();
             self.leaving.clear();
             self.moving.clear();
@@ -89,7 +95,11 @@ impl Matches {
     }
 
     pub fn end(&mut self) {
-        self.leaving.clear();
+        for e in self.leaving.drain(..) {
+            if !self.shown.contains_key(&e) {
+                self.radii.remove(&e);
+            }
+        }
         self.left.clear();
     }
     pub fn taker(&self, e: u32) -> Option<u32> {
@@ -101,10 +111,19 @@ impl Matches {
     pub fn named(&self, e: u32) -> bool {
         self.clock.is_some() && self.ids.contains_key(&e)
     }
-    pub fn note(&mut self, e: u32, frame: Frame) {
+    pub fn note(&mut self, e: u32, frame: Frame, radii: [f64; 4]) {
         if self.named(e) {
             self.shown.insert(e, frame);
+            self.radii.insert(e, radii);
         }
+    }
+    pub fn arriving_radii(&self, e: u32, rest: [f64; 4]) -> Option<[f64; 4]> {
+        self.sampled.get(&e)?;
+        let (_, _, now) = self.clock?;
+        let travel = self.moving.get(&e)?;
+        let from = travel.radii?;
+        let progress = travel.curve.progress(now - travel.began);
+        Some(std::array::from_fn(|i| from[i] + (rest[i] - from[i]) * progress))
     }
     pub fn watches(&self) -> bool {
         self.clock.is_some() && !self.ids.is_empty()
@@ -122,7 +141,7 @@ impl Matches {
         self.sampled.get(&e).copied()
     }
 
-    pub fn sample(&mut self, e: u32, frame: Frame, curve: Option<Curve>) -> bool {
+    pub fn sample(&mut self, e: u32, origin: [f64; 2], frame: Frame, curve: Option<Curve>) -> bool {
         let Some((_, _, now)) = self.clock else {
             return false;
         };
@@ -133,9 +152,12 @@ impl Matches {
             && let Some(old) = self.left.take(id, |_| false)
         {
             arrives = true;
+            let mut radii = None;
             let left = &self.left;
             if let Some(at) = self.leaving.iter().position(|&old| left.is_taken(u64::from(old))) {
-                self.taken.push((self.leaving.swap_remove(at), e));
+                let old = self.leaving.swap_remove(at);
+                radii = self.radii.remove(&old);
+                self.taken.push((old, e));
             }
             let r = old.frame;
             let from = Frame {
@@ -144,11 +166,12 @@ impl Matches {
                 width: r.size.width,
                 height: r.size.height,
             };
-            if frame != from {
+            if frame != from || radii.is_some() {
                 self.moving.insert(
                     e,
                     Travel {
-                        from,
+                        from: Frame { x: from.x - origin[0], y: from.y - origin[1], ..from },
+                        radii,
                         curve,
                         began: now,
                     },
@@ -165,8 +188,8 @@ impl Matches {
                 let progress = t.curve.progress(elapsed);
                 let blend = |a: f64, b: f64| a + (b - a) * progress;
                 shown = Frame {
-                    x: blend(t.from.x, frame.x),
-                    y: blend(t.from.y, frame.y),
+                    x: blend(origin[0] + t.from.x, frame.x),
+                    y: blend(origin[1] + t.from.y, frame.y),
                     width: blend(t.from.width, frame.width),
                     height: blend(t.from.height, frame.height),
                 };
@@ -191,6 +214,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_arriving_view_moves_with_the_row_that_holds_it() {
+        let mut matched = Matches::default();
+        let size = Size { width: 400., height: 200. };
+        let place = Frame { x: 20., y: 10., width: 36., height: 36. };
+        let curve = Some(Curve::named("linear", 1., 0.));
+        matched.begin(Stage::at(0.), size, Grid::default());
+        matched.name(1, "pill");
+        matched.sample(1, [20., 10.], place, curve);
+        matched.end();
+        matched.forget(1);
+        matched.name(2, "pill");
+        for (row, left) in [(60., 20.), (100., 60.)] {
+            matched.begin(Stage::at(1.), size, Grid::default());
+            matched.sample(2, [row, 10.], Frame { x: row, ..place }, curve);
+            assert_eq!(matched.arriving_frame(2), Some(Frame { x: left, ..place }));
+            matched.end();
+        }
+    }
+
+    #[test]
+    fn a_replacement_in_the_same_place_departs_from_the_corners_left() {
+        let mut matched = Matches::default();
+        let size = Size { width: 400., height: 200. };
+        let place = Frame { x: 20., y: 10., width: 36., height: 36. };
+        let curve = Some(Curve::named("linear", 1., 0.));
+        matched.begin(Stage::at(0.), size, Grid::default());
+        matched.name(1, "pill");
+        matched.sample(1, [0.; 2], place, curve);
+        matched.note(1, place, [18.; 4]);
+        matched.end();
+        assert_eq!(matched.arriving_radii(1, [18.; 4]), None);
+        matched.forget(1);
+        matched.name(1, "pill");
+        for (time, radius) in [(1., 18.), (1.5, 14.)] {
+            matched.begin(Stage::at(time), size, Grid::default());
+            matched.sample(1, [0.; 2], place, curve);
+            assert_eq!(matched.arriving_radii(1, [10.; 4]), Some([radius; 4]));
+            matched.note(1, place, [radius; 4]);
+            matched.end();
+        }
+        matched.begin(Stage::at(2.), size, Grid::default());
+        matched.sample(1, [0.; 2], place, curve);
+        assert_eq!(matched.arriving_radii(1, [10.; 4]), None);
+    }
+
+    #[test]
     fn interrupted_replacement_departs_from_the_visible_frame() {
         let mut matched = Matches::default();
         let size = Size {
@@ -211,18 +280,18 @@ mod tests {
         let curve = Some(Curve::named("linear", 1., 0.));
         matched.begin(Stage::at(0.), size, Grid::default());
         matched.name(1, "pill");
-        matched.sample(1, start, curve);
+        matched.sample(1, [0.; 2], start, curve);
         matched.end();
         matched.forget(1);
         matched.name(2, "pill");
         matched.begin(Stage::at(1.), size, Grid::default());
-        matched.sample(2, end, curve);
+        matched.sample(2, [0.; 2], end, curve);
         let bounds = |m: &Matches, e, f| m.transform(e).unwrap().bounds(f);
         assert_eq!(bounds(&matched, 2, end), start);
         matched.end();
         assert!(matched.taker(1) == Some(2) && matched.taker(2).is_none());
         matched.begin(Stage::at(1.5), size, Grid::default());
-        matched.sample(2, end, curve);
+        matched.sample(2, [0.; 2], end, curve);
         let middle = bounds(&matched, 2, end);
         assert_eq!(
             middle,
@@ -235,11 +304,11 @@ mod tests {
         assert_eq!(matched.arriving_frame(2), Some(middle));
         assert!(matched.taker(1).is_none());
         matched.name(2, "bar");
-        matched.sample(2, end, curve);
+        matched.sample(2, [0.; 2], end, curve);
         assert_eq!(bounds(&matched, 2, end), middle);
         matched.forget(2);
         matched.name(3, "bar");
-        matched.sample(3, start, curve);
+        matched.sample(3, [0.; 2], start, curve);
         assert_eq!(bounds(&matched, 3, start), middle);
         matched.end();
         matched.begin(Stage::at(3.), size, Grid::default());
@@ -257,19 +326,19 @@ mod tests {
         let mut matched = Matches::default();
         matched.begin(Stage::at(0.), size, Grid::default());
         matched.name(1, "pill");
-        matched.sample(1, left, curve);
+        matched.sample(1, [0.; 2], left, curve);
         matched.end();
         matched.forget(1);
         matched.name(2, "pill");
         for (time, x, width) in [(1., 20., 40.), (1.5, 40., 20.)] {
             matched.begin(Stage::at(time), size, Grid::default());
-            matched.sample(2, empty, curve);
+            matched.sample(2, [0.; 2], empty, curve);
             assert_eq!(matched.arriving_frame(2), Some(Frame { x, width, ..left }));
             assert_eq!(matched.transform(2).unwrap().bounds(empty).x, x);
             matched.end();
         }
         matched.begin(Stage::at(2.), size, Grid::default());
-        matched.sample(2, empty, curve);
+        matched.sample(2, [0.; 2], empty, curve);
         assert!(matched.arriving_frame(2).is_none());
     }
 }
