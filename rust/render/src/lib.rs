@@ -33,4 +33,4 @@ pub mod scene_pictures;
 
 mod scene_masks;
 pub mod scene_content;
-mod scene_strokes;
+pub mod scene_strokes;

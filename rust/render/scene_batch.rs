@@ -8,7 +8,7 @@ use loom_render::{
     Kind,
     drawing::{
         self, BackdropFilter, Cap, Effect, GlassStyle, GradientShape, Join, MaskKind, MaskOperand,
-        Mixing, PathData, Replicas, Scene, Shell, Step, Stroke,
+        Mixing, Replicas, Scene, Shell, Step, Stroke,
     },
 };
 use loom_render::{
@@ -84,6 +84,7 @@ struct Painter<'a> {
     fields: FieldLabels,
     border: BorderDrawing,
     outlines: StrokeOutlines,
+    anchors: loom_render::scene_strokes::AnchoredPaths,
 }
 
 struct Trace {
@@ -114,6 +115,7 @@ pub(super) fn page(
         fields: FieldLabels::read(scene, frame.display)?,
         border: BorderDrawing::default(),
         outlines: StrokeOutlines::default(),
+        anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
     };
     let canvas = Canvas {
         t,
@@ -191,7 +193,7 @@ fn join(join: Join) -> u32 {
 }
 
 fn parsed(data: &str) -> Option<Trace> {
-    let path = PathData::parse(data.as_bytes())?;
+    let path = loom_render::scene_strokes::path_prefix(data)?;
     let points: Vec<f32> = path
         .points
         .iter()
@@ -1074,6 +1076,7 @@ impl Painter<'_> {
                 let Some(trace) = parsed(data) else {
                     return Ok(());
                 };
+                let frame = self.anchors.frame(at, frame);
                 self.path(batch, canvas, frame, fits, fill, even_odd, stroke, &trace)
             }
             Step::Content(op) => {

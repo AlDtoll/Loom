@@ -243,3 +243,47 @@ impl PathAnchors {
         step
     }
 }
+
+#[derive(Default)]
+pub struct AnchoredPaths(Vec<(usize, Frame)>);
+
+impl AnchoredPaths {
+    pub fn new(
+        scene: &loom_runtime::display::Scene,
+        frame: crate::runtime::RuntimeFrame<'_>,
+    ) -> Self {
+        use loom_runtime::display::Step;
+        let mut adjusted = Self::default();
+        if scene.paths.is_empty() {
+            return adjusted;
+        }
+        let layout = frame.resources.layout();
+        let mut anchors = PathAnchors::default();
+        for (at, item) in scene.commands.iter().enumerate() {
+            if let Step::Path { frame: placed, .. } = anchors.place(at, item, layout, frame.display)
+                && let Step::Path {
+                    frame: original, ..
+                } = item.step
+                && placed != original
+            {
+                adjusted.0.push((at, placed));
+            }
+        }
+        adjusted
+    }
+
+    pub fn frame(&self, at: usize, original: Frame) -> Frame {
+        self.0
+            .binary_search_by_key(&at, |(index, _)| *index)
+            .map_or(original, |index| self.0[index].1)
+    }
+}
+
+pub fn path_prefix(data: &str) -> Option<loom_vectors::path::Path> {
+    if data.len() > loom_vectors::path::MAX_BYTES {
+        return None;
+    }
+    let mut parsed = loom_vectors::path::Path::default();
+    let _ = loom_vectors::path::read(data.as_bytes(), [0.; 2], usize::MAX, &mut parsed);
+    Some(parsed)
+}
