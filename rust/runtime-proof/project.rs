@@ -787,6 +787,7 @@ impl Report {
             page.layout.right_to_left = *rtl;
             page.row_keep = Some(4.0);
             page.theme = Theme::standard(*dark);
+            if capture.is_some() { page.theme = page.theme.with_desktop_defaults(); }
             let mut session = None;
             let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
