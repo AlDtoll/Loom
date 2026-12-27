@@ -49,6 +49,7 @@ pub struct Stroke {
 pub enum Effect {
     Transform(Affine),
     Project { matrix: u32, anchor: [f64; 2] },
+    AlphaFilter(u32),
     Replicate { copies: super::Replicas, frame: Frame },
     Mix(Mixing),
     Opacity(f64),
@@ -82,6 +83,7 @@ pub struct Command {
 pub struct Scene {
     pub commands: Vec<Command>,
     pub masks: Vec<MaskOperand>,
+    pub filters: Vec<super::Morphology>,
     pub matrices: Vec<loom_motion::transforms::Matrix>,
     pub paths: Vec<Arc<str>>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
@@ -118,6 +120,7 @@ impl Scene {
         self.paths.clear();
         self.glass.clear();
         self.masks.clear();
+        self.filters.clear();
         self.matrices.clear();
         self.gradients.clear();
         self.stops.clear();
@@ -702,6 +705,11 @@ impl PageLayout {
             if color[3] > 0.0 {
                 pen.open(Effect::Shadow { offset: shadow.offset, radius: shadow.radius, color });
             }
+        }
+        if let Some(filter) = effects.morphology {
+            let index = pen.into.filters.len() as u32;
+            pen.into.filters.push(filter);
+            pen.open(Effect::AlphaFilter(index));
         }
         let mask_operand = effects.mask.as_ref()?;
         let kind = mask_operand.kind();

@@ -184,6 +184,7 @@ pub struct Effects {
     pub anchor: Option<Anchor>,
     pub backdrop: Option<BackdropFilter>,
     pub replicas: Option<Replicas>,
+    pub morphology: Option<super::Morphology>,
     pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
@@ -830,8 +831,24 @@ impl Effects {
                 | key::MATCHED_GEOMETRY
                 | key::SPEED
                 | key::TIME_OFFSET
-                | key::BEGIN_TIME
-                | key::ALPHA_MORPHOLOGY => found.missing = prop.key,
+                | key::BEGIN_TIME => found.missing = prop.key,
+                key::ALPHA_MORPHOLOGY if matches!(prop.value, Value::Record(_)) => {
+                    let limit = limits.morphology.min(limits.blur);
+                    let number = |key| -> Result<Option<f64>> { Ok(fields.find(key)?.and_then(|v| values.double(v))) };
+                    let finite = |n: Option<f64>, fallback| n.filter(|x| x.is_finite()).unwrap_or(fallback);
+                    let threshold = if let Some(raw) = number("threshold")? {
+                        let cutoff = finite(Some(raw), 0.5).clamp(0., 1.);
+                        let width = finite(number("softness")?, 1./255.).clamp(1./255., 1.);
+                        Some([1./width, 0.5-cutoff/width])
+                    } else { None };
+                    let ink = fields.input("color")?.text().map_or(Ink::NONE, |s| theme.ink(s, true));
+                    found.morphology = Some(super::Morphology {
+                        radius: finite(number("radius")?, 0.).clamp(-limit, limit),
+                        blur: finite(number("blur")?, 0.).clamp(0., limit),
+                        threshold, invert: values.truth(fields.find("invert")?.unwrap_or(Value::Null))?,
+                        tint: theme.color(ink, "white"),
+                    });
+                }
                 _ => {}
             }
         }
@@ -862,6 +879,6 @@ impl Effects {
     }
 
     pub(crate) fn spread(&self) -> f64 {
-        60.0 + 3.0 * self.blur
+        60.0 + 3.0 * self.blur + self.morphology.map_or(0., |m| m.radius.abs() + 3. * m.blur)
     }
 }

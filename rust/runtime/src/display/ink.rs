@@ -112,6 +112,10 @@ impl InkPlan {
                     };
                     damage = damage.map(|rect| inverse.bounds(rect));
                 }
+                Effect::AlphaFilter(filter) => {
+                    scene.filters.get(filter as usize).ok_or(Error::InvalidReference)?;
+                    damage = None;
+                }
                 Effect::Project { matrix, .. } => {
                     scene.matrices.get(matrix as usize).ok_or(Error::InvalidReference)?;
                     damage = None;

@@ -390,3 +390,26 @@ fn chart_selection_follows_ranges_series_ids_and_boolean_lists() {
     page.draw(VIEWPORT);
     assert_eq!(state(&page).1.visible,[false,false]);
 }
+
+#[test]
+fn alpha_filters_apply_signed_morphology_and_threshold_before_tint() {
+    use loom_runtime::display::AlphaFilter::*;
+    use loom_runtime::page::{Page as LivePage, Surface};
+    let bytes = hex_bytes(include_str!("fixtures/surface-alpha.txt"));
+    for (trust,limit) in [(Trust::Untrusted,8.), (Trust::App,64.)] {
+        let surface=Surface {viewport:VIEWPORT,..Surface::default()};
+        let mut page=LivePage::open_bytes(&bytes,trust,&[],&[],surface,&mut Cells).unwrap();
+        let snap=page.snapshot().unwrap();
+        let mut scene=Scene::default();
+        assert!(snap.layout.display_scene(snap.display,&mut scene));
+        assert_eq!(scene.filters[0].filters().collect::<Vec<_>>(),[
+            Morphology(-limit),Blur(limit),Matrix{gain:2.,bias:0.,rgb:[0.;3]},Clamp,
+            Matrix{gain:-1.,bias:1.,rgb:[1.,0.,0.]},
+        ]);
+        let edit=Input::Record(&[("threshold",Input::Double(f64::NAN)),("radius",Input::Double(f64::INFINITY))]);
+        let next=page.step(&[Event::Set(SlotId(0),edit)],&[],surface,&mut Cells).unwrap();
+        assert!(next.layout.display_scene(next.display,&mut scene));
+        assert_eq!(scene.filters[0].radius,0.);
+        assert_eq!(scene.filters[0].threshold,Some([255.,-127.]));
+    }
+}

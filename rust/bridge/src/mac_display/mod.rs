@@ -188,6 +188,10 @@ impl Presenter {
                             self.reason = format!("Unsupported {kind} at element {}", cmd.element);
                             return None;
                         }
+                        Effect::AlphaFilter(_) => {
+                            self.reason = format!("Unsupported alpha filter at element {}", cmd.element);
+                            return None;
+                        }
                         Effect::Mix(mode) => {
                             self.reason =
                                 format!("Unsupported {mode:?} blend at element {}", cmd.element);

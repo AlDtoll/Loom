@@ -1,3 +1,5 @@
+mod morphology;
+pub use morphology::{AlphaFilter, Morphology};
 mod ink;
 pub use ink::{InkPlan, InkStep};
 pub use effects::{BackdropFilter, Replicas};
