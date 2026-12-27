@@ -421,6 +421,7 @@ public final class Images {
         return file.map { mediaFolder.appendingPathComponent($0) }
     }
 
+    @_spi(PixelProof) public var unboundMedia: ((String) -> Void)?
     @_spi(PixelProof) public var supplementalMedia: ((String, CGSize) -> HostPicture?)?
     public var host: ((String, CGSize) -> HostPicture?)?
     private(set) var hostMode = "fill"

@@ -21,6 +21,7 @@ fn main() -> Result<(), String> {
         .filter(|s| [1, 2].contains(s))
         .ok_or("invalid scale")?;
     let background = std::env::var_os("LOOM_PROOF_WHITE_HOST").map(|_| 0xffffffff);
+    let audit = std::env::var("LOOM_PROOF_SLOT_AUDIT").as_deref() == Ok("1");
     let mut window = None;
     let mut page = NativePage::default();
     let _fonts = Capture::open(1., 1., scale as f32).map_err(|e| format!("open: {e:?}"))?;
@@ -43,7 +44,15 @@ fn main() -> Result<(), String> {
                 viewport = Some(size);
             }
             let capture = window.as_mut().ok_or("no capture surface")?;
-            let scene = page.proof_scene(snapshot).map_err(|cause| format!("frame {step}: {cause}"))?;
+            let scene = page.proof_scene_with_slots(snapshot, |name| {
+                if !audit || name.starts_with("lottie:") || name.len() > 4096 {
+                    return Err(format!("hosted slot {name}"));
+                }
+                out.write_all(b"SLT1")
+                    .and_then(|_| out.write_all(&(name.len() as u32).to_le_bytes()))
+                    .and_then(|_| out.write_all(name.as_bytes()))
+                    .map_err(|e| e.to_string())
+            }).map_err(|cause| format!("frame {step}: {cause}"))?;
             let picture = match capture
                 .render(scene.revision(), scene.frame())
                 .map_err(|e| {

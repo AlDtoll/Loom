@@ -9,6 +9,7 @@ import struct
 import subprocess
 import tempfile
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -82,12 +83,33 @@ def read(stream, count, side, step):
     return data
 
 
+def frame_header(stream, side, step):
+    absent = Counter()
+    total = 0
+    magic = read(stream, 4, side, step)
+    while magic == b"SLT1":
+        length, = struct.unpack("<I", read(stream, 4, side, step))
+        total += length + 8
+        if not 0 < length <= 4096 or total > 4 << 20:
+            raise ValueError(f"{side} slot manifest exceeds limit at step {step}")
+        absent[read(stream, length, side, step).decode()] += 1
+        magic = read(stream, 4, side, step)
+    return absent, struct.unpack("<4sIIII", magic + read(stream, 16, side, step))
+
+
 def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
     varied = 0
+    unbound = set()
     for step in range(steps):
         frames = []
         for side, stream in (("Swift", left), ("Rust", right)):
-            magic, index, factor, width, height = struct.unpack("<4sIIII", read(stream, 20, side, step))
+            absent, (magic, index, factor, width, height) = frame_header(stream, side, step)
+            if side == "Swift":
+                expected = absent
+            elif expected != absent:
+                name = next(iter((expected - absent) or (absent - expected)))
+                raise ValueError(f"hosted slot {name} at step {step}: Swift unbound {expected[name]}, Rust unbound {absent[name]}")
+            unbound.update(absent)
             if magic != signature or index != step or factor != scale:
                 raise ValueError(f"{side} frame header at step {step}")
             if not (0 < width <= 8192 and 0 < height <= 8192 and width * height <= 16777216):
@@ -117,7 +139,10 @@ def compare(left, right, steps, scale, sizes, signature=b"LPX1"):
         varied += not solid
     if left.read(1) or right.read(1):
         raise ValueError("extra pixel frames")
-    return dict(status="equal", steps=steps, nonuniformFrames=varied)
+    result = dict(status="equal", steps=steps, nonuniformFrames=varied)
+    if unbound:
+        result["unboundMedia"] = sorted(unbound)
+    return result
 
 
 @functools.lru_cache(maxsize=1)
@@ -159,7 +184,8 @@ def page(row, swift, rust, timeout, corpus):
         return dict(result, error=str(exc))
     directory = corpus / "projection" / bundle.name
     profile = corpus / "telegram/profile"
-    env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1", LOOM_CAPTURE_RETAIN_RESOURCES="1")
+    env = dict(os.environ, TZ="UTC", LC_ALL="C", SWIFT_DETERMINISTIC_HASHING="1")
+    env["LOOM_PROOF_SLOT_AUDIT"] = "1"
     if profile.parent in Path(row["page"]).parents or "/Devkit/desktop/fixtures/" in row["page"]:
         env["LOOM_PROOF_PROFILE"] = str(profile)
         env["LOOM_PROOF_STRINGS"] = str(directory.parent / "strings")

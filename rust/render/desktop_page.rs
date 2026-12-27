@@ -92,7 +92,7 @@ impl NativePage {
         slots: &mut Vec<(u32, super::Picture)>,
         pictures: &mut resources::NamedPictures,
         snapshot: &Snapshot<'_, '_>,
-        strict: bool,
+        mut missing: impl FnMut(&str) -> Result<(), String>,
         bound: impl Fn(&str) -> bool,
     ) -> Result<(), String> {
         use loom_render::{geometry::Affine, placement::Placement, runtime::Size};
@@ -128,9 +128,7 @@ impl NativePage {
                 snapshot.seconds,
             );
             if image.id == 0 {
-                if strict {
-                    return Err(format!("hosted slot {}", slot.source));
-                }
+                missing(&slot.source)?;
                 continue;
             }
             pictures.retain_host_image(image);
@@ -191,7 +189,7 @@ impl NativePage {
         self.prepare_resources(snapshot, false)
             .map_err(|(_, error)| error)?;
         let visible = protection::snapshot(snapshot, self.public.as_ref());
-        Self::prepare_slots(&mut self.slots, &mut self.pictures, &visible, false, bound)
+        Self::prepare_slots(&mut self.slots, &mut self.pictures, &visible, |_| Ok(()), bound)
             .map_err(|_| Error::Resource)
     }
 
@@ -199,12 +197,20 @@ impl NativePage {
         &'a mut self,
         snapshot: &Snapshot<'a, '_>,
     ) -> Result<PageScene<'a>, String> {
+        self.proof_scene_with_slots(snapshot, |name| Err(format!("hosted slot {name}")))
+    }
+
+    pub fn proof_scene_with_slots<'a>(
+        &'a mut self,
+        snapshot: &Snapshot<'a, '_>,
+        missing: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<PageScene<'a>, String> {
         self.prepare_resources(snapshot, true)
             .map_err(|(kind, error)| format!("{kind}: {error:?}"))?;
         if self.public.is_some() {
             return Err("protected capture".into());
         }
-        Self::prepare_slots(&mut self.slots, &mut self.pictures, snapshot, true, |_| false)?;
+        Self::prepare_slots(&mut self.slots, &mut self.pictures, snapshot, missing, |_| false)?;
         Ok(self.resources.scene(
             snapshot,
             Prepared {
