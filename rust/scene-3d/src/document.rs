@@ -73,6 +73,12 @@ impl<'a> Record<'a> {
         self.get(name)
             .map_or(fallback, |v| self.vector_value(v, fallback))
     }
+    fn camera_vector(self, value: Value) -> Option<V> {
+        let Value::List(range) = value else { return None };
+        let [x, y, z] = self.values.list(range).ok()? else { return None };
+        let point = [x, y, z].map(|&v| self.number(Some(v), f32::NAN));
+        point.iter().all(|v| v.is_finite()).then_some(point)
+    }
     fn vector_value(self, value: Value, fallback: V) -> V {
         if let Some(n) = self.values.double(value).filter(|v| v.is_finite()) {
             return [scalar(n, 0.); 3];
@@ -724,17 +730,25 @@ impl DocumentScene {
             d.camera.follow = None;
         }
         let rig = &mut d.camera.rig;
-        rig.dead_zone = camera.vector("deadZone", [0.; 3]).map(f32::abs);
-        rig.look_ahead = if camera.list("lookAhead").is_some() {
-            camera.vector("lookAhead", [0.; 3])
-        } else {
-            [camera.float("lookAhead", 0.).clamp(0., 10.); 3]
-        };
+        let vector = |name| camera.get(name).and_then(|v| camera.camera_vector(v));
+        let dead_zone = vector("deadZone");
+        let look_ahead = vector("lookAhead").or_else(|| {
+            let n = camera.values.double(camera.get("lookAhead")?)?;
+            n.is_finite().then(|| [n.clamp(0., 10.) as f32; 3])
+        });
+        let bounds = camera.list("bounds").and_then(|pair| {
+            let [a, b] = pair else { return None };
+            let a = camera.camera_vector(*a)?;
+            let b = camera.camera_vector(*b)?;
+            Some(([0, 1, 2].map(|i| a[i].min(b[i])), [0, 1, 2].map(|i| a[i].max(b[i]))))
+        });
+        (rig.bounds_min, rig.bounds_max) = bounds.unzip();
+        rig.dead_zone = dead_zone.unwrap_or_default().map(f32::abs);
+        rig.look_ahead = look_ahead.unwrap_or_default();
         rig.look_ahead_smoothing = camera.float("lookAheadSmoothing", 0.3).clamp(0., 5.);
         rig.shake_amplitude = [camera.float("shake", 0.25).clamp(0., 100.); 3];
         rig.shake_decay = camera.float("shakeDecay", 1.6).clamp(0.01, 20.);
-        d.camera.rigged =
-            follow && (camera.get("deadZone").is_some() || camera.get("lookAhead").is_some());
+        d.camera.rigged = follow && (dead_zone.is_some() || look_ahead.is_some() || bounds.is_some());
         d.ascii = r.ascii_style();
         let cfg = &mut d.config;
         cfg.ascii = d.ascii.is_some();

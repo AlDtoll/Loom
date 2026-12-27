@@ -1075,3 +1075,25 @@ fn scene_motion_queries_return_swept_hits_contacts_and_fixed_time() {
     assert!(matches!(scene.world_query(values, "g3d.body", ball),
         Some(GameAnswer::Body(b)) if b.velocity[0] > 1.));
 }
+
+#[test]
+fn compiled_follow_camera_constrains_its_target_to_reversed_bounds() {
+    let bytes = compile(r#"
+Scene3D(camera: .follow("ball", offset: [0, 5, 7], bounds: [[8, 0, 8], [-8, 0, -8]])) {
+    Mesh(.sphere).size(0.8).position([0, 1, 0]).id("ball")
+}.frame(width: 128, height: 128)
+"#);
+    let session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [128.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(frame.picture.view.eye, [0., 5., 7.]);
+    assert_eq!(scene.driver.camera.rig.bounds_min, Some([-8., 0., -8.]));
+    assert_eq!(scene.driver.camera.rig.bounds_max, Some([8., 0., 8.]));
+}
