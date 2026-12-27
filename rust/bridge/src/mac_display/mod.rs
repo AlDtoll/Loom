@@ -2,6 +2,7 @@ mod border;
 use crate::{LoomBridgeAnswer, find, keep, with_page_snapshot};
 use loom_render::page_paint::PagePaint;
 use loom_runtime::display::{AlphaFilter, Effect, Mixing, Op, Scene, Shell, Step};
+use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{Frame, Value};
 use loom_runtime::page::Snapshot;
 use std::{collections::HashMap, sync::Mutex};
@@ -335,6 +336,16 @@ impl Presenter {
                     node.pixels = Some(image.clone());
                 }
                 Step::Fill { shell, color } => {
+                    if item.kind == Kind::TextField as u8
+                        && color == s.layout.theme.token("surface")
+                        && shell.radii == [6.; 4]
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Control { kind: Kind::TextField, frame } if frame == shell.frame)
+                        })
+                    {
+                        continue;
+                    }
                     style.kind = 1;
                     style.shell(shell);
                     style.color = color;
