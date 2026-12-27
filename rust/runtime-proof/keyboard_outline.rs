@@ -63,13 +63,16 @@ impl KeyboardOutline {
                 if input.text(name) != Ok("key") {
                     return Ok(false);
                 }
+                let focus = self.index(session);
+                if page_answers && focus.is_none() {
+                    return Ok(false);
+                }
                 let key = input.text(key)?;
                 let shift = input.record(modifiers)?.iter().any(|&(name, value)| {
                     name == "shift"
                         && matches!(input.nodes[value].item, Item::Scalar(Input::Bool(true)))
                 });
-                let focus = self.index(session);
-                if page_answers && (focus.is_none() || matches!(key, "tab" | "escape")) {
+                if page_answers && matches!(key, "tab" | "escape") {
                     return Ok(false);
                 }
                 self.controls

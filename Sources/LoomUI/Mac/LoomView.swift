@@ -1713,6 +1713,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if !updating, tokens.isStale(in: runtime) {
             applyTheme(LoomThemeRequest(tokenBase ?? appliedTheme))
         }
+        #if DEBUG
+        if LoomRustPage.isOn, rustPage?.hasFailed != true { renderer.restRows(true, in: runtime.root) }
+        #endif
         let first = !committed
         let wasUpdating = updating
         defer { if !wasUpdating, !scrollRequests.isEmpty { performScrollRequests() } }
@@ -1943,6 +1946,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         page.sync(reason, swift: swift)
     }
     #endif
+
+    func drawForItself(_ element: Element) {
+        if renderer.wake(element) { renderer.render(runtime.root, removed: [], animation: 0) }
+    }
+
+    func restRows(_ on: Bool) {
+        guard renderer.restingRows.isOn != on else { return }
+        renderer.restRows(on, in: runtime.root)
+        if !on { renderer.render(runtime.root, removed: [], animation: 0) }
+    }
 
     private func updateContextInk(_ ink: LoomContextInk.DisplayList, force: Bool) {
         let first = !committed

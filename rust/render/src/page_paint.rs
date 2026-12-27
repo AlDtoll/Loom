@@ -263,7 +263,8 @@ impl<'a> PagePaint<'a> {
                 }
                 match command.step {
                     crate::drawing::Step::Group { effect, end } => match effect {
-                        crate::drawing::Effect::Transform(t) => {
+                        crate::drawing::Effect::Transform(_) | crate::drawing::Effect::Project { .. } => {
+                            let Some(t) = drawing.flat_turn(effect) else { continue };
                             stack.push((end as usize, transform, opacity));
                             let next = crate::geometry::Affine {
                                 a: t.a,

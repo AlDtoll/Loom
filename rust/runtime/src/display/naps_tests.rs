@@ -9,6 +9,7 @@ use crate::model::{Frame, Trust};
 use crate::session::{Event, Input, Session};
 
 const PAGE: &str = include_str!("../../tests/fixtures/scene-naps.txt");
+const LENT: &str = include_str!("../../tests/fixtures/scene-naps-lent.txt");
 const FRAME: f64 = 1.0 / 60.0;
 
 struct Lines;
@@ -283,6 +284,46 @@ fn culled_clipped_container_does_not_wake_forever_for_child_repeats() {
     assert_eq!(scene.wake, None);
     scene = Scene::default();
     page.scene_at(Stage::at(0.), Size { width: 0., height: 0. }, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+}
+
+#[test]
+fn offscreen_clipped_container_visited_for_spread_does_not_wake_for_child_repeats() {
+    use crate::display::{Effects, effects::Shadow, theme::Ink};
+
+    let mut page = repeaters(3);
+    let root = page.root();
+    let kids: Vec<u32> = page.layout.tree.children(root).to_vec();
+    let (clipper, holder, dot) = (kids[0], kids[1], kids[2]);
+    page.effects.remove(&clipper);
+    page.effects.remove(&holder);
+    page.effects.remove(&dot);
+    page.paints[clipper as usize].clips = true;
+    page.effects.insert(
+        clipper,
+        Effects {
+            shadow: Some(Shadow {
+                ink: Ink::NONE,
+                radius: 20.,
+                opacity: 0.5,
+                offset: [0., 0.],
+                follows_content: false,
+            }),
+            ..Default::default()
+        }
+        .into(),
+    );
+    page.layout.tree.set_children(root, &[clipper]);
+    page.layout.tree.set_children(clipper, &[holder]);
+    page.layout.tree.set_children(holder, &[dot]);
+    page.layout.tree.put(clipper, Frame { x: 0., y: 120., width: 200., height: 40. });
+    page.layout.tree.put(holder, Frame { x: 0., y: 0., width: 200., height: 40. });
+    page.layout.tree.put(dot, Frame { x: 0., y: 0., width: 12., height: 12. });
+    let slide = Input::List(&[Input::Int(0), Input::Int(20)]);
+    animate(&mut page, holder, &[("x", slide), ("duration", Input::Double(1.0)), ("repeat", Input::Bool(true))]);
+    page.layout.tree.forget_reach(clipper);
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.), Size { width: 420., height: 100. }, Grid::default(), &mut scene);
     assert_eq!(scene.wake, None);
 }
 
@@ -765,5 +806,22 @@ fn a_change_of_direction_or_an_animated_update_reaches_rows_that_just_left() {
             assert!(pair.quiet() > 0);
             pair.go(Act::Wheel(0, -by));
         }
+    }
+}
+
+#[test]
+fn a_row_that_falls_asleep_as_a_borrowed_curve_ends_draws_like_one_that_never_sleeps() {
+    let bytes = bytes(LENT);
+    let mut pair = Pair::open(&bytes);
+    let lent = |shown: &Shown<'_>| shown.page.movers.motions.values().filter(|motion| motion.lent).count();
+    for turn in 0..6 {
+        pair.go(Act::Do("paint"));
+        for _ in 0..30 {
+            pair.go(Act::Wheel(0, 1.0));
+        }
+        assert!(lent(&pair.skips) > 0 && lent(&pair.never) == 0, "{turn}");
+        assert!(pair.skips.page.movers.naps.skipped > 0, "{turn}");
+        pair.go(Act::Wheel(0, if turn % 2 == 0 { 120.0 } else { -200.0 }));
+        pair.rest(3);
     }
 }

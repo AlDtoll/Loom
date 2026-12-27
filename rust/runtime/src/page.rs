@@ -438,6 +438,11 @@ impl<'doc> Page<'doc> {
                     tap,
                 )?;
                 let mut changed = interaction.view.row_dirty || before != session.revision();
+                for input in inputs {
+                    if let crate::controls::batch::Input::Hover { point, .. } = input.event {
+                        changed |= self.layout.point_at(Some([point.x, point.y]));
+                    }
+                }
                 for &change in changes {
                     changed |= matches!(change, Change::Focus(_));
                     if let Change::RowSwipe(gesture) = change {

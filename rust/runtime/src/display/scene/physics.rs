@@ -267,6 +267,8 @@ struct Simulation {
     heard: events::Heard,
     was_awake: bool,
     last_tick: f64,
+    shown_alpha: f32,
+    started: bool,
 }
 
 struct Member {
@@ -319,6 +321,9 @@ impl Simulations {
                 sim.step();
             }
             sim.step_softs(elapsed);
+            sim.show();
+        } else if sim.started && !sim.config.paused {
+            sim.show();
         }
     }
 
@@ -337,7 +342,7 @@ impl Simulations {
         let start = position * sim.config.scale;
         let Some(member) = sim.members.get_mut(&id) else {
             let index = sim.add(id, item, position, angle)?;
-            return Some(sim.world.interpolated_transform(index, sim.clock.alpha()));
+            return Some(sim.world.interpolated_transform(index, sim.shown_alpha));
         };
         let index = member.id;
         member.drawn = true;
@@ -367,7 +372,7 @@ impl Simulations {
             sim.world.set_transform(index, position, sim.world.angle(index));
             sim.wake_softs();
         }
-        Some(sim.world.interpolated_transform(index, sim.clock.alpha()))
+        Some(sim.world.interpolated_transform(index, sim.shown_alpha))
     }
 
     pub(super) fn place_soft(
@@ -412,9 +417,12 @@ impl Simulations {
             for soft in &mut sim.softs {
                 soft.drawn = false;
             }
-            moving |= !sim.config.paused
-                && sim.config.time_scale > 0.
+            let active = !sim.config.paused
                 && (sim.world.awake_body_count() > 0 || sim.softs_move() || sim.heard.keeps_time());
+            if active {
+                sim.started = true;
+            }
+            moving |= active && sim.config.time_scale > 0.;
             true
         });
         self.order.retain(|id| self.worlds.contains_key(id));
@@ -437,6 +445,12 @@ impl Simulation {
         self.couple(self.clock.dt() as f32);
         self.world.step(self.clock.dt() as f32, self.config.substeps);
         self.break_ties();
+    }
+
+    fn show(&mut self) {
+        let sleeping = self.world.is_sleeping() && !self.softs_move();
+        self.shown_alpha = if sleeping { 1. } else { self.clock.alpha() };
+        self.started &= !sleeping;
     }
 
     fn ticks(&self, now: f64) -> PhysicsTicks {
@@ -527,6 +541,8 @@ impl Simulation {
             soft_limit: if trust == Trust::Untrusted { 96 } else { 384 },
             soft_time: 0.,
             soft_alpha: 1.,
+            shown_alpha: 1.,
+            started: false,
             heard: Default::default(),
             was_awake: false,
             last_tick: time,
@@ -860,5 +876,25 @@ mod tests {
             worlds.connect(WORLD, |_| None);
             assert_eq!(worlds.softs(WORLD).count(), 0);
         }
+    }
+
+    #[test]
+    fn opening_frame_keeps_shown_alpha_at_one_before_the_first_tick() {
+        let angle = -8. * PI / 180.;
+        let mut worlds = Simulations::default();
+        worlds.begin(WORLD, FRAME, config(), Trust::App, 0.);
+        let first = worlds
+            .place(WORLD, ITEM, item(None), V2::new(2., 3.), angle)
+            .unwrap();
+        assert_eq!(first.q, loom_physics_2d::math::rotation(angle));
+        assert!(worlds.finish());
+        worlds.begin(WORLD, FRAME, config(), Trust::App, 0.);
+        let second = worlds
+            .place(WORLD, ITEM, item(None), V2::new(2., 3.), angle)
+            .unwrap();
+        assert_eq!(
+            second.q,
+            loom_physics_2d::math::nlerp_rotation(first.q, first.q, 0.)
+        );
     }
 }

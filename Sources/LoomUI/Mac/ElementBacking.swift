@@ -12,6 +12,7 @@ struct LoomBackingTarget {
     private let layers: LoomElementCapture.BackingLayers
 
     init(_ element: Element, in view: LoomView, withHosted: Bool) {
+        view.drawForItself(element)
         var parts: [Part] = []
         func collect(_ element: Element) {
             if let layer = element.renderObject as? LoomHostLayer {

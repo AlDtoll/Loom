@@ -246,6 +246,7 @@ pub(crate) fn advance(worlds: &Mutex<Simulations>, session: &mut Session<'_>, ti
         }
         if let Some(sim) = sims.worlds.get_mut(&id) {
             sim.step_softs(elapsed);
+            sim.show();
             sim.close(time, trust, &mut frame);
         }
         drop(sims);

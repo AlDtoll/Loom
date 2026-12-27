@@ -10,7 +10,7 @@ pub use text_morph::{TextMorph, GlyphPose};
 pub(crate) use text_morph::TextMorphs;
 mod fill_blur;
 pub use fill_blur::FillBlur;
-pub(crate) mod pointer_color;
+pub(crate) mod pointer_tilt;
 mod voice_blob;
 pub mod glass_wave;
 mod fire_timer;
