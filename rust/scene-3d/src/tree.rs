@@ -240,7 +240,35 @@ impl Snapshot<'_> {
     pub fn models(&self) -> &[(Id, u32)] {
         &self.data.models
     }
+    pub fn key(&self, id: Id) -> Option<u64> {
+        self.data
+            .keys
+            .get(self.data.resolve(id)?)
+            .copied()
+            .flatten()
+    }
+    pub fn parent(&self, id: Id) -> Option<Id> {
+        let i = self.data.links[self.data.resolve(id)?].parent;
+        (i != NONE).then(|| self.data.id(i))
+    }
     pub fn hit(&self, id: Id, tag: u32, margin: f32) -> Option<Id> {
+        self.hit_in(
+            id,
+            margin,
+            self.data
+                .tags
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| **t == Some(tag))
+                .filter_map(|(i, _)| self.at(i).map(|p| p.0)),
+        )
+    }
+    pub fn hit_in(
+        &self,
+        id: Id,
+        margin: f32,
+        mut candidates: impl Iterator<Item = Id>,
+    ) -> Option<Id> {
         if !(margin.abs() <= 1e6) {
             return None;
         }
@@ -248,14 +276,14 @@ impl Snapshot<'_> {
         let padding = [margin, 0., margin];
         let lo = add(a.lo, padding);
         let hi = sub(a.hi, padding);
-        self.data.tags.iter().enumerate().find_map(|(i, t)| {
-            if *t != Some(tag) || i == id.index as usize {
-                return None;
-            }
-            let (candidate, p) = self.at(i)?;
-            let b = p.bounds?;
-            (p.shown && (0..3).all(|axis| lo[axis] < b.hi[axis] && hi[axis] > b.lo[axis]))
-                .then_some(candidate)
+        candidates.find(|&candidate| {
+            candidate != id
+                && self.get(candidate).is_some_and(|p| {
+                    p.shown
+                        && p.bounds.is_some_and(|b| {
+                            (0..3).all(|axis| lo[axis] < b.hi[axis] && hi[axis] > b.lo[axis])
+                        })
+                })
         })
     }
     pub fn pick(&self, o: V, d: V, mut accepts: impl FnMut(Id) -> bool) -> Option<(Id, V)> {
@@ -438,18 +466,24 @@ impl Scene {
                 left = left.saturating_sub(e.particles().len())
             }
         }
-        Snapshot {
-            data: d,
-            changed: &d.changed,
-            added: &d.added,
-            removed: &d.removed,
-            moving: !d.movements.is_empty(),
-            tweening: !d.tweens.is_empty(),
-            rejected,
-        }
+        d.snapshot(rejected)
+    }
+    pub fn snapshot(&self) -> Snapshot<'_> {
+        self.data.snapshot(0)
     }
 }
 impl Tables {
+    fn snapshot(&self, rejected: usize) -> Snapshot<'_> {
+        Snapshot {
+            data: self,
+            changed: &self.changed,
+            added: &self.added,
+            removed: &self.removed,
+            moving: !self.movements.is_empty(),
+            tweening: !self.tweens.is_empty(),
+            rejected,
+        }
+    }
     fn id(&self, i: usize) -> Id {
         Id {
             index: i as u32,

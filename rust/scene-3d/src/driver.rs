@@ -6,6 +6,7 @@ pub struct Driver {
     pub config: Config,
     pub budget: TickBudget,
     pub pointer: Pointer,
+    pub(crate) view: Option<(Projection, [f64; 2])>,
     panels: PagePanels,
     pub navigation: Navigation,
     walks: Vec<Walk>,
@@ -40,6 +41,7 @@ impl Driver {
             config: Config::default(),
             budget: TickBudget::new(trust, f64::NAN),
             pointer: Pointer::default(),
+            view: None,
             panels: PagePanels::new(trust),
             navigation: Navigation::default(),
             walks: Vec::new(),
@@ -155,6 +157,7 @@ impl Driver {
         }
         let camera = self.camera.look(&snapshot, step, None);
         let projection = camera.project(size);
+        self.view = Some((projection, size.map(f64::from)));
         self.phases
             .advance(self.time, self.wind, c.gust, c.atmosphere.velocity);
         self.picture.sync(&snapshot);

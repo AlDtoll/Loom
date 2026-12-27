@@ -449,3 +449,32 @@ fn testAPanelIsDrawnAtItsWidthAndTheRightWayUp() {
         assert_eq!(read(x, y), [0, 0, 0, 255]);
     }
 }
+
+#[test]
+#[allow(non_snake_case)]
+fn testTapsNameTheNodeOrTheGround() {
+    let bytes = compile(
+        r#"Scene3D(camera:.perspective(fov:60,position:[0,3,6],target:[0,0,0])) {
+        Mesh(.box).id("left").position([-1,0,0])
+        Mesh(.box).id("right").position([1,0,0]).hoverable(false)
+    }"#,
+    );
+    let session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = DocumentScene::containers(&session, 0, None, 4)[0];
+    let mut scene = DocumentScene::new(Trust::App);
+    scene
+        .frame_session(&session, 1, root, 0., [100.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(scene.pointer_hit([35., 50.], false).unwrap().0, "left");
+    assert_eq!(scene.pointer_hit([65., 50.], false).unwrap().0, "right");
+    let (id, ground) = scene.pointer_hit([50., 50.], false).unwrap();
+    assert_eq!(id, "");
+    assert!(ground[2].abs() <= 0.01);
+    assert!(scene.pointer_hit([50., 0.], false).is_none());
+    assert_eq!(scene.pointer_hit([35., 50.], true).unwrap().0, "left");
+    assert_eq!(scene.pointer_hit([65., 50.], true).unwrap().0, "");
+}

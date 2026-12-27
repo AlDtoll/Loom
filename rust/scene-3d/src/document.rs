@@ -819,7 +819,7 @@ impl DocumentScene {
                 }
                 if element.node {
                     let r = Record::new(values, value);
-                    self.grid_sources.track(i, props, r);
+                    self.grid_sources.track(i, element.key, props, r);
                     let item = self.read(element, r, props)?;
                     self.updates.push(item);
                 }
@@ -864,7 +864,7 @@ impl DocumentScene {
                 self.next.push(element);
                 if element.node {
                     let r = Record::new(values, value);
-                    self.grid_sources.track(index, props, r);
+                    self.grid_sources.track(index, element.key, props, r);
                     let item = self.read(element, r, props)?;
                     self.updates.push(item)
                 }

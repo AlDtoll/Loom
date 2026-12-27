@@ -6,6 +6,9 @@ pub enum GameAnswer {
     Path(Vec<[f64; 3]>),
     Point([f64; 3]),
     Grid(GridAnswer),
+    Time(f64),
+    Node(String),
+    Pick { id: String, point: [f64; 3] },
 }
 
 fn number(values: Values<'_>, value: Value) -> Option<f32> {
@@ -62,35 +65,122 @@ fn shape(values: Values<'_>, value: Value) -> Option<NavShape> {
 
 #[derive(Default)]
 pub(super) struct GridSources {
-    names: HashMap<usize, String>,
-    indices: HashMap<String, usize>,
+    names: Labels,
+    tags: Labels,
+    hover_blocked: std::collections::HashSet<u64>,
     pub grids: NavGrids,
     prepared: HashMap<Id, usize>,
 }
 impl GridSources {
     pub fn reset(&mut self) {
         self.names.clear();
-        self.indices.clear();
+        self.tags.clear();
+        self.hover_blocked.clear();
         self.prepared.clear();
     }
-    pub fn track(&mut self, i: usize, props: &[EvaluatedProperty], node: Record<'_>) {
-        if let Some(old) = self.names.remove(&i) {
-            self.indices.remove(&old);
-        }
+    pub fn track(&mut self, i: usize, key: u64, props: &[EvaluatedProperty], node: Record<'_>) {
         self.prepared.retain(|_, index| *index != i);
-        if node.text("kind") != Some("navgrid") {
-            return;
-        }
-        let Value::String(label) = property(props, 48) else {
-            return;
+        let label = if let Value::String(id) = property(props, 48) {
+            node.values.string(id).ok()
+        } else {
+            None
         };
-        if let Ok(name) = node.values.string(label) {
-            self.names.insert(i, name.into());
-            self.indices.insert(name.into(), i);
+        self.names.track(i, key, label.filter(|s| !s.is_empty()));
+        self.tags.track(i, key, node.text("tag"));
+        if node.boolean("hoverable", true) {
+            self.hover_blocked.remove(&key);
+        } else {
+            self.hover_blocked.insert(key);
         }
     }
 }
+#[derive(Default)]
+struct Labels {
+    by_key: HashMap<u64, (usize, std::sync::Arc<str>)>,
+    entries: HashMap<std::sync::Arc<str>, std::collections::BTreeMap<usize, u64>>,
+}
+impl Labels {
+    fn clear(&mut self) {
+        self.by_key.clear();
+        self.entries.clear();
+    }
+    fn track(&mut self, i: usize, key: u64, label: Option<&str>) {
+        if self.by_key.get(&key).map(|v| (v.0, v.1.as_ref())) == label.map(|s| (i, s)) {
+            return;
+        }
+        if let Some((old, previous)) = self.by_key.remove(&key) {
+            if let Some(set) = self.entries.get_mut(&previous) {
+                set.remove(&old);
+                if set.is_empty() {
+                    self.entries.remove(&previous);
+                }
+            }
+        }
+        if let Some(s) = label {
+            let name = self
+                .entries
+                .get_key_value(s)
+                .map(|p| p.0.clone())
+                .unwrap_or_else(|| std::sync::Arc::from(s));
+            self.entries.entry(name.clone()).or_default().insert(i, key);
+            self.by_key.insert(key, (i, name));
+        }
+    }
+    fn first(&self, label: &str) -> Option<(usize, u64)> {
+        self.entries
+            .get(label)?
+            .first_key_value()
+            .map(|(&i, &key)| (i, key))
+    }
+}
 impl DocumentScene {
+    fn name_of(&self, snapshot: &Snapshot<'_>, mut id: Id) -> &str {
+        loop {
+            if let Some((_, s)) = snapshot
+                .key(id)
+                .and_then(|k| self.grid_sources.names.by_key.get(&k))
+            {
+                return s;
+            }
+            let Some(parent) = snapshot.parent(id) else {
+                return "";
+            };
+            id = parent;
+        }
+    }
+    pub fn pointer_hit(&self, point: [f64; 2], hover: bool) -> Option<(String, [f64; 3])> {
+        let (projection, size) = self.driver.view?;
+        let (o, d) = projection.ray(point, size)?;
+        let s = self.driver.scene.snapshot();
+        let hit = s.pick(o, d, |mut id| {
+            if !hover {
+                return true;
+            }
+            loop {
+                if s.key(id)
+                    .is_some_and(|k| self.grid_sources.hover_blocked.contains(&k))
+                {
+                    return false;
+                }
+                let Some(p) = s.parent(id) else { return true };
+                id = p;
+            }
+        });
+        if let Some((id, p)) = hit {
+            let name = self.name_of(&s, id);
+            if !hover || !name.is_empty() {
+                return Some((name.to_owned(), rounded(p)));
+            }
+        }
+        if hover {
+            return Some((String::new(), [0.; 3]));
+        }
+        let t = -o[1] / d[1];
+        (d[1].abs() > 1e-5 && t > 0.).then(|| {
+            let ground = sub(o, scale(d, o[1] / d[1]));
+            (String::new(), rounded([ground[0], 0., ground[2]]))
+        })
+    }
     pub fn query(
         &mut self,
         session: &Session<'_>,
@@ -109,6 +199,57 @@ impl DocumentScene {
                 .update_navigation(&mut self.driver.navigation);
         }
         let values = session.values();
+        let text = |i: usize| match *args.get(i)? {
+            Value::String(id) => values.string(id).ok(),
+            _ => None,
+        };
+        let snapshot = self.driver.scene.snapshot();
+        let named = |i| snapshot.authored(self.grid_sources.names.first(text(i)?)?.1);
+        let float = |i: usize| {
+            values
+                .double(*args.get(i)?)
+                .map(|v| v as f32)
+                .filter(|v| v.is_finite())
+        };
+        match name {
+            "g3d.time" => {
+                return Some(GameAnswer::Time(
+                    (self.driver.time * 10000.).round() / 10000.,
+                ));
+            }
+            "g3d.position" => {
+                return Some(GameAnswer::Point(rounded(xyz(snapshot
+                    .get(named(0)?)?
+                    .world[3]))));
+            }
+            "g3d.hit" => {
+                let src = named(0)?;
+                let group = self.grid_sources.tags.entries.get(text(1)?)?;
+                let hit = snapshot.hit_in(
+                    src,
+                    float(2).unwrap_or(0.),
+                    group.values().filter_map(|&key| snapshot.authored(key)),
+                )?;
+                return Some(GameAnswer::Node(self.name_of(&snapshot, hit).into()));
+            }
+            "g3d.pick" => {
+                let (projection, size) = self.driver.view?;
+                let (o, d) = projection.ray([float(0)? as f64, float(1)? as f64], size)?;
+                let (id, position) = snapshot.pick(o, d, |_| true)?;
+                let id = self.name_of(&snapshot, id).to_owned();
+                return Some(
+                    if args.get(2).is_some_and(|&v| values.truth(v) == Ok(true)) {
+                        GameAnswer::Pick {
+                            id,
+                            point: position.map(f64::from),
+                        }
+                    } else {
+                        GameAnswer::Node(id)
+                    },
+                );
+            }
+            _ => (),
+        }
         let n = |i| args.get(i).and_then(|&v| number(values, v));
         let pos = |i| Some([n(i)?, n(i + 1)?, n(i + 2)?]);
         match name {
@@ -136,7 +277,7 @@ impl DocumentScene {
         if !self.grid_sources.grids.admit(limits, now) {
             return None;
         }
-        let i = *self.grid_sources.indices.get(values.string(label).ok()?)?;
+        let (i, _) = self.grid_sources.names.first(values.string(label).ok()?)?;
         let instance = session.instances().get(i)?;
         let id = self.driver.scene.authored(instance.identity.0)?;
         if !self.grid_sources.prepared.contains_key(&id) || !self.grid_sources.grids.contains(id) {
