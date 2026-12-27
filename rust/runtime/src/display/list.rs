@@ -232,6 +232,10 @@ pub(super) fn crossing(a: Frame, b: Frame) -> Frame {
     Frame { x, y, width, height }
 }
 
+fn pads(kind: Kind) -> bool {
+    matches!(kind, Kind::Divider | Kind::Image | Kind::Svg)
+}
+
 fn layer_clip(frame: Frame) -> Frame {
     let right = frame.x + frame.width;
     let bottom = frame.y + frame.height;
@@ -789,7 +793,7 @@ impl PageLayout {
                 into.places.push(Place {
                     at: place,
                     clipper: scope.clipper,
-                    insets: matches!(kind, Kind::Divider | Kind::Image | Kind::Svg),
+                    insets: pads(kind),
                 });
             }
         }
@@ -1148,3 +1152,7 @@ impl PageLayout {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "list_moves.rs"]
+mod moves_tests;
