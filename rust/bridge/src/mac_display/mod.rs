@@ -499,6 +499,14 @@ impl Presenter {
                     }
                     style.kind = if uniform { 28 } else { 1 };
                     style.shell(shell);
+                    if uniform && item.kind == Kind::SearchField as u8
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Control { kind: Kind::SearchField, frame } if frame == shell.frame)
+                        })
+                    {
+                        style.flags |= 4;
+                    }
                     style.flags |= u32::from(hard) << 1;
                     style.color = color;
                 }

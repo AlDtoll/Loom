@@ -233,7 +233,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.borderColor = color;
                 layer.borderWidth = s->args[0];
             } else {
-                layer.backgroundColor = color;
+                layer.backgroundColor = (s->flags & 4) && display.providesSearchFields ? nil : color;
             }
             layer.cornerRadius = s->radii[0];
             if (@available(macOS 10.15, *)) {
