@@ -22,7 +22,7 @@ use loom_render::{
     Kind,
     drawing::{
         self, BackdropFilter, Cap, Effect, GlassStyle, GradientShape, Join, MaskKind, MaskOperand,
-        Mixing, Replicas, Scene, Shell, Step, Stroke,
+        Mixing, Replicas, Scene, Shell, Step, Stroke, effect_reach,
     },
 };
 use loom_render::{
@@ -1297,30 +1297,14 @@ impl Painter<'_> {
         if code == 10 && passes.is_empty() {
             return self.inner(batch, body.start, body.end, canvas);
         }
-        let number = |slot: usize, fallback: f64| {
-            let value = f64::from(shader.arguments[slot][0].abs());
-            if value > 0. { value } else { fallback }
+        let read = match effect {
+            Some(effect) if effect.reaches => "",
+            Some(_) => "identity",
+            None => &*shader.name,
         };
-        let base_reach = match code {
-            0 | 1 | 2 | 3 | 10 | 11 => 0.,
-            4 => number(0, 4.),
-            5 => number(1, 12.),
-            6 => number(0, 6.),
-            7 => bounds.width.max(bounds.height),
-            8 => 24.,
-            _ if effect.is_some_and(|effect| effect.reaches) => bounds.width.max(bounds.height),
-            _ => 0.,
-        };
-        let spread = if passes.iter().any(|p| p.flags & 4 != 0) {
-            bounds.width.max(bounds.height)
-        } else {
-            passes
-                .iter()
-                .map(|p| 3. * f64::from(p.radius[0].max(p.radius[1])))
-                .sum()
-        };
+        let spread = effect_reach(read, &shader.arguments, &shader.blurs, [bounds.width, bounds.height]);
         let area = canvas.t.bounds(bounds);
-        let reach = (base_reach + spread) * canvas.t.a.max(canvas.t.d);
+        let reach = spread * canvas.t.a.max(canvas.t.d);
         let arguments = shader.arguments;
         let seconds = shader.seconds;
         let starts = shader.starts.clone();

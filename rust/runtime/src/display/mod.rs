@@ -94,7 +94,7 @@ pub use scene::{
 };
 pub(crate) use scene::EffectTable;
 pub use shader::{
-    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureWrap,
+    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureWrap, effect_reach,
 };
 pub use space::GradientSpace;
 pub(crate) use space::GradientSpaces;

@@ -1450,6 +1450,110 @@ fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
 }
 
 #[test]
+fn a_layer_effect_reads_what_lies_below_the_clip_around_it() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::{display::Step, page::{Page, Surface}};
+
+    let bytes = loom_compiler::compile(
+        r##"shader lifted """
+LOOM_LAYER_EFFECT(lifted) {
+    return layer.sample(position + float2(0.0, 40.0));
+}
+"""
+
+ZStack(alignment: .top) {
+    ZStack(alignment: .top) {
+        Rectangle().fill("#ff0000").frame(width: 40, height: 30).offset(y: 45)
+        Rectangle().fill("#00ff00").frame(width: 40, height: 30).offset(y: 300)
+    }.frame(width: 40, height: 80, alignment: .top).shader("lifted")
+}.frame(width: 40, height: 40, alignment: .top).clip()"##,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface { viewport: Size { width: 40., height: 40. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let colors: Vec<_> = snapshot
+        .display
+        .drawing()
+        .unwrap()
+        .commands
+        .iter()
+        .filter_map(|command| match command.step {
+            Step::Fill { color, .. } => Some(color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(colors, [[1., 0., 0., 1.]]);
+}
+
+#[test]
+fn what_animates_inside_a_panel_of_a_scene_moves_with_the_page() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::{
+        display::{Display, Grid, Step},
+        page::{Page, Surface},
+        session::Event,
+    };
+
+    let bytes = loom_compiler::compile(
+        r##"state wide = 20
+on grow() { wide = 60 }
+Scene3D(camera: .ortho(size: 4, position: [0,0,10]), shadows: false) {
+    Panel3D(.texture, width: 2, depth: .front) {
+        ZStack(alignment: .leading) {
+            Rectangle().fill("#ff0000").frame(width: wide, height: 32).animation(duration: 1, curve: .linear)
+        }.frame(width: 80, height: 32, alignment: .leading)
+    }
+}.frame(width: 128, height: 128)"##,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let mut surface = Surface { viewport: Size { width: 128., height: 128. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let width = |page: &Page<'_>| {
+        let snapshot = page.snapshot().unwrap();
+        let panels = (0..snapshot.session.instances().len()).filter_map(|i| Display::panel(snapshot.layout, i, Grid::default()));
+        let mut fills = panels.flat_map(|panel| {
+            let commands = &panel.drawing().unwrap().commands;
+            commands.iter().filter_map(|c| if let Step::Fill { shell, .. } = c.step { Some(shell.frame.width) } else { None }).collect::<Vec<_>>()
+        });
+        fills.next().unwrap()
+    };
+    assert_eq!(width(&page), 20.);
+    page.step(&[Event::Handler("grow", &[])], &[], surface, &mut Lines).unwrap();
+    assert_eq!(width(&page), 20.);
+    surface.now = 0.5;
+    page.step(&[], &[], surface, &mut Lines).unwrap();
+    assert!((width(&page) - 40.).abs() < 0.5, "{}", width(&page));
+    surface.now = 2.;
+    page.step(&[], &[], surface, &mut Lines).unwrap();
+    assert_eq!(width(&page), 60.);
+}
+
+#[test]
 fn a_layer_effect_of_the_document_is_handed_over_as_a_program_once() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::scene_pictures::ScenePictures;
