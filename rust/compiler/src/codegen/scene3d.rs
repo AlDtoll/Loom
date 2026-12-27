@@ -4,6 +4,7 @@ mod navigation;
 pub(super) use ascii::scene_ascii;
 mod materials;
 mod particles;
+mod terrain;
 mod voxels;
 use crate::{Node, NodeKind, Prop, PropKey, PropValue, Value};
 
@@ -296,6 +297,10 @@ impl Codegen<'_> {
                     set_field("light", string("directional"), &mut fields);
                 }
             }
+            "Terrain" => {
+                set_field("kind", string("terrain"), &mut fields);
+                set_field("terrain", self.terrain(args, scope, loc)?, &mut fields);
+            }
             "Voxels" => {
                 set_field("kind", string("voxels"), &mut fields);
                 set_field("model", Ast::Literal(self.voxels(args, scope, loc)?), &mut fields);
@@ -368,7 +373,7 @@ impl Codegen<'_> {
         for m in modifiers {
             refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         }
-        let (rest, all) = self.node_3d_modifiers(modifiers, fields, panel.is_some())?;
+        let (rest, all) = self.node_3d_modifiers(modifiers, fields, panel.is_some(), name == "Terrain")?;
         if name != "Model" && all.iter().any(|(key, _)| key == "materialColors") {
             return Err(error(
                 format!(".materialColors colours the glTF materials of a Model, not a {name}"),
@@ -403,6 +408,7 @@ impl Codegen<'_> {
         modifiers: &[Modifier],
         input: Vec<(String, Ast)>,
         panel: bool,
+        terrain: bool,
     ) -> Result<(Vec<Modifier>, Fields)> {
         let mut fields = input;
         let mut rest = Vec::new();
@@ -432,11 +438,12 @@ impl Codegen<'_> {
             }
             match m.name.as_str() {
                 "body3d" => {
-                    set_field("body", physics_modifier(m, false)?, &mut fields);
+                    let body = physics_modifier(m, false, terrain, &mut self.warnings)?;
+                    set_field("body", body, &mut fields);
                     continue;
                 }
                 "joint3d" => {
-                    joints.push(physics_modifier(m, true)?);
+                    joints.push(physics_modifier(m, true, false, &mut self.warnings)?);
                     if joints.len() > 16 {
                         return Err(error("at most 16 joints per node", Some(m.loc)));
                     }
@@ -804,9 +811,10 @@ fn material_colors(m: &Modifier) -> Result<Ast> {
     Ok(value.clone())
 }
 
-fn physics_modifier(m: &Modifier, joint: bool) -> Result<Ast> {
+fn physics_modifier(m: &Modifier, joint: bool, terrain: bool, warnings: &mut Vec<crate::CompileError>) -> Result<Ast> {
+    let mut moving_terrain = false;
     let (allowed, first, default_field, default_value) =
-        if joint { (JOINT_LABELS, "to", "kind", "ball") } else { (BODY_LABELS, "type", "type", "dynamic") };
+        if joint { (JOINT_LABELS, "to", "kind", "ball") } else { (BODY_LABELS, "type", "type", if terrain { "static" } else { "dynamic" }) };
     let mut fields = Fields::new();
     for (i, a) in m.args.iter().enumerate() {
         let loc = a.loc.or(Some(m.loc));
@@ -827,11 +835,19 @@ fn physics_modifier(m: &Modifier, joint: bool) -> Result<Ast> {
         };
         let value = if let Some(choices) = choices {
             let name = validated_enum_case(e, choices, &format!("{} {label}", m.name), m.loc)?;
-            Ast::Literal(Value::string(&name))
+            if terrain && label == "type" {
+                moving_terrain |= name != "static";
+                Ast::Literal(Value::string("static"))
+            } else {
+                Ast::Literal(Value::string(&name))
+            }
         } else {
             e.clone()
         };
         fields.push((label.to_owned(), value));
+    }
+    if moving_terrain {
+        warnings.push(error("Terrain uses a static heightfield body", Some(m.loc)));
     }
     if !fields.iter().any(|(key, _)| key == default_field) {
         fields.push((default_field.to_owned(), Ast::Literal(Value::string(default_value))));
