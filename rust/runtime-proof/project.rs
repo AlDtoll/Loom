@@ -881,6 +881,7 @@ impl Report {
                             return Err("incomplete runtime display".into());
                         }
                         return capture(self.index, size, &Snapshot {
+                            seconds: host.now / 1000.0,
                             session_id: (self.index - at as usize) as u64 + 1,
                             revision: self.index as u64 + 1,
                             resources: 1,

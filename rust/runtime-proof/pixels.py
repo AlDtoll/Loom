@@ -137,6 +137,9 @@ def page(row, swift, rust, timeout, corpus):
         env["LOOM_PROOF_STRINGS"] = str(directory.parent / "strings")
     if (directory / "clusters").is_file():
         env["LOOM_PROOF_CLUSTERS"] = str(directory / "clusters")
+    assets = Path(__file__).resolve().parents[4] / "Resources/tgs"
+    if assets.is_dir():
+        env.setdefault("LOOM_PROOF_SLOT_ROOT", str(assets))
     sizes = []
     for scale in (1, 2):
         try:

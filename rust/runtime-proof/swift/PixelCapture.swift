@@ -13,7 +13,6 @@ enum PixelCapture {
     static var scale = 0
     static var time = 0.0
     static var paintedScale: Float?
-
     static func install(_ value: String?) throws {
         guard let value, let factor = Int(value), [1, 2].contains(factor) else { throw LoomToolError("expected pixel scale 1 or 2") }
         scale = factor
@@ -24,11 +23,14 @@ enum PixelCapture {
             if let screen = surface as? Screen {
                 screen.images.proofCatalogDark = screen.painter.palette.isDark
                 surfaces.setObject(screen, forKey: screen.runtime)
+                screen.images.supplementalMedia = { name, size in
+                    let frame = loom_host_fixture_animation(name, max(size.width, size.height) * Double(factor), PixelCapture.time)
+                    return frame.id == 0 ? nil : HostPicture(id: frame.id)
+                }
             }
             return surface
         }
     }
-
     static func write(_ step: Int, runtime: LoomRuntime, size: CGSize, time: Double) throws {
         painting = surfaces.object(forKey: runtime)
         defer { painting = nil }
@@ -61,13 +63,10 @@ enum PixelCapture {
         }
         let output = FileHandle.standardOutput
         output.write(header)
-        if image.bytesPerRow == image.width * 4 {
-            output.write(bytes.prefix(image.height * image.bytesPerRow))
-        } else {
-            for row in 0..<image.height {
-                let start = row * image.bytesPerRow
-                output.write(bytes[start..<start + image.width * 4])
-            }
+        if image.bytesPerRow == image.width * 4 { return output.write(bytes.prefix(image.height * image.bytesPerRow)) }
+        for row in 0..<image.height {
+            let start = row * image.bytesPerRow
+            output.write(bytes[start..<start + image.width * 4])
         }
     }
 }

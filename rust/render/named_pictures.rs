@@ -26,12 +26,54 @@ pub struct HostPicture {
     pub fallback_tint: u32,
 }
 
+#[cfg(feature = "capture")]
+#[path = "hosted_frames.rs"]
+mod hosted_frames;
+
 type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32) -> HostPicture;
 thread_local! { static RESOLVE: Cell<Option<Resolve>> = const { Cell::new(None) }; }
 
 #[ffi_export]
 pub fn loom_host_page_image_source(source: Option<Resolve>) {
     RESOLVE.set(source);
+}
+
+thread_local! { static MEDIA: Cell<Option<Resolve>> = const { Cell::new(None) }; }
+
+#[ffi_export]
+pub fn loom_host_page_media_source(source: Option<Resolve>) {
+    MEDIA.set(source);
+}
+
+pub fn slot_picture(
+    name: &str,
+    mode: &str,
+    width: f64,
+    height: f64,
+    scale: f64,
+    seconds: f64,
+) -> HostPicture {
+    if let Some(resolve) = MEDIA.get()
+        && let (Ok(n), Ok(m)) = (
+            char_p::Box::try_from(name.to_owned()),
+            char_p::Box::try_from(mode.to_owned()),
+        )
+    {
+        return resolve(
+            n.as_ref().into(),
+            m.as_ref().into(),
+            width,
+            height,
+            scale,
+            0,
+        );
+    }
+    #[cfg(feature = "capture")]
+    if std::env::var_os("LOOM_PROOF_SLOT_ROOT").is_some() {
+        return hosted_frames::fixture(name, width.max(height) * scale, seconds);
+    }
+    let _ = seconds;
+    HostPicture::default()
 }
 
 #[derive(Default)]
@@ -48,6 +90,15 @@ pub struct NamedPictures {
 }
 
 impl NamedPictures {
+    pub fn retain_host_image(&mut self, image: HostPicture) {
+        if image.ticket != 0 {
+            self.owned.push(still::DerivedImage {
+                id: image.id,
+                ticket: image.ticket,
+            });
+        }
+    }
+
     fn release(&mut self) {
         if super::STORE
             .try_with(|s| s.borrow().generation == self.session)

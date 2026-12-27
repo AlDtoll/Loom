@@ -14,6 +14,7 @@ pub struct MediaSlot<'a> {
     pub identity: loom_runtime::identity::InstanceId,
     pub source: std::borrow::Cow<'a, str>,
     pub playback: Value,
+    pub mode: std::borrow::Cow<'a, str>,
 }
 
 pub struct ImageRequest<'a> {
@@ -155,6 +156,7 @@ impl<'a> PagePaint<'a> {
                 image
             },
             playback: last(props, 170),
+            mode: self.text(last(props, 126))?,
         }))
     }
 
