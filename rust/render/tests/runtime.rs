@@ -2181,3 +2181,36 @@ LOOM_INSTANCE(glyphFill) {
     assert_eq!(&image.pixels[center..center + 4], &[255, 0, 0, 255]);
     assert_eq!(&image.pixels[0..4], &[0, 0, 0, 0]);
 }
+
+#[test]
+fn step_slider_draws_markers_and_off_tint() {
+    use loom_render::step_fills::{Label, StepFills};
+    use loom_runtime::page::{Page, Surface};
+    let source = r##"
+StepSlider(value: 1, steps: ["Off", "On", "Max"], markers: [11, 15]).offTint("#123456").frame(width: 240, height: 70)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 240., height: 70. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let mut items = Vec::new();
+    StepFills::prepare(&mut items, &snap, |text, size, _| {
+        Ok(Label {
+            block: if text == "A" { size as u32 } else { 1 },
+            width: f64::from(size),
+            height: 14.,
+            ascent: 11.,
+        })
+    })
+    .unwrap();
+    assert_eq!(items.len(), 1);
+    let list = items[0].1.list();
+    assert_eq!(list.text.len(), 5);
+    assert_eq!(list.text[0].block, 11);
+    assert_eq!(list.text[0].x, 0.);
+    assert_eq!(list.text[1].block, 15);
+    assert_eq!(list.text[1].x, 225.);
+    assert!(list.text[2].x >= 23.);
+    assert_eq!(list.quads[1].color, 0x123456ff);
+    assert_ne!(list.text[2].tint, Some(0x123456ff));
+}
