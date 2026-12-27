@@ -4,6 +4,7 @@ use loom_game::{NavShape, Point};
 #[derive(Debug, PartialEq)]
 pub enum GameAnswer {
     Body(BodyState),
+    Ray { id: String, point: [f64;3], normal: [f64;3] },
     Vehicle { speed: f64, wheels: usize, contacts: usize, steer: f64 },
     Path(Vec<[f64; 3]>),
     Point([f64; 3]),
@@ -279,6 +280,14 @@ impl DocumentScene {
             Some([n(0)?, n(1)?, n(2)?])
         };
         match name {
+            "g3d.setCamera" | "g3d.cameraShake" => {
+                match GameCommand::read(name,args,values, |_|None) {
+                    Some(GameCommand::SetCamera(view)) => self.driver.camera.override_view = view,
+                    Some(GameCommand::Shake(amount)) => self.driver.camera.shake(amount),
+                    _ => return false,
+                }
+                true
+            }
             "g3d.gravity" => {
                 let Some(gravity) = vector(0) else { return false };
                 self.driver.deformables.set_gravity(gravity);
@@ -384,6 +393,20 @@ impl DocumentScene {
             "g3d.time" => Some(GameAnswer::Time(
                 (self.driver.time * 10000.).round() / 10000.,
             )),
+            "g3d.raycast" => {
+                use loom_physics::math::V3;
+                let start = V3::from_array(pos(0)?);
+                let end = V3::from_array(pos(3)?);
+                let mask = args.get(6).and_then(|&v| self.layers.bits(values, v)).unwrap_or(u32::MAX);
+                let rigid = snapshot.raycast(start,end,mask);
+                let limit = rigid.map_or(1., |(_,fraction,_)| fraction);
+                let (id,fraction,normal) = self.driver.deformables.raycast(start,end,mask,limit).or(rigid)?;
+                Some(GameAnswer::Ray {
+                    id: self.name_of(&snapshot,id).to_owned(),
+                    point: rounded((start+(end-start)*fraction).to_array()),
+                    normal: rounded(normal.to_array()),
+                })
+            }
             "g3d.velocity" => Some(GameAnswer::Point(rounded(snapshot.body(named(0)?)?.velocity))),
             "g3d.vehicle" => {
                 let (speed, wheels, contacts, steer) = snapshot.vehicle(named(0)?)?;

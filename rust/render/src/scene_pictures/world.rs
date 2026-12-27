@@ -54,6 +54,7 @@ impl LibraryHost for World {
                 | "g3d.position"
                 | "g3d.body"
                 | "g3d.vehicle"
+                | "g3d.raycast"
                 | "g3d.velocity"
                 | "g3d.hit"
                 | "g3d.pick"
@@ -103,6 +104,19 @@ impl LibraryHost for World {
             Some(GameAnswer::Names(names)) => call.answer(Input::List(
                 &names.iter().map(|v| Input::Text(v)).collect::<Vec<_>>(),
             )),
+            Some(GameAnswer::Ray {
+                id,
+                point: [x, y, z],
+                normal: [nx, ny, nz],
+            }) => call.answer(Input::Record(&[
+                ("id", Input::Text(&id)),
+                ("x", Input::Double(x)),
+                ("y", Input::Double(y)),
+                ("z", Input::Double(z)),
+                ("nx", Input::Double(nx)),
+                ("ny", Input::Double(ny)),
+                ("nz", Input::Double(nz)),
+            ])),
             Some(GameAnswer::Pick {
                 id,
                 point: [x, y, z],

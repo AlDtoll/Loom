@@ -249,6 +249,7 @@ struct CachedVoxel {
 
 pub struct DocumentScene {
     grid_sources: navigation::GridSources,
+    layers: rigid::Layers,
     voxel_cache: std::collections::VecDeque<CachedVoxel>,
     mesh_slots: HashMap<u64, u32>,
     free_meshes: Vec<u32>,
@@ -317,6 +318,7 @@ impl DocumentScene {
     pub fn new(trust: Trust) -> Self {
         Self {
             grid_sources: Default::default(),
+            layers: Default::default(),
             voxel_cache: Default::default(),
             mesh_slots: Default::default(),
             free_meshes: Vec::new(),
@@ -515,7 +517,8 @@ impl DocumentScene {
         if !custom && !matches!(r.text("kind"), Some("voxels" | "terrain")) {
             self.release_mesh(element.key);
         }
-        self.driver.deformables.track(element.key, r, props, item.node.size);
+        let filters = self.layers.filters(r);
+        self.driver.deformables.track(element.key, r, props, item.node.size, filters);
         let links = r.constraints(self.trust);
         let specs = &mut self.driver.scene.bodies().constraints.specs;
         if links.is_empty() {
@@ -529,7 +532,7 @@ impl DocumentScene {
         } else {
             wheels.remove(&element.key);
         }
-        if let Some(spec) = r.rigid(item.node, self.trust) {
+        if let Some(spec) = r.rigid(item.node, self.trust, filters) {
             self.driver.scene.bodies().specs.insert(element.key, spec);
         } else {
             self.driver.scene.bodies().specs.remove(&element.key);
@@ -876,6 +879,7 @@ impl DocumentScene {
         if self.stamp.is_none_or(|s| s.0 != session_id) {
             self.programs.begin(values, session.document().meta);
             self.glyphs.clear();
+            self.layers = Default::default();
         }
         let dirty = session.changed().filter(|_| {
             self.stamp.is_some_and(|(s, k, r)| {
@@ -883,6 +887,7 @@ impl DocumentScene {
             })
         });
         let record = Record::new(values, fields);
+        self.layers.configure(record);
         self.driver.scene.bodies().gravity = self.driver.deformables.configure(record);
         let camera = Record::new(values, record.get("camera").unwrap_or(Value::Null));
         let follow = camera.text("case") == Some("follow");

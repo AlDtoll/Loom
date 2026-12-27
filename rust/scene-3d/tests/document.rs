@@ -970,3 +970,48 @@ fn joint_waits_for_its_named_body_and_releases_it_on_removal() {
     }
     assert!(height(&session) < 0.9);
 }
+
+#[test]
+fn scene_camera_and_ray_queries_use_live_shapes_and_declared_layers() {
+    use loom_scene_3d::GameAnswer;
+    let document = compile(
+        r#"state x = 0
+        state y = 0
+        state startZ = 5
+        state x2 = 0
+        state y2 = 0
+        state endZ = -5
+        state include = ["far"]
+        state eye = [2, 1, 6]
+        state target = [1, 0, 0]
+        Scene3D(layers: ["far", "near"]) {
+            Mesh(.box).size(2).position([0, 0, 2]).body3d(.static, layer: "near").id("front")
+            Mesh(.box).size(2).position([0, 0, -2]).body3d(.static, layer: "far").id("back")
+        }.frame(width: 96, height: 96)"#,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    scene.frame_session(&session, 1, root, 0., [96.; 2], &mut NoPhysics, &mut Rest).unwrap();
+    let args = session.state();
+    for (end, id, z) in [(6, "front", 3.), (7, "back", -1.)] {
+        assert_eq!(
+            scene.world_query(session.values(), "g3d.raycast", &args[..end]),
+            Some(GameAnswer::Ray {
+                id: id.to_owned(),
+                point: [0., 0., z],
+                normal: [0., 0., 1.],
+            })
+        );
+    }
+    assert_eq!(scene.world_query(session.values(), "g3d.raycast", &args[..5]), None);
+    assert!(scene.world_action(session.values(), "g3d.setCamera", &args[7..]));
+    let next = scene.frame_session(&session, 1, root, 1. / 60., [96.; 2], &mut NoPhysics, &mut Rest).unwrap();
+    assert_eq!(next.picture.view.eye, [2., 1., 6.]);
+    assert!(scene.world_action(session.values(), "g3d.setCamera", &[]));
+    assert!(scene.driver.camera.override_view.is_none());
+}

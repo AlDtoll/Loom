@@ -6,20 +6,75 @@ use loom_physics::math::{Quat, V3};
 use loom_physics::world_types::{BodyDef, BodyType, ShapeDef};
 use loom_physics::world_types::{JointDef, JointType};
 
-impl Record<'_> {
-    pub(super) fn collision_bits(self) -> (u32, u32) {
-        let bits = |name, fallback| {
-            self.get(name)
-                .and_then(|v| self.values.double(v))
-                .filter(|n| n.is_finite())
-                .map_or(fallback, |n| n as u32)
-        };
-        if !self.boolean("collide", true) {
-            (0, 0)
-        } else {
-            (bits("category", 1), bits("mask", u32::MAX))
+#[derive(Default)]
+pub(super) struct Layers(Vec<String>);
+
+impl Layers {
+    pub(super) fn configure(&mut self, r: Record<'_>) {
+        if self.0.is_empty() {
+            for value in r.list("layers").unwrap_or_default().iter().take(27) {
+                if let Value::String(id) = value
+                    && let Ok(name) = r.values.string(*id)
+                {
+                    self.0.push(name.to_owned());
+                }
+            }
         }
     }
+
+    pub(super) fn bits(&mut self, values: Values<'_>, v: Value) -> Option<u32> {
+        if let Some(n) = values.double(v).filter(|n| n.is_finite()) {
+            return Some(n as u32);
+        }
+        let items = match v {
+            Value::String(_) => std::slice::from_ref(&v),
+            Value::List(r) => values.list(r).ok()?,
+            _ => return None,
+        };
+        let mut mask = 0;
+        for item in items.iter().take(64) {
+            let Value::String(id) = item else { continue };
+            let Ok(name) = values.string(*id) else {
+                continue;
+            };
+            if let Some(i) = self.0.iter().position(|s| s == name) {
+                mask |= 1 << i;
+            } else if self.0.len() < 27 {
+                mask |= 1 << self.0.len();
+                self.0.push(name.to_owned());
+            }
+        }
+        Some(mask)
+    }
+
+    pub(super) fn filters(&mut self, r: Record<'_>) -> (u32, u32) {
+        let Some(body) = r.get("body") else {
+            return (1, u32::MAX);
+        };
+        let b = Record::new(r.values, body);
+        let number = |k, default| {
+            b.get(k)
+                .and_then(|v| b.values.double(v))
+                .filter(|n| n.is_finite())
+                .map_or(default, |n| n as u32)
+        };
+        let layer = b.get("layer").and_then(|v| self.bits(b.values, v));
+        let mask = b
+            .get("collidesWith")
+            .and_then(|v| self.bits(b.values, v))
+            .unwrap_or_else(|| number("mask", u32::MAX));
+        let category = layer.unwrap_or_else(|| number("category", 1));
+        if !b.boolean("collide", true) {
+            return (0, 0);
+        }
+        if category != 0 && b.text("type") == Some("vehicle") {
+            return (VEHICLE_BIT | layer.unwrap_or(0), mask);
+        }
+        (category, mask)
+    }
+}
+
+impl Record<'_> {
     pub(super) fn wheel(self) -> Option<WheelSpec> {
         let r = Record::new(self.values, self.get("body")?);
         if r.text("type") != Some("wheel") {
@@ -33,7 +88,7 @@ impl Record<'_> {
         })
     }
 
-    pub(super) fn rigid(self, node: Node, trust: Trust) -> Option<Spec> {
+    pub(super) fn rigid(self, node: Node, trust: Trust, filters: (u32, u32)) -> Option<Spec> {
         if self.text("kind") != Some("mesh") {
             return None;
         }
@@ -79,28 +134,17 @@ impl Record<'_> {
             kind == "sensor" || r.boolean("sensor", false),
             r.boolean("events", false),
         );
-        (shape.category, shape.mask) = r.collision_bits();
-        let suspension = (kind == "vehicle").then(|| {
-            if shape.category != 0 {
-                shape.category = VEHICLE_BIT
-                    | if r.get("category").is_some() {
-                        shape.category
-                    } else {
-                        0
-                    };
-            }
-            Suspension {
-                engine: r.float("engine", 12.).clamp(0., 1000.),
-                brake: r.float("brake", 20.).clamp(0., 1000.),
-                steer: r.float("steer", 30.).clamp(0., 80.) * loom_physics::math::SWIFT_FLOAT_PI
-                    / 180.,
-                hertz: r.float("hertz", 4.).clamp(0.5, 30.),
-                damping: r.float("damping", 0.5).clamp(0., 5.),
-                travel: r
-                    .float("travel", 0.3)
-                    .clamp(0.01, trust.body_limits().max_extent),
-                grip: r.float("grip", 1.2).clamp(0., 10.),
-            }
+        (shape.category, shape.mask) = filters;
+        let suspension = (kind == "vehicle").then(|| Suspension {
+            engine: r.float("engine", 12.).clamp(0., 1000.),
+            brake: r.float("brake", 20.).clamp(0., 1000.),
+            steer: r.float("steer", 30.).clamp(0., 80.) * loom_physics::math::SWIFT_FLOAT_PI / 180.,
+            hertz: r.float("hertz", 4.).clamp(0.5, 30.),
+            damping: r.float("damping", 0.5).clamp(0., 5.),
+            travel: r
+                .float("travel", 0.3)
+                .clamp(0.01, trust.body_limits().max_extent),
+            grip: r.float("grip", 1.2).clamp(0., 10.),
         });
         Some(Spec {
             suspension,

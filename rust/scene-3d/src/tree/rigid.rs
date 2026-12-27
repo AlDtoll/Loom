@@ -122,6 +122,13 @@ pub struct BodyState {
 }
 
 impl Snapshot<'_> {
+    pub(crate) fn raycast(&self, start: V3, end: V3, mask: u32) -> Option<(Id, f32, V3)> {
+        let bodies = &self.data.bodies;
+        let hit = bodies.world.as_ref()?.ray_cast_closest(start, end, mask)?;
+        let owner = bodies.live.iter().find(|item| item.handle == hit.body)?;
+        (hit.fraction < 1.).then_some((owner.id, hit.fraction, hit.normal))
+    }
+
     pub(crate) fn body(&self, id: Id) -> Option<BodyState> {
         let bodies = &self.data.bodies;
         let world = bodies.world.as_ref()?;
