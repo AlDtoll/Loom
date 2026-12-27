@@ -105,6 +105,28 @@ pub struct Page<'doc> {
     failed: bool,
     inset: bool,
     looks_ahead: bool,
+    media: Option<MediaTime>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct MediaTime {
+    asked: Option<f64>,
+    offset: f64,
+}
+
+impl MediaTime {
+    const PAUSE: f64 = 1.0;
+
+    fn follow(&mut self, now: f64, host: &mut impl TextHost) {
+        if self.asked.is_some_and(|asked| (0.0..Self::PAUSE).contains(&(now - asked))) {
+            return;
+        }
+        let is_first = self.asked.replace(now).is_none();
+        let Some(offset) = host.media_time().map(|time| time - now).filter(|offset| offset.is_finite()) else { return };
+        if is_first || offset < self.offset || offset > self.offset + Self::PAUSE {
+            self.offset = offset;
+        }
+    }
 }
 
 impl<'doc> Page<'doc> {
@@ -194,7 +216,10 @@ impl<'doc> Page<'doc> {
         display.skip_field_labels = !session.document().tree.nodes.iter().any(|node| {
             matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
         });
+        let document = session.document();
+        let reads_media = document.functions.iter().any(|&id| document.constants.string(id) == Some("time.media"));
         let mut page = Self {
+            media: reads_media.then(MediaTime::default),
             interaction: None,
             pager_turns: Vec::new(),
             slides: Default::default(),
@@ -576,6 +601,9 @@ impl<'doc> Page<'doc> {
         field: Option<crate::controls::field_display::FieldUpdate<'_>>,
     ) -> Result<()> {
         self.failed = true;
+        if let Some(media) = &mut self.media {
+            media.follow(surface.now, host);
+        }
         self.layout.layout.scale = surface.grid.factor * surface.grid.backing;
         self.layout.layout.right_to_left = surface.right_to_left;
         self.layout.row_keep = surface.row_keep;
@@ -621,6 +649,7 @@ impl<'doc> Page<'doc> {
         self.pager_turns.extend(moved.turns);
         let stage = crate::display::Stage {
             reduces_motion: surface.reduces_motion,
+            media_offset: self.media.map_or(0.0, |media| media.offset),
             ..crate::display::Stage::at(surface.now)
         };
         if let Some(state) = &mut self.interaction {

@@ -123,6 +123,12 @@ struct Hosted {
 }
 
 impl Hosted {
+    fn media_time(&self) -> Option<f64> {
+        let mut request = host::named("time.media")?;
+        request.extend(0u32.to_le_bytes());
+        packet(&self.asker.ask(host::FUNCTION, request)?, number)
+    }
+
     fn sizes<const N: usize>(&self, kind: u32, request: Vec<u8>) -> Option<[f64; N]> {
         let answer = self.asker.ask(kind, request)?;
         packet(&answer, |value| {
@@ -332,6 +338,10 @@ impl Measurements {
 }
 
 impl TextHost for Measurements {
+    fn media_time(&mut self) -> Option<f64> {
+        self.hosted.as_ref()?.media_time()
+    }
+
     fn segment_width(&mut self, title: &str, size: f32) -> Option<f64> {
         self.hosted.as_mut()?.title(title, size)
     }
@@ -666,7 +676,7 @@ pub(crate) fn open_hosted(
 
 pub(crate) fn element(id: u64, instance: u32) -> LoomBridgeAnswer {
     bytes(|| {
-        with_page_snapshot(id, |snapshot| host::element(snapshot.session, instance)).flatten()
+        with_page_snapshot(id, |snapshot| host::shown_element(&snapshot, instance)).flatten()
     })
 }
 

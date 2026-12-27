@@ -552,6 +552,9 @@ impl Presenter {
                 })
                 .collect();
             for &(element, key) in &scene.missing {
+                if key == KEYFRAMES && s.layout.only_drives_control(element) {
+                    continue;
+                }
                 if !native.contains(&(element, key)) {
                     self.reason = format!("Missing display operands {key:#x} at element {element}");
                     return None;
@@ -619,6 +622,13 @@ impl Presenter {
         let mut painted = 0;
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
+            let letters;
+            let (cmd, shown_letters) = if let Step::Letters { text, copy, frame, color, align } = cmd.step {
+                letters = loom_runtime::display::Command { step: Step::Content(Op::Text { frame, color, align }), ..*cmd };
+                (&letters, Some((scene.letters.get(text as usize)?, copy)))
+            } else {
+                (cmd, None)
+            };
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
             }
@@ -873,7 +883,7 @@ impl Presenter {
             let mut shape_fill = None;
             let mut end = None;
             match cmd.step {
-                Step::Spark { .. } | Step::Dust { .. } => continue,
+                Step::Spark { .. } | Step::Dust { .. } | Step::Letters { .. } => continue,
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
@@ -1764,7 +1774,14 @@ impl Presenter {
                                 width: (frame.width - pad.horizontal()).max(0.),
                                 height: (frame.height - pad.vertical()).max(0.),
                             }));
-                            let (label, spans) = s.layout.content(s.session, cmd.instance).ok()?;
+                            let (label, spans) = match shown_letters {
+                                Some((text, copy)) => {
+                                    node.instance = crate::page::host::lettered(cmd.instance, copy)?;
+                                    node.identity |= u64::from(copy) << 48;
+                                    (text.to_string(), Value::Null)
+                                }
+                                None => s.layout.content(s.session, cmd.instance).ok()?,
+                            };
                             node.name = label;
                             let values = s.session.values();
                             let text = |key| match last(key) {
@@ -2404,6 +2421,52 @@ fn an_element_level_with_a_row_has_a_layer_the_app_can_move() {
     let page_children = &nodes.iter().find(|(id, _)| *id == 0).unwrap().1.children;
     assert_eq!(page_children.len(), 3);
     assert!(pinned.iter().all(|(id, _)| page_children.contains(id)));
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn shown_letters_and_their_copies_are_texts_of_their_own() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::host::tests::hosted("4c4f4f4d06001400072366663030303006636f70696573056375727665086475726174696f6e076f7061636974790773616d706c65640573696e63650474657874017905616c70686105636f6c6f7205636f756e7406636f756e74730773706163696e6707776569676874730723303066663030066c696e6561720141014202080203040506070809060a0b0c0d0e0f000000000002030005000005000a0003500b00032812000501480008000801060203020302051003040602030403040602030803100603060006000602030204666666666666f63f051103020602049a9999999999e93f049a9999999999e93f020302060205120513060203000314000000000100010000070000", 1);
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let texts: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 9).map(|(_, node)| node).collect();
+    let [head, copy] = texts[..] else { panic!("{} texts", texts.len()) };
+    assert_eq!((head.name.as_str(), copy.name.as_str()), ("A", "A"));
+    assert_eq!((head.style.color, copy.style.color), ([1., 0., 0., 1.], [0., 1., 0., 1.]));
+    assert_eq!(copy.identity, head.identity | 1 << 48);
+    assert_eq!(copy.style.frame[1] - head.style.frame[1], -4.);
+    let rows = |instance| find::<Vec<u8>>(crate::page::element(page, instance).id).unwrap().to_vec();
+    let [first, second] = [head, copy].map(|node| rows(node.instance));
+    let count = |rows: &[u8]| u32::from_le_bytes(rows[1..5].try_into().unwrap());
+    let text = [&[0, 0, 5][..], &1u32.to_le_bytes(), b"A"].concat();
+    let ink = [&[18, 0, 5][..], &7u32.to_le_bytes(), b"#00ff00"].concat();
+    assert!(first.windows(text.len()).any(|part| part == text) && !first.windows(ink.len()).any(|part| part == ink));
+    assert!(second.ends_with(&[text, ink].concat()));
+    let keyframes = [72, 0, 7];
+    assert_eq!([&first, &second].map(|rows| count(rows)), [4, 4]);
+    assert!(![first, second].iter().any(|rows| rows.windows(3).any(|part| part == keyframes)));
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_page_whose_keyframes_drive_a_control_is_shown() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::host::tests::hosted("4c4f4f4d06000f00086475726174696f6e067265706561740573696e636504746578740574696d6573014101420143036f776e0773616d706c6564072366663030303006706172616d730178057363616c650405010203040504010a030404010c030d010e000000000004030004000005000a0003500b0003284800080003020203020604050605070500050806040300049a9999999999c93f04000000000000e03f04cdccccccccccec3f00030004000005090a0003500b000328480008010302020302060205060507001100040a0003500b0003281200050b480008020302080306020302030403020602030003140000000003000102030000070000", 1);
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let names: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 9).map(|(_, node)| node.name.as_str()).collect();
+    assert_eq!(names, ["A", "A"]);
     drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }

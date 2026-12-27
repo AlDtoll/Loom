@@ -20,7 +20,7 @@ use crate::hashing::Map;
 use crate::identity::InstanceId;
 use crate::layout::box_model::Size;
 use crate::layout::page::PageLayout;
-use crate::layout::style::flag;
+use crate::layout::style::{Align, flag};
 use crate::layout::tree::{Kind, NIL, bit};
 use crate::model::{Frame, TableRange};
 use std::sync::Arc;
@@ -105,6 +105,7 @@ pub enum Step {
     Pixels { shell: Shell, picture: u32, frame: Frame },
     Pattern { shell: Shell, pattern: u32, frame: Frame },
     Content(Op),
+    Letters { text: u32, copy: u8, frame: Frame, color: Rgba, align: Align },
     Dust { specks: TableRange, frame: Frame, opacity: f64 },
     Spark { art: Option<u32>, spot: [f64; 2], scale: f64, side: f64, tint: Option<Rgba>, color: Rgba },
     Control { kind: Kind, frame: Frame },
@@ -144,6 +145,7 @@ pub struct Scene {
     pub pixels: Vec<Arc<Pixels>>,
     pub patterns: Vec<Pattern>,
     pub arts: Vec<Arc<str>>,
+    pub letters: Vec<Arc<str>>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
     spinners: Map<InstanceId, super::spinner::Spinner>,
@@ -293,6 +295,7 @@ impl Scene {
         self.pixels.clear();
         self.patterns.clear();
         self.arts.clear();
+        self.letters.clear();
         self.shaders.clear();
         self.dashes.clear();
         self.missing.clear();
@@ -2602,6 +2605,9 @@ impl PageLayout {
             }
         }
         match self.content_op(e, kind, paint, frame, ink, grid) {
+            Some(Op::Text { frame, color, align }) if let Some(letters) = self.movers.letters(e) => {
+                self.put_letters(letters, frame, color, align, pen);
+            }
             Some(Op::Text { frame, mut color, align }) if self.text_morphing() => {
                 if let Some(sample) = self.text_morph(e) { color[3] *= sample.entry_opacity(); }
                 pen.put(Step::Content(Op::Text { frame, color, align }));
@@ -2613,6 +2619,31 @@ impl PageLayout {
                 pen.put(Step::Control { kind, frame: Frame { width: own.width, height: own.height, ..frame } });
             }
             None => pen.put(Step::Control { kind, frame }),
+        }
+    }
+
+    fn put_letters(&self, letters: &super::ShownLetters, frame: Frame, color: Rgba, align: Align, pen: &mut Pen<'_>) {
+        if letters.text.is_empty() {
+            return;
+        }
+        let text = pen.into.letters.len() as u32;
+        pen.into.letters.push(letters.text.clone());
+        let mut put = |copy, opacity: f64, offset, color| {
+            if opacity <= 0. {
+                return;
+            }
+            let above = pen.into.open.len();
+            if opacity < 1. {
+                pen.open(Effect::Opacity(opacity));
+            }
+            pen.put(Step::Letters { text, copy, frame: Frame { y: frame.y + offset, ..frame }, color, align });
+            pen.close(above);
+        };
+        put(0, letters.opacity, 0., color);
+        let Some((_, ink)) = letters.color else { return };
+        let ink = self.theme.color(ink, "secondary");
+        for (copy, &[offset, opacity]) in (1..).zip(&letters.copies) {
+            put(copy, opacity, offset, ink);
         }
     }
 }
