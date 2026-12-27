@@ -59,6 +59,10 @@ pub trait Bindings {
         &[]
     }
 
+    fn media_source(&self, _layer: &DisplayLayer) -> Option<String> {
+        None
+    }
+
     fn layout(&self) -> Option<&PageLayout> {
         None
     }

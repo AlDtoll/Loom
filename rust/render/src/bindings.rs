@@ -88,6 +88,14 @@ impl Bindings for Prepared<'_> {
     fn hosted_pages(&self) -> &[crate::runtime::HostedPage<'_>] {
         self.hosted
     }
+    fn media_source(&self, layer: &DisplayLayer) -> Option<String> {
+        self.page
+            .as_ref()?
+            .media_slot(layer)
+            .ok()?
+            .filter(|slot| !slot.source.is_empty())
+            .map(|slot| slot.source.into_owned())
+    }
     fn layout(&self) -> Option<&PageLayout> {
         self.layout
     }
