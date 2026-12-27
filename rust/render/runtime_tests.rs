@@ -1208,3 +1208,70 @@ fn bare_path_mask_fill_applies_canvas_alpha() {
         .expect("path mask item");
     assert_eq!(alpha, (0.42_f64 * 255.0).round() as u32);
 }
+
+#[test]
+fn faded_segment_labels_pass_canvas_alpha_as_text_opacity() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Scene, Step};
+    use loom_render::list::Trust;
+    use loom_render::runtime::{Page, PageLayout, PageSurface, Size};
+    struct LayoutOnly<'a>(&'a PageLayout);
+    impl loom_render::runtime::Bindings for LayoutOnly<'_> {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(self.0)
+        }
+    }
+    let hex = "4c4f4f4d060008000663686f696365026964057469746c650161034f6e6501620354776f010202030001010300000101010000011a00041e0100410006020800050405050800050605070a0003c0020b00034800000000070000";
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let surface = PageSurface {
+        viewport: Size { width: 160., height: 36. },
+        ..PageSurface::default()
+    };
+    let _guard = media::tests::exclusive();
+    let _capture = Capture::open(160., 36., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let element = (0..snapshot.layout.layout.tree.nodes.len() as u32)
+        .find(|&e| snapshot.layout.layout.tree.nodes[e as usize].kind == loom_render::Kind::Segments)
+        .expect("segments element");
+    let frame = snapshot.layout.layout.tree.nodes[element as usize].frame;
+    let mut scene = Scene::default();
+    scene.commands.push(SceneCommand {
+        element,
+        instance: 0,
+        step: Step::Control { kind: loom_render::Kind::Segments, frame },
+    });
+    let display = Display::default();
+    let resources = LayoutOnly(snapshot.layout);
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 160., 36.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    scene_batch::page(
+        &mut batch,
+        RuntimeFrame { display: &display, resources: &resources },
+        &scene,
+        Affine::IDENTITY,
+        0.45,
+    )
+    .unwrap();
+    let built = host::end();
+    host::swap(&mut local);
+    let drawn: Vec<_> = built
+        .items()
+        .iter()
+        .filter_map(|item| match item.shape {
+            Shape::Text(_, _, _, _, _, _, opacity, tint) => Some((opacity, tint)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(drawn.len(), 2);
+    for (opacity, tint) in drawn {
+        assert!((opacity - 0.45).abs() < 1e-6, "opacity={opacity}");
+        assert_eq!(tint.map(|c| (c.a * 255.0).round() as u32), Some(255));
+    }
+}
