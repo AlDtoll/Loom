@@ -15,13 +15,32 @@ from pathlib import Path
 @contextmanager
 def capture(command, timeout, env, source=None):
     with tempfile.TemporaryFile() as errors:
-        process = subprocess.Popen(command, stdin=source or subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=errors, env=env)
+        process = subprocess.Popen(command, stdin=subprocess.PIPE if source else subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=errors, env=env)
+        failures = []
+
+        def feed():
+            try:
+                with process.stdin as pipe, gzip.open(source, "rb") as archive:
+                    shutil.copyfileobj(archive, pipe)
+            except BrokenPipeError:
+                pass
+            except (OSError, EOFError) as exc:
+                failures.append(exc)
+
+        feeder = threading.Thread(target=feed) if source else None
+        if feeder:
+            feeder.start()
         timer = threading.Timer(timeout, process.kill)
         timer.start()
         try:
             yield process.stdout
-            if process.wait() != 0:
+            code = process.wait()
+            if feeder:
+                feeder.join()
+            if failures:
+                raise ValueError(f"projection input: {failures[0]}")
+            if code != 0:
                 raise ValueError(f"{command[0].name} capture failed")
         except (ValueError, OSError) as exc:
             if process.poll() is not None:
@@ -35,6 +54,8 @@ def capture(command, timeout, env, source=None):
             process.kill()
             process.stdout.close()
             process.wait()
+            if feeder:
+                feeder.join()
             timer.join()
 
 
@@ -107,10 +128,7 @@ def page(row, swift, rust, timeout, corpus):
     for scale in (1, 2):
         try:
             with ExitStack() as stack:
-                source = stack.enter_context(tempfile.TemporaryFile())
-                with gzip.open(directory / "steps.gz", "rb") as archive:
-                    shutil.copyfileobj(archive, source)
-                source.seek(0)
+                source = directory / "steps.gz"
                 right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, env, source))
                 if not right.peek(1):
                     raise ValueError("Rust emitted no frame")
