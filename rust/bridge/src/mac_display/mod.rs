@@ -99,7 +99,7 @@ struct Node {
 
 impl Node {
     fn is_plain(&self) -> bool {
-        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=34)
+        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=35)
     }
 
     fn keeps_its_look(&self) -> bool {
@@ -681,6 +681,12 @@ impl Presenter {
             let shimmer_band = (!outside_shimmers.contains(&cmd.element))
                 .then(|| read_shimmer_band(prop_value(75), s.session.values(), &s.layout.theme))
                 .flatten();
+            let slider_vertical = item.kind == Kind::Slider as u8
+                && s.session.values().truth(prop_value(188)).unwrap_or(false);
+            let slider_line = item.kind == Kind::Slider as u8
+                && !slider_vertical
+                && s.session.values().double(prop_value(119)).is_some_and(|v| v.is_finite());
+            let slider_linear = slider_line && prop_value(169) != Value::Null;
             let emit_shimmer = |style: &mut Style, operands: &mut Vec<f64>, shell: Shell| {
                 let Some((base, shine, fill, band, duration, area, origin, vertical, is_static)) = shimmer_band else {
                     return false;
@@ -1037,6 +1043,33 @@ impl Presenter {
                     style.shell(shell);
                     style.color = color;
                 }
+                Step::Fill { shell, color }
+                    if slider_line
+                        && !slider_linear
+                        && (shell.frame.width - shell.frame.height).abs() < 1e-6
+                        && shell.radii.iter().all(|&r| (r - shell.frame.width * 0.5).abs() < 1e-6)
+                        && scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(
+                                    next.step,
+                                    Step::Fill { shell: disc, .. }
+                                        if (disc.frame.x - (shell.frame.x + 1.)).abs() < 1e-6
+                                            && (disc.frame.y - (shell.frame.y + 1.)).abs() < 1e-6
+                                            && (disc.frame.width - (shell.frame.width - 2.)).abs() < 1e-6
+                                            && (disc.frame.height - (shell.frame.height - 2.)).abs() < 1e-6
+                                )
+                        }) =>
+                {
+                    let Step::Fill { color: disc_color, .. } = scene.commands[i + 1].step else {
+                        return None;
+                    };
+                    style.kind = 35;
+                    style.rect(shell.frame);
+                    style.color = color;
+                    style.args[..4].copy_from_slice(&disc_color);
+                    style.args[5] = scale;
+                    clip_borders.insert(i + 1);
+                }
                 Step::Fill { shell, color } => {
                     if item.kind == Kind::CodeField as u8
                         && color == s.layout.theme.token("surface")
@@ -1081,15 +1114,52 @@ impl Presenter {
                             clip_fill = Some((i + 1, color, hard));
                             continue;
                         }
-                        if clip && item.kind != Kind::SearchField as u8 {
-                            clipped_fill(style, shell, color, hard, i + 1);
+                        if (clip || slider_line) && item.kind != Kind::SearchField as u8 {
+                            let mut placed = shell;
+                            if slider_line {
+                                placed.smooth = true;
+                            }
+                            clipped_fill(style, placed, color, hard || slider_linear, i + 1);
+                            if placed.smooth {
+                                style.flags |= 1;
+                            }
+                            if slider_line
+                                && !slider_linear
+                                && tree.nodes.get(parent).is_none_or(|(_, owner)| owner.instance != cmd.instance)
+                            {
+                                let accent = match prop_value(50) {
+                                    Value::String(id) => s
+                                        .session
+                                        .values()
+                                        .string(id)
+                                        .ok()
+                                        .and_then(|name| s.layout.theme.resolve_color(name)),
+                                    _ => None,
+                                }
+                                .unwrap_or_else(|| s.layout.theme.token("accent"));
+                                let mut zero = Style::default();
+                                zero.kind = 4;
+                                zero.shell(Shell {
+                                    frame: Frame { width: 0., ..placed.frame },
+                                    ..placed
+                                });
+                                zero.flags |= 2;
+                                zero.color = accent;
+                                shape_fill = Some(zero);
+                            }
                             if let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i) {
                                 style.flags |= 64;
                                 style.args[5] = a;
                             }
                         } else {
+                            let mut placed = snap_shell(shell);
+                            if slider_line
+                                || (slider_vertical && (placed.frame.width - placed.frame.height).abs() > 1e-6)
+                            {
+                                placed.smooth = true;
+                            }
                             style.kind = if native.is_some() { 28 } else { 1 };
-                            style.shell(snap_shell(shell));
+                            style.shell(placed);
                             if native.is_some()
                                 && item.kind == Kind::SearchField as u8
                                 && scene.commands.get(i + 1).is_some_and(|next| {
@@ -1099,7 +1169,7 @@ impl Presenter {
                             {
                                 style.flags |= 4;
                             }
-                            style.flags |= u32::from(hard) << 1;
+                            style.flags |= u32::from(hard || slider_linear) << 1;
                             style.color = color;
                             if style.kind == 28
                                 && let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i)
@@ -1191,7 +1261,10 @@ impl Presenter {
                     end = Some(stop as usize);
                     match effect {
                         Effect::Clip(shell) => {
-                            let placed = snap_shell(shell);
+                            let mut placed = snap_shell(shell);
+                            if slider_line || slider_vertical {
+                                placed.smooth = true;
+                            }
                             style.kind = 4;
                             style.shell(placed);
                             if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
@@ -1201,6 +1274,9 @@ impl Presenter {
                                     style.args[5] = scale;
                                 } else if native_radius(placed).is_some() {
                                     clipped_fill(style, shell, color, hard, stop as usize);
+                                    if placed.smooth {
+                                        style.flags |= 1;
+                                    }
                                 } else {
                                     let mut fill = Style::default();
                                     fill.kind = 1;
@@ -1214,6 +1290,47 @@ impl Presenter {
                             } else if native_radius(placed).is_some() {
                                 if box_edges()?.0 {
                                     style.flags |= 4;
+                                }
+                                if slider_linear
+                                    && let Some(next) = scene.commands.get(i + 1)
+                                    && next.instance == cmd.instance
+                                    && let Step::Fill { shell: bg, color: bg_color } = next.step
+                                    && bg == shell
+                                {
+                                    if bg_color[3] > 0. {
+                                        style.flags |= 2;
+                                        style.color = bg_color;
+                                    }
+                                    clip_borders.insert(i + 1);
+                                }
+                                if slider_linear
+                                    && let Value::Record(record) = prop_value(169)
+                                    && let Ok((keys, fields)) = s.session.values().record(record)
+                                    && let Some(fetching) = keys.iter().zip(fields).find_map(|(&k, &v)| {
+                                        match (s.session.values().string(k), v) {
+                                            (Ok("fetchingColor"), Value::String(id)) => s
+                                                .session
+                                                .values()
+                                                .string(id)
+                                                .ok()
+                                                .and_then(|name| s.layout.theme.resolve_color(name)),
+                                            _ => None,
+                                        }
+                                    })
+                                    && !scene.commands[i + 1..stop as usize].iter().any(|c| {
+                                        c.instance == cmd.instance
+                                            && matches!(c.step, Step::Fill { shell: f, color } if f != shell && color == fetching)
+                                    })
+                                {
+                                    let mut zero = Style::default();
+                                    zero.kind = 4;
+                                    zero.shell(Shell {
+                                        frame: Frame { width: 0., ..placed.frame },
+                                        ..placed
+                                    });
+                                    zero.flags |= 2 | 4;
+                                    zero.color = fetching;
+                                    shape_fill = Some(zero);
                                 }
                                 if item.kind != Kind::SearchField as u8
                                     && let Some(next) = scene.commands.get(stop as usize)

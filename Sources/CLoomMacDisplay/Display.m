@@ -144,6 +144,39 @@ static void paintDrawnBox(CALayer *layer, CGRect bounds, const double radii[4], 
     layer.masksToBounds = YES;
 }
 
+static void paintSliderKnob(CALayer *layer, CGRect bounds, CGColorRef ring, CGColorRef disc, CGFloat scale) {
+    CGFloat d = bounds.size.width;
+    CGFloat px = ceil(d * scale);
+    layer.backgroundColor = NULL;
+    layer.cornerRadius = 0;
+    layer.borderWidth = 0;
+    layer.borderColor = NULL;
+    layer.mask = nil;
+    if (!isfinite(px) || px < 1 || px > 1024) {
+        layer.contents = nil;
+        return;
+    }
+    size_t side = (size_t)px;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, side * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    if (!ctx) {
+        layer.contents = nil;
+        return;
+    }
+    CGContextScaleCTM(ctx, scale, scale);
+    CGRect rect = CGRectMake(0, 0, d, d);
+    CGContextSetFillColorWithColor(ctx, ring);
+    CGContextFillEllipseInRect(ctx, rect);
+    CGContextSetFillColorWithColor(ctx, disc);
+    CGContextFillEllipseInRect(ctx, CGRectInset(rect, 1, 1));
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    layer.contents = (__bridge id)image;
+    CGImageRelease(image);
+    layer.contentsScale = scale;
+}
+
 static CGImageRef shimmerCornerImage(CGFloat radius, CGFloat scale) {
     CGFloat r = radius * scale;
     if (!isfinite(r) || r <= 0 || r > 512) return NULL;
@@ -425,6 +458,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             layer.shadowOffset = CGSizeMake(s->args[0],s->args[1]);
             layer.shadowRadius = s->args[2];
             layer.shadowOpacity = s->args[3];
+            break;
+        case 35:
+            paintSliderKnob(layer, bounds, color, srgb(s->args), MAX(1.0, s->args[5]));
             break;
         case 3: case 7:
             layer.shadowColor = [NSColor colorWithSRGBRed:s->color[0] green:s->color[1] blue:s->color[2] alpha:1].CGColor;
