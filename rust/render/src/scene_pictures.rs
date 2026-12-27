@@ -264,10 +264,8 @@ impl ScenePictures {
                         magnitude = previous;
                     }
                 }
-                if let Step::Group {
-                    effect: Effect::Transform(t),
-                    end,
-                } = cmd.step
+                if let Step::Group { effect, end } = cmd.step
+                    && let Some(t) = scene.flat_turn(effect)
                 {
                     transforms.push((end as usize, magnitude));
                     magnitude *= (t.a * t.d - t.b * t.c).abs().sqrt();

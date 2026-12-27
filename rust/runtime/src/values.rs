@@ -929,6 +929,7 @@ impl Values<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct ArenaMark {
     ends: usize,
     items: usize,
@@ -955,6 +956,89 @@ impl Arena {
             spans: self.spans.mark(),
             bytes: self.bytes,
         }
+    }
+
+    fn keeps_after(&self, mark: ArenaMark, value: Value) -> bool {
+        match value {
+            Value::Null | Value::Bool(_) | Value::Int(_) | Value::Double(_) => false,
+            Value::String(id) => id.0 >= DYNAMIC && (id.0 - DYNAMIC) as usize >= mark.ends,
+            Value::List(range) => {
+                range.start >= DYNAMIC
+                    && (range.start - DYNAMIC) as usize + range.count as usize > mark.items
+            }
+            Value::Record(id) => id >= DYNAMIC && (id - DYNAMIC) as usize >= mark.records,
+            Value::Spans(id) => id >= DYNAMIC && (id - DYNAMIC) as usize >= mark.spans.0,
+        }
+    }
+
+    pub(crate) fn reclaim_since(
+        &mut self,
+        constants: &Constants<'_>,
+        mark: ArenaMark,
+        value: Value,
+    ) -> Result<Value> {
+        let value = match value {
+            Value::List(TableRange { start, count: 0 }) if start >= DYNAMIC => {
+                Value::List(TableRange {
+                    start: DYNAMIC | mark.items as u32,
+                    count: 0,
+                })
+            }
+            other => other,
+        };
+        if !self.keeps_after(mark, value) {
+            if self.bytes > mark.bytes {
+                self.rewind(mark);
+            }
+            return Ok(value);
+        }
+        let wasted = self.bytes.saturating_sub(mark.bytes);
+        if wasted < 4096 {
+            return Ok(value);
+        }
+        if let Value::String(id) = value {
+            let text = Values {
+                constants,
+                arena: self,
+            }
+            .string(id)?;
+            if text.len().saturating_mul(2) < wasted {
+                let copy = text.to_owned();
+                self.rewind(mark);
+                return self.push_text(&copy);
+            }
+            return Ok(value);
+        }
+        let mut remaining = (wasted / 4).min(4096);
+        let small = Values {
+            constants,
+            arena: self,
+        }
+        .charge_state(value, &mut remaining, 0)
+        .is_ok();
+        if small {
+            let mut scratch = Arena {
+                app: self.app,
+                ..Default::default()
+            };
+            let saved = Values {
+                constants,
+                arena: self,
+            }
+            .transfer(value, &mut scratch, 0)?;
+            if scratch.used_bytes().saturating_mul(2) < wasted {
+                self.rewind(mark);
+                let moved = std::mem::take(&mut self.moved);
+                let restored = Values {
+                    constants,
+                    arena: &scratch,
+                }
+                .transfer(saved, self, 0);
+                self.moved = moved;
+                return restored;
+            }
+        }
+        Ok(value)
     }
     #[inline]
     pub(crate) fn lookup_record_field(
@@ -1664,5 +1748,65 @@ mod tests {
         assert_eq!(bad.value(&c, &mut a), Err(Error::Limit("input string")));
         a.rewind(mark);
         assert!(a.pending.is_empty());
+    }
+
+    #[test]
+    fn reclaim_since_drops_temporary_allocations_and_compacts_small_results() {
+        let c = Constants::from_strings(vec!["k", "v", "keep"]);
+        let mut a = Arena {
+            app: true,
+            ..Default::default()
+        };
+        let kept_before = a.push_text("earlier").unwrap();
+        let mark = a.mark();
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        assert!(a.used_bytes() > mark.bytes + 8_000);
+        assert_eq!(a.reclaim_since(&c, mark, Value::Int(7)).unwrap(), Value::Int(7));
+        assert_eq!(a.used_bytes(), mark.bytes);
+
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        assert_eq!(a.reclaim_since(&c, mark, kept_before).unwrap(), kept_before);
+        assert_eq!(a.used_bytes(), mark.bytes);
+
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        let empty = a.empty_list();
+        let empty = a.reclaim_since(&c, mark, empty).unwrap();
+        assert_eq!(a.used_bytes(), mark.bytes);
+        let v = Values { constants: &c, arena: &a };
+        assert_eq!(v.text(empty).unwrap(), "[]");
+
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        let fresh_text = a.push_text("tiny").unwrap();
+        let fresh_text = a.reclaim_since(&c, mark, fresh_text).unwrap();
+        assert!(a.used_bytes() < mark.bytes + 64);
+        let v = Values { constants: &c, arena: &a };
+        assert_eq!(v.text(fresh_text).unwrap(), "tiny");
+
+        let mark = a.mark();
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        let small_rec = Input::Record(&[("keep", Input::Int(42))])
+            .value(&c, &mut a)
+            .unwrap();
+        let small_rec = a.reclaim_since(&c, mark, small_rec).unwrap();
+        assert!(a.used_bytes() < mark.bytes + 256);
+        let v = Values { constants: &c, arena: &a };
+        assert_eq!(v.text(small_rec).unwrap(), "{keep: 42}");
+        assert_eq!(v.text(kept_before).unwrap(), "earlier");
+        assert_eq!(v.text(fresh_text).unwrap(), "tiny");
     }
 }

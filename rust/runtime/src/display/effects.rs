@@ -216,7 +216,7 @@ pub struct Effects {
     pub replicas: Option<Replicas>,
     pub morphology: Option<super::Morphology>,
     pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
-    pub(crate) pointer_color: Option<Ink>,
+    pub(crate) tilt: Option<Arc<super::pointer_tilt::Tilt>>,
     pub(super) glass_group: Option<f64>,
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
@@ -1099,7 +1099,7 @@ impl Effects {
     }
 
     pub(crate) fn roams(&self) -> bool {
-        self.motions.is_some() || self.matrix.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
+        self.motions.is_some() || self.matrix.is_some() || self.tilt.is_some() || self.body.is_some() || self.soft.is_some() || self.replicas.is_some_and(|r| r.count > 1)
     }
 }
 

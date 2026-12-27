@@ -88,7 +88,12 @@ struct Look {
     mix: Option<Mixing>,
     blur: f64,
     fades: bool,
+    deep: Option<Projection>,
 }
+
+#[path = "projected.rs"]
+mod projected;
+use projected::Projection;
 
 #[path = "desktop_lens.rs"]
 mod desktop_lens;
@@ -580,6 +585,7 @@ impl Painter<'_> {
         let mut canvas = outer;
         let mut look = Look::default();
         let mut has_turn = false;
+        let mut turns = moved(0., 0.);
         let mut at = first;
         let mut stage = 0;
         while at < end {
@@ -598,7 +604,7 @@ impl Painter<'_> {
                 Effect::Blur(_) => 5,
                 _ => break,
             };
-            if order <= stage {
+            if order <= stage && order != 2 || order < stage {
                 break;
             }
             stage = order;
@@ -606,10 +612,26 @@ impl Painter<'_> {
                 Effect::Transform(t) => {
                     has_turn = true;
                     look.origin = scene.turn_origin(at);
-                    if !even(placed(t)) || (!canvas.shifted && self.has_fractional(own)) {
-                        canvas = self.anchored(own, look.origin, canvas);
+                    turns = placed(t);
+                    canvas = self.placed(own, look.origin, outer, turns);
+                }
+                Effect::Project { matrix, anchor } => {
+                    let Some(&matrix) = scene.matrices.get(matrix as usize) else { return Err(Error::Index) };
+                    if !has_turn {
+                        look.origin = scene.turn_origin(at);
                     }
-                    canvas.t = placed(t).then(canvas.t);
+                    has_turn = true;
+                    let own_turn = Projection::around(matrix.0, anchor);
+                    match own_turn.affine().filter(|_| look.deep.is_none()) {
+                        Some(flat) => {
+                            turns = flat.then(turns);
+                            canvas = self.placed(own, look.origin, outer, turns);
+                        }
+                        None => {
+                            let outer = look.deep.unwrap_or(Projection::flat(canvas.t));
+                            look.deep = Some(own_turn.then(outer));
+                        }
+                    }
                 }
                 Effect::Mix(mix) => look.mix = Some(mix),
                 Effect::Opacity(by) => canvas.alpha *= by,
@@ -812,6 +834,9 @@ impl Painter<'_> {
         canvas: Canvas,
         look: &Look,
     ) -> Result<(), Error> {
+        if let Some(deep) = look.deep {
+            return self.projected(batch, range, canvas, look.origin, deep);
+        }
         let t = canvas.t;
         let turns = !even(t)
             && (look.mix.is_none() || !t.straight())
@@ -842,6 +867,60 @@ impl Painter<'_> {
             }
         }
         self.inner(batch, range.start, range.end, canvas)
+    }
+
+    fn projected(
+        &mut self,
+        batch: &mut Batch<'_>,
+        range: std::ops::Range<usize>,
+        canvas: Canvas,
+        [x, y]: [f64; 2],
+        deep: Projection,
+    ) -> Result<(), Error> {
+        let own = self.scene.commands[range.start].element;
+        let node = self.layout.and_then(|l| l.layout.tree.nodes.get(own as usize));
+        let part = node.map_or_else(|| self.bounds(range.clone()), |node| Frame {
+            x,
+            y,
+            width: node.frame.width,
+            height: node.frame.height,
+        });
+        let scale = super::stage(|s| f64::from(s.scale));
+        let size = deep.raster(part, scale);
+        let turn = Projection::flat(scaled(1. / size).then(moved(x, y))).then(deep);
+        if !turn.is_finite() || !(size > 0. && size.is_finite()) || !host::soft::loom_turn_begin() {
+            return self.inner(batch, range.start, range.end, canvas);
+        }
+        let inner = Canvas {
+            t: moved(-x, -y).then(scaled(size)),
+            alpha: 1.,
+            flat: true,
+            shifted: false,
+            ..canvas
+        };
+        let (clips, depth) = (batch.clips, batch.depth);
+        let result = unclipped(batch, |batch| self.inner(batch, range.start, range.end, inner));
+        for clip in &clips[..depth] {
+            let shape = clip.points(scale);
+            let [x, y, w, h] = placement(shape.frame);
+            let [a, b, c, d] = shape.radii;
+            host::soft::loom_turn_clip(x, y, w, h, a, b, c, d);
+        }
+        let [a, b, p, c, d, q, tx, ty, r] = turn.0.map(|v| v as f32);
+        host::soft::loom_turn_depth(p, q, r);
+        let alpha = if result.is_ok() { canvas.alpha as f32 } else { f32::NAN };
+        let done = host::soft::loom_turn_end(a, b, c, d, tx, ty, alpha);
+        result?;
+        done.then_some(()).ok_or(Error::Effect)
+    }
+
+    fn placed(&self, own: u32, origin: [f64; 2], outer: Canvas, turns: Affine) -> Canvas {
+        let mut canvas = outer;
+        if !even(turns) || (!canvas.shifted && self.has_fractional(own)) {
+            canvas = self.anchored(own, origin, canvas);
+        }
+        canvas.t = turns.then(canvas.t);
+        canvas
     }
 
     fn anchored(&self, element: u32, origin: [f64; 2], mut canvas: Canvas) -> Canvas {
