@@ -4,7 +4,7 @@ use crate::{
 };
 use std::{collections::HashMap, fs, io, path::Path};
 
-pub(super) fn open(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::File::options();
     options.read(true);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -36,7 +36,7 @@ pub(super) fn read(path: &Path, limit: u64) -> Result<String, String> {
     Ok(text)
 }
 
-pub(super) fn source_identifier(path: &Path) -> std::borrow::Cow<'_, str> {
+pub(crate) fn source_identifier(path: &Path) -> std::borrow::Cow<'_, str> {
     let id = path.to_string_lossy();
     if !cfg!(windows) {
         return id;
@@ -132,7 +132,7 @@ type ResultOf<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub struct Profile {
     pub performance_checks: bool,
     pub(super) libraries: Libraries,
-    pub(super) prelude: Option<Prelude>,
+    pub(crate) prelude: Option<Prelude>,
     pub(super) host: HashMap<String, ModuleSource>,
 }
 
