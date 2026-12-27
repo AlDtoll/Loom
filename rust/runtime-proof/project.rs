@@ -463,7 +463,11 @@ impl<'a> Host<'a> {
     }
 
     fn collect(&mut self, session: &Session<'_>, reader: &Reader<'a>) -> Result<()> {
-        for effect in session.effects() {
+        self.collect_from(session, reader, 0)
+    }
+
+    fn collect_from(&mut self, session: &Session<'_>, reader: &Reader<'a>, start: usize) -> Result<()> {
+        for effect in &session.effects()[start..] {
             let (function, args) = match effect {
                 Effect::Subscribe { function, args, .. }
                 | Effect::Await { function, args, .. }
@@ -797,9 +801,19 @@ impl Report {
                                 }
                             }
                             host.advance(s, &reader, host.now)?;
-                            for _ in 0..if at == 0 { 2 } else { 1 } {
-                                page.show(s, &mut page_layout::Cells, size)
+                            for pass in 0..16 {
+                                let prior = s.effects().len();
+                                s.show(&mut page, &mut page_layout::Cells, size)
                                     .map_err(|e| format!("layout: {e:?}"))?;
+                                host.collect_from(s, &reader, prior)?;
+                                if host.pending.first().is_some_and(|(due, _)| *due <= host.now) {
+                                    host.advance(s, &reader, host.now)?;
+                                } else if pass > 0 || at > 0 {
+                                    break;
+                                }
+                                if pass == 15 {
+                                    return Err("layout delivery limit".into());
+                                }
                             }
                             shown = true;
                             Ok(())
