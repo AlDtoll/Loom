@@ -666,9 +666,7 @@ final class LoomRustPage {
         root.removeFromSuperlayer()
         display.lowerRoot.removeFromSuperlayer()
         display.upperRoot.removeFromSuperlayer()
-        view.content.opacity = 1
-        view.raisedView?.content.opacity = 1
-        view.belowView?.content.opacity = 1
+        paintSwift(opacity: 1)
         stopFrames?()
         stopFrames = nil
         drawn.values.forEach(clear)
@@ -807,9 +805,7 @@ final class LoomRustPage {
         showRoutes()
         showPinned()
         placeFields(inRust: true)
-        view.content.opacity = 0
-        view.belowView?.content.opacity = 0
-        view.raisedView?.content.opacity = 0
+        paintSwift(opacity: 0)
         paintBackground(shown: true)
         if !isLive { LoomRustFallbacks.noteLive(runtime.document.rustSignature) }
         isLive = true
@@ -817,6 +813,12 @@ final class LoomRustPage {
         view.restRows(true)
         schedule()
         compareLater()
+    }
+
+    private func paintSwift(opacity: Float) {
+        for layer in [view.content, view.belowView?.content, view.raisedView?.content] + view.scrollRaisedViews.values.map(\.content) {
+            layer?.opacity = opacity
+        }
     }
 
     func paintBackground(shown: Bool = false) {
