@@ -1218,6 +1218,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public var isTyping: Bool { editing != nil }
+    var showsViewer: Bool { (window as? LoomPresentedWindow).map { $0.isBorderless && $0.isKeyWindow } ?? false }
     public var isWriting: Bool { editing?.input.string.isEmpty == false || screen.isWriting }
     public var takesTyping: Bool { isTyping && RenderWindows.current.screen?.showsMenu != true }
 
@@ -2456,6 +2457,7 @@ extension LoomPixelImage {
 public final class DesktopStage {
     public func offersKey(_: String, modifiers _: UInt32) -> Bool { false }
     func publishText(on _: Screen) -> Bool { false }
+    var showsViewer: Bool { false }
 }
 #endif
 
