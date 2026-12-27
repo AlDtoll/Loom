@@ -271,3 +271,26 @@ fn a_matched_element_travels_from_a_place_outside_the_window() {
     session.step(&[Event::Set(SlotId(0), Input::Bool(false))]).unwrap();
     assert!(draw(&mut page, &mut session, 1.1));
 }
+
+fn new_layers<'a>(data: &'a [u8]) -> (Session<'a>, PageLayout, Scene) {
+    let mut session = Session::open(decode(data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+    page.scene_at(Stage::at(1.0), VIEWPORT, Grid::default(), &mut scene);
+    (session, page, scene)
+}
+
+#[test]
+fn a_one_sided_element_is_drawn_only_from_its_front() {
+    let data = bytes(include_str!("fixtures/new-layers.txt"));
+    let (mut session, mut page, mut scene) = new_layers(&data);
+    let mut elements = BTreeMap::new();
+    visit(&page, &session, page.root(), &mut elements);
+    let draws = |scene: &Scene, name| scene.commands.iter().any(|command| command.element == elements[name]);
+    assert!(!draws(&scene, "card") && !draws(&scene, "back"));
+    assert!(draws(&scene, "sheet") && draws(&scene, "both"));
+    session.step(&[Event::Handler("flip", &[])]).unwrap();
+    page.show(&mut session, &mut Cells, VIEWPORT).unwrap();
+    page.scene_at(Stage::at(1.1), VIEWPORT, Grid::default(), &mut scene);
+    assert!(draws(&scene, "card") && draws(&scene, "back"));
+}

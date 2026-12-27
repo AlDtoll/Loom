@@ -971,7 +971,7 @@ impl Traversal<'_> {
             },
         );
         let effects = effects.as_deref();
-        if !transparent && paint.opacity <= UNSEEN {
+        if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
             return;
         }
         let above = into.open.len();

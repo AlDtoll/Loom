@@ -55,6 +55,7 @@ pub(crate) mod key {
     pub const BODY: u16 = 153;
     pub const JOINT: u16 = 159;
     pub const PREVENTS_CAPTURE: u16 = 164;
+    pub const BACKFACE: u16 = 182;
     pub const GAME: u16 = 219;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
 }
@@ -215,6 +216,7 @@ pub struct Effects {
     pub(super) glass_group: Option<f64>,
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
+    pub(super) one_sided: bool,
     pub missing: u16,
     pub plain_shadow: f64,
     pub motions: Option<Motions>,
@@ -759,6 +761,7 @@ impl Effects {
                 | key::GAME
                 | key::PHYSICS | key::BODY | key::JOINT
                 | key::PREVENTS_CAPTURE
+                | key::BACKFACE
                 | key::ALPHA_MORPHOLOGY
         )
     }
@@ -781,6 +784,7 @@ impl Effects {
             key::SHADOW => or(value.finite(), 0.0) != 0.0,
             key::BLUR => or(value.finite(), 0.0) > 0.0,
             key::MASK_CONTENT | key::PREVENTS_CAPTURE => value.truthy(),
+            key::BACKFACE => !value.truthy(),
             key::CONTENT_MODE => value.text() == Some("original"),
             key::FILL_RULE => value.text() == Some("evenOdd"),
             key::LINE_CAP => matches!(value.text(), Some("round" | "square")),
@@ -984,6 +988,7 @@ impl Effects {
                 }
                 key::JOINT => found.spring = physics::Spring::read(&fields)?.map(Box::new),
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
+                key::BACKFACE => found.one_sided = !value.truthy(),
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
                 key::PARTICLES => {
@@ -1026,6 +1031,7 @@ impl Effects {
             (Some(base), Some(rotation)) => Some(base.concat(rotation)),
             (matrix, spin) => matrix.or(spin),
         }.map(std::sync::Arc::new);
+        found.one_sided &= found.matrix.as_ref().is_some_and(|m| m.faces_away());
         found.plain_shadow = plain;
         if found.shadow.is_none() && plain > 0.0 {
             found.shadow = Some(Shadow {
