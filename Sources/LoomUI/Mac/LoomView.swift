@@ -642,7 +642,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             themeStats.recolored += 1
             if recolor() || !resizedImages.isEmpty { update(force: true) } else {
                 #if DEBUG
-                syncRustPage()
+                syncRustPage(.theme)
                 #endif
             }
         case .redraw:
@@ -1929,18 +1929,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard finishLazyRowRemovals(removed) else { return }
         anchoredPopover?.refreshAnchor(settled: !contentResized)
         #if DEBUG
-        syncRustPage()
+        syncRustPage(.update, swift: (t3 - t0) * 1000)
         #endif
         onUpdate?(metrics)
         checkLoadMore()
     }
 
     #if DEBUG
-    private func syncRustPage() {
+    private func syncRustPage(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
         guard LoomRustPage.isOn else { return }
         let page = rustPage ?? LoomRustPage(self)
         rustPage = page
-        page.sync()
+        page.sync(reason, swift: swift)
     }
     #endif
 
@@ -5172,10 +5172,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     func applyScroll(_ e: Element) {
         let hostsViews = !natives.isEmpty
         LoomFrameCommit.frame(bracket: hostsViews, drains: !updating) {
+            #if DEBUG
+            let start = CACurrentMediaTime(), spent = LoomRustTimes.spent
+            #endif
             applyScrollStep(e)
             placeFocusRing()
             #if DEBUG
-            if rustPage?.isLive == true { rustPage?.sync() }
+            if rustPage?.isLive == true { rustPage?.sync(.scroll, swift: (CACurrentMediaTime() - start) * 1000 - LoomRustTimes.spent + spent) }
             #endif
         }
     }

@@ -422,11 +422,15 @@ final class LoomRustPage {
         drawn.removeAll()
     }
 
-    func sync() {
+    func sync(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
         guard !isWorking, Thread.isMainThread, !view.bounds.isEmpty else { return }
         isWorking = true
         defer { isWorking = false }
+        let opened = page != nil, start = CACurrentMediaTime()
         LoomMacDisplay.performFrame { self.present() }
+        let spent = (CACurrentMediaTime() - start) * 1000
+        LoomRustTimes.spent += spent
+        if isLive { LoomRustTimes.note(view.runtime.document, opened ? reason : .open, swift: swift, rust: spent) }
     }
 
     private func present() {
@@ -496,12 +500,37 @@ final class LoomRustPage {
 
     private func tick() {
         guard isMoving || deadline <= Date().timeIntervalSince1970 else { return }
-        sync()
+        sync(.motion)
     }
 }
 
 extension Document {
     fileprivate var rustSignature: String { "\(nodes.count).\(exprs.count).\(actions.count).\(state.count).\(handlers.count)." + state.prefix(6).map(\.name).joined(separator: ",") }
+}
+
+enum LoomRustTimes {
+    enum Reason: String { case open, update, theme, scroll, motion }
+
+    static var spent = 0.0
+    private static let path = ProcessInfo.processInfo.environment["TG_RUST_UI_TIMES"]
+    private static let writer = DispatchQueue(label: "loom.rust.times", qos: .utility)
+    private static var lines: [(Document, Reason, Double, Double)] = []
+
+    static func note(_ document: Document, _ reason: Reason, swift: Double, rust: Double) {
+        guard let path else { return }
+        lines.append((document, reason, swift, rust))
+        guard lines.count == 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            let noted = lines
+            lines = []
+            writer.async {
+                guard let file = FileHandle(forWritingAtPath: path) else { return }
+                file.seekToEndOfFile()
+                file.write(Data(noted.map { "\($0.0.rustSignature)\t\($0.1.rawValue)\t\($0.2)\t\($0.3)\n" }.joined().utf8))
+                file.closeFile()
+            }
+        }
+    }
 }
 
 enum LoomRustFallbacks {
