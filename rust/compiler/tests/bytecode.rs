@@ -772,6 +772,10 @@ VStack {
   Card("a")
 }"#;
     let (built, map) = compile_with_source_map(source, &options, None, false).unwrap();
+    let (checked, checked_map) = compile_with_source_map(source, &options, None, true).unwrap();
+    assert_eq!(checked.document.encoded().unwrap(), built.document.encoded().unwrap());
+    assert_eq!(checked.symbols, built.symbols);
+    assert_eq!(checked_map, map);
     let symbols = built.symbols.unwrap();
     assert_eq!(built.document.nodes.len(), 11);
     assert_eq!(built.document.encoded().unwrap(), compile(source, &options).unwrap().document.encoded().unwrap());

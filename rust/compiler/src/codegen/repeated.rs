@@ -222,7 +222,7 @@ impl Codegen<'_> {
     }
 
     pub(super) fn component_views(&mut self, comp: &Component, scope: &Scope) -> Result<Vec<i32>> {
-        if self.notes.is_some() || self.performance_checks {
+        if self.notes.is_some() {
             return self.views(&comp.body, scope);
         }
         let place = (scope.module(), comp.loc.offset);

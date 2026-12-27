@@ -637,7 +637,7 @@ impl Codegen<'_> {
         };
         if let Some(component) = component {
             if OPAQUE_SCREENS.contains(&name)
-                && (from_prelude || self.prelude_components.contains(&linked))
+                && component.loc.offset / PRELUDE_BASE == 1
                 && self.clear_background()
             {
                 return Err(error(
@@ -1178,7 +1178,7 @@ impl Codegen<'_> {
             check_scroll_insets(node.kind, &node.props, loc)?;
             node.props = dedupe(node.props);
             let old = std::mem::replace(&mut self.nodes[target as usize], node);
-            if self.notes.is_none() && !self.performance_checks { self.repeated.replace(target, old); }
+            if self.notes.is_none() { self.repeated.replace(target, old); }
             if split < modifiers.len() {
                 out = vec![self.masked(out[0], &modifiers[split..], scope)?];
             }

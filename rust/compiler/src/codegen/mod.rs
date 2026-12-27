@@ -386,7 +386,6 @@ pub(crate) struct Codegen<'a> {
     vector_indices: HashMap<Rc<[u8]>, usize>,
     linted_theme: HashSet<(i32, u64, String)>,
     linted_input: HashSet<(i32, u64, String)>,
-    prelude_components: HashSet<String>,
     prelude_types_only: bool,
     source_is_module: bool,
     in_3d: bool,
@@ -678,7 +677,6 @@ fn codegen<'a>(
         graph = Some(linked_graph);
     }
     let prelude_types_only = file.types.is_empty();
-    let mut prelude_components = HashSet::new();
     if let Some(prelude) = prelude {
         let texts = graph.as_mut().map(|g| std::mem::take(&mut g.texts)).unwrap_or_default();
         let prelude = prelude.resolve(source, &texts)?;
@@ -710,17 +708,18 @@ fn codegen<'a>(
         }
         file.function_types.extend(prelude.function_types);
         file.func_bindings.extend(prelude.func_bindings);
-        for (name, component) in &prelude.components {
-            if !file.components.contains_key(name) {
-                file.components.insert(name.clone(), component.clone());
-                prelude_components.insert(name.clone());
-            }
-        }
         if !prelude.state.is_empty() {
             graph.get_or_insert_with(ModuleGraph::default).add_prelude_constants(prelude.state);
         }
         if let Some(g) = graph.as_mut() {
+            for (name, component) in &prelude.components {
+                file.components.entry(name.clone()).or_insert_with(|| component.clone());
+            }
             g.prelude = prelude.components;
+        } else {
+            for (name, component) in prelude.components {
+                file.components.entry(name).or_insert(component);
+            }
         }
     }
     let mut codegen = Codegen::new(file, libraries, graph, lints, trust);
@@ -728,7 +727,6 @@ fn codegen<'a>(
     codegen.source_id = source_id;
     codegen.warnings = warnings;
     codegen.source_is_module = source_is_module;
-    codegen.prelude_components = prelude_components;
     codegen.prelude_types_only = prelude_types_only;
     codegen.pixels = pixels;
     codegen.scale_slot = codegen.file.state.len() as i32;
@@ -811,7 +809,6 @@ impl<'a> Codegen<'a> {
             vector_indices: HashMap::new(),
             linted_theme: HashSet::new(),
             linted_input: HashSet::new(),
-            prelude_components: HashSet::new(),
             prelude_types_only: false,
             source_is_module: false,
             in_3d: false,
