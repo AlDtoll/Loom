@@ -367,6 +367,10 @@ static CALayer *contentLayer(CALayer *root) {
     return content;
 }
 
+static BOOL isHostedField(LoomMacDisplay *display, const LayerStyle *s) {
+    return ((s->flags & 4) && display.providesSearchFields) || ((s->flags & 128) && display.providesTextFields);
+}
+
 static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64_t identity, uint32_t instance,
                   const LayerStyle *s, const uint8_t *bytes, size_t length, const uint64_t *children, size_t count) {
     LoomMacDisplay *display = (__bridge LoomMacDisplay *)(void *)context;
@@ -499,11 +503,11 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.masksToBounds = NO;
             }
             if (s->kind == 31) {
-                BOOL hosted = (s->flags & 4) && display.providesSearchFields;
+                BOOL hosted = isHostedField(display, s);
                 layer.borderColor = hosted ? NULL : color;
                 layer.borderWidth = hosted ? 0 : s->args[0];
             } else {
-                layer.backgroundColor = (s->flags & 4) && display.providesSearchFields ? nil : color;
+                layer.backgroundColor = isHostedField(display, s) ? nil : color;
             }
             double radius = 0;
             CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
@@ -516,7 +520,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CGPathRef path = shape(bounds,s->radii,s->kind == 2 ? s->args[0]/2 : 0);
             ink.path = path; CGPathRelease(path);
             ink.fillColor = s->kind == 1 ? color : NULL;
-            ink.strokeColor = s->kind == 2 && !((s->flags & 4) && display.providesSearchFields) ? color : NULL;
+            ink.strokeColor = s->kind == 2 && !isHostedField(display, s) ? color : NULL;
             ink.lineWidth = s->args[0];
             break;
         }
@@ -565,8 +569,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.contentsGravity = kCAGravityResize;
                 layer.contentsRect = CGRectMake(0, 0, 1, 1);
             }
-            layer.backgroundColor = s->flags & 2 ? color : NULL;
-            layer.borderWidth = s->args[0];
+            layer.backgroundColor = (s->flags & 2) && !((s->flags & 128) && display.providesTextFields) ? color : NULL;
+            layer.borderWidth = (s->flags & 128) && display.providesTextFields ? 0 : s->args[0];
             layer.borderColor = s->args[0] > 0 ? srgb(s->args + 1) : NULL;
             double radius = 0;
             CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;

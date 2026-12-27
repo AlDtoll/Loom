@@ -166,6 +166,9 @@ pub trait TextHost {
     fn page_media(&mut self, _instance: u32, _offered: Size, _: &Session<'_>) -> Option<Size> {
         None
     }
+    fn page_control(&mut self, _instance: u32, _width: f64, _: &Session<'_>) -> Option<Size> {
+        None
+    }
     fn text_broke(&mut self, _: InstanceId) -> Option<bool> {
         None
     }
@@ -1929,6 +1932,9 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         if tree.n(e).kind == Kind::TextField {
             let (instance, props) = self.properties(e);
+            if let Some(size) = self.host.page_control(self.bound[e as usize].instance, max_width, self.session) {
+                return Some(size);
+            }
             return crate::controls::field_label::measure_field(
                 self.session, instance, props, max_width, tree.style(e).padding, self.host,
             );

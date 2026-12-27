@@ -271,6 +271,7 @@ final class LoomRustPage {
         root.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "backgroundColor": NSNull()]
         display = LoomMacDisplay(root: root)
         display.providesSearchFields = view.nativeKinds.contains(.searchField)
+        display.providesTextFields = view.nativeKinds.contains(.textField)
         display.maskImage = { [weak view] name, use in
             if let image = view?.renderer.theme.images?(name) { use(image) }
         }
@@ -331,6 +332,11 @@ final class LoomRustPage {
             let offered = CGSize(width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)
             guard let size = withExtendedLifetime(made.ancestors, { view.textSystem.mediaSize(shown ?? made.element, offered: offered) }) else { return nil }
             if let shown { measured[ObjectIdentifier(shown)] = Measured(element: shown, size: shown.frame.size) }
+            packet.value(.list([.double(Double(size.width)), .double(Double(size.height))]))
+        case 6:
+            guard let width = request.double(), let rows = request.rows(),
+                  let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true), view.nativeKinds.contains(made.element.kind),
+                  let size = withExtendedLifetime(made.ancestors, { view.textSystem.measureControl(made.element, maxWidth: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude) }) else { return nil }
             packet.value(.list([.double(Double(size.width)), .double(Double(size.height))]))
         default: return nil
         }

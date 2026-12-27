@@ -119,6 +119,7 @@ struct Hosted {
     bytes: usize,
     texts: HashMap<Vec<u8>, TextAnswer>,
     pictures: HashMap<Vec<u8>, Size>,
+    controls: HashMap<Vec<u8>, Option<Size>>,
 }
 
 impl Hosted {
@@ -138,6 +139,7 @@ impl Hosted {
         if self.bytes > 16 << 20 {
             self.texts.clear();
             self.pictures.clear();
+            self.controls.clear();
             self.bytes = size + 96;
         }
     }
@@ -182,6 +184,18 @@ impl Hosted {
         self.charge(request.len());
         self.pictures.insert(request, size);
         Some(size)
+    }
+
+    fn control(&mut self, instance: u32, width: f64, session: &Session<'_>) -> Option<Size> {
+        let mut request = width.to_le_bytes().to_vec();
+        request.extend(host::element(session, instance)?);
+        if let Some(known) = self.controls.get(&request) {
+            return *known;
+        }
+        let size = self.sizes(host::CONTROL, request.clone()).map(|[width, height]| Size { width, height });
+        self.charge(request.len());
+        self.controls.insert(request, size);
+        size
     }
 
     fn media(&self, instance: u32, offered: Size, session: &Session<'_>) -> Option<Size> {
@@ -343,6 +357,10 @@ impl TextHost for Measurements {
 
     fn page_media(&mut self, instance: u32, offered: Size, session: &Session<'_>) -> Option<Size> {
         self.hosted.as_ref()?.media(instance, offered, session)
+    }
+
+    fn page_control(&mut self, instance: u32, width: f64, session: &Session<'_>) -> Option<Size> {
+        self.hosted.as_mut()?.control(instance, width, session)
     }
 
     fn page_image(&mut self, item: loom_runtime::layout::page::ImageItem<'_>, session: &Session<'_>) -> Size {
@@ -603,6 +621,7 @@ pub(crate) fn open_hosted(
                         bytes: 0,
                         texts: HashMap::new(),
                         pictures: HashMap::new(),
+                        controls: HashMap::new(),
                     }),
                     ..Default::default()
                 };
@@ -1055,6 +1074,7 @@ fn perform(
             hosted.bytes = 0;
             hosted.texts.clear();
             hosted.pictures.clear();
+            hosted.controls.clear();
         }
         hosted.asker
     });

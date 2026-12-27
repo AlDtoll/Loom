@@ -13,6 +13,7 @@ pub(crate) const FUNCTION: u32 = 2;
 pub(crate) const BUILTIN: u32 = 3;
 pub(crate) const REFUSAL: u32 = 4;
 pub(crate) const MEDIA: u32 = 5;
+pub(crate) const CONTROL: u32 = 6;
 
 const INHERITED: [u16; 9] = [18, 24, 25, 26, 53, 107, 108, 172, 256];
 
@@ -129,7 +130,7 @@ mod tests {
         }
         ASKED.fetch_add(1, Ordering::Relaxed);
         let mut w = Writer(b"LPI1".to_vec());
-        if kind > PICTURE || host == 2 {
+        if !matches!(kind, TEXT | PICTURE | CONTROL) || host == 2 {
             return;
         }
         w.byte(6).unwrap();
@@ -218,5 +219,20 @@ mod tests {
         });
         assert_eq!(width, Some(3. * (40. + 16.) + 8.));
         assert!(crate::free(page.id));
+    }
+
+    #[test]
+    fn a_field_of_the_app_is_as_tall_as_the_app_says() {
+        let hex = "4c4f4f4d04000500046e616d6501610448696e7405776869746500010105020000000209000321000503250200110005040000000001000100000700";
+        let document: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        for (host, height) in [(1, 16.), (2, 28.)] {
+            let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(host, native));
+            let shown = crate::with_page_snapshot(page.id, |s| {
+                let at = s.session.instances().iter().position(|i| i.kind == 9).unwrap();
+                s.layout.layout.tree.n(s.layout.element(at).unwrap()).frame.height
+            });
+            assert_eq!(shown, Some(height));
+            assert!(crate::free(page.id));
+        }
     }
 }

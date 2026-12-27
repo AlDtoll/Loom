@@ -2031,6 +2031,12 @@ impl Presenter {
             } else {
                 owner.children.push(id);
             }
+            if item.kind == Kind::TextField as u8
+                && matches!(node.style.kind, 1 | 2 | 4 | 28 | 31)
+                && matches!(cmd.step, Step::Fill { .. } | Step::Border { .. })
+            {
+                node.style.flags |= 128;
+            }
             if let Some(fill) = shape_fill {
                 let (fill_place, fill_id) = reserve(node.identity, fill.kind)?;
                 node.children.push(fill_id);
@@ -2342,6 +2348,22 @@ fn a_round_button_paints_its_own_disc_so_an_icon_can_be_cut_out_of_it() {
     let state = state.lock().unwrap();
     let kinds: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| !is_root(*id)).map(|(_, node)| node.style.kind).collect();
     assert_eq!(kinds, [13]);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn the_box_of_a_text_field_is_marked_so_the_app_can_leave_it_out() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d04000500046e616d6501610448696e7405776869746500010105020000000209000321000503250200110005040000000001000100000700");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let boxes: Vec<_> = state.previous.nodes.iter().filter(|(_, node)| node.style.kind == 28).map(|(_, node)| node.style.flags & 128).collect();
+    assert_eq!(boxes, [128]);
     drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }
