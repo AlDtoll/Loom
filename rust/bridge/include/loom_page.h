@@ -8,8 +8,10 @@ LoomBridgeAnswer loom_page_translations(const uint8_t *_Nonnull data, size_t len
 LoomBridgeAnswer loom_page_open(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length);
 LoomBridgeAnswer loom_page_requirements(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length);
 LoomBridgeAnswer loom_page_vectors(uint64_t id);
+LoomBridgeAnswer loom_page_accessibility(uint64_t id);
 LoomBridgeAnswer loom_page_frame(uint64_t id);
 LoomBridgeAnswer loom_page_refresh_environment(uint64_t id, const uint8_t *_Nonnull config, size_t length);
+LoomBridgeAnswer loom_page_input(uint64_t id, const uint8_t *_Nonnull commands, size_t length);
 LoomBridgeAnswer loom_page_step(uint64_t id, const uint8_t *_Nonnull commands, size_t length);
 LoomBridgeAnswer loom_page_advance(uint64_t id, const uint8_t *_Nonnull commands, size_t length);
 

@@ -172,6 +172,11 @@ extern "C" fn loom_page_vectors(id: u64) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_accessibility(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::accessibility(id))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_frame(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::frame(id))
 }
@@ -185,6 +190,15 @@ extern "C" fn loom_page_refresh_environment(
     guard(FAILED_ANSWER, || {
         lend(config, length, |data| {
             crate::page::refresh_environment(id, data)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_input(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(commands, length, |data| {
+            crate::page::interaction::dispatch(id, data)
         })
     })
 }
@@ -435,6 +449,83 @@ mod page_tests {
         assert!(bytes.starts_with(b"LPF1"));
         bytes
     }
+    #[test]
+    fn native_pointer_key_and_accessibility_share_the_live_page() {
+        let doc = [
+            76, 79, 79, 77, 4, 0, 4, 0, 4, 116, 97, 112, 115, 8, 80, 114, 101, 115, 115, 32, 109,
+            101, 3, 104, 105, 116, 0, 1, 1, 3, 0, 0, 1, 3, 1, 0, 0, 3, 2, 6, 0, 1, 1, 0, 0, 0, 1,
+            17, 0, 5, 10, 0, 3, 160, 1, 11, 0, 3, 140, 1, 35, 3, 0, 49, 0, 5, 2, 48, 0, 5, 3, 0, 0,
+            0, 0, 7, 0,
+        ];
+        let surface = list(&[
+            int(350),
+            int(660),
+            int(0),
+            int(1),
+            int(1),
+            int(8),
+            int(4),
+            int(0),
+        ]);
+        let packed = |fields: &[Vec<u8>]| {
+            let mut data = b"LPI1".to_vec();
+            data.extend(list(fields));
+            data
+        };
+        let cfg = packed(&[surface.clone(), list(&[]), list(&[]), list(&[])]);
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        assert_eq!(page.state, DONE);
+        let read = |answer: LoomBridgeAnswer| {
+            assert_eq!(answer.state, DONE);
+            let mut bytes = vec![0; answer.length];
+            assert!(loom_bridge_read(answer.id, bytes.as_mut_ptr(), bytes.len()));
+            assert!(loom_bridge_free(answer.id));
+            bytes
+        };
+        let ax = read(loom_page_accessibility(page.id));
+        assert_eq!(&ax[..4], b"LPX1");
+        assert_eq!(&ax[20..24], &1u32.to_le_bytes());
+        assert!(ax.windows(8).any(|s| s == b"Press me"));
+        let send = |events: &[Vec<u8>]| {
+            let cfg = packed(&[
+                surface.clone(),
+                list(&[]),
+                list(&[int(40), int(35), int(0)]),
+                list(events),
+            ]);
+            loom_page_input(page.id, cfg.as_ptr(), cfg.len())
+        };
+        let count = || crate::with_page_snapshot(page.id, |s| s.session.state()[0]).unwrap();
+        let event = |entries: &[i64]| list(&entries.iter().copied().map(int).collect::<Vec<_>>());
+        assert_eq!(
+            send(&[event(&[0, 40, 35, 1]), event(&[200])]).state,
+            REFUSED
+        );
+        let down = event(&[0, 40, 35, 1]);
+        let up = list(&[int(1), int(40), int(35), vec![0], vec![1]]);
+        let hover = list(&[int(2), int(40), int(35), vec![0], vec![1]]);
+        assert!(read(send(&[hover, down, up])).starts_with(b"LPU1"));
+        assert_eq!(count(), loom_runtime::model::Value::Int(1));
+        let mut key = vec![5, 6, 0, 0, 0];
+        key.extend(b"return");
+        read(send(&[list(&[int(5), vec![2]]), list(&[int(4), key])]));
+        assert_eq!(count(), loom_runtime::model::Value::Int(2));
+        read(send(&[list(&[
+            int(3),
+            int(40),
+            int(35),
+            int(0),
+            int(-1),
+            int(4),
+            int(0),
+            vec![2],
+            int(0),
+            vec![1],
+        ])]));
+        assert!(loom_bridge_free(page.id));
+        assert_eq!(loom_page_accessibility(page.id).state, REFUSED);
+    }
+
     #[test]
     fn pages_share_a_language_table_and_can_switch_independently() {
         let doc = [
