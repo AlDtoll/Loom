@@ -17,6 +17,8 @@ use std::{
 
 #[path = "../runtime/examples/support/display_rows.rs"]
 mod display_rows;
+#[path = "locale.rs"]
+mod locale;
 #[path = "measure.rs"]
 mod measure;
 #[allow(dead_code)]
@@ -851,6 +853,7 @@ pub(super) fn run(bundle: &Path, mode: &str) -> Result<bool> {
 }
 
 struct Resources<'a> {
+    locale: Option<locale::LocaleHost>,
     strings: Vec<(&'a str, &'a str)>,
     initials: Vec<([Input<'a>; 3], Vec<(u32, u32, bool)>)>,
 }
@@ -904,7 +907,7 @@ impl<'a> Resources<'a> {
                 boundaries,
             ));
         }
-        Ok(Self { strings, initials })
+        Ok(Self { strings, initials, locale: locale::LocaleHost::configured() })
     }
 
     fn environment(&self) -> Result<Environment<'_>> {
@@ -917,6 +920,10 @@ impl<'a> Resources<'a> {
                 answer: Answer::Graphemes(clusters, &[]),
             })
             .collect::<Vec<_>>();
-        Environment::new(&self.strings, &facts).map_err(|e| format!("environment: {e:?}"))
+        let env = Environment::new(&self.strings, &facts).map_err(|e| format!("environment: {e:?}"))?;
+        Ok(match &self.locale {
+            Some(host) => env.with_fact_host(locale::OPCODES, host),
+            None => env,
+        })
     }
 }
