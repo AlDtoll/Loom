@@ -211,7 +211,8 @@ pub(super) fn spans<'a>(
                                 };
                             }
                         }
-                        attr => missing("span", attr)?,
+                        attr @ ("host" | "gen") => missing("span", attr)?,
+                        _ => {}
                     }
                 }
             }

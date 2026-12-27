@@ -20,7 +20,7 @@ VStack {
         Span("  ")
         Span(status).color(.secondary)
     }.font(size: 13).lineLimit(1).lineBreak(.middle)
-    Text(spans: [nil, "A", ["text": nil], ["text": 42], true, ["text": "Z"]])
+    Text(spans: [nil, "A", ["text": nil], ["text": 42], true, ["text": "Z", "design": "app"]])
 }
 ''')
         bundle = root / "bundles/0"
