@@ -966,16 +966,6 @@ impl<'a> Codegen<'a> {
         table
     }
 
-    fn refuse_file_features(&self) -> Result<()> {
-        let file = &self.file;
-        for asset in &file.game_assets {
-            if asset.keyword == "pixels" {
-                refuse(Kind::Language, &asset.keyword, Some(asset.loc))?;
-            }
-        }
-        Ok(())
-    }
-
     fn run(&mut self, source_text: &str) -> Result<Document> {
         let file = self.file.clone();
         let global = Scope::root(0);
@@ -1057,7 +1047,6 @@ impl<'a> Codegen<'a> {
             let args = s.args.iter().map(|a| self.expr_ref(a, &global)).collect::<Result<Vec<_>>>()?;
             sources.push(Source { slot, function, args });
         }
-        self.refuse_file_features()?;
         let mut meta = Record::empty();
         if !file.shaders.is_empty() {
             self.shader_table(&mut meta)?;

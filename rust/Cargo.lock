@@ -60,6 +60,7 @@ name = "loom-compiler"
 version = "0.1.0"
 dependencies = [
  "loom-aseprite-import",
+ "loom-game",
  "loom-regex",
  "loom-shader-program",
  "loom-svg",
