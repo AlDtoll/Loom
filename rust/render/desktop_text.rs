@@ -48,7 +48,7 @@ pub(super) fn spans<'a>(
     inline: &mut Vec<Inline>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
-    let values = request.values;
+    let values = request.span_values;
     let mut result = Vec::new();
     let prop = |key| {
         request
@@ -58,7 +58,7 @@ pub(super) fn spans<'a>(
             .find(|p| p.key == key && p.action.is_none())
             .map_or(Value::Null, |p| p.value)
     };
-    let base_kern = values
+    let base_kern = request.values
         .double(prop(271))
         .filter(|x| x.is_finite())
         .unwrap_or(0.)
@@ -154,6 +154,7 @@ pub(super) fn spans<'a>(
         if !ink.is_empty() || link {
             if ink.is_empty() {
                 if let Value::Record(id) = prop(67) {
+                    let values = request.values;
                     let (keys, fields) = values.record(id).map_err(|_| Error::Index)?;
                     for (&k, &v) in keys.iter().zip(fields) {
                         if values.string(k).map_err(|_| Error::Index)? == "linkColor" {

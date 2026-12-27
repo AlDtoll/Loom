@@ -13,6 +13,7 @@ pub struct TextRequest<'a> {
     pub text: String,
     pub spans: Value,
     pub properties: &'a [EvaluatedProperty],
+    pub span_values: Values<'a>,
     pub values: Values<'a>,
     pub inner: Frame,
     pub color: Rgba,
@@ -132,30 +133,33 @@ impl PageText {
                     },
                 )
             };
-            let request = TextRequest {
-                identity: item.identity,
-                instance: layer.instance,
-                text,
-                spans,
-                properties: item
-                    .properties
-                    .slice(s.session.properties())
-                    .ok_or(Error::Index)?,
-                values: s.session.values(),
-                inner,
-                color,
-                alignment: align,
-                natural: s.layout.paint(layer.element).natural,
-            };
+            let properties = item.properties.slice(s.session.properties()).ok_or(Error::Index)?;
+            let style = properties.iter().rev().find(|p| p.key == 67 && p.action.is_none())
+                .map_or(Value::Null, |p| p.value);
             let lines = self.lines.len();
             let pictures = self.pictures.len();
-            shape(
-                request,
-                &mut TextOutput {
-                    lines: &mut self.lines,
-                    pictures: &mut self.pictures,
-                },
-            )?;
+            s.session.values().with_markdown_runs(style, text, spans, |text, spans, span_values| {
+                let request = TextRequest {
+                    identity: item.identity,
+                    instance: layer.instance,
+                    text,
+                    spans,
+                    properties,
+                    span_values,
+                    values: s.session.values(),
+                    inner,
+                    color,
+                    alignment: align,
+                    natural: s.layout.paint(layer.element).natural,
+                };
+                shape(
+                    request,
+                    &mut TextOutput {
+                        lines: &mut self.lines,
+                        pictures: &mut self.pictures,
+                    },
+                )
+            }).map_err(|_| Error::Resource)??;
             self.entries.push((
                 layer.instance,
                 appended(lines, self.lines.len())?,
