@@ -20,6 +20,8 @@ pub struct HostedPage<'a> {
 }
 
 pub trait Bindings {
+    fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
+
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
 
     fn hosted_pictures(&self) -> &[(u32, Picture)] {

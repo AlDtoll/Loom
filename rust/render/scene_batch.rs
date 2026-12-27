@@ -1096,6 +1096,9 @@ impl Painter<'_> {
                     let layer = self.layer(command.element, command.instance, frame);
                     return self.draw(batch, &layer, &[], canvas);
                 }
+                if kind == Kind::StepSlider && let Some(fills) = self.frame.resources.step_fills(command.instance) {
+                    return list(batch, canvas, fills, canvas.alpha);
+                }
                 if kind == Kind::Scene3D
                     && let Some(handle) = self.frame.resources.scene_picture(command.instance)
                 {
