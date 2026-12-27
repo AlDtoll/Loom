@@ -206,6 +206,7 @@ final class LoomRustPage {
     private weak var adopted: CALayer?
     private var medias: [Int32: [Element]]?, measured: [ObjectIdentifier: Measured] = [:], routesChanged = false
     private var hosted: [Hosted] = [], pinnedLayers: [ObjectIdentifier: CALayer] = [:]
+    private var flying: [(key: String, content: CALayer, layers: [CALayer])] = []
     private let fieldPlaces = NSHashTable<CALayer>.weakObjects()
 
     init(_ view: LoomView) {
@@ -642,6 +643,36 @@ final class LoomRustPage {
 
     func pinnedLayer(of element: Element) -> CALayer? { pinnedLayers[ObjectIdentifier(element)] }
 
+    func layers(of rows: [Element]) -> [ObjectIdentifier: [CALayer]] {
+        guard isLive, let page, !rows.isEmpty else { return [:] }
+        flushPendingSync()
+        let wanted = Set(rows.map(ObjectIdentifier.init))
+        var layers: [ObjectIdentifier: [CALayer]] = [:]
+        forEachName(where: { wanted.contains(ObjectIdentifier($0)) }) { element, name in
+            layers[ObjectIdentifier(element)] = display.layers(page: page.id, node: UInt32(bitPattern: element.node), ordinal: name)
+        }
+        return layers
+    }
+
+    private func flyScrolls() {
+        flying.removeAll { flight in
+            guard flight.content.animation(forKey: flight.key) == nil else { return false }
+            flight.layers.forEach { $0.removeAnimation(forKey: flight.key) }
+            return true
+        }
+        guard isLive, let page else { return }
+        for place in places {
+            guard let scroll = place.element?.renderObject as? ScrollLayer, scroll.activeNavigation != nil else { continue }
+            let layers = display.layers(page: page.id, node: .max, ordinal: UInt32(place.instance))
+            for key in scroll.content.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.residualPrefix) {
+                guard let flight = scroll.content.animation(forKey: key) as? CABasicAnimation else { continue }
+                for layer in layers where layer.animation(forKey: key) == nil { layer.add(flight, forKey: key) }
+                flying.removeAll { $0.key == key && $0.content === scroll.content }
+                flying.append((key, scroll.content, layers))
+            }
+        }
+    }
+
     private func forEachName(where isWanted: (Element) -> Bool, _ body: (Element, UInt32) -> Void) {
         let wanted = Set(elements(isWanted).keys)
         guard !wanted.isEmpty else { return }
@@ -759,6 +790,7 @@ final class LoomRustPage {
         LoomMacDisplay.performFrame {
             TextRasterizer.shared.beginSync()
             self.present()
+            self.flyScrolls()
             TextRasterizer.shared.endSync()
         }
         let spent = (CACurrentMediaTime() - start) * 1000
