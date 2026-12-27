@@ -108,7 +108,7 @@ impl Painter<'_> {
         let ink = page
             .theme
             .token(if titles.white { "white" } else { "text" });
-        if let Some(pill) = titles.selected(&layout) {
+        if let Some(pill) = self.scene.selection_pill(page, element, &layout) {
             let mut wash = ink;
             wash[3] = titles.pill_alpha(page.theme.dark);
             fill(

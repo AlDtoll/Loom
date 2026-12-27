@@ -221,3 +221,98 @@ mod tests {
         assert_eq!(titles.selected(&layout), None);
     }
 }
+
+use super::motion::{Paces, Track};
+use crate::controls::segments::{Change, Segments, Transition};
+
+#[derive(Default)]
+pub(super) struct Strip {
+    state: Segments,
+    labels: Vec<String>,
+    track: Option<Track<f64>>,
+    position: Option<f64>,
+    pub drawn: bool,
+}
+
+impl Strip {
+    pub fn update(&mut self, titles: &SegmentTitles, time: Option<f64>) -> bool {
+        self.drawn = true;
+        let count = titles.labels.len();
+        let overlaps = titles.overlapping;
+        let index = SegmentSelection::index(titles.value, count, overlaps);
+        let resets = overlaps && self.labels != titles.labels;
+        if resets {
+            self.labels.clone_from(&titles.labels);
+        } else if !overlaps {
+            self.labels.clear();
+        }
+        self.state.layout.style.overlapping = overlaps;
+        let change = self.state.apply(
+            index,
+            titles.position,
+            count,
+            resets,
+            SegmentSelection::allows_none(titles.value, overlaps),
+        );
+        let now = time.unwrap_or_default();
+        if let Change::Selection(target, animated) = change {
+            let movement =
+                self.state
+                    .select(target, animated && time.is_some(), now, time.is_none());
+            if let (Some(track), Transition::Spring(duration)) =
+                (&mut self.track, movement.transition)
+            {
+                let curve = loom_motion::slide_curve(duration);
+                track.aim(target, Paces::of(Some(curve), now), false, now);
+            } else {
+                self.track = Some(Track::new(target));
+            }
+        } else if self.state.position.is_none() || time.is_none() {
+            self.track = self.state.position.map(Track::new);
+        }
+        self.position = self
+            .track
+            .as_mut()
+            .zip(self.state.position)
+            .map(|(track, target)| track.aim(target, None, false, now));
+        self.track.as_ref().is_some_and(Track::runs)
+    }
+}
+
+impl super::Scene {
+    pub fn selection_pill(
+        &self,
+        page: &PageLayout,
+        element: u32,
+        layout: &Layout,
+    ) -> Option<Frame> {
+        if let Some(strip) = self.strips.get(&page.identity(element)) {
+            layout.selection(0., strip.position?)
+        } else {
+            page.segment_titles(element)?.0.selected(layout)
+        }
+    }
+}
+
+#[test]
+fn pill_slides_from_visible_selection_and_tracks_fractional_positions_immediately() {
+    let mut titles = SegmentTitles {
+        labels: vec!["A".into(), "B".into()],
+        value: 1.,
+        ..Default::default()
+    };
+    let mut strip = Strip::default();
+    assert!(!strip.update(&titles, Some(0.)));
+    assert_eq!(strip.position, Some(1.));
+    titles.value = 0.;
+    assert!(strip.update(&titles, Some(0.)));
+    assert_eq!(strip.position, Some(1.));
+    assert!(strip.update(&titles, Some(0.1)));
+    assert!(strip.position.is_some_and(|p| p > 0. && p < 1.));
+    titles.position = Some(0.25);
+    assert!(!strip.update(&titles, Some(0.1)));
+    assert_eq!(strip.position, Some(0.25));
+    titles.value = -1.;
+    assert!(!strip.update(&titles, Some(0.1)));
+    assert_eq!(strip.position, None);
+}

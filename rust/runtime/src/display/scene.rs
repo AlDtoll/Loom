@@ -106,6 +106,7 @@ pub struct Scene {
     pub(super) turns: Map<InstanceId, Turns>,
     spinners: Map<InstanceId, super::spinner::Spinner>,
     rings: Map<InstanceId, super::infinite::Motion>,
+    pub(super) strips: Map<InstanceId, super::segments::Strip>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
     pub dashes: Vec<f64>,
@@ -459,6 +460,7 @@ impl PageLayout {
         into.begin_wallpapers();
         into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
+        into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
@@ -1164,6 +1166,10 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if let Some(titles) = self.effects.get(&e).and_then(|fx| fx.segments.as_deref()) {
+            let strip = pen.into.strips.entry(self.identity(e)).or_default();
+            if strip.update(titles, self.movers.loops()) { pen.again(FRAME); }
+        }
         if kind == Kind::Spinner {
             let spinner = pen.into.spinners.entry(self.identity(e)).or_default();
             let moving = self.movers.loops().is_some();
