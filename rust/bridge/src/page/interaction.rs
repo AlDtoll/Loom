@@ -158,3 +158,45 @@ pub(crate) fn dispatch(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer 
         })
     })
 }
+
+pub(crate) fn accessibility_action(
+    id: u64,
+    revision: u64,
+    row: u32,
+    action: u32,
+    data: Option<&[u8]>,
+) -> super::LoomBridgeAnswer {
+    use loom_runtime::page::AccessAction;
+    bytes(|| {
+        let action = match action {
+            0 => AccessAction::Press,
+            1 => AccessAction::Increment,
+            2 => AccessAction::Decrement,
+            _ => return None,
+        };
+        let tap = packet(data?, |root| {
+            let &[x, y, wx, wy] = list(root)? else {
+                return None;
+            };
+            Some(Tap {
+                local: point(x, y)?,
+                window: point(wx, wy)?,
+                modifiers: 0,
+            })
+        })?;
+        let handle = find::<PageHandle>(id)?;
+        let mut guard = handle.try_lock().ok()?;
+        let live = guard.as_mut()?;
+        match live
+            .page
+            .accessibility_action(revision, row, action, tap, &mut live.metrics)
+        {
+            Ok(true) if !live.metrics.missing => frame::encode(live.page.snapshot().ok()?),
+            Ok(false) => None,
+            _ => {
+                *guard = None;
+                None
+            }
+        }
+    })
+}

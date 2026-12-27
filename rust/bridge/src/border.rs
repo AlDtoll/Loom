@@ -281,6 +281,22 @@ extern "C" fn loom_page_vectors(id: u64) -> LoomBridgeAnswer {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_accessibility_action(
+    id: u64,
+    revision: u64,
+    row: u32,
+    action: u32,
+    data: *const u8,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(data, length, |input| {
+            crate::page::interaction::accessibility_action(id, revision, row, action, input)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_accessibility(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::accessibility(id))
 }
@@ -794,6 +810,14 @@ mod page_tests {
             int(0),
             vec![1],
         ])]));
+        let coords = packed(&[int(40), int(35), int(40), int(35)]);
+        let revision = crate::with_page_snapshot(page.id, |s| s.revision).unwrap();
+        let activate =
+            |rev| loom_page_accessibility_action(page.id, rev, 0, 0, coords.as_ptr(), coords.len());
+        assert_eq!(activate(revision - 1).state, REFUSED);
+        assert_eq!(count(), loom_runtime::model::Value::Int(2));
+        assert!(read(activate(revision)).starts_with(b"LPF1"));
+        assert_eq!(count(), loom_runtime::model::Value::Int(3));
         assert!(loom_bridge_free(page.id));
         assert_eq!(loom_page_accessibility(page.id).state, REFUSED);
     }
