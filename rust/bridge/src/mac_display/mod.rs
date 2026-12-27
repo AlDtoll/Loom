@@ -703,7 +703,7 @@ impl Presenter {
             {
                 return None;
             }
-            if style.kind == 9 {
+            if matches!(style.kind, 9..=13) {
                 style.args[5] = scale;
             }
             let ordinal = occurrences.entry((node.identity, style.kind)).or_insert(0);
