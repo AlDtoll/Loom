@@ -314,12 +314,22 @@ impl PageText {
             let field =
                 loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
                     .map_err(|_| Error::Resource)?;
+            let node = s.layout.layout.tree.n(layer.element);
+            let frame = if node.kind == loom_runtime::layout::tree::Kind::Text {
+                let target = node.frame;
+                Frame {
+                    x: frame.x + block_shift(frame.width - target.width, s.layout.paint(layer.element).align, true),
+                    y: frame.y + (frame.height - target.height) / 2.,
+                    width: target.width,
+                    height: target.height,
+                }
+            } else {
+                frame
+            };
             let field_lines = field.as_ref().and_then(|label| label.lines);
             let (text, spans, inner) = if let Some(field) = field {
                 (field.text, Value::Null, field.frame)
-            } else if s.layout.layout.tree.n(layer.element).kind
-                == loom_runtime::layout::tree::Kind::TextField
-            {
+            } else if node.kind == loom_runtime::layout::tree::Kind::TextField {
                 return Err(Error::Resource);
             } else {
                 let (text, spans) = s
