@@ -75,7 +75,7 @@ pub(crate) fn timing(values: Values<'_>, value: Value) -> Option<Timing> {
     }
 }
 
-fn timed(timing: Timing, duration: f64, delay: f64) -> Curve {
+pub(crate) fn timed(timing: Timing, duration: f64, delay: f64) -> Curve {
     let kind = match timing {
         Timing::Preset(preset) => CurveKind::Preset(preset),
         Timing::Bezier(points) => CurveKind::Bezier(points),

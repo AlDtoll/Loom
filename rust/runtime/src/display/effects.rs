@@ -1027,6 +1027,7 @@ impl Effects {
                         blur: finite(number("blur")?, 0.).clamp(0., limit),
                         threshold, invert: values.truth(fields.find("invert")?.unwrap_or(Value::Null))?,
                         tint: theme.color(ink, "white"),
+                        frame: crate::model::Frame::default(),
                     });
                 }
                 _ => {}

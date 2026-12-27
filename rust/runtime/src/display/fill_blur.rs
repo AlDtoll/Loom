@@ -80,6 +80,30 @@ fn pass(values: Values<'_>, record: Value) -> Option<FillBlur> {
     })
 }
 
+pub(super) fn effect_passes(fields: &Fields<'_>) -> Result<Option<Vec<FillBlur>>> {
+    let Some(value) = fields.find("passes")? else {
+        return Ok(Some(Vec::new()));
+    };
+    if value == Value::Null {
+        return Ok(Some(Vec::new()));
+    }
+    let Value::List(range) = value else {
+        return Ok(None);
+    };
+    let items = fields.values.list(range)?;
+    if items.len() > 8 {
+        return Ok(None);
+    }
+    let mut result = Vec::with_capacity(items.len());
+    for &item in items {
+        let Some(blur) = pass(fields.values, item) else {
+            return Ok(None);
+        };
+        result.push(blur);
+    }
+    Ok(Some(result))
+}
+
 pub(super) fn trailing(fields: &Fields<'_>) -> Result<Vec<FillBlur>> {
     let Some(items) = fields.list("passes")? else {
         return Ok(Vec::new());

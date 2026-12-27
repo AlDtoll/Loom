@@ -144,6 +144,8 @@ mod tests {
             seconds: 0.,
             moving: false,
             blurs: Vec::new(),
+            starts: Vec::new(),
+            columns: 0,
         };
         let image = fills
             .draw(Machine::new(&program).unwrap(), &shader, [17., 1.], 1.)

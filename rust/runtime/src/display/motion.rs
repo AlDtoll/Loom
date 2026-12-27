@@ -424,6 +424,7 @@ pub(crate) struct Movers {
     pub is_still: bool,
     pub lending: bool,
     pub time: Option<f64>,
+    pub media_offset: f64,
     pub is_calm: bool,
     pub updates: Updates,
     pub naps: super::Naps,

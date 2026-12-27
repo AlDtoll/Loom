@@ -14,7 +14,7 @@ use super::defaults::{Defaults, Named};
 use super::paint::Paint;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
-use super::shader::{SceneShader, ShaderClock};
+use super::shader::{SceneShader, ShaderClock, ShaderFrame};
 use super::wallpaper::{Pattern, Pixels, Turns};
 use crate::hashing::Map;
 use crate::identity::InstanceId;
@@ -139,6 +139,7 @@ pub struct Scene {
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
+    named_clocks: Map<Arc<str>, ShaderClock>,
     emissions: Map<InstanceId, super::sparks::Emission>,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
@@ -313,10 +314,37 @@ impl Pen<'_> {
         self.into.shaders.len() as u32 - 1
     }
 
-    pub(super) fn shader_clock(&mut self, id: InstanceId) -> &mut ShaderClock {
-        let clock = self.into.clocks.entry(id).or_default();
+    pub(super) fn shader_clock(&mut self, id: InstanceId, name: Option<&str>) -> &mut ShaderClock {
+        let clock = if let Some(name) = name {
+            if !self.into.named_clocks.contains_key(name) {
+                self.into.named_clocks.insert(name.into(), ShaderClock::default());
+            }
+            self.into.named_clocks.get_mut(name).unwrap()
+        } else {
+            self.into.clocks.entry(id).or_default()
+        };
         clock.drawn = true;
         clock
+    }
+
+    pub(super) fn shader_clock_if(
+        &mut self,
+        id: InstanceId,
+        name: Option<&str>,
+        create: bool,
+    ) -> Option<&mut ShaderClock> {
+        let clock = if let Some(name) = name {
+            if create && !self.into.named_clocks.contains_key(name) {
+                self.into.named_clocks.insert(name.into(), ShaderClock::default());
+            }
+            self.into.named_clocks.get_mut(name)?
+        } else if create {
+            self.into.clocks.entry(id).or_default()
+        } else {
+            self.into.clocks.get_mut(&id)?
+        };
+        clock.drawn = true;
+        Some(clock)
     }
 
     pub(super) fn ring(&mut self, id: InstanceId) -> &mut super::infinite::Motion {
@@ -532,6 +560,7 @@ impl PageLayout {
         into.native_loops = self.native_loops;
         self.defaults = Defaults::of(&self.theme);
         self.movers.time = stage.map(|stage| stage.time);
+        self.movers.media_offset = stage.map_or(0.0, |stage| stage.media_offset);
         self.movers.is_calm = stage.is_some_and(|stage| stage.reduces_motion);
         if let Some(wake) = entrance_wake {
             into.wake = wake;
@@ -559,6 +588,7 @@ impl PageLayout {
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.emissions.retain(|_, state| std::mem::take(&mut state.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
+        into.named_clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
@@ -1535,13 +1565,20 @@ impl PageLayout {
                 pen.open(Effect::Shadow { offset: shadow.offset, radius: shadow.radius, color });
             }
         }
-        if let Some(filter) = effects.morphology {
+        if let Some(mut filter) = effects.morphology {
+            filter.frame = shell.frame;
             let index = pen.into.filters.len() as u32;
             pen.into.filters.push(filter);
             pen.open(Effect::AlphaFilter(index));
         }
         if let Some(shader) = &effects.shader {
-            shader.open(self.identity(e), shell, self.movers.loops(), pen);
+            let frame = ShaderFrame {
+                time: self.movers.time,
+                media_offset: self.movers.media_offset,
+                reduces_motion: self.movers.is_calm,
+                turn: self.movers.paint,
+            };
+            shader.open(self.identity(e), shell, frame, pen);
         }
         let mask_operand = effects.mask.as_ref()?;
         let kind = mask_operand.kind();
@@ -1666,12 +1703,18 @@ impl PageLayout {
             }
         }
         let shader = effects.and_then(|effects| effects.shader.as_ref());
+        let shader_frame = ShaderFrame {
+            time: self.movers.time,
+            media_offset: self.movers.media_offset,
+            reduces_motion: self.movers.is_calm,
+            turn: self.movers.paint,
+        };
         if let Some(shader) = shader.filter(|shader| shader.replaces_fill()) {
-            return shader.fill(self.identity(pen.element), shell, self.movers.loops(), pen);
+            return shader.fill(self.identity(pen.element), shell, shader_frame, pen);
         }
         self.surface_fill(kind, paint, effects, shell, moved, pen);
         if let Some(shader) = shader {
-            shader.fill(self.identity(pen.element), shell, self.movers.loops(), pen);
+            shader.fill(self.identity(pen.element), shell, shader_frame, pen);
         }
     }
 

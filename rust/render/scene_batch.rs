@@ -921,8 +921,11 @@ impl Painter<'_> {
                     index,
                 )?;
             }
-            Effect::AlphaFilter(_) | Effect::Shader { .. } => {
-                self.inner(batch, body.start, body.end, canvas)?;
+            Effect::AlphaFilter(filter) => {
+                self.alpha_filter(batch, body, canvas, filter)?;
+            }
+            Effect::Shader { shell, shader } => {
+                self.shader_effect(batch, body, canvas, shell, shader)?;
             }
             Effect::Transform(_)
             | Effect::Project { .. }
@@ -933,6 +936,159 @@ impl Painter<'_> {
             }
         }
         self.walk(batch, last..end, canvas)
+    }
+
+    fn alpha_filter(
+        &mut self,
+        batch: &mut Batch<'_>,
+        body: std::ops::Range<usize>,
+        canvas: Canvas,
+        index: u32,
+    ) -> Result<(), Error> {
+        let Some(&filter) = self.scene.filters.get(index as usize) else {
+            return Err(Error::Index);
+        };
+        let bounds = filter.frame;
+        if !canvas.t.straight() || bounds.width <= 0. || bounds.height <= 0. {
+            return self.inner(batch, body.start, body.end, canvas);
+        }
+        let area = canvas.t.bounds(bounds);
+        let reach = (filter.radius.abs() + 3. * filter.blur) * canvas.t.a.max(canvas.t.d);
+        host::soft::loom_effect_begin(
+            area.x as f32,
+            area.y as f32,
+            area.width as f32,
+            area.height as f32,
+            reach as f32,
+        );
+        let result = unclipped(batch, |batch| self.inner(batch, body.start, body.end, canvas));
+        let [gain, bias] = filter.threshold.unwrap_or([1., 0.]);
+        let [r, g, b, a] = filter.tint;
+        let arguments = [
+            [filter.radius as f32, filter.blur as f32, gain as f32, bias as f32],
+            [r as f32, g as f32, b as f32, a as f32],
+            [if filter.invert { 1. } else { 0. }, 0., 0., 0.],
+            [0.; 4],
+            [0.; 4],
+            [0.; 4],
+            [0.; 4],
+            [0.; 4],
+        ];
+        for v in arguments {
+            crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
+        }
+        let _ = host::soft::loom_effect_end(
+            9,
+            0.,
+            area.x as f32,
+            area.y as f32,
+            area.width as f32,
+            area.height as f32,
+            bounds.width as f32,
+            bounds.height as f32,
+            [].as_slice().into(),
+            0,
+        );
+        result
+    }
+
+    fn shader_effect(
+        &mut self,
+        batch: &mut Batch<'_>,
+        body: std::ops::Range<usize>,
+        canvas: Canvas,
+        shell: Shell,
+        index: u32,
+    ) -> Result<(), Error> {
+        let shader = self.scene.shaders.get(index as usize).ok_or(Error::Index)?;
+        let Some(code) = (match &*shader.name {
+            "grayscale" => Some(0u32),
+            "tint" => Some(1),
+            "shimmer" => Some(2),
+            "noise" => Some(3),
+            "wave" => Some(4),
+            "ripple" => Some(5),
+            "pixellate" => Some(6),
+            "mosaic" => Some(7),
+            "glow" => Some(8),
+            "identity" => Some(10),
+            "scatter" => Some(11),
+            _ => None,
+        }) else {
+            return self.inner(batch, body.start, body.end, canvas);
+        };
+        let bounds = shell.frame;
+        if !canvas.t.straight() || bounds.width <= 0. || bounds.height <= 0. {
+            return self.inner(batch, body.start, body.end, canvas);
+        }
+        let scale = stage(|s| s.scale).max(1.);
+        let passes: Vec<_> = shader
+            .blurs
+            .iter()
+            .copied()
+            .filter(|p| p.radius[0].max(p.radius[1]) * scale > 0.01)
+            .collect();
+        if code == 0 && passes.is_empty() && shader.arguments[0][0] <= 0. {
+            return self.inner(batch, body.start, body.end, canvas);
+        }
+        if code == 10 && passes.is_empty() {
+            return self.inner(batch, body.start, body.end, canvas);
+        }
+        let number = |slot: usize, fallback: f64| {
+            let value = f64::from(shader.arguments[slot][0].abs());
+            if value > 0. { value } else { fallback }
+        };
+        let base_reach = match code {
+            0 | 1 | 2 | 3 | 10 | 11 => 0.,
+            4 => number(0, 4.),
+            5 => number(1, 12.),
+            6 => number(0, 6.),
+            7 => bounds.width.max(bounds.height),
+            8 => 24.,
+            _ => 0.,
+        };
+        let spread = if passes.iter().any(|p| p.flags & 4 != 0) {
+            bounds.width.max(bounds.height)
+        } else {
+            passes
+                .iter()
+                .map(|p| 3. * f64::from(p.radius[0].max(p.radius[1])))
+                .sum()
+        };
+        let area = canvas.t.bounds(bounds);
+        let reach = (base_reach + spread) * canvas.t.a.max(canvas.t.d);
+        let arguments = shader.arguments;
+        let seconds = shader.seconds;
+        let starts = shader.starts.clone();
+        let columns = shader.columns;
+        host::soft::loom_effect_begin(
+            area.x as f32,
+            area.y as f32,
+            area.width as f32,
+            area.height as f32,
+            reach as f32,
+        );
+        let result = unclipped(batch, |batch| self.inner(batch, body.start, body.end, canvas));
+        for v in arguments {
+            crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
+        }
+        for pass in passes {
+            let [x, y, w, h] = pass.within;
+            host::soft::loom_effect_pass(pass.radius[0], pass.radius[1], pass.flags, x, y, w, h);
+        }
+        let _ = host::soft::loom_effect_end(
+            code,
+            seconds,
+            area.x as f32,
+            area.y as f32,
+            area.width as f32,
+            area.height as f32,
+            bounds.width as f32,
+            bounds.height as f32,
+            starts.as_slice().into(),
+            columns,
+        );
+        result
     }
 
     fn repeated(

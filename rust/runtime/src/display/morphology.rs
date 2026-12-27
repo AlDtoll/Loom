@@ -1,4 +1,5 @@
 use super::Rgba;
+use crate::model::Frame;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Morphology {
@@ -7,6 +8,7 @@ pub struct Morphology {
     pub threshold: Option<[f64; 2]>,
     pub invert: bool,
     pub tint: Rgba,
+    pub frame: Frame,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
