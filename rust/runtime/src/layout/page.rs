@@ -150,6 +150,9 @@ pub trait TextHost {
     fn first_baseline(&mut self, _: InstanceId) -> Option<f64> {
         None
     }
+    fn field_prompt(&mut self, _item: TextItem<'_>, _width: f64, _: &Session<'_>, _: &[EvaluatedProperty]) -> Option<TextAnswer> {
+        None
+    }
     fn field_baseline(&mut self, _: &Session<'_>, _instance: u32, _height: f64) -> Option<f64> {
         None
     }

@@ -178,6 +178,16 @@ impl TextHost for DesktopMeasurer {
         })
     }
 
+    fn field_prompt(
+        &mut self,
+        item: TextItem<'_>,
+        width: f64,
+        session: &Session<'_>,
+        props: &[EvaluatedProperty],
+    ) -> Option<TextAnswer> {
+        Some(self.page_text(item, width, session, props, Value::Null))
+    }
+
     fn page_text(
         &mut self,
         item: TextItem<'_>,

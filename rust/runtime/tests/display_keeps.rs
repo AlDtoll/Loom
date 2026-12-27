@@ -340,3 +340,16 @@ fn live_host_attachments_do_not_share_the_static_layer_cache() {
     assert!(page.display(viewport, grid, display));
     assert!(!page.display(viewport, grid, display));
 }
+
+#[test]
+fn plain_text_metrics_do_not_imply_a_wrapping_field_editor() {
+    let bytes = page(PAGE);
+    let shown = Shown::open(&bytes);
+    let prompt = || TextItem {
+        text: "A long prompt on a narrow screen",
+        line_limit: 0,
+        instance: 0,
+    };
+    assert!(Lines.text(prompt(), 60.).size.width > 60.);
+    assert!(Lines.field_prompt(prompt(), 60., &shown.session, &[]).is_none());
+}

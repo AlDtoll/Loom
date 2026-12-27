@@ -211,6 +211,10 @@ impl TextHost for Measurements {
         self.measure(item, width, None)
     }
 
+    fn field_prompt(&mut self, item: TextItem<'_>, width: f64, session: &loom_runtime::session::Session<'_>, props: &[EvaluatedProperty]) -> Option<TextAnswer> {
+        Some(self.styled_text(item, width, session.values(), props))
+    }
+
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, values: Values<'_>, props: &[EvaluatedProperty]) -> TextAnswer {
         self.measure(item, width, Some((values, props)))
     }

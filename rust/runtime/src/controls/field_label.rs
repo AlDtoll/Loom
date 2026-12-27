@@ -120,7 +120,7 @@ pub(crate) fn measure_field(
         line_limit: limit,
         instance,
     };
-    let block = host.page_text(item, inner.max(1.), session, props, Value::Null);
+    let block = host.field_prompt(item, inner.max(1.), session, props)?;
     Some(Size {
         width,
         height: field_height(block.size.height),
