@@ -1285,6 +1285,9 @@ impl Traversal<'_> {
             pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y]));
             pen.open(Effect::Transform(pose));
         }
+        if let Self::Layout(page) = self && !transparent && page.matching.named(e) {
+            page.matching.note(e, t.bounds(frame));
+        }
         let mut shifted = scope.shifted;
         if !is_even_affine(t) {
             shifted = false;

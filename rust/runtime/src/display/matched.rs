@@ -101,6 +101,11 @@ impl Matches {
     pub fn named(&self, e: u32) -> bool {
         self.clock.is_some() && self.ids.contains_key(&e)
     }
+    pub fn note(&mut self, e: u32, frame: Frame) {
+        if self.named(e) {
+            self.shown.insert(e, frame);
+        }
+    }
     pub fn watches(&self) -> bool {
         self.clock.is_some() && !self.ids.is_empty()
     }

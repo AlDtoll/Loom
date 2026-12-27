@@ -2049,3 +2049,41 @@ LOOM_MATERIAL(stripe) {
     }
     assert_ne!(pictures.images()[0].pixels, first);
 }
+
+#[test]
+fn matched_geometry_departs_from_the_animated_scene_frame() {
+    use loom_runtime::{
+        display::Step,
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+state tall = true
+state open = true
+ZStack(alignment: .bottom) {
+    if open {
+        Rect().fill("#336699").frame(width: 200, height: tall ? 120 : 60)
+            .matchedGeometry("panel").animation(duration: 0.4, curve: "linear")
+    }
+    if !open {
+        Rect().fill("#996633").frame(width: 80, height: 40)
+            .matchedGeometry("panel").animation(duration: 0.4, curve: "linear")
+    }
+}.frame(width: 200, height: 200)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface { viewport: Size { width: 200., height: 200. }, now: 0., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    surface.now = 0.05;
+    let _ = page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+    surface.now = 0.15;
+    let _ = page.step(&[], &[], surface, &mut Room).unwrap();
+    let snap = page.step(&[Event::Set(SlotId(1), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+    let frame = snap.display.drawing().unwrap().commands.iter().find_map(|c| match c.step {
+        Step::Fill { shell, .. } => Some(shell.frame),
+        _ => None,
+    }).expect("arriving matched fill");
+    assert!((frame.height - 105.).abs() < 1e-6, "got {frame:?}");
+    assert!((frame.y - 95.).abs() < 1e-6, "got {frame:?}");
+}
