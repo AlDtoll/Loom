@@ -249,8 +249,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 28: case 31:
             layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
             if (s->kind == 31) {
-                layer.borderColor = color;
-                layer.borderWidth = s->args[0];
+                BOOL hosted = (s->flags & 4) && display.providesSearchFields;
+                layer.borderColor = hosted ? NULL : color;
+                layer.borderWidth = hosted ? 0 : s->args[0];
             } else {
                 layer.backgroundColor = (s->flags & 4) && display.providesSearchFields ? nil : color;
             }
@@ -264,7 +265,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             CGPathRef path = shape(bounds,s->radii,s->kind == 2 ? s->args[0]/2 : 0);
             ink.path = path; CGPathRelease(path);
             ink.fillColor = s->kind == 1 ? color : NULL;
-            ink.strokeColor = s->kind == 2 ? color : NULL;
+            ink.strokeColor = s->kind == 2 && !((s->flags & 4) && display.providesSearchFields) ? color : NULL;
             ink.lineWidth = s->args[0];
             break;
         }

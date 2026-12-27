@@ -564,6 +564,9 @@ impl Presenter {
                     style.shell(shell);
                     style.color = stroke.color;
                     style.args[0] = metrics.stroke(stroke.width);
+                    if item.kind == Kind::SearchField as u8 {
+                        style.flags |= 4;
+                    }
                     if style.kind == 31 && hard_edges()? {
                         style.flags |= 2;
                     }
