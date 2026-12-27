@@ -27,6 +27,7 @@ pub(crate) struct Deformables {
     bodies: HashMap<u64, Live>,
     previous: Vec<usize>,
     time: f64,
+    authored_gravity: Option<V>,
     gravity: V,
     seed: u64,
 }
@@ -37,13 +38,28 @@ fn dimensions(world: Matrix, size: V, trust: Trust) -> V {
 }
 
 impl Deformables {
-    pub(super) fn configure(&mut self, record: Record<'_>) {
-        let gravity = record.vector("gravity", [0., -9.81, 0.]);
+    pub(super) fn wake(&mut self) {
+        for live in self.bodies.values_mut() {
+            live.body.wake();
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.bodies.clear();
+        self.time = 0.;
+    }
+
+    pub(super) fn set_gravity(&mut self, gravity: V) {
         if self.gravity != gravity {
-            for live in self.bodies.values_mut() {
-                live.body.wake();
-            }
+            self.wake();
             self.gravity = gravity;
+        }
+    }
+
+    pub(super) fn configure(&mut self, record: Record<'_>) -> V {
+        let gravity = record.vector("gravity", [0., -9.81, 0.]);
+        if self.authored_gravity.replace(gravity) != Some(gravity) {
+            self.set_gravity(gravity);
         }
         self.seed = record
             .get("seed")
@@ -52,6 +68,7 @@ impl Deformables {
             .unwrap_or(1.)
             .abs()
             .clamp(1., 9_007_199_254_740_991.) as u64;
+        self.gravity
     }
 
     pub(super) fn track(&mut self, key: u64, r: Record<'_>, props: &[EvaluatedProperty], size: V) {

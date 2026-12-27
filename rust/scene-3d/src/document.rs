@@ -861,8 +861,7 @@ impl DocumentScene {
             })
         });
         let record = Record::new(values, fields);
-        self.driver.deformables.configure(record);
-        self.driver.scene.bodies().gravity = record.vector("gravity", [0., -9.81, 0.]);
+        self.driver.scene.bodies().gravity = self.driver.deformables.configure(record);
         let camera = Record::new(values, record.get("camera").unwrap_or(Value::Null));
         let follow = camera.text("case") == Some("follow");
         let name = if follow {

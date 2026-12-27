@@ -19,6 +19,15 @@ pub(super) struct Live {
 }
 
 impl SceneHost for World {
+    fn action(&self, name: &str, args: &[Value], values: loom_runtime::values::Values<'_>) {
+        if let Ok(mut world) = self.0.lock()
+            && world.document.world_action(values, name, args)
+        {
+            world.moved = true;
+            world.lively = true;
+        }
+    }
+
     fn advance(&self, now: f64) -> Result<Option<f64>> {
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
         let dt = world.clock.tick(now);
@@ -44,6 +53,7 @@ impl LibraryHost for World {
             "g3d.time"
                 | "g3d.position"
                 | "g3d.body"
+                | "g3d.velocity"
                 | "g3d.hit"
                 | "g3d.pick"
                 | "g3d.joints"

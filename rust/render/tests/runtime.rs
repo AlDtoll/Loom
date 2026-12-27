@@ -1165,6 +1165,15 @@ state height = 0
 state speed = 0
 state oriented = false
 state missing = false
+on key(code, down) {
+    if down {
+        g3d.gravity(0, 0, 0)
+        g3d.setVelocity("ball", 0, 4, 0)
+        g3d.push("ball", 0, 1, 0)
+    } else {
+        g3d.reset()
+    }
+}
 on tick(dt) {
     let b = g3d.body("ball")
     height = b.position[1]
@@ -1200,7 +1209,21 @@ Scene3D(gravity: [0,-10,0]) {
         },
         ..Surface::default()
     };
-    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let bindings = [
+        ("g3d.setVelocity", 4),
+        ("g3d.gravity", 3),
+        ("g3d.push", 4),
+        ("g3d.reset", 0),
+    ]
+    .map(|(name, arity)| loom_runtime::host::NamedBinding {
+        name,
+        kind: loom_runtime::host::Kind::Action,
+        access: Trust::App,
+        min_arguments: arity,
+        max_arguments: arity,
+        replies: &[],
+    });
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &bindings, surface, &mut Lines).unwrap();
     let mut scenes = ScenePictures::default();
     scenes
         .prepare_frame(&page.snapshot().unwrap(), 1., true)
@@ -1214,4 +1237,28 @@ Scene3D(gravity: [0,-10,0]) {
     assert!((-0.34..-0.33).contains(&values.double(state[1]).unwrap()));
     assert!(values.truth(state[2]).unwrap());
     assert!(values.truth(state[3]).unwrap());
+    use loom_runtime::session::{Event, Input};
+    for (down, now, expected) in [(true, 1. / 30., 5.), (false, 2. / 30., 0.)] {
+        let frame = page
+            .step(
+                &[Event::Handler("key", &[Input::Text("up"), Input::Bool(down)])],
+                &[],
+                Surface { now, ..surface },
+                &mut Lines,
+            )
+            .unwrap();
+        assert_eq!(frame.session.effects().len(), if down { 3 } else { 1 });
+        scenes.prepare_frame(&frame, 1., true).unwrap();
+        let next = page
+            .step(&[], &[], Surface { now: now + 1. / 30., ..surface }, &mut Lines)
+            .unwrap();
+        let values = next.session.values();
+        let state = next.session.state();
+        assert_eq!(values.double(state[1]), Some(expected));
+        if down {
+            assert!(values.double(state[0]).unwrap() > 2.);
+        } else {
+            assert_eq!(values.double(state[0]), Some(2.));
+        }
+    }
 }

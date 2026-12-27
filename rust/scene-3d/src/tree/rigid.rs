@@ -137,7 +137,58 @@ impl Snapshot<'_> {
     }
 }
 
+impl Scene {
+    pub(crate) fn reset_bodies(&mut self) {
+        let d = &mut self.data;
+        for item in std::mem::take(&mut d.bodies.live) {
+            if d.driven.remove(&item.id).is_some()
+                && let Some(i) = d.resolve(item.id)
+            {
+                d.queue(i);
+            }
+        }
+        d.physics_awake = false;
+        d.bodies.handles.clear();
+        d.bodies.world = None;
+        d.bodies.clock = None;
+    }
+}
+
 impl Bodies {
+    pub(crate) fn wake(&mut self) {
+        if let Some(world) = self.world.as_mut() {
+            for item in &self.live {
+                world.wake(item.handle);
+            }
+        }
+    }
+
+    pub(crate) fn command(&mut self, key: u64, name: &str, v: V) -> bool {
+        let Some(world) = self.world.as_mut() else {
+            return false;
+        };
+        let Some(&handle) = self.handles.get(&key) else {
+            return false;
+        };
+        let v = V3::from_array(v);
+        match name {
+            "g3d.push" => world.set_linear_velocity(handle, world.linear_velocity(handle) + v),
+            "g3d.impulse" => world.apply_linear_impulse(handle, v, None),
+            "g3d.setVelocity" => world.set_linear_velocity(handle, v),
+            "g3d.spin" => {
+                world.set_angular_velocity(handle, world.angular_velocity(handle) + v * (PI / 180.))
+            }
+            "g3d.place" => {
+                world.set_transform(handle, v, world.rotation(handle));
+                world.set_linear_velocity(handle, V3::ZERO);
+                world.set_angular_velocity(handle, V3::ZERO);
+            }
+            _ => return false,
+        }
+        world.wake(handle);
+        true
+    }
+
     pub(super) fn present(&self) -> bool {
         !self.specs.is_empty() || !self.live.is_empty()
     }

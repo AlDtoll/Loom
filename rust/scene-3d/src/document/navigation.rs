@@ -264,6 +264,38 @@ impl DocumentScene {
             .map(GameAnswer::Grid)
     }
 
+    pub fn world_action(&mut self, values: Values<'_>, name: &str, args: &[Value]) -> bool {
+        let vector = |start: usize| -> Option<V> {
+            let n = |i: usize| number(values, *args.get(start + i)?);
+            Some([n(0)?, n(1)?, n(2)?])
+        };
+        match name {
+            "g3d.gravity" => {
+                let Some(gravity) = vector(0) else { return false };
+                self.driver.deformables.set_gravity(gravity);
+                self.driver.scene.bodies().gravity = gravity;
+                true
+            }
+            "g3d.reset" => {
+                self.driver.scene.reset_bodies();
+                self.driver.deformables.reset();
+                true
+            }
+            "g3d.wake" => {
+                self.driver.scene.bodies().wake();
+                self.driver.deformables.wake();
+                true
+            }
+            _ => {
+                let Some(Value::String(id)) = args.first() else { return false };
+                let Ok(id) = values.string(*id) else { return false };
+                let Some((_,key)) = self.grid_sources.names.first(id) else { return false };
+                let Some(v) = vector(1) else { return false };
+                self.driver.scene.bodies().command(key, name, v)
+            }
+        }
+    }
+
     pub fn world_query(
         &mut self,
         values: Values<'_>,
@@ -336,6 +368,7 @@ impl DocumentScene {
             "g3d.time" => Some(GameAnswer::Time(
                 (self.driver.time * 10000.).round() / 10000.,
             )),
+            "g3d.velocity" => Some(GameAnswer::Point(rounded(snapshot.body(named(0)?)?.velocity))),
             "g3d.body" => snapshot.body(named(0)?).map(GameAnswer::Body),
             "g3d.position" => Some(GameAnswer::Point(rounded(xyz(snapshot
                 .get(named(0)?)?
