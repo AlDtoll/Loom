@@ -30,6 +30,7 @@ pub struct ImageRequest<'a> {
     pub tint: Value,
     pub symbol: Value,
     pub grayscale: bool,
+    pub inline_emoji: bool,
     pub original_colors: bool,
 }
 
@@ -147,6 +148,7 @@ impl<'a> PagePaint<'a> {
                 .values
                 .truth(last(props, 281))
                 .map_err(|_| Error::Index)?,
+            inline_emoji: false,
             original_colors: self.text(last(props, 282))? == "original",
         })
     }

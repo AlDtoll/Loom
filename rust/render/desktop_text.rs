@@ -299,6 +299,7 @@ pub(super) fn spans<'a>(
                     tint: Value::Null,
                     symbol: Value::Null,
                     grayscale: false,
+                    inline_emoji: is_emoji,
                     original_colors: is_emoji,
                 },
             });

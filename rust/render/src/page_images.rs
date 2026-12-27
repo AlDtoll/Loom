@@ -116,6 +116,7 @@ impl PageImages {
                         tint: loom_runtime::model::Value::Null,
                         symbol: loom_runtime::model::Value::Null,
                         grayscale: false,
+                        inline_emoji: false,
                         original_colors: true,
                     };
                     if let Some(asset) = resolve(&mut request, None)? {
@@ -162,6 +163,7 @@ impl PageImages {
                             tint: loom_runtime::model::Value::Null,
                             symbol: loom_runtime::model::Value::Null,
                             grayscale: false,
+                            inline_emoji: false,
                             original_colors: false,
                         };
                         if let Some(asset) = resolve(&mut request, None)? {

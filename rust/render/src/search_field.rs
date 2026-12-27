@@ -118,6 +118,7 @@ impl SearchField {
             tint: Value::Null,
             symbol: Value::Null,
             grayscale: false,
+            inline_emoji: false,
             original_colors: true,
         }
     }

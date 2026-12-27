@@ -288,6 +288,12 @@ impl NamedPictures {
                 ticket: image.ticket,
             });
         }
+        if image.id == 0 && request.inline_emoji {
+            let Some(dark) = self.proof_appearance else { return Ok(None) };
+            if !request.name.contains(':') || self.proof(request.name.as_ref(), dark).id == 0 {
+                return Ok(None);
+            }
+        }
         if image.id == 0 && let Some(dark) = self.proof_appearance {
             #[cfg(feature = "capture")]
             if let Some((page, _)) = source {
@@ -429,6 +435,7 @@ mod tests {
             tint: Value::Null,
             symbol: Value::Null,
             grayscale: false,
+            inline_emoji: false,
             original_colors: false,
         };
         assert!(images.resolve(&mut request, 1., None).unwrap().is_none());
@@ -440,6 +447,15 @@ mod tests {
         assert!(proof.resolve(&mut request, 1., None).unwrap().is_none());
         assert!(proof.reported.is_empty());
         assert_eq!(proof.missing.first().unwrap(), "not/a/known-picture");
+        request.inline_emoji = true;
+        request.name = "emoji:registered".into();
+        assert!(proof.resolve(&mut request, 1., None).unwrap().is_none());
+        assert_eq!(proof.missing.len(), 1);
+        proof.catalog.insert((false, request.name.to_string()), HostPicture {
+            id: 7, width: 24., height: 24., ..HostPicture::default()
+        });
+        assert_eq!(proof.resolve(&mut request, 1., None).unwrap().unwrap().handle, 7);
+        request.inline_emoji = false;
         request.name = "lock.fill".into();
         let asset = images.resolve(&mut request, 2., None).unwrap().unwrap();
         assert_eq!(asset.tint, Some(0x224466ff));
