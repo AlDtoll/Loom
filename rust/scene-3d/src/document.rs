@@ -1,5 +1,6 @@
 mod geometry;
 mod navigation;
+pub(crate) mod particles;
 mod terrain;
 use super::*;
 use loom_runtime::layout::style::key;
@@ -252,6 +253,7 @@ pub struct DocumentScene {
     next: Vec<Element>,
     geometry: [Option<Bounds>; 4],
     updates: Vec<AuthoredNode>,
+    glyphs: Vec<char>,
     emitters: Vec<(u64, EmitterSpec)>,
 }
 impl DocumentScene {
@@ -318,6 +320,7 @@ impl DocumentScene {
             next: vec![],
             geometry: [None; 4],
             updates: vec![],
+            glyphs: vec![],
             emitters: vec![],
         }
     }
@@ -495,7 +498,15 @@ impl DocumentScene {
         if !custom && !matches!(r.text("kind"), Some("voxels" | "terrain")) {
             self.release_mesh(element.key);
         }
+        self.driver.clouds.remove(&element.key);
         match r.text("kind").unwrap_or("group") {
+            "particles" => {
+                let spec = Record::new(r.values, r.get("particles").unwrap_or(Value::Null));
+                self.driver.clouds.insert(
+                    element.key,
+                    particles::Cloud::read(element.index, spec, &mut self.glyphs),
+                );
+            }
             "group" | "navgrid" => (),
             "panel" => {
                 let pr = Record::new(r.values, property(props, key::PANEL3D));
@@ -924,6 +935,7 @@ impl DocumentScene {
                     changes.push(Command::Forget(e.key))
                 }
             }
+            self.driver.clouds.retain(|k, _| next.contains_key(k));
             let expired: Vec<u64> = self
                 .mesh_slots
                 .keys()

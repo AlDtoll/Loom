@@ -555,3 +555,46 @@ Scene3D(shadows: false) {
             .any(|p| p.position[1] != 0. && p.color != u32::MAX)
     );
 }
+
+#[test]
+fn scene_particles_use_visible_world_positions_and_frustum_ranking() {
+    let document = compile(
+        r##"
+Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background: "#000000") {
+    Particles3D(count: 20000, area: 0.1, life: 60, size: 1).position([500,0,0])
+    Particles3D(count: 7).visible(false)
+    Particles3D(count: 1, area: 0.1, life: 60, size: 1, lit: false, color: "#ff0000", glyphs: "o").position([1,0,0])
+}.frame(width: 100, height: 100)
+"##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    for delta in [0., 0.02] {
+        let frame = scene
+            .frame_session(
+                &session,
+                1,
+                root,
+                delta,
+                [100.; 2],
+                &mut NoPhysics,
+                &mut Rest,
+            )
+            .unwrap();
+        let cards = &frame.picture.detail.particles;
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].code, b'o');
+        assert!(!cards[0].lit);
+        assert!((cards[0].centre[0] - 1.).abs() < 0.1);
+        assert_eq!(cards[0].color[1..], [0., 0.]);
+    }
+}
