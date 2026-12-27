@@ -807,3 +807,16 @@ VStack {
     let document = compiled(source).unwrap().document;
     assert_eq!((document.nodes.len(), document.exprs.len(), document.actions.len()), (5, 10, 4));
 }
+
+#[test]
+fn a_record_spread_still_merges_when_a_function_shadows_the_builtin() {
+    let source = r#"func mergeRecord(a, b) = 123
+state total = mergeRecord(1, 2)
+state merged = [...["a": 1], "b": 2]
+Text(str(total))"#;
+    let document = compiled(source).unwrap().document;
+    assert_eq!(document.state[0].initial.as_int(), Some(123));
+    let merged = document.state[1].initial.as_record().unwrap();
+    assert_eq!(merged.get("a").and_then(loom_compiler::Value::as_int), Some(1));
+    assert_eq!(merged.get("b").and_then(loom_compiler::Value::as_int), Some(2));
+}

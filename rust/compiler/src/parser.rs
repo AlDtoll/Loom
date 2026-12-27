@@ -1779,7 +1779,7 @@ impl Parser {
             if !fields.is_empty() {
                 spread_parts.push(Expr::Record(fields));
             }
-            return Ok(Expr::Call("mergeRecord".into(), spread_parts, l));
+            return Ok(Expr::Call("$mergeRecord".into(), spread_parts, l));
         }
         if !fields.is_empty() && items.is_empty() {
             return Ok(Expr::Record(self.finished_list(fields)));
@@ -1813,7 +1813,7 @@ impl Parser {
         if parts.is_empty() || parts.len() > 16 {
             return Err(self.error("record spread needs 1…16 segments"));
         }
-        Ok(Expr::Call("mergeRecord".into(), parts, l))
+        Ok(Expr::Call("$mergeRecord".into(), parts, l))
     }
 
     fn is_method_call(&self) -> bool {
