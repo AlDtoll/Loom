@@ -120,6 +120,7 @@ pub struct Scene {
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
+    emissions: Map<InstanceId, (Arc<super::sparks::Emitter>, f64, bool)>,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
@@ -488,6 +489,7 @@ impl PageLayout {
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
+        into.emissions.retain(|_, state| std::mem::take(&mut state.2));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
@@ -843,6 +845,25 @@ impl Traversal<'_> {
             }
             if let Some(effects) = effects {
                 pen.into.guarded |= effects.guarded;
+                if let Some(emitter) = &effects.emitter {
+                    let now = scope.stage.map_or(0., |stage| stage.time);
+                    let state = pen.into.emissions.entry(self.identity(e)).or_insert_with(|| (emitter.clone(), now, true));
+                    if state.0 != *emitter || now < state.1 {
+                        *state = (emitter.clone(), now, true);
+                    }
+                    state.2 = true;
+                    let age = now - state.1;
+                    let base = self.theme.color(paint.foreground, "white");
+                    let active = emitter.emit(frame, base, age, |shell, color| {
+                        if pen.into.commands.len() >= MAX_LAYERS {
+                            pen.into.overflow = true;
+                            return false;
+                        }
+                        pen.put(Step::Fill { shell, color });
+                        true
+                    });
+                    if active && self.movers.loops().is_some() { pen.again(FRAME); }
+                }
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
                 if bends && kind == Kind::Svg {
                     pen.into.missing.push((e, key::KEYFRAMES));

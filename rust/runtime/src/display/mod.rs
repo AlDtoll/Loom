@@ -39,6 +39,7 @@ pub use segments::SegmentTitles;
 mod toggle;
 mod infinite;
 mod spinner;
+mod sparks;
 mod shader;
 mod shimmer;
 mod space;

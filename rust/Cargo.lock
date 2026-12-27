@@ -168,6 +168,7 @@ dependencies = [
  "loom-regex",
  "loom-scene-2d",
  "loom-strings",
+ "loom-terrain-particles",
  "loom-text-tools",
  "loom-vectors",
  "loom-wire-bytes",

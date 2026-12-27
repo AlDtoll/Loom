@@ -174,6 +174,7 @@ impl Replicas {
 pub struct Effects {
     pub(crate) loading_chart: Option<bool>,
     pub(super) radial: Option<super::radial::Meter>,
+    pub(super) emitter: Option<Arc<super::sparks::Emitter>>,
     pub(super) checkmark: Option<bool>,
     pub(super) sprite: Option<Arc<super::scene::sprite::Sprite>>,
     pub(super) game_art: Option<Arc<super::scene::game_art::GameArt>>,
@@ -921,7 +922,16 @@ impl Effects {
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,
-                key::TRANSFORM | key::PARTICLES
+                key::PARTICLES => {
+                    let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none());
+                    let seed = match id.map(|p| p.value) {
+                        Some(Value::String(i)) => loom_terrain_particles::rules::seed(values.string(i)?.as_bytes()),
+                        _ => loom_terrain_particles::rules::seed(&[]),
+                    };
+                    found.emitter = super::sparks::Emitter::read(&fields, seed, theme, limits)?.map(Arc::new);
+                    if found.emitter.is_none() { found.missing = prop.key; }
+                }
+                key::TRANSFORM
                 | key::SPEED
                 | key::TIME_OFFSET
                 | key::BEGIN_TIME => found.missing = prop.key,
