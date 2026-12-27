@@ -39,3 +39,4 @@ mod scene_masks;
 pub mod scene_content;
 pub mod scene_strokes;
 pub mod text_pairs;
+pub mod text_path;

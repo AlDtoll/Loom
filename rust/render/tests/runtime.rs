@@ -1848,6 +1848,25 @@ ZStack {{
 }
 
 #[test]
+fn a_text_on_a_path_reads_its_path_and_travels_with_the_clock() {
+    use loom_runtime::{display::TextPath, page::{Page, Surface}};
+    let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+    let path = |arguments: &str| {
+        let bytes = drawing_document(&format!(r#"ZStack {{ Text("Path").alongPath({arguments}) }}.fillWidth().fillHeight()"#));
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        page.step(&[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.step(&[], &[], Surface { now: 0.5, ..surface }, &mut Lines).unwrap();
+        (0..snapshot.layout.layout.tree.nodes.len() as u32).find_map(|at| snapshot.layout.text_path(at)).map(|(path, travelled)| (path.clone(), travelled))
+    };
+    let own = TextPath { rect: None, radius: 0., offset: 0., speed: 0., inset: 0., is_centered: false, copies: 1, tracking: 0. };
+    assert_eq!(path(r#"rect: [1, 2, 0, 4], radius: -3, repeat: 0"#), Some((own.clone(), 0.)));
+    assert_eq!(
+        path(r#"rect: [1, 2, 30, 40], radius: 5, offset: 6, speed: 7, inset: 8, anchor: "center", repeat: 90, tracking: 2000"#),
+        Some((TextPath { rect: Some([1., 2., 30., 40.]), radius: 5., offset: 6., speed: 7., inset: 8., is_centered: true, copies: 8, tracking: 1000. }, 3.5))
+    );
+}
+
+#[test]
 fn changing_a_scaled_label_shapes_the_destination_text_before_the_move() {
     use loom_render::page_text::PageText;
     use loom_runtime::{

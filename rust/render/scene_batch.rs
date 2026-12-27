@@ -512,6 +512,33 @@ fn turned(
     Ok(done)
 }
 
+pub(super) fn letter(
+    batch: &mut Batch<'_>,
+    origin: [f64; 2],
+    letter: loom_render::page_text::TurnedLine,
+    outer: Affine,
+    alpha: f64,
+    line: super::TextLine,
+) -> Result<(), Error> {
+    let placed = |t: Affine| {
+        let [x, y] = letter.origin;
+        let mut line = line.transformed(t)?;
+        line.x = (t.a * x + t.c * y + t.tx) as f32;
+        line.baseline = (t.b * x + t.d * y + t.ty) as f32;
+        Ok::<_, Error>(line)
+    };
+    let t = letter.turn.then(outer);
+    if t.straight() {
+        return batch.text(placed(t)?, alpha);
+    }
+    let canvas = Canvas { t, alpha, flat: false, mixing: false, shifted: false, transformed: None };
+    let mut draw = |batch: &mut Batch<'_>, inner: Canvas| batch.text(placed(inner.t)?, inner.alpha);
+    if turned(origin, None, batch, canvas, &mut draw)? {
+        return Ok(());
+    }
+    batch.text(placed(outer)?, alpha)
+}
+
 impl Painter<'_> {
     fn walk(
         &mut self,
