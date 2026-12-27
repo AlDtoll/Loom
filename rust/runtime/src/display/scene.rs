@@ -114,6 +114,7 @@ pub struct Scene {
     game: game_art::GameQueries,
     turn_origins: Vec<(usize, [f64; 2])>,
     pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
+    pub(super) icons: Map<u32, Vec<super::PlacedIcon>>,
     pub paths: Vec<super::PathSource>,
     pub(super) traces: super::outline::Traces,
     pub glass_groups: Vec<(TableRange, f64)>,
@@ -223,6 +224,7 @@ impl Scene {
         self.turn_origins.clear();
         self.commands.clear();
         self.scrubbers.clear();
+        self.icons.clear();
         self.paths.clear();
         self.traces.clear();
         self.glass_groups.clear();
@@ -266,6 +268,13 @@ pub(super) struct Pen<'a> {
     into: &'a mut Scene,
 }
 
+#[cfg(test)]
+impl Scene {
+    pub(super) fn pen(&mut self, element: u32, instance: u32) -> Pen<'_> {
+        Pen { element, instance, into: self }
+    }
+}
+
 impl Pen<'_> {
     pub(super) fn bar(&mut self, id: InstanceId) -> &mut super::linear_bar::Motion {
         self.into.bars.entry(id).or_default()
@@ -274,6 +283,16 @@ impl Pen<'_> {
     pub(super) fn scrubber(&mut self, part: super::linear_bar::Scrubber, frame: Frame) {
         self.into.scrubbers.insert(self.element, part);
         self.put(Step::Content(Op::Picture { frame, radius: 0. }));
+    }
+
+    pub(super) fn icon(&mut self, icon: super::PlacedIcon) {
+        self.into.icons.entry(self.element).or_default().push(icon);
+    }
+
+    pub(super) fn put_icons(&mut self, frame: Frame) {
+        if self.into.icons.contains_key(&self.element) {
+            self.put(Step::Content(Op::Picture { frame, radius: 0. }));
+        }
     }
 
     pub(super) fn level(&self) -> usize {
@@ -1867,10 +1886,12 @@ impl PageLayout {
             let fallback = self.theme.color(paint.foreground.or(paint.tint), "accent");
             return timer.draw(state, frame, wall, grid, fallback, pen);
         }
-        if kind == Kind::RadialProgress && let Some(meter) = self.effects.get(&e).and_then(|fx| fx.radial) {
+        if kind == Kind::RadialProgress && let Some(meter) = self.effects.get(&e).and_then(|fx| fx.radial.clone()) {
             let now = self.movers.loops();
-            let model = pen.into.meters.entry(self.identity(e)).or_default().sample(meter, frame.width, grid, now);
-            return super::radial::draw(model, frame, paint, &self.theme, now, pen);
+            let motion = pen.into.meters.entry(self.identity(e)).or_default();
+            let model = motion.sample(meter, frame.width, grid, now);
+            let icons = motion.icons();
+            return super::radial::draw(model, &icons, frame, paint, &self.theme, now, pen);
         }
         if kind == Kind::Image && let Some(on) = self.effects.get(&e).and_then(|fx| fx.checkmark) {
             let mark = pen.into.checkmarks.entry(self.identity(e)).or_default();

@@ -204,6 +204,43 @@ impl PageImages {
             if !matches!(op, Op::Picture { .. }) {
                 return Ok(());
             }
+            let icons = snapshot.display.drawing().map_or(&[][..], |scene| scene.control_icons(layer.element));
+            if !icons.is_empty() {
+                let place = transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
+                if used == self.drawings.len() {
+                    self.drawings.push(ImageDrawing::default());
+                }
+                let drawing = &mut self.drawings[used];
+                drawing.clear();
+                for icon in icons {
+                    let Some(mut request) = scrubber::icon(snapshot, layer, &icon.name) else { continue };
+                    let Some(asset) = resolve(&mut request, Some(layer.instance))? else { continue };
+                    request.shape.frame = icon.frame(asset.size);
+                    drawing.append(
+                        Picture {
+                            handle: asset.handle,
+                            time: asset.time,
+                            shape: request.shape,
+                            image: request.shape.frame,
+                            tint: asset.tint,
+                            opacity: icon.opacity as f32,
+                            grows: asset.grows,
+                        },
+                        request.placement,
+                        asset.size,
+                        place,
+                        snapshot.layout.layout.scale,
+                        asset.viewport,
+                    )?;
+                }
+                total += drawing.list().commands.len();
+                if total > MAX_COMMANDS {
+                    return Err(Error::Limit);
+                }
+                self.instances.push((layer.instance, Some(used)));
+                used += 1;
+                return Ok(());
+            }
             let mut request = scrubber::request(snapshot, layer).map_or_else(|| page.image(snapshot.layout, layer, op), Ok)?;
             let frame = request.shape.frame;
             if frame.width <= 0. || frame.height <= 0. {

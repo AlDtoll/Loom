@@ -15,6 +15,7 @@ mod voice_blob;
 pub mod glass_wave;
 mod fire_timer;
 mod radial;
+pub use radial::PlacedIcon;
 mod checkmark;
 mod morphology;
 pub use morphology::{AlphaFilter, Morphology};

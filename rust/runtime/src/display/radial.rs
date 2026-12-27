@@ -8,10 +8,14 @@ use crate::{
     values::{Result, Values},
 };
 use loom_motion::{Content, FlowPath, Glyph, RadialProgress, RadialState, Spin};
+use std::sync::Arc;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Meter {
+    icon: Option<Icon>,
+    cancel: Option<Icon>,
+    offset: [f64; 2],
     state: RadialState,
     update: Option<i64>,
     animated: bool,
@@ -19,6 +23,56 @@ pub(super) struct Meter {
     clockwise: bool,
     finish: bool,
     width: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Icon {
+    id: u32,
+    name: Arc<str>,
+}
+
+impl Icon {
+    fn read(values: Values<'_>, value: Value) -> Result<Option<Self>> {
+        let Value::String(name) = value else {
+            return Ok(None);
+        };
+        let name = values.string(name)?;
+        let id = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+            (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+        }) >> 1;
+        Ok((!name.is_empty()).then(|| Self { id, name: name.into() }))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PlacedIcon {
+    pub name: Arc<str>,
+    disc: Frame,
+    offset: [f64; 2],
+    pub opacity: f64,
+    scale: f64,
+}
+
+impl PlacedIcon {
+    pub fn frame(&self, size: crate::layout::box_model::Size) -> Frame {
+        let d = self.disc.width;
+        let place = |side: f64, offset: f64| {
+            let start = ((d - side) / 2.).round() + offset;
+            d / 2. + (start - d / 2.) * self.scale
+        };
+        Frame {
+            x: self.disc.x + place(size.width, self.offset[0]),
+            y: self.disc.y + place(size.height, self.offset[1]),
+            width: size.width * self.scale,
+            height: size.height * self.scale,
+        }
+    }
+}
+
+impl super::Scene {
+    pub fn control_icons(&self, element: u32) -> &[PlacedIcon] {
+        self.icons.get(&element).map_or(&[][..], Vec::as_slice)
+    }
 }
 
 impl Meter {
@@ -36,8 +90,9 @@ impl Meter {
             values,
             record: get(118),
         };
+        let icon = Icon::read(values, get(29))?;
         let glyph = match get(0) {
-            Value::String(id) => Glyph::named(values.string(id)?, None),
+            Value::String(id) => Glyph::named(values.string(id)?, icon.as_ref().map(|icon| icon.id)),
             _ => Glyph::None,
         };
         let progress = fields
@@ -48,7 +103,16 @@ impl Meter {
             .filter(|x| x.is_finite())
             .unwrap_or_default()
             .clamp(0., 1.);
+        let mut offset = [0.; 2];
+        if let Value::List(list) = get(123) {
+            for (at, &value) in offset.iter_mut().zip(values.list(list)?) {
+                *at = values.double(value).filter(|x| x.is_finite()).unwrap_or_default();
+            }
+        }
         Ok(Self {
+            icon,
+            cancel: Icon::read(values, get(122))?,
+            offset,
             state: RadialState {
                 glyph,
                 progress,
@@ -71,8 +135,17 @@ impl Meter {
 pub(super) struct Motion {
     model: RadialProgress,
     last: Option<Meter>,
+    icons: Vec<Icon>,
     pub drawn: bool,
 }
+
+pub(super) struct Icons {
+    known: Vec<Icon>,
+    cancel: Option<u32>,
+    offset: [f64; 2],
+}
+
+const KEPT_ICONS: usize = 3;
 
 impl Motion {
     pub fn sample(
@@ -91,21 +164,39 @@ impl Motion {
         model.clockwise = meter.clockwise;
         model.scale = grid.backing.max(1.);
         model.finishes_ring_fade = meter.finish;
+        model.has_cancel_icon = meter.cancel.is_some();
         if self
             .last
+            .as_ref()
             .is_none_or(|old| old.state != meter.state || old.update != meter.update)
         {
             let animated = self.last.is_some() && meter.animated;
             model.set(meter.state, animated, time, animated && now.is_none());
         }
+        for icon in meter.icon.iter().chain(&meter.cancel) {
+            self.icons.retain(|known| known.id != icon.id);
+            self.icons.push(icon.clone());
+        }
+        let extra = self.icons.len().saturating_sub(KEPT_ICONS);
+        self.icons.drain(..extra);
         self.last = Some(meter);
         model.advance(time);
         *model
+    }
+
+    pub fn icons(&self) -> Icons {
+        let last = self.last.as_ref();
+        Icons {
+            known: self.icons.clone(),
+            cancel: last.and_then(|meter| meter.cancel.as_ref()).map(|icon| icon.id),
+            offset: last.map_or([0.; 2], |meter| meter.offset),
+        }
     }
 }
 
 pub(super) fn draw(
     model: RadialProgress,
+    icons: &Icons,
     bounds: Frame,
     paint: &Paint,
     theme: &Theme,
@@ -137,6 +228,7 @@ pub(super) fn draw(
     let inner = model.inner_radius();
     if let Some(old) = body.old {
         glyph(
+            icons,
             old,
             frame,
             inner,
@@ -146,6 +238,7 @@ pub(super) fn draw(
             pen,
         );
         glyph(
+            icons,
             body.content,
             frame,
             inner,
@@ -155,8 +248,9 @@ pub(super) fn draw(
             pen,
         );
     } else {
-        glyph(body.content, frame, inner, color, 1., 1., pen);
+        glyph(icons, body.content, frame, inner, color, 1., 1., pen);
     }
+    pen.put_icons(frame);
     if let Some(value) = body.flow {
         let path = FlowPath::new(d, model.ring_center(), model.ring_radius());
         let start = value * path.measure.entry_distance;
@@ -220,6 +314,7 @@ pub(super) fn draw(
 }
 
 fn glyph(
+    icons: &Icons,
     content: Content,
     frame: Frame,
     inner: f64,
@@ -229,6 +324,23 @@ fn glyph(
     pen: &mut Pen<'_>,
 ) {
     if alpha <= 0. || scale <= 0. {
+        return;
+    }
+    let shown = match content {
+        Content::Glyph(Glyph::Icon(id)) => Some(id),
+        Content::Glyph(Glyph::Fetching) => icons.cancel,
+        _ => None,
+    };
+    if let Some(id) = shown {
+        if let Some(icon) = icons.known.iter().find(|icon| icon.id == id) {
+            pen.icon(PlacedIcon {
+                name: icon.name.clone(),
+                disc: frame,
+                offset: icons.offset,
+                opacity: alpha,
+                scale,
+            });
+        }
         return;
     }
     color[3] *= alpha;
@@ -351,7 +463,52 @@ mod tests {
             clockwise: true,
             finish: true,
             width: 2.,
+            icon: None,
+            cancel: None,
+            offset: [0.; 2],
         }
+    }
+
+    fn icon(name: &str, id: u32) -> Meter {
+        let mut meter = download();
+        meter.state.glyph = Glyph::Icon(id);
+        meter.icon = Some(Icon { id, name: name.into() });
+        meter
+    }
+
+    fn shown(motion: &mut Motion, meter: Meter, time: f64) -> Vec<(String, f64, Frame)> {
+        let mut scene = crate::display::Scene::default();
+        let disc = Frame { x: 10., y: 20., width: 40., height: 40. };
+        let model = motion.sample(meter, 40., Grid::default(), Some(time));
+        let icons = motion.icons();
+        let (paint, theme) = (Paint::default(), Theme::standard(false));
+        draw(model, &icons, disc, &paint, &theme, Some(time), &mut scene.pen(7, 3));
+        let pictures = scene.commands.iter().filter(|c| matches!(c.step, Step::Content(_))).count();
+        let icons = scene.control_icons(7);
+        assert_eq!(pictures, usize::from(!icons.is_empty()));
+        let size = crate::layout::box_model::Size { width: 15., height: 18. };
+        icons.iter().map(|icon| (icon.name.to_string(), icon.opacity, icon.frame(size))).collect()
+    }
+
+    #[test]
+    fn an_icon_stands_in_the_middle_of_the_disc_at_its_own_size() {
+        let mut meter = icon("play", 1);
+        meter.offset = [1., 0.];
+        let shown = shown(&mut Motion::default(), meter, 0.);
+        let frame = Frame { x: 24., y: 31., width: 15., height: 18. };
+        assert_eq!(shown, [("play".into(), 1., frame)]);
+    }
+
+    #[test]
+    fn the_old_icon_leaves_while_the_new_one_comes() {
+        let mut motion = Motion::default();
+        shown(&mut motion, icon("play", 1), 0.);
+        shown(&mut motion, icon("pause", 2), 1.);
+        let middle = shown(&mut motion, icon("pause", 2), 1.05);
+        let names: Vec<_> = middle.iter().map(|icon| icon.0.as_str()).collect();
+        assert_eq!(names, ["play", "pause"]);
+        assert!(middle.iter().all(|icon| icon.1 > 0. && icon.1 < 1.));
+        assert_eq!(shown(&mut motion, icon("pause", 2), 3.).len(), 1);
     }
 
     #[test]

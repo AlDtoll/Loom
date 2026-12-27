@@ -226,14 +226,18 @@ impl ImageDrawing {
         self.append(bitmap, mode, source, place, scale, viewport)
     }
 
+    pub(crate) fn clear(&mut self) {
+        self.pictures.clear();
+        self.commands.clear();
+        self.layers.clear();
+    }
+
     pub(crate) fn crossfade(
         &mut self,
         progress: f32,
         mut paint: impl FnMut(&mut Self, bool) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.pictures.clear();
-        self.commands.clear();
-        self.layers.clear();
+        self.clear();
         if progress < 1. {
             paint(self, true)?;
         }

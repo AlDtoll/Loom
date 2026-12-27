@@ -48,6 +48,18 @@ pub struct PagePaint<'a> {
     values: Values<'a>,
 }
 
+pub(crate) fn foreground(layout: &PageLayout, mut element: u32) -> loom_runtime::display::Ink {
+    let mut foreground = layout.paint(element).foreground;
+    while foreground.is_none() {
+        element = layout.layout.n(element).parent;
+        if element == NIL {
+            break;
+        }
+        foreground = layout.paint(element).foreground;
+    }
+    foreground
+}
+
 impl<'a> PagePaint<'a> {
     pub fn new(session: &'a Session<'_>) -> Self {
         Self {
@@ -125,15 +137,7 @@ impl<'a> PagePaint<'a> {
         let mode = self.text(last(props, 126))?;
         let placement = crate::placement::Placement::parse(&mode).unwrap_or_default();
         let paint = layout.paint(layer.element);
-        let mut foreground = paint.foreground;
-        let mut element = layer.element;
-        while foreground.is_none() {
-            element = layout.layout.n(element).parent;
-            if element == NIL {
-                break;
-            }
-            foreground = layout.paint(element).foreground;
-        }
+        let foreground = foreground(layout, layer.element);
         let packed = |color| crate::runtime::packed(color, 1.);
         let clip = self
             .values
