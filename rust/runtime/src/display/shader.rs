@@ -30,6 +30,7 @@ pub struct SceneShader {
     pub name: Arc<str>,
     pub arguments: ShaderArguments,
     pub seconds: f32,
+    pub moving: bool,
 }
 
 #[derive(Default)]
@@ -116,7 +117,7 @@ impl Shader {
             pen.again(FRAME);
         }
         let seconds = if self.still && !self.animated { 0.0 } else { (elapsed % LOOP) as f32 };
-        pen.shader(SceneShader { name: self.name.clone(), arguments: self.arguments, seconds })
+        pen.shader(SceneShader { name: self.name.clone(), arguments: self.arguments, seconds, moving: now.is_some() })
     }
 
     pub(super) fn fill(&self, id: InstanceId, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {

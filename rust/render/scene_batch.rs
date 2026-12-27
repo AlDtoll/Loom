@@ -1,5 +1,7 @@
 #[path = "slider_fill.rs"]
 mod slider_fill;
+#[path = "document_fill.rs"]
+mod document_fill;
 #[path = "baked_glass.rs"]
 mod baked_glass;
 #[path = "segment_titles.rs"]
@@ -1277,7 +1279,8 @@ impl Painter<'_> {
                 }
                 Ok(())
             }
-            Step::Shader { .. } | Step::Pattern { .. } => Ok(()),
+            Step::Shader { shell, .. } => self.document_fill(batch, canvas, command.instance, shell),
+            Step::Pattern { .. } => Ok(()),
         }
     }
 

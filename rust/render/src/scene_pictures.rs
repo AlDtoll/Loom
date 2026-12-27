@@ -146,6 +146,7 @@ pub struct ScenePictures {
     session: Option<u64>,
     retained: Vec<Retained>,
     scratch: SceneInputs,
+    fills: loom_scene_3d::DocumentFills,
     images: Vec<SceneImage>,
 }
 
@@ -183,6 +184,7 @@ impl ScenePictures {
             let mut transforms = Vec::new();
             let mut magnitude = scale;
             let mut containers = None;
+            self.fills.begin(snapshot.session);
             for (index, cmd) in scene.commands.iter().enumerate() {
                 while transforms.last().is_some_and(|&(end, _)| end == index) {
                     if let Some((_, previous)) = transforms.pop() {
@@ -196,6 +198,14 @@ impl ScenePictures {
                 {
                     transforms.push((end as usize, magnitude));
                     magnitude *= (t.a * t.d - t.b * t.c).abs().sqrt();
+                }
+                if let Step::Shader { shell, shader } = cmd.step {
+                    let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
+                    let size = [shell.frame.width, shell.frame.height];
+                    if let Some(image) = self.fills.render(snapshot.session, program, size, magnitude) {
+                        self.images.push(SceneImage { instance:cmd.instance, width:image.width, height:image.height, pixels:image.pixels });
+                    }
+                    continue;
                 }
                 let Step::Control {
                     kind: Kind::Scene3D,
