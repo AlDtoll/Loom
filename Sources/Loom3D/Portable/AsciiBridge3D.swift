@@ -49,18 +49,11 @@ struct AsciiBridge3D {
         let aerialNear: Float = c.aerialRange?.x ?? 0, aerialFar: Float = c.aerialRange?.y ?? 0
         let numbers: [Float] = [frame.time, c.vignette, c.stars, c.hueShift, c.shade, c.exposure, c.edgeThreshold, c.glow, c.quiet,
                                 c.outline, c.focus, c.groundDim, c.aerial, near, far, aerialNear, aerialFar]
-        for v in numbers {
-            words.append(v.bitPattern)
-        }
+        for v in numbers { words.append(v.bitPattern) }
         let vectors = [frame.sets, frame.tints, frame.fineRects]
         for group in vectors { words.append(UInt32(min(group.count, 8))) }
         for group in vectors {
-            for v in group.prefix(8) {
-                words.append(v.x.bitPattern)
-                words.append(v.y.bitPattern)
-                words.append(v.z.bitPattern)
-                words.append(v.w.bitPattern)
-            }
+            for v in group.prefix(8) { for part in 0..<4 { words.append(v[part].bitPattern) } }
         }
         words.append(contentsOf: c.palette.prefix(Ascii3DConfig.maxPalette))
         let alpha = atlas?.alpha ?? [], small = fine?.alpha ?? []
