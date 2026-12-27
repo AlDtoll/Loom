@@ -56,6 +56,31 @@ fn a_page_is_read_in_order_and_a_button_speaks_its_content() {
 }
 
 #[test]
+fn the_focused_or_spoken_element_marks_one_node() {
+    let document = decode(PAGE, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut Lines, Size { width: 400.0, height: 700.0 }).unwrap();
+    let mut nodes = page.access(&session, &Unattended).unwrap();
+    assert!(nodes.iter().all(|node| !node.focused));
+    let focused = |nodes: &[loom_runtime::access::AccessNode]| {
+        nodes.iter().enumerate().filter(|(_, node)| node.focused).map(|(at, _)| at).collect::<Vec<_>>()
+    };
+    let button = nodes.iter().position(|node| node.role == Role::Button).unwrap();
+    let instance = nodes[button].instance;
+    page.mark_focus(&mut nodes, Some(instance), None);
+    assert_eq!(focused(&nodes), [button]);
+    let first = nodes.iter().position(|node| node.role != Role::StaticText).unwrap();
+    page.mark_focus(&mut nodes, None, Some(0));
+    assert_eq!(focused(&nodes), [first]);
+    nodes[button].on = Some(true);
+    page.mark_focus(&mut nodes, None, Some(0));
+    assert_eq!(focused(&nodes), [button]);
+    page.mark_focus(&mut nodes, Some(instance), Some(0));
+    assert_eq!(focused(&nodes), [button]);
+}
+
+#[test]
 fn roles_have_the_names_that_documents_use() {
     assert_eq!(Role::named("switch"), Some(Role::Toggle));
     assert_eq!(Role::named("checkbox"), Role::named("checkBox"));

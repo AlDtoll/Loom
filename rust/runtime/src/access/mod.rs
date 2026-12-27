@@ -50,6 +50,10 @@ pub trait AccessHost {
     fn secret_text(&self, _instance: u32) -> Option<String> {
         None
     }
+
+    fn spoken(&self) -> Option<u32> {
+        None
+    }
 }
 
 pub struct Unattended;
@@ -68,6 +72,7 @@ pub struct AccessNode {
     pub on: Option<bool>,
     pub help: String,
     pub enabled: bool,
+    pub focused: bool,
 }
 
 #[derive(Default)]
@@ -608,6 +613,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 on: spoken.on,
                 help: spoken.help,
                 enabled: !self.truth(e, key::DISABLED)?,
+                focused: false,
             });
             if !Role::exposes_children(&explicit) {
                 return Ok(());
@@ -642,5 +648,31 @@ impl PageLayout {
             reader.visit(root, None)?;
         }
         Ok(reader.nodes)
+    }
+
+    pub fn mark_focus(&self, nodes: &mut [AccessNode], focus: Option<u32>, spoken: Option<u32>) {
+        let shown = |instance: Option<u32>| self.element(instance? as usize);
+        let spoken = shown(spoken);
+        let Some(current) = shown(focus).or(spoken) else { return };
+        for node in nodes.iter_mut() {
+            node.focused = false;
+        }
+        let parent = |&e: &u32| Some(self.layout.n(e).parent).filter(|&parent| parent != NIL);
+        for e in std::iter::successors(Some(current), parent) {
+            let is_held = |node: &AccessNode| {
+                if Some(e) == spoken {
+                    node.role != Role::StaticText
+                        && std::iter::successors(Some(node.element), parent).any(|above| above == e)
+                } else {
+                    node.element == e
+                }
+            };
+            let first = nodes.iter().position(is_held);
+            let chosen = nodes.iter().position(|node| node.on == Some(true) && is_held(node));
+            if let Some(index) = chosen.or(first) {
+                nodes[index].focused = true;
+                return;
+            }
+        }
     }
 }

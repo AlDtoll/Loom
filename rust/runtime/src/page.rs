@@ -598,6 +598,8 @@ impl<'doc> Page<'doc> {
         }
         if surface.accessibility {
             self.access = self.layout.access(&self.session, host)?;
+            let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
+            self.layout.mark_focus(&mut self.access, focus, host.spoken());
         } else {
             self.access.clear();
         }

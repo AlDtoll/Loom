@@ -332,6 +332,7 @@ pub(super) fn accessibility(s: Snapshot<'_, '_>) -> Option<Vec<u8>> {
             w.rect(layer.frame)?;
             w.rect(layer.clip)?;
         }
+        w.byte(node.focused as u8)?;
     }
     Some(w.0)
 }
