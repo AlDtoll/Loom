@@ -721,6 +721,12 @@ impl<'a> Batch<'a> {
                 Ok(())
             }
             Layer::Transform(t) => {
+                let translation = t.a == 1. && t.d == 1. && t.b == 0. && t.c == 0.;
+                if self.scene_content && translation
+                    && children.iter().all(|item| matches!(item, Command::Quad(_) | Command::Path(_)))
+                {
+                    return self.exact(t, children, opacity);
+                }
                 if !soft::loom_turn_begin() {
                     return Err(Error::Effect);
                 }
