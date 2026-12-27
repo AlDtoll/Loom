@@ -58,7 +58,7 @@ fn testATransitionIsReadByItsSigns() {
     assert_eq!((s.scale, s.duration, s.blur, s.blur_duration), (Some(0.5), Some(0.2), Some(4.), Some(0.3)));
     assert_eq!(s.timing, Some(Timing::Preset(Preset::EaseIn)));
     assert!(s.sinks);
-    assert_eq!(s.offset, Point { x: 3., y: 0. });
+    assert_eq!(s.offset, Some(Point { x: 3., y: 0. }));
 }
 #[test]
 fn interruption_preserves_the_shown_pose_and_active_deadline() {

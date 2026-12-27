@@ -100,6 +100,10 @@ impl Track {
             .chain(self.kept.iter().copied())
             .chain(std::iter::once((self.count - 1, self.last)))
     }
+    pub fn key_times(&self, duration: usize) -> impl Iterator<Item = f64> + '_ {
+        let duration = duration.max(1) as f64;
+        self.keyframes().map(move |(step, _)| step as f64 / duration)
+    }
     pub fn key_path(&self) -> &'static str {
         if self.scalar {
             match (self.first.kind, self.property) {
