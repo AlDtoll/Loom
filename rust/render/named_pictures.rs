@@ -358,7 +358,7 @@ mod tests {
         assert_eq!(images.reported.len(), 1);
         let mut proof = NamedPictures::default();
         proof.proof_appearance = Some(false);
-        assert!(proof.resolve(&request, 1.).unwrap().is_none());
+        assert!(proof.resolve(&mut request, 1., None).unwrap().is_none());
         assert!(proof.reported.is_empty());
         assert_eq!(proof.missing.first().unwrap(), "not/a/known-picture");
         request.name = "lock.fill".into();
