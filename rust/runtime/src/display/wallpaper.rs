@@ -463,7 +463,9 @@ impl Wallpaper {
 
 impl Scene {
     pub(super) fn begin_wallpapers(&mut self) {
-        self.turns.retain(|_, turns| std::mem::take(&mut turns.drawn));
+        if !self.turns.is_empty() {
+            self.turns.retain(|_, turns| std::mem::take(&mut turns.drawn));
+        }
     }
 }
 
