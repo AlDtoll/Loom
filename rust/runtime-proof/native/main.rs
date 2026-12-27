@@ -23,6 +23,7 @@ fn main() -> Result<(), String> {
     let background = std::env::var_os("LOOM_PROOF_WHITE_HOST").map(|_| 0xffffffff);
     let audit = std::env::var("LOOM_PROOF_SLOT_AUDIT").as_deref() == Ok("1");
     let mut page = NativePage::default();
+    let mut history = Default::default();
     let _fonts = Capture::open(1., 1., scale as f32).map_err(|e| format!("open: {e:?}"))?;
     let mut measure = DesktopMeasurer::new(scale.into());
     measure.proof(false);
@@ -50,7 +51,7 @@ fn main() -> Result<(), String> {
             let scene = page.proof_scene_with_slots(snapshot, &mut unbound)
                 .map_err(|cause| format!("frame {step}: {cause}"))?;
             let picture = match capture
-                .render(scene.revision(), scene.frame())
+                .render_checkpoint(&mut history, scene.revision(), scene.frame())
                 .map_err(|e| {
                     if e == loom_render::list::Error::Effect
                         && let Some(drawing) = snapshot.display.drawing()

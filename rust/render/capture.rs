@@ -24,6 +24,21 @@ impl Render for Page {
     }
 }
 
+#[derive(Default)]
+pub struct CaptureHistory {
+    exits: super::exit_groups::Groups,
+    swaps: super::swap_groups::Groups,
+    blocks: Rc<text::batch::Retained>,
+}
+
+impl CaptureHistory {
+    fn exchange(&mut self, presenter: &mut Presenter) {
+        std::mem::swap(&mut self.exits, &mut presenter.exits);
+        std::mem::swap(&mut self.swaps, &mut presenter.swaps);
+        std::mem::swap(&mut self.blocks, &mut presenter.blocks);
+    }
+}
+
 pub struct Capture {
     context: TestAppContext,
     handle: Option<AnyWindowHandle>,
@@ -105,6 +120,18 @@ impl Capture {
             .simulate_scale_factor_change(surface.scale);
         result?;
         Ok(handle)
+    }
+
+    pub fn render_checkpoint<'a>(
+        &mut self,
+        history: &mut CaptureHistory,
+        revision: Revision,
+        input: impl Into<Input<'a>>,
+    ) -> Result<Option<image::RgbaImage>, Error> {
+        history.exchange(&mut self.presenter.borrow_mut());
+        let image = self.render(revision, input);
+        history.exchange(&mut self.presenter.borrow_mut());
+        image
     }
 
     pub fn render<'a>(

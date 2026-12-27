@@ -13,7 +13,7 @@ pub use loom_render::runtime::{Bindings, Display, DisplayLayer, Input, Op, Runti
 #[path = "capture.rs"]
 mod capture;
 #[cfg(feature = "capture")]
-pub use capture::Capture;
+pub use capture::{Capture, CaptureHistory};
 
 #[path = "desktop_dust.rs"]
 mod desktop_dust;
