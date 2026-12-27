@@ -171,6 +171,7 @@ impl Replicas {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Effects {
+    pub(crate) loading_chart: Option<bool>,
     pub(super) radial: Option<super::radial::Meter>,
     pub(super) checkmark: Option<bool>,
     pub(super) physics: Option<Box<physics::Config>>,

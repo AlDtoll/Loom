@@ -168,6 +168,7 @@ pub struct PageLayout {
     pub(crate) reaches: Vec<Reach>,
     pub(crate) turn: u64,
     pub(crate) effects: EffectTable,
+    pub(crate) chart_widths: [f64; 8],
     pub(crate) segment_widths: Map<u32, Vec<f64>>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
@@ -221,6 +222,7 @@ impl Default for PageLayout {
             paints: Vec::new(),
             reaches: Vec::new(),
             effects: EffectTable::default(),
+            chart_widths: [0.; 8],
             segment_widths: Map::default(),
             movers: Movers::default(),
             row_flights: Vec::new(),
@@ -307,6 +309,7 @@ fn describe(
     let mut elastic = false;
     let mut edges = [0.0; 2];
     let mut legend = None;
+    let mut loading_chart = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
     let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::Segments);
@@ -339,7 +342,7 @@ fn describe(
             }
             CHART_OPTIONS if kind == Kind::Chart => {
                 hash_value(values, prop.value, &mut hasher, 0)?;
-                legend = shapes::placeholder(values, prop.value)?;
+                (legend, loading_chart) = shapes::placeholder(values, prop.value)?;
             }
             ID => name = label(&values.text(prop.value)?).unwrap_or(NIL),
             TEXT if kind == Kind::HScroll => {
@@ -390,11 +393,14 @@ fn describe(
     if kind == Kind::ChartLegend && legend.is_none() {
         legend = Some(Legend::default());
     }
-    let effects = if has_effects {
+    let mut effects = if has_effects {
         Effects::read(values, theme, kind, props, limits)?
     } else {
         None
     };
+    if loading_chart.is_some() {
+        effects.get_or_insert_default().loading_chart = loading_chart;
+    }
     Ok(Described {
         transition,
         effects,
@@ -1160,6 +1166,9 @@ impl PageLayout {
         self.sync(session)?;
         if self.root == NIL {
             return Err(Error::InvalidReference);
+        }
+        if self.layout.legends.values().any(|legend| legend.above == super::legend::CARD_HEIGHT && legend.letters.len() > 1) {
+            self.chart_widths = crate::display::chart_loading::measure(host);
         }
         let mut measure = PageMeasurer {
             segment_widths: Some(&mut self.segment_widths),

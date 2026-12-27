@@ -1253,6 +1253,13 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if kind == Kind::Chart
+            && let Some(animated) = self.effects.get(&e).and_then(|fx| fx.loading_chart)
+            && let Some(legend) = self.layout.legends.get(&e)
+        {
+            let time = self.movers.loops().filter(|_| animated);
+            return super::chart_loading::draw(frame, legend, &self.chart_widths, self.theme.dark, time, pen);
+        }
         if kind == Kind::RadialProgress && let Some(meter) = self.effects.get(&e).and_then(|fx| fx.radial) {
             let now = self.movers.loops();
             let model = pen.into.meters.entry(self.identity(e)).or_default().sample(meter, frame.width, grid, now);
