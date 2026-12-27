@@ -1,3 +1,5 @@
+#[path = "proof_pictures.rs"]
+mod proof_pictures;
 use super::{loom_image_session, runtime_samples::Samples, still, symbol};
 use loom_render::{
     geometry::Affine,
@@ -33,6 +35,8 @@ pub fn loom_host_page_image_source(source: Option<Resolve>) {
 #[derive(Default)]
 pub struct NamedPictures {
     session: u64,
+    pub proof_appearance: Option<bool>,
+    catalog: std::collections::HashMap<String, HostPicture>,
     symbols: Vec<u32>,
     owned: Vec<still::DerivedImage>,
     samples: Samples,
@@ -63,6 +67,7 @@ impl NamedPictures {
         let revision = Revision::from(page);
         if self.revision != Some(revision) {
             self.release();
+            self.catalog.clear();
             self.session = loom_image_session();
             self.samples.begin_frame();
             self.missing.clear();
@@ -104,6 +109,16 @@ impl NamedPictures {
             self.owned.push(still::DerivedImage {
                 id: image.id,
                 ticket: image.ticket,
+            });
+        }
+        if image.id == 0 && let Some(dark) = self.proof_appearance {
+            let name = request.name.as_ref();
+            image = *self.catalog.entry(name.to_owned()).or_insert_with(|| {
+                let picture = proof_pictures::picture(name, dark).unwrap_or_default();
+                if picture.ticket != 0 {
+                    self.owned.push(still::DerivedImage { id: picture.id, ticket: picture.ticket });
+                }
+                picture
             });
         }
         if image.id == 0

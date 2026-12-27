@@ -133,6 +133,7 @@ void loom_image_close(uint32_t id) { }
 bool loom_image_read(uint32_t id, LoomMaskBuffer bgra) { return 0; }
 bool loom_image_visible(uint32_t id) { return 0; }
 uint32_t loom_image_from(LoomPixels bgra, uint32_t width) { return 0; }
+LoomPageImage loom_proof_catalog_picture(const char *name, bool dark) { return (LoomPageImage){0}; }
 LoomImageSamples *loom_samples_open(void) { return NULL; }
 void loom_samples_close(LoomImageSamples *cache) {}
 void loom_samples_begin(LoomImageSamples *cache) {}

@@ -108,6 +108,7 @@ public final class Images {
 
     private(set) var generation = 0
     private var iconSet: LoomIconCatalog?
+    @_spi(PixelProof) public var proofCatalogDark: Bool?
     private var themed: ((String) -> ThemePicture?)?
     private var themePictures: [String: (picture: OwnedDerivedImage, scale: Double)?] = [:]
     private var named: ((String) -> NamedPicture?)?
@@ -342,14 +343,21 @@ public final class Images {
     }
 
     private func themePicture(_ name: String) -> Art? {
-        guard let themed, !name.isEmpty, lookup(name) == nil else { return nil }
+        guard !name.isEmpty, lookup(name) == nil, themed != nil || proofCatalogDark != nil else { return nil }
         let known: (picture: OwnedDerivedImage, scale: Double)?
         if let made = themePictures[name] {
             known = made
         } else {
             themePictures[name] = .some(nil)
             asking(name, true)
-            known = themed(name).flatMap { source in OwnedDerivedImage(source.pixels, width: UInt32(source.width)).map { ($0, source.scale) } }
+            let entry = proofCatalogDark.map { loom_proof_catalog_picture(name, $0) }
+            if let entry, entry.id != 0, let picture = OwnedDerivedImage(owning: LoomDerivedImage(id: entry.id, ticket: entry.ticket)) {
+                known = (picture, Double(loom_image_width(entry.id)) / entry.width)
+            } else {
+                known = themed?(name).flatMap { source in
+                    OwnedDerivedImage(source.pixels, width: UInt32(source.width)).map { ($0, source.scale) }
+                }
+            }
             guard themePictures[name] != nil else { return nil }
             themePictures[name] = .some(known)
         }

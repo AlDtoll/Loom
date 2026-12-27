@@ -82,6 +82,7 @@ impl NativePage {
         &'a mut self,
         snapshot: &Snapshot<'a, '_>,
     ) -> Result<PageScene<'a>, String> {
+        self.pictures.proof_appearance = Some(snapshot.layout.theme.dark);
         self.prepare_resources(snapshot, true)
             .map_err(|(kind, error)| format!("{kind}: {error:?}"))?;
         if self.public.is_some() {
