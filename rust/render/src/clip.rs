@@ -316,3 +316,18 @@ fn scroll_displacement_snaps_after_zoom_without_rounding_the_parent() {
     assert_eq!(scroll_shift(zoom, [4., -2.], 2.), [0., 0.]);
     assert_eq!(scroll_shift(Affine { b: 1., ..zoom }, [4., -2.], 1.), [0., 0.]);
 }
+
+pub fn can_fill_mask(kind: Option<crate::Kind>, radii: [f64; 4], mask: [f64; 4]) -> bool {
+    radii == [0.; 4] || (kind == Some(crate::Kind::Circle) && radii == mask)
+}
+
+#[test]
+fn bare_circle_fills_its_matching_mask_once() {
+    use crate::Kind;
+    let circle = Some(Kind::Circle);
+    assert!(can_fill_mask(circle, [20.; 4], [20.; 4]));
+    assert!(!can_fill_mask(circle, [20.; 4], [19.; 4]));
+    assert!(!can_fill_mask(circle, [20.; 4], [20., 0., 20., 20.]));
+    assert!(!can_fill_mask(Some(Kind::Rect), [20.; 4], [20.; 4]));
+    assert!(can_fill_mask(Some(Kind::Rect), [0.; 4], [20.; 4]));
+}

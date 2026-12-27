@@ -952,7 +952,10 @@ impl Painter<'_> {
                 if batch.depth == 0
                     && let [command] = self.scene.commands[body.clone()]
                     && let Step::Fill { shell: own, color } = command.step
-                    && own.radii == [0.; 4]
+                    && loom_render::clip::can_fill_mask(
+                        self.layout.and_then(|p| p.layout.tree.nodes.get(command.element as usize)).map(|n| n.kind),
+                        own.radii, shell.radii,
+                    )
                 {
                     return fill(batch, canvas, shape(shell), color);
                 }
