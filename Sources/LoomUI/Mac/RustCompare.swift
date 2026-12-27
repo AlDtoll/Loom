@@ -45,16 +45,25 @@ enum LoomRustCompare {
         guard first.width == second.width, first.height == second.height else { return "sizes \(first.width)x\(first.height) and \(second.width)x\(second.height)" }
         guard let left = first.bytes, let right = second.bytes, left.count == right.count else { return nil }
         if left == right { return "" }
-        var count = 0, largest = 0, minX = first.width, minY = first.height, maxX = 0, maxY = 0
-        let old = [UInt8](left), new = [UInt8](right)
-        for pixel in 0 ..< first.width * first.height {
-            let at = pixel * 4
-            let distance = (0 ..< 4).reduce(0) { max($0, abs(Int(old[at + $1]) - Int(new[at + $1]))) }
-            guard distance > 0 else { continue }
-            count += 1
-            largest = max(largest, distance)
-            let x = pixel % first.width, y = pixel / first.width
-            minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+        var count = 0, largest = 0, last = -1, lastY = -1, minX = first.width, minY = first.height, maxX = 0, maxY = 0
+        for y in 0 ..< first.height {
+            let row = y * first.width * 4 ..< (y + 1) * first.width * 4
+            let old = [UInt8](left[row]), new = [UInt8](right[row])
+            guard old != new else { continue }
+            minY = min(minY, y)
+            maxY = y
+            var at = 0
+            while at < old.count {
+                if old[at] != new[at] {
+                    let distance = Int(max(old[at], new[at]) - min(old[at], new[at])), x = at / 4
+                    if x != last || y != lastY { count += 1 }
+                    (last, lastY) = (x, y)
+                    if distance > largest { largest = distance }
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                }
+                at += 1
+            }
         }
         guard count > 0 else { return "" }
         let number = kept[page, default: 0]
