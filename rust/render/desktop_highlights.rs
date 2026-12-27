@@ -1,11 +1,22 @@
-use super::{Error, TableRange, resources::Row};
+use super::{
+    Error, TableRange,
+    resources::{Row, Span},
+};
 use loom_render::{
     Frame,
     inline::Band,
     page_text::{TextBackground, TextOutput},
 };
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Shape {
+    Plain,
+    Badge,
+    Pill,
+}
+
 pub(super) struct Highlight {
+    pub shape: Shape,
     pub bytes: TableRange,
     pub color: u32,
     pub padding: f64,
@@ -13,11 +24,41 @@ pub(super) struct Highlight {
     pub descent: f64,
 }
 
+fn badge_height(spans: &[Span<'_>], row: &Row) -> Result<f64, Error> {
+    let mut ascent = 0_f32;
+    let mut descent = 0_f32;
+    let first =
+        spans.partition_point(|span| span.bytes.start + span.bytes.count <= row.bytes.start);
+    for span in spans[first..]
+        .iter()
+        .take_while(|span| span.bytes.start < row.bytes.start + row.bytes.count)
+    {
+        if row.cut.is_some_and(|cut| {
+            cut.start <= span.bytes.start
+                && span.bytes.start + span.bytes.count <= cut.start + cut.count
+        }) {
+            continue;
+        }
+        let mut face = span.face;
+        if cfg!(target_os = "macos") {
+            face.family = ".SystemUIFont";
+            face.flags = 0;
+            face.weight = 400.;
+        }
+        let metrics = face.metrics()?;
+        ascent = ascent.max(metrics.ascent);
+        descent = descent.max(metrics.descent);
+    }
+    Ok(f64::from(ascent) + f64::from(descent) + 2.)
+}
+
 pub(super) fn paint(
     highlights: &[Highlight],
     block: u32,
     rows: &[Row],
+    spans: &[Span<'_>],
     bands: &[Band],
+    fixed_height: Option<f64>,
     origin_x: f64,
     output: &mut TextOutput<'_>,
 ) -> Result<(), Error> {
@@ -44,21 +85,68 @@ pub(super) fn paint(
                 continue;
             }
             let [x, y] = bands[index].origin;
-            let leading = if from == start { highlight.padding } else { 0. };
-            let left = origin_x.max(x + f64::from(extent.left) - leading);
-            let right = x + f64::from(extent.right) + f64::from(extent.gap).min(highlight.padding);
-            if right <= left {
+            let left = f64::from(extent.left);
+            let right = f64::from(extent.right);
+            let (frame, radius) = match highlight.shape {
+                Shape::Plain => {
+                    let leading = if from == start { highlight.padding } else { 0. };
+                    let left = origin_x.max(x + left - leading);
+                    let right = x + right + f64::from(extent.gap).min(highlight.padding);
+                    let height = highlight.ascent + highlight.descent + 2.;
+                    (
+                        Frame {
+                            x: left,
+                            y: y - highlight.ascent - 1.,
+                            width: right - left,
+                            height,
+                        },
+                        (height / 2.).min(4.),
+                    )
+                }
+                Shape::Badge => {
+                    let height = badge_height(spans, row)?;
+                    let width = right - left + if to == end { 3. } else { 0. };
+                    (
+                        Frame {
+                            x: x + left,
+                            y: y - (highlight.ascent - highlight.descent + height) / 2.,
+                            width,
+                            height,
+                        },
+                        height / 2.,
+                    )
+                }
+                Shape::Pill => {
+                    let line_width =
+                        crate::desktop::text::loom_text_line_width(block, index as u32);
+                    let right = right.min(f64::from(line_width));
+                    let left = left.max(0.);
+                    if right <= left {
+                        continue;
+                    }
+                    let width = (right - left).ceil() + 2. * highlight.padding;
+                    let line_height = fixed_height
+                        .unwrap_or(bands[index].ascent + bands[index].descent)
+                        .floor();
+                    let height = line_height + 5.;
+                    let top = y - line_height + 2. * (line_height * 0.12).floor() - 2.;
+                    (
+                        Frame {
+                            x: x + (left + right - width) / 2.,
+                            y: top,
+                            width,
+                            height,
+                        },
+                        height / 2.,
+                    )
+                }
+            };
+            if frame.width <= 0. {
                 continue;
             }
-            let height = highlight.ascent + highlight.descent + 2.;
             output.background(TextBackground {
-                frame: Frame {
-                    x: left,
-                    y: y - highlight.ascent - 1.,
-                    width: right - left,
-                    height,
-                },
-                radius: (height * 0.5).min(4.) as f32,
+                frame,
+                radius: radius as f32,
                 color: highlight.color,
             })?;
         }

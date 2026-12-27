@@ -415,7 +415,9 @@ pub(super) fn shape(
             &highlights,
             block.handle(),
             &rows,
+            &spans,
             &bands,
+            fixed,
             measured.origin(request)[0],
             output,
         )?;

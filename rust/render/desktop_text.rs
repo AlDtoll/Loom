@@ -1,4 +1,4 @@
-use super::{Error, TableRange, resources};
+use super::{Error, TableRange, desktop_highlights::Shape, resources};
 use loom_render::page_text::TextRequest;
 use loom_render::text::{Value, for_each_run};
 
@@ -84,8 +84,8 @@ pub(super) fn spans<'a>(
         let mut kern = base_kern;
         let mut ink = "";
         let mut background = "";
-        let mut padding = 4.;
-        let mut decorated = false;
+        let mut padding = None;
+        let (mut badge, mut pill, mut block) = (false, false, false);
         let mut concealed = false;
         let mut link = false;
         let mut mono = false;
@@ -127,14 +127,14 @@ pub(super) fn spans<'a>(
                         "color" => ink = named(value, values)?,
                         "background" => background = named(value, values)?,
                         "backgroundPadding" => {
-                            padding = values.double(value).unwrap_or(4.).clamp(0., 16.)
+                            padding = values
+                                .double(value)
+                                .filter(|x| x.is_finite())
+                                .map(|x| x.clamp(0., 16.))
                         }
-                        shape @ ("pill" | "badge" | "block")
-                            if values.truth(value).map_err(|_| Error::Index)? =>
-                        {
-                            decorated = true;
-                            missing("span", shape)?;
-                        }
+                        "pill" => pill = values.truth(value).map_err(|_| Error::Index)?,
+                        "badge" => badge = values.truth(value).map_err(|_| Error::Index)?,
+                        "block" => block = values.truth(value).map_err(|_| Error::Index)?,
                         "link" => link = !named(value, values)?.is_empty(),
                         "spoiler" if values.truth(value).map_err(|_| Error::Index)? => {
                             concealed = true;
@@ -247,16 +247,29 @@ pub(super) fn spans<'a>(
             });
         }
         let mut gap = 0.;
-        if !background.is_empty() && !decorated && !concealed {
+        if !background.is_empty() && !concealed {
             let token = theme.ink(background, false);
             let color = loom_render::runtime::packed(theme.color(token, "surface"), 1.);
-            if color & 255 != 0 {
+            if color & 255 != 0 && block && !pill {
+                missing("span", "block")?;
+            } else if color & 255 != 0 {
+                let shape = if pill {
+                    Shape::Pill
+                } else if badge {
+                    Shape::Badge
+                } else {
+                    Shape::Plain
+                };
+                let padding = padding.unwrap_or(if pill { 10. } else { 4. });
                 let metrics = face.metrics()?;
-                gap = padding as f32;
+                if shape == Shape::Plain {
+                    gap = padding as f32;
+                }
                 if let Some(previous) = result.last_mut() {
                     previous.gap += gap;
                 }
                 highlights.push(super::desktop_highlights::Highlight {
+                    shape,
                     bytes: range,
                     color,
                     padding,
