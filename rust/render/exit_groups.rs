@@ -195,11 +195,11 @@ impl Groups {
                 let blur = pose.blur_radius > 0.;
                 let transformed = x != 0. || y != 0. || pose.scale != 1.;
                 let lens = |index: usize| source.lenses.iter().find(|(at, _)| *at == index).map(|(_, lens)| lens);
+                let direct = pose.scale == 1. || items.iter().any(|i| matches!(i.shape, Shape::Backdrop(_) | Shape::Blend(..)));
                 let scales = transformed && source.items.clone().zip(items).all(|(index, i)| match i.shape {
                     Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) => true,
-                    Shape::Shadow(..) => pose.scale == 1.,
                     Shape::Glass(_) => lens(index).is_some(),
-                    _ => false,
+                    ref shape => direct && shifts(shape),
                 });
                 let transformed = transformed && !scales;
                 if blur {
@@ -278,18 +278,8 @@ impl Groups {
                     replay(if transformed { 1. } else { pose.opacity })?;
                 }
                 let scale = pose.scale as f32;
-                if transformed
-                    && !soft::loom_turn_end(
-                        scale,
-                        0.,
-                        0.,
-                        scale,
-                        x as f32,
-                        y as f32,
-                        pose.opacity as f32,
-                    )
-                {
-                    return Err(Error::Effect);
+                if transformed {
+                    soft::loom_turn_end(scale, 0., 0., scale, x as f32, y as f32, pose.opacity as f32);
                 }
                 if blur && !soft::loom_blur_end(pose.blur_radius as f32) {
                     return Err(Error::Effect);
@@ -304,6 +294,14 @@ fn rescale(shape: &mut Shape, factor: f64, center: [f64; 2]) {
     stretch(shape, factor, |value, axis| {
         (center[axis] + (f64::from(value) - center[axis]) * factor) as f32
     });
+}
+
+fn shifts(shape: &Shape) -> bool {
+    match shape {
+        Shape::Masked(inner, _) => shifts(inner),
+        Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) | Shape::Shadow(..) | Shape::Backdrop(_) | Shape::Blend(..) | Shape::Group(..) => true,
+        _ => false,
+    }
 }
 
 fn covers(clip: &gpui::Bounds<gpui::Pixels>, shape: &Shape) -> bool {
@@ -328,8 +326,12 @@ fn stretched(
 }
 
 fn stretch(shape: &mut Shape, factor: f64, place: impl Fn(f32, usize) -> f32) {
+    stretch_by(shape, factor, &place);
+}
+
+fn stretch_by(shape: &mut Shape, factor: f64, place: &dyn Fn(f32, usize) -> f32) {
     use gpui::{Bounds, Pixels};
-    let scaled = |bounds: &mut Bounds<Pixels>| *bounds = stretched(bounds, factor, &place);
+    let scaled = |bounds: &mut Bounds<Pixels>| *bounds = stretched(bounds, factor, place);
     match shape {
         Shape::Quad(bounds, radii, _, edges, _) => {
             scaled(bounds);
@@ -341,7 +343,16 @@ fn stretch(shape: &mut Shape, factor: f64, place: impl Fn(f32, usize) -> f32) {
             scaled(&mut image.image);
             image.radii *= factor as f32;
         }
-        Shape::Shadow(bounds, ..) => scaled(bounds),
+        Shape::Shadow(bounds, ..) | Shape::Group(_, bounds) => scaled(bounds),
+        Shape::Blend(_, bounds, radii, _) => {
+            scaled(bounds);
+            *radii *= factor as f32;
+        }
+        Shape::Backdrop(drop) => drop.place(stretched(&drop.bounds, factor, place), factor as f32, 1.),
+        Shape::Masked(inner, clips) => {
+            stretch_by(inner, factor, place);
+            *clips = clips.iter().map(|clip| stretched(clip, factor, place)).collect();
+        }
         Shape::Text(_, _, x, baseline, scale, _, _, _) => {
             *x = place(*x, 0);
             *baseline = place(*baseline, 1);
@@ -363,6 +374,8 @@ pub(super) fn adjust_opacity(shape: &mut Shape, factor: f32) -> bool {
         Shape::Shadow(_, _, shadow) => adjust(&mut shadow.color.a),
         Shape::Text(_, _, _, _, _, _, opacity, _) => adjust(opacity),
         Shape::Image(draw) => adjust(&mut draw.opacity),
+        Shape::Backdrop(drop) => drop.place(drop.bounds, 1., factor),
+        Shape::Masked(inner, _) => return adjust_opacity(inner, factor),
         _ => return false,
     }
     true
