@@ -78,6 +78,12 @@ struct Node {
     pixels: Option<std::sync::Arc<loom_runtime::display::Pixels>>,
 }
 
+impl Node {
+    fn keeps_its_look(&self) -> bool {
+        self.look != 0 || matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=33)
+    }
+}
+
 type Key = (u64, u32, u32);
 #[derive(Default)]
 struct Tree {
@@ -1146,7 +1152,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     || o.operands != n.operands
                     || o.name != n.name
                     || o.resource != n.resource
-                    || o.instance != n.instance
+                    || o.instance != n.instance && !n.keeps_its_look()
                     || o.look != n.look
             })
         {
