@@ -55,6 +55,28 @@ pub(in crate::desktop) fn shape(
     shaped
 }
 
+pub(in crate::desktop) fn shape_joined(source: &str, spans: &[Span<'_>]) -> std::rc::Rc<[super::LoomTextCluster]> {
+    let source = source.replace('\0', " ");
+    let borrowed = super::loom_ink_begin();
+    let mut start = 0;
+    let spans: Vec<_> = spans
+        .iter()
+        .map(|span| {
+            let end = (start + span.bytes.count as usize).min(source.len());
+            let range = std::mem::replace(&mut start, end)..end;
+            let mut style = style(span.face, 0., span.kern);
+            super::add_fallbacks(&mut style.font, &source[range.clone()]);
+            super::Span { range, style }
+        })
+        .collect();
+    let count = super::system().filter(|_| source.len() <= super::MAX_TEXT).map_or(0, |system| super::shape_spans(&system, &source, &spans));
+    let shaped = super::STATE.with_borrow(|s| std::rc::Rc::from(&s.clusters[..count as usize]));
+    if borrowed {
+        super::loom_ink_end();
+    }
+    shaped
+}
+
 pub(in crate::desktop) fn line_clip(
     handle: u32,
     line: u32,

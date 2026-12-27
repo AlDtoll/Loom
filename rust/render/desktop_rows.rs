@@ -33,18 +33,27 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
     let mut result = Vec::new();
     let mut ends = breaks.into_iter().peekable();
     let mut utf16 = 0;
-    for span in spans {
-        let part = span.bytes.slice(text.as_bytes()).ok_or(Error::Index)?;
+    let mut left = spans;
+    let has_tabs = text.contains('\t');
+    while let Some(first) = left.first() {
+        let alike = |span: &&Span<'_>| {
+            !has_tabs && span.attachment.is_none() && span.face.size == first.face.size && span.kern == first.kern
+        };
+        let count = left.iter().take_while(alike).count().max(1);
+        let (group, rest) = left.split_at(count);
+        left = rest;
+        let bytes = range(first.bytes.start, group[count - 1].bytes.start + group[count - 1].bytes.count);
+        let part = bytes.slice(text.as_bytes()).ok_or(Error::Index)?;
         let part = std::str::from_utf8(part).map_err(|_| Error::Index)?;
-        if let Some(advance) = span.attachment {
+        if let Some(advance) = first.attachment {
             utf16 += part.encode_utf16().count() as u32;
             while ends.peek().is_some_and(|&n| n < utf16) {
                 ends.next();
             }
             if !part.is_empty() {
                 result.push(Cluster {
-                    end: span.bytes.start + span.bytes.count,
-                    advance: f64::from(advance) + f64::from(span.gap),
+                    end: bytes.start + bytes.count,
+                    advance: f64::from(advance) + f64::from(first.gap),
                     hard: false,
                     whitespace: false,
                     blank: false,
@@ -54,9 +63,14 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
             }
             continue;
         }
-        let shaped = cache.clusters(part, span.face, span.kern, true)?;
+        let shaped = if count == 1 {
+            cache.clusters(part, first.face, first.kern, true)?
+        } else {
+            cache.joined(part, group)?
+        };
         let mut chars = part.char_indices();
         let mut offset = 0;
+        let mut gaps = group.iter().peekable();
         for c in shaped.iter() {
             let start = offset;
             let mut units = 0;
@@ -69,19 +83,19 @@ fn clusters(cache: &mut Paragraphs, text: &str, spans: &[Span<'_>]) -> Result<Ve
                 return Err(Error::Index);
             }
             let piece = &part[start..offset];
+            let end = bytes.start + offset as u32;
             let whitespace = piece.chars().all(char::is_whitespace);
             utf16 += units;
             while ends.peek().is_some_and(|&n| n < utf16) {
                 ends.next();
             }
+            let mut advance = f64::from(c.advance);
+            while let Some(span) = gaps.next_if(|span| span.bytes.start + span.bytes.count <= end) {
+                advance += f64::from(span.gap);
+            }
             result.push(Cluster {
-                end: span.bytes.start + offset as u32,
-                advance: f64::from(c.advance)
-                    + if offset == part.len() {
-                        f64::from(span.gap)
-                    } else {
-                        0.
-                    },
+                end,
+                advance,
                 hard: piece.contains([
                     '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
                 ]),
@@ -640,6 +654,32 @@ pub(super) fn shape(
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_as_wide_as_its_measured_width_does_not_break() {
+        crate::desktop::text::tests::install_bundled();
+        let mut cache = Paragraphs::default();
+        for size in 9..=24 {
+            for percent in 1..=100 {
+                let source = format!("You will receive {percent}%.");
+                let bold = 17..source.len() as u32 - 1;
+                let parts = [(0..bold.start, 400.), (bold.clone(), 600.), (bold.end..bold.end + 1, 400.)];
+                let face = |weight| Face { family: ".SystemUIFont", size: size as f32, weight, flags: 0, color: 255 };
+                let spans = parts.map(|(bytes, weight)| Span {
+                    bytes: range(bytes.start, bytes.end),
+                    face: face(weight),
+                    gap: 0.,
+                    kern: 0.,
+                    attachment: None,
+                });
+                let mut lines = |width| rows(&mut cache, &source, &spans, face(400.), width, usize::MAX, Cut::End).unwrap().0;
+                let whole = lines(f64::INFINITY);
+                let block = resources::ShapedText::prepare(&source, face(400.), &spans, &whole).unwrap();
+                let width = block.measured_line(0, false).unwrap().width;
+                assert_eq!(lines(width.ceil()).len(), 1, "{source} {size} {width:.9}");
+            }
+        }
+    }
 
     #[test]
     fn truncated_line_uses_the_ink_at_the_last_fitting_cluster() {

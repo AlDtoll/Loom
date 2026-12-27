@@ -1,4 +1,4 @@
-use super::{Error, Face, text, valid_face};
+use super::{Error, Face, Span, text, valid_face};
 use std::collections::HashMap;
 use std::rc::Rc;
 pub use text::LoomTextCluster as Cluster;
@@ -115,6 +115,23 @@ impl Paragraphs {
         self.lookup(source, face, kern, remember, || {
             text::batch::shape(source, face, kern)
         })
+    }
+
+    pub fn joined(&mut self, source: &str, spans: &[Span<'_>]) -> Result<Rc<[Cluster]>, Error> {
+        let first = spans.first().ok_or(Error::Index)?;
+        if spans.iter().any(|s| !valid_face(s.face) || !s.kern.is_finite()) {
+            return Err(Error::Geometry);
+        }
+        if source.len() > 1 << 20 {
+            return Err(Error::Limit);
+        }
+        let mut family = String::new();
+        for span in spans {
+            let (face, end) = (span.face, span.bytes.start + span.bytes.count - first.bytes.start);
+            family.push_str(&format!("{}\0{end} {:x} {:x}\0", face.family, face.weight.to_bits(), face.flags));
+        }
+        let face = Face { family: &family, ..first.face };
+        Ok(self.lookup(source, face, first.kern, true, || text::batch::shape_joined(source, spans)))
     }
 
     pub fn clusters(

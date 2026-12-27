@@ -2347,8 +2347,11 @@ fn shape_paragraph(text: &str, family: &str, size: f32, weight: f32, flags: u32,
     }
     let mut style = text_style(family, size, weight, flags, 0, 0., kern);
     add_fallbacks(&mut style.font, text);
-    let spans = [Span { range: 0..text.len(), style }];
-    let shaper = Shaper { system: &system, text, spans: &spans, order: ReadingOrder::of(text), has_tabs: text.contains('\t') };
+    shape_spans(&system, text, &[Span { range: 0..text.len(), style }])
+}
+
+fn shape_spans(system: &WindowTextSystem, text: &str, spans: &[Span]) -> u32 {
+    let shaper = Shaper { system, text, spans, order: ReadingOrder::of(text), has_tabs: text.contains('\t') };
     STATE.with_borrow_mut(|s| {
         shaper.clusters(&mut s.clusters);
         s.clusters.len() as u32
