@@ -135,7 +135,7 @@ impl PieceMap {
     }
 }
 
-fn compact_spans<T: Copy>(buf: &mut Vec<T>, spans: &[(u32, u32)], new_len: usize) {
+fn compact_spans<T: Copy>(buf: &mut WindowTable<T>, spans: &[(u32, u32)], new_len: usize) {
     let mut prefix_spans = 0;
     let mut prefix_dst = 0usize;
     for &(start, end) in spans {
@@ -152,6 +152,10 @@ fn compact_spans<T: Copy>(buf: &mut Vec<T>, spans: &[(u32, u32)], new_len: usize
         return;
     }
 
+    if buf.slide(prefix_dst, tail, new_len) {
+        return;
+    }
+    let buf = buf.packed();
     let mut left_count = 0;
     let mut dst_after_left = prefix_dst;
     let mut prev_end = 0u32;
@@ -599,4 +603,35 @@ impl Session<'_> {
         self.revision = revision;
         Ok(())
     }
+}
+
+#[test]
+fn row_windows_preserve_table_order_across_direction_changes() {
+    let mut table = WindowTable::default();
+    let mut expected: Vec<u32> = (0..80).collect();
+    table.extend_from_slice(&expected);
+    let mut next = 80;
+    for round in 0..400 {
+        let size = 1 + round % 9;
+        let end = expected.len() as u32;
+        for _ in 0..size {
+            table.push(next);
+            expected.push(next);
+            next += 1;
+        }
+        let spans = match (round / 20) % 3 {
+            0 => vec![(0, 5), (5 + size, end), (end, end + size)],
+            1 => vec![(0, 5), (end, end + size), (5, end - size - 3), (end - 3, end)],
+            _ => vec![(0, 5), (end, end + size), (5, end - size)],
+        };
+        expected = spans.iter().flat_map(|&(a, b)| expected[a as usize..b as usize].iter().copied()).collect();
+        compact_spans(&mut table, &spans, expected.len());
+        assert_eq!(&*table, expected.as_slice());
+    }
+    table.clear();
+    table.extend_from_slice(&[1, 2, 3]);
+    compact_spans(&mut table, &[(1, 3)], 2);
+    assert_eq!(&*table, &[2, 3]);
+    compact_spans(&mut table, &[], 0);
+    assert!(table.is_empty());
 }

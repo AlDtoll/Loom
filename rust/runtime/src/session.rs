@@ -10,6 +10,8 @@ mod row_facts;
 mod row_inputs;
 mod row_search;
 mod row_windows;
+mod window_table;
+use window_table::WindowTable;
 pub use row_edit::Edit;
 pub use row_facts::RowFacts;
 pub use row_inputs::RowInputs;
@@ -238,9 +240,9 @@ struct FrameState {
     dependencies: crate::dependencies::Dependencies,
     arena: Arena,
     slots: Vec<Value>,
-    instances: Vec<Instance>,
-    properties: Vec<EvaluatedProperty>,
-    locals: Vec<Value>,
+    instances: WindowTable<Instance>,
+    properties: WindowTable<EvaluatedProperty>,
+    locals: WindowTable<Value>,
     reads: Vec<SlotId>,
     stack: Vec<Value>,
 }
