@@ -161,8 +161,13 @@ impl Prelude {
         }).collect()
     }
 
-    pub(super) fn resolve(&self, source: &str, modules: &[String]) -> Result<FileAst> {
+    pub(super) fn resolve(&self, source: &str, modules: &[String], families: Option<&mut Vec<String>>) -> Result<FileAst> {
         let (selected, reached) = self.selection(std::iter::once(source).chain(modules.iter().map(String::as_str)));
+        if let Some(families) = families {
+            families.extend(self.sections.iter().zip(&selected).skip(1).filter_map(|(section, active)| {
+                active.then(|| section.name["prelude/".len()..].to_owned())
+            }));
+        }
         let mut result = FileAst::default();
         for (id, active) in selected.into_iter().enumerate() {
             if !active {

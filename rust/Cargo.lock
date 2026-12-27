@@ -65,6 +65,7 @@ dependencies = [
  "loom-game",
  "loom-regex",
  "loom-shader-program",
+ "loom-strings",
  "loom-svg",
  "loom-tiled-import",
  "loom-vectors",
