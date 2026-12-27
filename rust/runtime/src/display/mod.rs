@@ -1,3 +1,5 @@
+mod counters;
+pub(crate) use counters::Counters;
 mod image_fade;
 pub(crate) use image_fade::ImageFades;
 mod swaps;

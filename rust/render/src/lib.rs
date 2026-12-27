@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub use loom_motion as motion;
 pub mod clip;
 pub mod geometry;
 pub mod hosted_exit;

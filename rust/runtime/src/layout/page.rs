@@ -191,6 +191,7 @@ pub struct PageLayout {
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
+    pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
     pub(crate) watched: Map<u32, crate::display::Watched>,
@@ -254,6 +255,7 @@ impl Default for PageLayout {
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
+            counters: Default::default(),
             image_fades: Default::default(),
             text_morphs: Default::default(),
             watched: Default::default(),
@@ -1087,6 +1089,7 @@ impl PageLayout {
                 self.row_flights.retain(|row| row.element() != e);
             }
             self.matching.forget(e);
+            self.counters.forget(e);
             self.image_fades.forget(e);
             self.text_morphs.forget(e);
             if !self.watched.is_empty() {
@@ -1232,6 +1235,11 @@ impl PageLayout {
                 self.text_morphs.update(e, text, curve);
             } else {
                 self.text_morphs.forget(e);
+            }
+            if next.style.has(flag::COUNTER) {
+                self.counters.update(e, &content(session.values(), kind, props)?.0);
+            } else {
+                self.counters.forget(e);
             }
         }
         let watched = watched(kind, props, session.values(), next.effects.as_deref())?;

@@ -120,7 +120,7 @@ impl PageLayout {
     }
 
     pub(crate) fn content_moving(&self) -> bool {
-        self.text_morphing() || !self.image_fades.changes.is_empty()
+        self.text_morphing() || self.counters_moving() || !self.image_fades.changes.is_empty()
     }
 }
 

@@ -169,6 +169,7 @@ dependencies = [
  "loom-ascii-3d",
  "loom-compiler",
  "loom-glass",
+ "loom-motion",
  "loom-pixels",
  "loom-raster-3d",
  "loom-runtime",
