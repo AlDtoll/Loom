@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::{BinaryOp, UnaryOp, Value};
 
@@ -181,6 +181,42 @@ impl Codegen<'_> {
         Ok(())
     }
 
+    pub(super) fn inferred_local_type(&self, value: &Ast, mutable: bool, scope: &Scope) -> LoomType {
+        let ty = self.type_of(value, scope, 0);
+        if mutable && ty == LoomType::Null { LoomType::Unknown } else { ty }
+    }
+
+    fn merges_records(&self, name: &str, scope: &Scope) -> bool {
+        name == "$mergeRecord" || (name == "mergeRecord" && self.pure_declaration(&self.symbol(name, scope.module())).is_none())
+    }
+
+    fn check_record_fields(
+        &self, values: &[(String, Ast)], fields: &BTreeMap<String, LoomType>, expected: &LoomType,
+        scope: &Scope, loc: Option<Location>, depth: usize, found: &mut BTreeSet<String>, reject_duplicates: bool,
+    ) -> Result<()> {
+        for (name, value) in values {
+            if !found.insert(name.clone()) && reject_duplicates {
+                return Err(error(format!("duplicate field {name} on {expected}"), loc));
+            }
+            let Some(ty) = fields.get(name) else {
+                return Err(error(format!("unknown field {name} on {expected}"), loc));
+            };
+            self.require_type(value, ty, scope, loc, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    fn check_missing_fields(
+        fields: &BTreeMap<String, LoomType>, found: &BTreeSet<String>, expected: &LoomType, loc: Option<Location>,
+    ) -> Result<()> {
+        if found.len() != fields.len()
+            && let Some((missing, _)) = fields.iter().find(|(name, ty)| !matches!(ty, LoomType::Optional(_)) && !found.contains(*name))
+        {
+            return Err(error(format!("missing field {missing} on {expected}"), loc));
+        }
+        Ok(())
+    }
+
     pub(super) fn require_type(
         &self,
         e: &Ast,
@@ -198,6 +234,12 @@ impl Codegen<'_> {
         if depth >= 128 {
             return Err(error("typed expression is too deeply nested", loc));
         }
+        if let Ast::Ident(name, _) = e
+            && let Some(original) = self.lowered_expressions.get(name)
+            && !self.compatible(&self.type_of(e, scope, 0), expected)
+        {
+            return self.require_type(original, expected, scope, loc, depth + 1);
+        }
         if self.unrolling > 0 && matches!(e, Ast::Ident(..) | Ast::Field(..) | Ast::Index(..)) {
             let (literal, origin) = self.resolve_members(e, scope, 0, true);
             if matches!(literal, Ast::Record(..) | Ast::List(..)) {
@@ -211,7 +253,9 @@ impl Codegen<'_> {
                 return self.require_type(no, expected, scope, loc, depth + 1);
             }
             (LoomType::Optional(ty), _) => {
-                if !matches!(self.type_of(e, scope, 0), LoomType::Optional(_)) {
+                let actual = self.type_of(e, scope, 0);
+                if actual == LoomType::Null { return Ok(()) }
+                if !matches!(actual, LoomType::Optional(_)) {
                     return self.require_type(e, ty, scope, loc, depth + 1);
                 }
             }
@@ -228,6 +272,28 @@ impl Codegen<'_> {
                 }
                 return Ok(());
             }
+            (LoomType::Dictionary(key, element), Ast::Call(name, arguments, _)) if self.merges_records(name, scope) => {
+                let elements = [element.as_ref(), element.unwrapped()];
+                for argument in arguments {
+                    if let Ast::Record(fields) = argument {
+                        for (_, value) in fields {
+                            self.require_type(value, element, scope, loc, depth + 1)?;
+                        }
+                        continue;
+                    }
+                    let actual = self.type_of(argument, scope, depth + 1);
+                    let base = actual.unwrapped();
+                    let matches = if let Some(TypeShape::Record(fields)) = self.declaration(base) {
+                        self.charge(fields.len());
+                        fields.values().all(|field| elements.iter().any(|ty| self.compatible(field, ty)))
+                    } else {
+                        elements.iter().any(|ty| self.compatible(base, &LoomType::Dictionary(key.clone(), Box::new((*ty).clone()))))
+                            || *base == LoomType::Null || matches!(base, LoomType::Named(n) if matches!(n.as_str(),"record" | "value" | "any"))
+                    };
+                    if !matches { return Err(error(format!("expected {expected}, got {base}"), loc)); }
+                }
+                return Ok(());
+            }
             (_, Ast::Ternary(_, yes, no)) => {
                 self.require_type(yes, expected, scope, loc, depth + 1)?;
                 return self.require_type(no, expected, scope, loc, depth + 1);
@@ -237,44 +303,27 @@ impl Codegen<'_> {
         if let Some(shape) = self.declaration(expected) {
             match (&shape, e) {
                 (TypeShape::Record(fields), Ast::Record(values)) => {
+                    self.charge(fields.len());
                     let mut found = BTreeSet::new();
-                    for (name, value) in values {
-                        if !found.insert(name.clone()) {
-                            return Err(error(format!("duplicate field {name} on {expected}"), loc));
-                        }
-                        let Some(ty) = fields.get(name) else {
-                            return Err(error(format!("unknown field {name} on {expected}"), loc));
-                        };
-                        self.require_type(value, ty, scope, loc, depth + 1)?;
-                    }
-                    if found.len() != fields.len() {
-                        let missing = fields
-                            .iter()
-                            .filter(|(name, ty)| !matches!(ty, LoomType::Optional(_)) && !found.contains(*name))
-                            .map(|(name, _)| name)
-                            .min();
-                        if let Some(missing) = missing {
-                            return Err(error(format!("missing field {missing} on {expected}"), loc));
-                        }
-                    }
-                    return Ok(());
+                    self.check_record_fields(values, fields, expected, scope, loc, depth, &mut found, true)?;
+                    return Self::check_missing_fields(fields, &found, expected, loc);
                 }
-                (TypeShape::Record(fields), Ast::Call(name, arguments, _)) if name == "$mergeRecord" || (name == "mergeRecord" && self.pure_declaration(&self.symbol(name, scope.module())).is_none()) => {
+                (TypeShape::Record(fields), Ast::Call(name, arguments, _)) if self.merges_records(name, scope) => {
+                    self.charge(fields.len());
+                    let mut found = BTreeSet::new();
+                    let mut all_literals = true;
                     for argument in arguments {
                         if let Ast::Record(values) = argument {
-                            for (name, value) in values {
-                                let Some(ty) = fields.get(name) else {
-                                    return Err(error(format!("unknown field {name} on {expected}"), loc));
-                                };
-                                self.require_type(value, ty, scope, loc, depth + 1)?;
-                            }
+                            self.check_record_fields(values, fields, expected, scope, loc, depth, &mut found, false)?;
                         } else {
+                            all_literals = false;
                             let base = self.type_of(argument, scope, depth + 1);
                             if !(self.compatible(&base, expected) || base == named("record")) {
                                 return Err(error(format!("expected {expected}, got {base}"), loc));
                             }
                         }
                     }
+                    if all_literals { Self::check_missing_fields(fields, &found, expected, loc)?; }
                     return Ok(());
                 }
                 (TypeShape::Enumeration(cases), Ast::EnumCase(case)) => {

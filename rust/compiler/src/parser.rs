@@ -426,7 +426,7 @@ impl Parser {
                 }
                 if !self.is_ident("from") {
                     if self.module_aliases.contains(&name) {
-                        return Err(self.error(format!("duplicate import name {name}")));
+                        return Err(Self::error_at(format!("duplicate import name {name}"), l));
                     }
                     f.imports.insert(name.clone());
                     self.imports.insert(name);
@@ -434,7 +434,7 @@ impl Parser {
                 }
                 self.next();
                 if self.imports.contains(&name) || !self.module_aliases.insert(name.clone()) {
-                    return Err(self.error(format!("duplicate import name {name}")));
+                    return Err(Self::error_at(format!("duplicate import name {name}"), l));
                 }
                 alias = Some(name);
             }
@@ -1930,9 +1930,10 @@ impl Parser {
         let mut payloads = BTreeMap::new();
         let what = if is_enum { "case" } else { "field" };
         while !self.is_symbol("}") {
+            let location = self.loc();
             let name = self.ident()?;
             if !cases.insert(name.clone()) {
-                return Err(self.error(format!("duplicate {what} {name}")));
+                return Err(Self::error_at(format!("duplicate {what} {name}"), location));
             }
             ordered.push(name.clone());
             if !is_enum {

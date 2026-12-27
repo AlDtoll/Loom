@@ -720,3 +720,29 @@ fn trailing_action_arguments_and_plain_event_names() {
     let title = compiled("state x = 1\ntitle \"X \\(x)\"\nText(\"\")").err().expect("expected compile diagnostic");
     assert_eq!((title.line, title.column, title.message.as_str()), (2, 7, r"title is plain text and cannot hold \(…)"));
 }
+
+#[test]
+fn duplicate_declarations_point_at_the_repeated_name() {
+    for (source, diagnostic) in [
+        ("enum Tab {\n    all,\n    all\n}\nText(\"\")", "3:5: duplicate case all"),
+        ("type Row {\n    id: int,\n    id: int\n}\nText(\"\")", "3:5: duplicate field id"),
+        ("import kit from \"./a.loom\"\nimport kit\nText(\"\")", "2:8: duplicate import name kit"),
+    ] {
+        assert_eq!(compiled(source).err().unwrap().to_string(), diagnostic);
+    }
+}
+
+#[test]
+fn merged_literals_supply_all_required_fields_and_async_fallbacks_keep_their_type() {
+    let merged = r#"type User { name: string, age: int }
+state u: User = [...["name": "Ada"], "name": "Grace"]
+Text("")"#;
+    assert_eq!(compiled(merged).err().unwrap().to_string(), "2:7: missing field age on User");
+    let fallback = r#"type Item { count: int }
+state item: Item? = nil
+state n: int = 0
+func make(v: int) -> Item = ["count": v]
+async func fresh() { return 1 }
+Button("Go") { n = (item ?? make(await fresh())).missing }"#;
+    assert_eq!(compiled(fallback).err().unwrap().to_string(), "6:50: unknown field missing on Item");
+}

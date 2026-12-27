@@ -118,7 +118,7 @@ impl Codegen<'_> {
                     inner.bind_local(name, *mutable);
                     let ty = match declared {
                         Some(t) => Some(t.clone()),
-                        None if self.checks_types() => Some(self.type_of(value, &scope, 0)),
+                        None if self.checks_types() => Some(self.inferred_local_type(value, *mutable, &scope)),
                         None => None,
                     };
                     if ty.is_some() {

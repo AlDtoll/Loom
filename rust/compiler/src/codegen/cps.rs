@@ -4,7 +4,7 @@ use crate::{
 
 use super::{Codegen, CpsContext, CpsWorkItem, MAX_LOCALS, Result, Scope, error};
 use crate::libraries::FunctionKind;
-use crate::syntax::{Expr as Ast, Location, Stmt};
+use crate::syntax::{Expr as Ast, Location, LoomType, Stmt};
 
 const MAX_GENERATED_ACTIONS: usize = 4096;
 
@@ -111,6 +111,7 @@ impl Codegen<'_> {
                     Ast::Ident(name, _) if name.starts_with('$') => values.push(value),
                     _ => {
                         let temporary = self.next_temp("operand");
+                        self.lowered_expressions.insert(temporary.clone(), operand.clone());
                         steps.push(Stmt::Local {
                             name: temporary.clone(),
                             value,
@@ -161,6 +162,7 @@ impl Codegen<'_> {
             {
                 let (mut pre, a) = self.lower_expr(a)?;
                 let tmp = self.next_temp("sc");
+                self.lowered_expressions.insert(tmp.clone(), e.clone());
                 pre.push(Stmt::Local { name: tmp.clone(), value: a, mutable: true, loc: here(), declared: None });
                 let id = || Ast::Ident(tmp.clone(), here());
                 let cond = match op {
@@ -349,6 +351,7 @@ impl Codegen<'_> {
         &mut self,
         name: &str,
         mutable: bool,
+        declared: Option<&LoomType>,
         steps: Vec<Stmt>,
         value: Ast,
         scope: &Scope,
@@ -361,6 +364,7 @@ impl Codegen<'_> {
         }
         let after = scope.child();
         after.bind_local(name, mutable);
+        if let Some(ty) = declared { after.set_type(name, Some(ty.clone())); }
         let mut inner = ctx;
         inner.next_action = self.compile_tail(tail, &after, ctx)?;
         let working = scope.child();
@@ -407,7 +411,7 @@ impl Codegen<'_> {
                         let (pre, args, timeout) = self.lower_await_arguments(args, timeout.as_deref())?;
                         let call =
                             Ast::Await { name: function.clone(), args, timeout: timeout.map(Box::new), loc: *call_loc };
-                        ops.extend(self.compile_lowered_local(name, *mutable, pre, call, &scope, tail, ctx, *loc)?);
+                        ops.extend(self.compile_lowered_local(name, *mutable, declared.as_ref(), pre, call, &scope, tail, ctx, *loc)?);
                         return Ok(ops);
                     }
                     if scope.local_count() >= MAX_LOCALS {
@@ -519,7 +523,7 @@ impl Codegen<'_> {
                     }
                     if contains_await(value) {
                         let (pre, value) = self.lower_expr(value)?;
-                        ops.extend(self.compile_lowered_local(name, *mutable, pre, value, &scope, tail, ctx, *loc)?);
+                        ops.extend(self.compile_lowered_local(name, *mutable, declared.as_ref(), pre, value, &scope, tail, ctx, *loc)?);
                         return Ok(ops);
                     }
                     if scope.local_count() >= MAX_LOCALS {
@@ -530,7 +534,10 @@ impl Codegen<'_> {
                     inner.bind_local(name, *mutable);
                     let ty = match declared {
                         Some(t) => Some(t.clone()),
-                        None if self.checks_types() => Some(self.type_of(value, &scope, 0)),
+                        None if self.checks_types() => {
+                            let original = self.lowered_expressions.get(name).unwrap_or(value);
+                            Some(self.inferred_local_type(original, *mutable, &scope))
+                        }
                         None => None,
                     };
                     if ty.is_some() {
@@ -793,7 +800,7 @@ impl Codegen<'_> {
     ) -> Result<ActionOp> {
         let waits = self.waits(function);
         self.note_call(function, args, FunctionKind::Async, None, scope, loc);
-        let function = self.host_function(function, args.len(), FunctionKind::Async, loc, 0)?;
+        let function = self.host_function(function, args.len(), FunctionKind::Async, loc, scope.module())?;
         let args = args.iter().map(|a| self.expr_ref(a, scope)).collect::<Result<Vec<_>>>()?;
         let timeout = match timeout {
             Some(t) => self.expr_ref(t, scope)?,
