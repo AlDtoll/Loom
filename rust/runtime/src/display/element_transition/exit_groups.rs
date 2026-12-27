@@ -365,7 +365,8 @@ impl ExitGroups {
         if !self.active.is_empty() {
             *wake = Some(wake.map_or(FRAME, |t| t.min(FRAME)));
         }
-        if !page.has_exit_styles() {
+        let tracks = page.has_exit_styles();
+        if !tracks && self.samples.is_empty() && self.taken.is_empty() {
             return;
         }
         let mut pending = Vec::new();
@@ -401,6 +402,9 @@ impl ExitGroups {
                 if self.places.last().is_none_or(|last| last.scope != first || last.element != command.element) {
                     let (element, id) = (command.element, page.identity(command.element).0);
                     self.places.push(Place { scope: first, host: host.map(|(e, _)| e), start, element, id });
+                }
+                if !tracks {
+                    continue;
                 }
                 chain.clear();
                 let mut from = command.element;

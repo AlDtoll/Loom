@@ -2087,3 +2087,31 @@ ZStack(alignment: .bottom) {
     assert!((frame.height - 105.).abs() < 1e-6, "got {frame:?}");
     assert!((frame.y - 95.).abs() < 1e-6, "got {frame:?}");
 }
+
+#[test]
+fn last_transitioning_element_keeps_its_follower_order_while_exiting() {
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+meta structuralAnimation = 0
+state shown = true
+ZStack(alignment: .topLeading) {
+    if shown {
+        Rect().fill("#111111").frame(width: 40, height: 40).transition("fade|fade")
+    }
+    Rect().fill("#cccccc").frame(width: 80, height: 2).margin(top: 20)
+}.frame(width: 80, height: 80)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface { viewport: Size { width: 80., height: 80. }, now: 0., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    surface.now = 0.05;
+    let snap = page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+    let scene = snap.display.drawing().unwrap();
+    assert_eq!(scene.exits.samples.len(), 1);
+    assert_eq!(scene.exits.samples[0].before, Some(0));
+    assert_eq!(scene.exits.samples[0].scope, Some(0));
+}
