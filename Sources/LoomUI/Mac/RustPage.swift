@@ -810,13 +810,18 @@ final class LoomRustPage {
         view.content.opacity = 0
         view.belowView?.content.opacity = 0
         view.raisedView?.content.opacity = 0
-        root.backgroundColor = view.content.backgroundColor
+        paintBackground(shown: true)
         if !isLive { LoomRustFallbacks.noteLive(runtime.document.rustSignature) }
         isLive = true
         hasFailed = false
         view.restRows(true)
         schedule()
         compareLater()
+    }
+
+    func paintBackground(shown: Bool = false) {
+        guard shown || isLive else { return }
+        root.backgroundColor = view.content.backgroundColor
     }
 
     private func compareLater() {
