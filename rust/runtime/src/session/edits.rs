@@ -7,6 +7,13 @@ impl Turn<'_, '_> {
         let v = self.values();
         let (keys, items) = v.record(id)?;
         let at = v.field_position(keys, v.string(key)?)?;
+        if let Some(at) = at
+            && id >= crate::values::DYNAMIC
+        {
+            let count = items.len();
+            self.budget.charge(count)?;
+            return self.state.arena.with_field(id, at, value);
+        }
         let mut keys = keys.to_vec();
         let mut items = items.to_vec();
         if let Some(pos) = at {

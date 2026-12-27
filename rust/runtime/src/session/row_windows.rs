@@ -553,6 +553,7 @@ impl Session<'_> {
             exclusive: None,
             prior: None,
             target: None,
+            before: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,
@@ -605,6 +606,7 @@ impl Session<'_> {
             }
         }
         self.frame.changed = None;
+        self.frame.altered = None;
         self.frame.rearranged = Some(news);
         if !self.projecting {
             self.frame.effects.clear();

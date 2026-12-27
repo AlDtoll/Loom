@@ -17,6 +17,7 @@ pub struct MediaFrame {
     pub picture: Option<Picture>,
     pub sinks: bool,
     pub followers: Vec<u64>,
+    pub owner_parent: Option<u64>,
 }
 
 #[derive(Default)]
@@ -24,7 +25,7 @@ pub struct Exits {
     session: Option<(u64, u64)>,
     time: f64,
     previous: Vec<(Departure, MediaFrame)>,
-    active: Vec<HostedExit<MediaFrame>>,
+    active: Vec<(HostedExit<MediaFrame>, Option<u64>)>,
 }
 
 impl Exits {
@@ -53,16 +54,23 @@ impl Exits {
             .iter()
             .map(|i| i.identity.0)
             .collect();
-        self.active.retain(|exit| !current.contains(&exit.id()));
+        self.active.retain(|(exit, owner_parent)| {
+            !current.contains(&exit.id())
+                && owner_parent.is_none_or(|parent| current.contains(&parent))
+        });
         for (departure, frame) in self.previous.drain(..) {
-            if current.contains(&departure.element.0) {
+            let owner_parent = frame.owner_parent;
+            if current.contains(&departure.element.0)
+                || current.contains(&departure.owner.0)
+                || owner_parent.is_some_and(|parent| !current.contains(&parent))
+            {
                 continue;
             }
             if let Some(exit) = HostedExit::start(departure.during(snapshot.layout.update_duration()), frame, now) {
                 if self.active.len() >= MAX_EXITS {
                     return Err(Error::Limit);
                 }
-                self.active.push(exit);
+                self.active.push((exit, owner_parent));
             }
         }
         Ok(())
@@ -81,7 +89,7 @@ impl Exits {
         mut draw: impl FnMut(&MediaFrame, Option<Picture>) -> Result<(), E>,
     ) -> Result<(), E> {
         let mut result = Ok(());
-        self.active.retain_mut(|exit| {
+        self.active.retain_mut(|(exit, _)| {
             exit.sample(self.time, |frame, pose| {
                 if result.is_err() || pose.opacity <= 0. || pose.scale <= 0. {
                     return;

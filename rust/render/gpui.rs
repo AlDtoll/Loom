@@ -244,7 +244,8 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
                 return;
             }
         }
-        let mut batch = Vec::with_capacity(boxes.len());
+        let mut batch = s.take_specks();
+        batch.reserve(boxes.len());
         for (frame, color) in boxes {
             let [x, y, w, h] = placement(frame);
             if rect(x, y, w, h).intersects(&area) {
@@ -256,9 +257,31 @@ fn solids(clip: Option<Frame>, boxes: impl ExactSizeIterator<Item = (Frame, u32)
             s.frame.items.push(Item {
                 clip: area,
                 curve: CornerCurve::Circular,
-                shape: Shape::Specks(batch.into_boxed_slice()),
+                shape: Shape::Specks(batch),
             });
+        } else {
+            s.return_specks(batch);
         }
+    });
+}
+
+fn flush_specks(batch: &mut Vec<LoomSpeck>) {
+    if batch.is_empty() {
+        return;
+    }
+    stage(|s| {
+        let Some(area) = s.visible_clip(None) else {
+            batch.clear();
+            return;
+        };
+        let mut next = s.take_specks();
+        std::mem::swap(batch, &mut next);
+        s.frame.specks += next.len();
+        s.frame.items.push(Item {
+            clip: area,
+            curve: CornerCurve::Circular,
+            shape: Shape::Specks(next),
+        });
     });
 }
 

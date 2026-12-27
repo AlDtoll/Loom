@@ -1,4 +1,4 @@
-use super::super::{Frame as Recorded, replay};
+use super::super::{Contours, Frame as Recorded, PathStyleKey, Step, path_key, replay};
 use super::{
     Batch, Error, Frame, Input, Item, RuntimeFrame, Scene, Shape, runtime_batch, soft, stage,
 };
@@ -332,7 +332,7 @@ fn rescale(shape: &mut Shape, factor: f64, center: [f64; 2]) {
 fn shifts(shape: &Shape) -> bool {
     match shape {
         Shape::Masked(inner, _) => shifts(inner),
-        Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) | Shape::Shadow(..) | Shape::Backdrop(_) | Shape::Blend(..) | Shape::Group(..) => true,
+        Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) | Shape::Shadow(..) | Shape::Backdrop(_) | Shape::Blend(..) | Shape::Group(..) | Shape::Path(..) => true,
         _ => false,
     }
 }
@@ -382,6 +382,20 @@ fn stretch_by(shape: &mut Shape, factor: f64, place: &dyn Fn(f32, usize) -> f32)
             *radii *= factor as f32;
         }
         Shape::Backdrop(drop) => drop.place(stretched(&drop.bounds, factor, place), factor as f32, 1.),
+        Shape::Path(outline, _) => {
+            let steps: Vec<_> = outline.contours.steps.iter().map(|step| placed_step(*step, place)).collect();
+            let dash: Vec<_> = outline.contours.dash.iter().map(|dash| dash * factor as f32).collect();
+            let style = match outline.contours.style {
+                PathStyleKey::Stroke { width, cap, join, miter } => {
+                    PathStyleKey::Stroke { width: (f32::from_bits(width) * factor as f32).to_bits(), cap, join, miter }
+                }
+                fill => fill,
+            };
+            scaled(&mut outline.bounds);
+            scaled(&mut outline.area);
+            outline.key = path_key(style, &dash, &steps);
+            outline.contours = Contours::new(style, &steps, &dash);
+        }
         Shape::Masked(inner, clips) => {
             stretch_by(inner, factor, place);
             *clips = clips.iter().map(|clip| stretched(clip, factor, place)).collect();
@@ -392,6 +406,15 @@ fn stretch_by(shape: &mut Shape, factor: f64, place: &dyn Fn(f32, usize) -> f32)
             *scale = (f64::from(*scale) * factor) as f32;
         }
         _ => {}
+    }
+}
+
+fn placed_step(step: Step, place: &dyn Fn(f32, usize) -> f32) -> Step {
+    match step {
+        Step::Move(x, y) => Step::Move(place(x, 0), place(y, 1)),
+        Step::Line(x, y) => Step::Line(place(x, 0), place(y, 1)),
+        Step::Cubic(points) => Step::Cubic(std::array::from_fn(|at| place(points[at], at % 2))),
+        Step::Close => Step::Close,
     }
 }
 
@@ -478,6 +501,28 @@ pub(super) fn copy_shape(
 mod tests {
     use super::*;
     use crate::desktop::group::Group;
+
+    #[test]
+    fn a_path_moves_and_grows_with_the_element_that_leaves() {
+        use super::super::super::Outline;
+        use gpui::{Bounds, point, px, size};
+        let stroke = |width: f32| PathStyleKey::Stroke { width: width.to_bits(), cap: 0, join: 0, miter: 10_f32.to_bits() };
+        let outline = |style, steps: &[Step], dash: &[f32], bounds| Outline {
+            contours: Contours::new(style, steps, dash), bounds, area: bounds, key: path_key(style, dash, steps),
+        };
+        let steps = [Step::Move(10., 20.), Step::Cubic([10., 20., 30., 20., 30., 40.]), Step::Line(10., 40.), Step::Close];
+        let bounds = Bounds { origin: point(px(10.), px(20.)), size: size(px(20.), px(20.)) };
+        let ink = super::super::super::Fill::Solid(gpui::black());
+        let mut shape = Shape::Path(outline(stroke(2.), &steps, &[4.], bounds), ink);
+        assert!(shifts(&shape));
+        stretch(&mut shape, 0.5, |value, axis| value * 0.5 + [3., -5.][axis]);
+        let steps = [Step::Move(8., 5.), Step::Cubic([8., 5., 18., 5., 18., 15.]), Step::Line(8., 15.), Step::Close];
+        let bounds = Bounds { origin: point(px(8.), px(5.)), size: size(px(10.), px(10.)) };
+        let Shape::Path(moved, _) = shape else { panic!() };
+        assert!(moved == outline(stroke(1.), &steps, &[2.], bounds));
+        assert!(moved.contours.steps == steps);
+        assert_eq!((moved.bounds, moved.area), (bounds, bounds));
+    }
 
     #[test]
     fn only_the_stencil_of_a_mask_keeps_its_opacity() {

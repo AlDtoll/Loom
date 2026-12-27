@@ -199,6 +199,7 @@ pub struct PageLayout {
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
+    pub(crate) tilts: crate::display::pointer_tilt::Tilts,
     pub(crate) step_scales: crate::display::StepScales,
     pub(crate) counters: crate::display::Counters,
     pub(crate) image_fades: crate::display::ImageFades,
@@ -277,6 +278,7 @@ impl Default for PageLayout {
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
+            tilts: Default::default(),
             step_scales: Default::default(),
             counters: Default::default(),
             image_fades: Default::default(),
@@ -381,7 +383,7 @@ pub(super) fn describe(
     let mut edges = [0.0; 2];
     let mut legend = None;
     let mut loading_chart = None;
-    let mut pointer_color = None;
+    let mut tilt = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
     let mut has_effects = matches!(kind, Kind::PieChart | Kind::ColorPicker | Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::FireTimer | Kind::VoiceBlob | Kind::GlassWave | Kind::Segments);
@@ -406,7 +408,7 @@ pub(super) fn describe(
             paint.apply(prop.key, v);
         }
         match prop.key {
-            250 => pointer_color = crate::display::pointer_color::resting(session, index, prop.value, theme)?,
+            250 => tilt = crate::display::pointer_tilt::Tilt::read(session, index, prop.value, theme)?,
             227 if matches!(kind, Kind::SearchField | Kind::TokenField) => {
                 style.set_flag(flag::BARE_SEARCH, v.truthy());
                 style_touched = true;
@@ -487,7 +489,7 @@ pub(super) fn describe(
     } else {
         None
     };
-    if pointer_color.is_some() { effects.get_or_insert_default().pointer_color = pointer_color; }
+    if tilt.is_some() { effects.get_or_insert_default().tilt = tilt.map(std::sync::Arc::new); }
     if loading_chart.is_some() {
         effects.get_or_insert_default().loading_chart = loading_chart;
     }
@@ -805,6 +807,12 @@ impl PageLayout {
         }
     }
 
+    pub(crate) fn point_at(&mut self, point: Option<[f64; 2]>) -> bool {
+        let changed = self.tilts.point_at(point);
+        self.worn += u64::from(changed);
+        changed
+    }
+
     pub(crate) fn stamp(&self) -> [u64; 5] {
         let edits = self.layout.tree.scroll_print();
         [self.serial, self.revision, self.worn, edits, self.passes]
@@ -948,6 +956,15 @@ impl PageLayout {
             Some(changed) if next && !dirty.rows => dirty.some.extend_from_slice(changed),
             None if next && session.rearranged().is_some() => {
                 let known = dirty.some.drain(..).map(|index| self.elements[index as usize]);
+                dirty.elements.extend(known);
+                dirty.rows = true;
+            }
+            None if next && session.animation_ms() == 0 && session.altered().is_some() => {
+                let known = dirty.some.drain(..).map(|index| self.elements[index as usize]);
+                dirty.elements.extend(known);
+                let instances = session.instances();
+                let altered = session.altered().unwrap_or_default().iter();
+                let known = altered.filter_map(|&at| self.by_identity.get(&instances[at as usize].identity));
                 dirty.elements.extend(known);
                 dirty.rows = true;
             }
@@ -1211,6 +1228,7 @@ impl PageLayout {
                 self.row_flights.retain(|row| row.element() != e);
             }
             self.matching.forget(e);
+            self.tilts.forget(e);
             self.counters.forget(e);
             self.step_scales.forget(e);
             self.image_fades.forget(e);

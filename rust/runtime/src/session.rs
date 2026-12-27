@@ -2,6 +2,7 @@ mod appearance;
 mod view_size;
 mod changes;
 mod edits;
+mod kept_rows;
 mod list_ops;
 mod locals;
 mod row_edit;
@@ -268,6 +269,7 @@ struct FrameState {
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
+    altered: Option<Vec<u32>>,
     rearranged: Option<Rearranged>,
     leaving: usize,
     reused: Vec<Range<u32>>,
@@ -374,6 +376,7 @@ pub struct Session<'a> {
     spare: Tables,
     revision: u64,
     next_identity: u64,
+    row_plans: kept_rows::RowPlans,
 }
 
 enum Rebuilt {
@@ -396,6 +399,7 @@ struct Turn<'a, 'd> {
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
     target: Option<crate::identity::InstanceId>,
     prior: Option<Values<'a>>,
+    before: Option<kept_rows::Before<'a>>,
     doc: &'a Document<'d>,
     hosts: &'a Hosts<'d>,
     trust: Trust,
@@ -440,7 +444,8 @@ impl Turn<'_, '_> {
                 .ok_or(Error::InvalidReference)?,
             None => locals,
         };
-        Machine {
+        let mark = self.state.arena.mark();
+        let value = Machine {
             hosts: self.hosts,
             document: self.doc,
             arena: &mut self.state.arena,
@@ -450,7 +455,10 @@ impl Turn<'_, '_> {
             reads: &mut self.state.reads,
             stack: &mut self.state.stack,
         }
-        .eval(expr, locals)
+        .eval(expr, locals)?;
+        self.state
+            .arena
+            .reclaim_since(&self.doc.constants, mark, value)
     }
 
     fn eval_prefix(
@@ -1174,6 +1182,7 @@ impl<'a> Session<'a> {
             exclusive: None,
             prior: None,
             target: None,
+            before: None,
             doc: &document,
             hosts: &hosts,
             trust,
@@ -1209,6 +1218,7 @@ impl<'a> Session<'a> {
             frame,
             spare: Tables::default(),
             revision: 1,
+            row_plans: Default::default(),
         })
     }
 
@@ -1319,6 +1329,10 @@ impl<'a> Session<'a> {
         self.frame.changed.as_deref()
     }
 
+    pub(crate) fn altered(&self) -> Option<&[u32]> {
+        self.frame.altered.as_deref()
+    }
+
     pub fn rearranged(&self) -> Option<&Rearranged> {
         self.frame.rearranged.as_ref()
     }
@@ -1358,6 +1372,7 @@ impl<'a> Session<'a> {
                 exclusive: None,
                 prior: None,
                 target: None,
+                before: None,
                 doc: &self.document,
                 hosts: &self.hosts,
                 trust: self.trust,
@@ -1587,6 +1602,7 @@ impl<'a> Session<'a> {
                 self.rebuild(events, leaving, &mut next, prior)
             }))
             .unwrap_or(Err(Error::PageFault));
+            let known = self.next_identity;
             let update = match rebuilt {
                 Ok(Rebuilt::Tree(next_identity)) => {
                     self.next_identity = next_identity;
@@ -1606,7 +1622,7 @@ impl<'a> Session<'a> {
                 }
             };
             if reuse && update.is_none() {
-                next.compare_tree(&mut self.frame, &self.document.constants);
+                next.compare_tree(&mut self.frame, &self.document.constants, known);
             }
             if events.iter().any(|e| matches!(e, Event::Move { .. })) {
                 self.environment_revision = revision;
@@ -1657,6 +1673,7 @@ impl<'a> Session<'a> {
             .as_deref()
             .and_then(|env| env.forms.clone())
             .or_else(|| self.frame.arena.forms.clone());
+        next.arena.share_copies_of(&self.frame.arena);
         if self.projecting {
             next.animation_ms = self.frame.animation_ms;
             for effect in self.effects() {
@@ -1705,6 +1722,7 @@ impl<'a> Session<'a> {
             exclusive: None,
             prior,
             target: None,
+            before: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,
@@ -1904,6 +1922,10 @@ impl<'a> Session<'a> {
         let values = prior.unwrap_or_else(|| turn.values());
         turn.ids = Identities::resume(self.next_identity, self.instances(), values)?;
         turn.state.reads.clear();
+        turn.before = (prior.is_none() && turn.state.orders.is_empty()).then_some(kept_rows::Before {
+            frame: &self.frame,
+            plans: &self.row_plans,
+        });
         turn.build(self.document.root, None, &[], 0)?;
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;
@@ -1911,5 +1933,94 @@ impl<'a> Session<'a> {
         next.orders.retain(|_, order| order.seen);
         next.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
         Ok(Rebuilt::Tree(identity))
+    }
+}
+
+#[cfg(test)]
+mod reclaim_tests {
+    use super::*;
+    use crate::binary::{Constants, StateSlot};
+    use crate::document::{Instruction, Program};
+
+    #[test]
+    fn temporary_expression_allocations_do_not_accumulate_in_the_arena() {
+        let range = |start, count| TableRange { start, count };
+        let build_list = |out: &mut Vec<Instruction>| {
+            for _ in 0..2 {
+                for i in 0..200 {
+                    out.push(Instruction::Push(Value::Int(i)));
+                }
+                out.push(Instruction::List(200));
+            }
+            out.push(Instruction::Binary(0));
+        };
+        let mut scalar_expr = Vec::new();
+        build_list(&mut scalar_expr);
+        scalar_expr.push(Instruction::Slot(SlotId(0)));
+        scalar_expr.push(Instruction::Index);
+
+        let mut text_expr = Vec::new();
+        build_list(&mut text_expr);
+        text_expr.push(Instruction::Push(Value::Int(0)));
+        text_expr.push(Instruction::Index);
+        text_expr.push(Instruction::Slot(SlotId(0)));
+        text_expr.push(Instruction::Concat(2));
+
+        let expr0_len = scalar_expr.len() as u32;
+        let expr1_len = text_expr.len() as u32;
+        let mut instructions = scalar_expr;
+        instructions.extend(text_expr);
+
+        let mut properties = Vec::new();
+        for i in 0..20 {
+            properties.push(Property {
+                key: 200 + i,
+                value: PropertyValue::Expression(ExprId(if i == 0 { 1 } else { 0 })),
+            });
+        }
+        let doc = Document {
+            title: StringId(0),
+            slots: vec![StateSlot {
+                name: StringId(0),
+                initial: Value::Int(1),
+            }],
+            functions: Vec::new(),
+            constants: Constants::from_strings(vec!["n"]),
+            program: Program {
+                expressions: vec![range(0, expr0_len), range(expr0_len, expr1_len)],
+                instructions,
+                ..Default::default()
+            },
+            tree: NodeTable {
+                nodes: vec![Node {
+                    kind: 1,
+                    locals: 0,
+                    properties: range(0, properties.len() as u32),
+                    children: range(0, 0),
+                }],
+                children: Vec::new(),
+                properties,
+            },
+            sources: Vec::new(),
+            handlers: Vec::new(),
+            root: NodeId(0),
+            meta: Default::default(),
+        };
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        for step in 1..=20 {
+            session
+                .step(&[Event::Set(SlotId(0), Input::Int(step))])
+                .unwrap();
+        }
+        assert!(
+            session.frame.arena.used_bytes() < 4096,
+            "arena bloated to {} bytes",
+            session.frame.arena.used_bytes()
+        );
+        assert_eq!(session.properties()[1].value, Value::Int(20));
+        assert_eq!(
+            session.values().text(session.properties()[0].value).unwrap(),
+            "020"
+        );
     }
 }

@@ -5,12 +5,14 @@ use crate::{
     values::{Result, Values},
 };
 use loom_motion::{
-    Align, Curve, LinearGeometry, LinearGlide, LinearOptions, LinearParts, Range, Rect,
+    Align, Curve, LinearGeometry, LinearGlide, LinearOptions, LinearParts, LinearPlayback,
+    Playback, Range, Rect,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Bar {
     options: LinearOptions,
+    playback: Option<Playback>,
     scrubber: std::sync::Arc<str>,
     fetching: Ink,
     preview: Ink,
@@ -19,6 +21,7 @@ pub(super) struct Bar {
 pub(super) struct Animation {
     pub id: crate::identity::InstanceId,
     pub time: f64,
+    pub media: f64,
     pub curve: Option<Curve>,
     pub target: Frame,
 }
@@ -26,6 +29,7 @@ pub(super) struct Animation {
 #[derive(Default)]
 pub(super) struct Motion {
     pub drawn: bool,
+    run: LinearPlayback,
     shown: Option<LinearParts>,
     end: Option<LinearParts>,
     glide: Option<LinearGlide>,
@@ -61,7 +65,36 @@ impl Motion {
 }
 
 impl Bar {
-    pub fn read(values: Values<'_>, record: Value, theme: &mut Theme) -> Result<Self> {
+    fn read_playback(values: Values<'_>, record: Option<Value>) -> Result<Option<Playback>> {
+        let Some(record @ Value::Record(_)) = record else {
+            return Ok(None);
+        };
+        let fields = Fields { values, record };
+        let Some(duration) = fields.input("duration")?.double() else {
+            return Ok(None);
+        };
+        let begin = fields.input("begin")?.double();
+        let offset = fields.input("offset")?.double().unwrap_or(0.);
+        let speed = fields.input("speed")?.double().unwrap_or(1.) as f32;
+        let seek = fields.input("seek")?.double().and_then(|v| {
+            let t = v.trunc();
+            (t.is_finite() && t >= i64::MIN as f64 && t < -(i64::MIN as f64)).then_some(t as i64)
+        });
+        Ok(Some(Playback {
+            duration,
+            begin,
+            offset,
+            speed,
+            seek,
+        }))
+    }
+
+    pub fn read(
+        values: Values<'_>,
+        record: Value,
+        playback: Option<Value>,
+        theme: &mut Theme,
+    ) -> Result<Self> {
         let fields = Fields { values, record };
         let color =
             |name, theme: &mut Theme| fields.ink(fields.find(name)?.unwrap_or(Value::Null), theme);
@@ -95,6 +128,7 @@ impl Bar {
         }
         Ok(Self {
             options,
+            playback: Self::read_playback(values, playback)?,
             scrubber: fields.input("scrubber")?.text().unwrap_or_default().into(),
             fetching: color("fetchingColor", theme)?,
             preview: color("previewColor", theme)?,
@@ -128,16 +162,39 @@ impl Bar {
         let mut parts = layout(frame);
         if let Some(animation) = animation {
             let state = pen.bar(animation.id);
-            let target = if frame.width == animation.target.width
-                && frame.height == animation.target.height
-            {
-                parts
+            if let Some(playback) = self.playback {
+                state.drawn = true;
+                let _ = state.run.apply(
+                    &playback,
+                    animation.media,
+                    0.,
+                    Rect::default(),
+                    state.run.is_running(animation.media),
+                );
+                parts = parts.played(state.run.fraction(animation.media));
+                parts.progress.size.width = (parts.progress.width() * scale).floor() / scale;
+                let wait = state
+                    .run
+                    .wait(animation.media, parts.container.width() * scale);
+                state.glide = None;
+                state.end = None;
+                state.shown = Some(parts);
+                if let Some(wait) = wait {
+                    pen.again(wait);
+                }
             } else {
-                layout(animation.target)
-            };
-            parts = state.sample(parts, target, animation.curve, animation.time, scale);
-            if state.glide.is_some() {
-                pen.again(super::motion::FRAME);
+                state.run = LinearPlayback::default();
+                let target = if frame.width == animation.target.width
+                    && frame.height == animation.target.height
+                {
+                    parts
+                } else {
+                    layout(animation.target)
+                };
+                parts = state.sample(parts, target, animation.curve, animation.time, scale);
+                if state.glide.is_some() {
+                    pen.again(super::motion::FRAME);
+                }
             }
         }
         let track = parts.container;
@@ -332,6 +389,7 @@ mod tests {
                 arena: &arena,
             },
             record,
+            None,
             &mut theme,
         )
         .unwrap();
@@ -347,5 +405,79 @@ mod tests {
         );
         assert_eq!(bar.options.preview, Some(0.6));
         assert_eq!(theme.rgba(bar.preview), [1., 0., 0., 1.]);
+    }
+
+    #[test]
+    fn linear_playback_clamps_before_begin_and_advances_on_media_clock() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let linear = Input::Record(&[("align", Input::Text("center")), ("round", Input::Bool(true))])
+            .value(&constants, &mut arena)
+            .unwrap();
+        let clock = Input::Record(&[
+            ("duration", Input::Double(180.)),
+            ("begin", Input::Int(100)),
+            ("offset", Input::Int(10)),
+            ("speed", Input::Int(1)),
+            ("seek", Input::Int(1)),
+        ])
+        .value(&constants, &mut arena)
+        .unwrap();
+        let mut theme = Theme::standard(false);
+        let bar = Bar::read(
+            Values {
+                constants: &constants,
+                arena: &arena,
+            },
+            linear,
+            Some(clock),
+            &mut theme,
+        )
+        .unwrap();
+        assert_eq!(
+            bar.playback,
+            Some(Playback {
+                duration: 180.,
+                begin: Some(100.),
+                offset: 10.,
+                speed: 1.,
+                seek: Some(1),
+            })
+        );
+        let mut scene = crate::display::Scene::default();
+        let frame = Frame {
+            x: 0.,
+            y: 0.,
+            width: 180.,
+            height: 12.,
+        };
+        let draw_at = |scene: &mut crate::display::Scene, media: f64| {
+            scene.commands.clear();
+            let mut pen = scene.pen(0, 0);
+            bar.draw(
+                frame,
+                Insets::default(),
+                4.,
+                0.5,
+                Grid { backing: 1., factor: 1. },
+                &Paint::default(),
+                &theme,
+                Some(Animation {
+                    id: crate::identity::InstanceId(1),
+                    time: 0.,
+                    media,
+                    curve: None,
+                    target: frame,
+                }),
+                &mut pen,
+            );
+            scene.commands.iter().rev().find_map(|c| match c.step {
+                crate::display::Step::Fill { shell, .. } => Some(shell.frame.width),
+                _ => None,
+            })
+        };
+        assert_eq!(draw_at(&mut scene, 0.), None);
+        assert_eq!(draw_at(&mut scene, 100.), Some(10.));
+        assert_eq!(draw_at(&mut scene, 120.), Some(30.));
     }
 }

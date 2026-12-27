@@ -2195,7 +2195,7 @@ fn unmix(s: &mut super::Stage, start: usize) {
     if loom_glass_supported() || s.layers.is_open() {
         return;
     }
-    let nothing = || Shape::Specks(Box::new([]));
+    let nothing = || Shape::Specks(Vec::new());
     let mut kept = Vec::new();
     for at in start..s.frame.items.len() {
         let plain = match &s.frame.items[at].shape {

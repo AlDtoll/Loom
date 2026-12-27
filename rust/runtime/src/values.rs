@@ -96,7 +96,14 @@ const EMPTY_FIELD_SLOT: FieldSlot = FieldSlot {
 const FIELD_CACHE_WAYS: usize = 4;
 
 #[derive(Default)]
+struct Copies {
+    source: usize,
+    records: Vec<u32>,
+}
+
+#[derive(Default)]
 pub(crate) struct Arena {
+    copies: Copies,
     orders: KnownOrders,
     field_cache: Vec<[FieldSlot; FIELD_CACHE_WAYS]>,
     pub(crate) pending: Vec<Value>,
@@ -307,14 +314,52 @@ impl Arena {
         if keys.len() != values.len() || keys.len() > COLLECTION_LIMIT {
             return Err(Error::InvalidReference);
         }
+        const SMALL: usize = 16;
+        let view = Values {
+            constants,
+            arena: self,
+        };
+        if keys.len() <= SMALL {
+            let mut fields = [("", 0); SMALL];
+            let fields = &mut fields[..keys.len()];
+            for (i, &key) in keys.iter().enumerate() {
+                let name = view.string(key)?;
+                if !name.is_ascii() {
+                    return self.record_by_name(constants, keys, values);
+                }
+                fields[i] = (name, i);
+            }
+            fields.sort_unstable_by_key(|&(name, _)| name);
+            if fields.windows(2).all(|pair| pair[0].0 != pair[1].0) {
+                let mut ordered = [StringId(0); SMALL];
+                let mut items = [Value::Null; SMALL];
+                for (to, &(_, from)) in fields.iter().enumerate() {
+                    ordered[to] = keys[from];
+                    items[to] = values[from];
+                }
+                return self.record_ordered(
+                    constants,
+                    &ordered[..keys.len()],
+                    &items[..keys.len()],
+                );
+            }
+        }
+        self.record_by_name(constants, keys, values)
+    }
+
+    fn record_by_name(
+        &mut self,
+        constants: &Constants<'_>,
+        keys: &[StringId],
+        values: &[Value],
+    ) -> Result<Value> {
+        let view = Values {
+            constants,
+            arena: self,
+        };
         let mut fields = std::collections::BTreeMap::new();
         for (&key, &value) in keys.iter().zip(values) {
-            let view = Values {
-                constants,
-                arena: self,
-            };
-            let name = view.string(key)?;
-            let name = view.canonical(name)?;
+            let name = view.key(key)?;
             fields
                 .entry(name)
                 .and_modify(|pair: &mut (StringId, Value)| pair.1 = value)
@@ -492,6 +537,22 @@ impl Arena {
 
     pub(crate) fn forget_moves(&mut self) {
         self.moved = Default::default();
+        self.copies = Default::default();
+    }
+
+    pub(crate) fn share_copies_of(&mut self, source: &Self) {
+        self.copies = Copies {
+            source: std::ptr::from_ref(source).addr(),
+            records: vec![u32::MAX; source.records.len()],
+        };
+    }
+
+    fn copy_of(&self, source: &Self, record: u32) -> Option<u32> {
+        (self.copies.source == std::ptr::from_ref(source).addr())
+            .then(|| self.copies.records.get((record - DYNAMIC) as usize))
+            .flatten()
+            .copied()
+            .filter(|&copy| copy != u32::MAX)
     }
 
     fn has_names<'s>(
@@ -544,6 +605,14 @@ impl Arena {
         };
         self.keys.extend_from_slice(keys);
         self.shaped(shape, items)
+    }
+
+    pub(crate) fn with_field(&mut self, id: u32, at: usize, value: Value) -> Result<Value> {
+        let known = id.checked_sub(DYNAMIC).and_then(|id| self.records.get(id as usize));
+        let &(shape, fields) = known.ok_or(Error::InvalidReference)?;
+        let mut fields = fields.slice(&self.items).ok_or(Error::InvalidReference)?.to_vec();
+        *fields.get_mut(at).ok_or(Error::InvalidReference)? = value;
+        self.shaped(shape, &fields)
     }
 
     pub(crate) fn shaped(&mut self, shape: TableRange, items: &[Value]) -> Result<Value> {
@@ -833,48 +902,15 @@ impl Values<'_> {
                 into.list(&items)
             }
             Value::Record(id) if id >= DYNAMIC => {
-                let (keys, items) = self.record(id)?;
-                let items = items
-                    .iter()
-                    .map(|&v| self.transfer(v, into, depth + 1))
-                    .collect::<Result<Vec<_>>>()?;
-                let names = keys.iter().map(|&key| self.string(key));
-                let &(from, _) = self
-                    .arena
-                    .records
-                    .get((id - DYNAMIC) as usize)
-                    .ok_or(Error::InvalidReference)?;
-                let at = from.start as usize;
-                if let Some(shape) = into.shared_shape(self.constants, names.clone())? {
-                    return into.shaped(shape, &items);
+                if let Some(copy) = into.copy_of(self.arena, id) {
+                    return Ok(Value::Record(copy));
                 }
-                if let Some(&start) = into.moved.get(at) {
-                    let shape = TableRange {
-                        start,
-                        count: from.count,
-                    };
-                    if into.has_names(self.constants, shape, names)? {
-                        return into.shaped(shape, &items);
-                    }
-                }
-                let keys = keys
-                    .iter()
-                    .map(|&key| {
-                        let Value::String(key) =
-                            self.transfer(Value::String(key), into, depth + 1)?
-                        else {
-                            return Err(Error::InvalidReference);
-                        };
-                        Ok(key)
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let made = into.record_ordered(self.constants, &keys, &items)?;
-                if let Some(&(shape, _)) = into.records.last() {
-                    if into.moved.len() <= at {
-                        into.moved
-                            .resize(self.arena.keys.len().max(at + 1), u32::MAX);
-                    }
-                    into.moved[at] = shape.start;
+                let made = self.transfer_record(id, into, depth)?;
+                if let Value::Record(copy) = made
+                    && into.copies.source == std::ptr::from_ref(self.arena).addr()
+                    && let Some(known) = into.copies.records.get_mut((id - DYNAMIC) as usize)
+                {
+                    *known = copy;
                 }
                 Ok(made)
             }
@@ -882,8 +918,56 @@ impl Values<'_> {
             v => Ok(v),
         }
     }
+
+    fn transfer_record(self, id: u32, into: &mut Arena, depth: usize) -> Result<Value> {
+        let (keys, items) = self.record(id)?;
+        let items = items
+            .iter()
+            .map(|&v| self.transfer(v, into, depth + 1))
+            .collect::<Result<Vec<_>>>()?;
+        let names = keys.iter().map(|&key| self.string(key));
+        let &(from, _) = self
+            .arena
+            .records
+            .get((id - DYNAMIC) as usize)
+            .ok_or(Error::InvalidReference)?;
+        let at = from.start as usize;
+        if let Some(shape) = into.shared_shape(self.constants, names.clone())? {
+            return into.shaped(shape, &items);
+        }
+        if let Some(&start) = into.moved.get(at) {
+            let shape = TableRange {
+                start,
+                count: from.count,
+            };
+            if into.has_names(self.constants, shape, names)? {
+                return into.shaped(shape, &items);
+            }
+        }
+        let keys = keys
+            .iter()
+            .map(|&key| {
+                let Value::String(key) =
+                    self.transfer(Value::String(key), into, depth + 1)?
+                else {
+                    return Err(Error::InvalidReference);
+                };
+                Ok(key)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let made = into.record_ordered(self.constants, &keys, &items)?;
+        if let Some(&(shape, _)) = into.records.last() {
+            if into.moved.len() <= at {
+                into.moved
+                    .resize(self.arena.keys.len().max(at + 1), u32::MAX);
+            }
+            into.moved[at] = shape.start;
+        }
+        Ok(made)
+    }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct ArenaMark {
     ends: usize,
     items: usize,
@@ -910,6 +994,89 @@ impl Arena {
             spans: self.spans.mark(),
             bytes: self.bytes,
         }
+    }
+
+    fn keeps_after(&self, mark: ArenaMark, value: Value) -> bool {
+        match value {
+            Value::Null | Value::Bool(_) | Value::Int(_) | Value::Double(_) => false,
+            Value::String(id) => id.0 >= DYNAMIC && (id.0 - DYNAMIC) as usize >= mark.ends,
+            Value::List(range) => {
+                range.start >= DYNAMIC
+                    && (range.start - DYNAMIC) as usize + range.count as usize > mark.items
+            }
+            Value::Record(id) => id >= DYNAMIC && (id - DYNAMIC) as usize >= mark.records,
+            Value::Spans(id) => id >= DYNAMIC && (id - DYNAMIC) as usize >= mark.spans.0,
+        }
+    }
+
+    pub(crate) fn reclaim_since(
+        &mut self,
+        constants: &Constants<'_>,
+        mark: ArenaMark,
+        value: Value,
+    ) -> Result<Value> {
+        let value = match value {
+            Value::List(TableRange { start, count: 0 }) if start >= DYNAMIC => {
+                Value::List(TableRange {
+                    start: DYNAMIC | mark.items as u32,
+                    count: 0,
+                })
+            }
+            other => other,
+        };
+        if !self.keeps_after(mark, value) {
+            if self.bytes > mark.bytes {
+                self.rewind(mark);
+            }
+            return Ok(value);
+        }
+        let wasted = self.bytes.saturating_sub(mark.bytes);
+        if wasted < 4096 {
+            return Ok(value);
+        }
+        if let Value::String(id) = value {
+            let text = Values {
+                constants,
+                arena: self,
+            }
+            .string(id)?;
+            if text.len().saturating_mul(2) < wasted {
+                let copy = text.to_owned();
+                self.rewind(mark);
+                return self.push_text(&copy);
+            }
+            return Ok(value);
+        }
+        let mut remaining = (wasted / 4).min(4096);
+        let small = Values {
+            constants,
+            arena: self,
+        }
+        .charge_state(value, &mut remaining, 0)
+        .is_ok();
+        if small {
+            let mut scratch = Arena {
+                app: self.app,
+                ..Default::default()
+            };
+            let saved = Values {
+                constants,
+                arena: self,
+            }
+            .transfer(value, &mut scratch, 0)?;
+            if scratch.used_bytes().saturating_mul(2) < wasted {
+                self.rewind(mark);
+                let moved = std::mem::take(&mut self.moved);
+                let restored = Values {
+                    constants,
+                    arena: &scratch,
+                }
+                .transfer(saved, self, 0);
+                self.moved = moved;
+                return restored;
+            }
+        }
+        Ok(value)
     }
     #[inline]
     pub(crate) fn lookup_record_field(
@@ -1015,6 +1182,14 @@ impl Arena {
 
     pub(crate) fn rewind(&mut self, m: ArenaMark) {
         self.string_field = None;
+        let kept = DYNAMIC | m.records as u32;
+        if self.records.len() > m.records {
+            for copy in &mut self.copies.records {
+                if *copy >= kept {
+                    *copy = u32::MAX;
+                }
+            }
+        }
         if self.empty_string.is_some_and(|id| id as usize >= m.ends) {
             self.empty_string = None;
         }
@@ -1120,6 +1295,29 @@ mod tests {
             assert!(Input::Record(one).value(&c, &mut arena).is_err());
         }
         assert!(arena.pending.is_empty());
+    }
+
+    #[test]
+    fn record_fields_keep_their_values_across_the_small_record_limit() {
+        for count in [0, 1, 15, 16, 17] {
+            let mut arena = Arena::default();
+            let names: Vec<_> = (0..count).rev().map(|i| format!("k{i:02}")).collect();
+            let fields: Vec<_> = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| (name.as_str(), Input::Int(i as i64)))
+                .collect();
+            Input::Record(&fields)
+                .value(&Constants::default(), &mut arena)
+                .unwrap();
+            let expected: Vec<_> = names
+                .into_iter()
+                .enumerate()
+                .rev()
+                .map(|(i, name)| (name, Value::Int(i as i64)))
+                .collect();
+            assert_eq!(contents(&arena), [expected]);
+        }
     }
 
     #[test]
@@ -1611,5 +1809,65 @@ mod tests {
         assert_eq!(bad.value(&c, &mut a), Err(Error::Limit("input string")));
         a.rewind(mark);
         assert!(a.pending.is_empty());
+    }
+
+    #[test]
+    fn reclaim_since_drops_temporary_allocations_and_compacts_small_results() {
+        let c = Constants::from_strings(vec!["k", "v", "keep"]);
+        let mut a = Arena {
+            app: true,
+            ..Default::default()
+        };
+        let kept_before = a.push_text("earlier").unwrap();
+        let mark = a.mark();
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        assert!(a.used_bytes() > mark.bytes + 8_000);
+        assert_eq!(a.reclaim_since(&c, mark, Value::Int(7)).unwrap(), Value::Int(7));
+        assert_eq!(a.used_bytes(), mark.bytes);
+
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        assert_eq!(a.reclaim_since(&c, mark, kept_before).unwrap(), kept_before);
+        assert_eq!(a.used_bytes(), mark.bytes);
+
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        let empty = a.empty_list();
+        let empty = a.reclaim_since(&c, mark, empty).unwrap();
+        assert_eq!(a.used_bytes(), mark.bytes);
+        let v = Values { constants: &c, arena: &a };
+        assert_eq!(v.text(empty).unwrap(), "[]");
+
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        let fresh_text = a.push_text("tiny").unwrap();
+        let fresh_text = a.reclaim_since(&c, mark, fresh_text).unwrap();
+        assert!(a.used_bytes() < mark.bytes + 64);
+        let v = Values { constants: &c, arena: &a };
+        assert_eq!(v.text(fresh_text).unwrap(), "tiny");
+
+        let mark = a.mark();
+        for i in 0..200 {
+            let pair = [("k", Input::Int(i)), ("v", Input::Text("temporary payload"))];
+            Input::Record(&pair).value(&c, &mut a).unwrap();
+        }
+        let small_rec = Input::Record(&[("keep", Input::Int(42))])
+            .value(&c, &mut a)
+            .unwrap();
+        let small_rec = a.reclaim_since(&c, mark, small_rec).unwrap();
+        assert!(a.used_bytes() < mark.bytes + 256);
+        let v = Values { constants: &c, arena: &a };
+        assert_eq!(v.text(small_rec).unwrap(), "{keep: 42}");
+        assert_eq!(v.text(kept_before).unwrap(), "earlier");
+        assert_eq!(v.text(fresh_text).unwrap(), "tiny");
     }
 }
