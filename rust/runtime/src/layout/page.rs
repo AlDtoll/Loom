@@ -1236,7 +1236,7 @@ impl PageLayout {
             } else {
                 self.text_morphs.forget(e);
             }
-            if next.style.has(flag::COUNTER) {
+            if self.layout.tree.style_by_id(next.style_id).has(flag::COUNTER) {
                 self.counters.update(e, &content(session.values(), kind, props)?.0);
             } else {
                 self.counters.forget(e);
