@@ -450,6 +450,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 20: case 21: {
             const double (*rows)[7] = (const double (*)[7])bytes;
             CGMutablePathRef path = CGPathCreateMutable();
+            CGMutablePathRef outline = NULL;
             NSMutableArray *dash = nil;
             for (size_t i = 0; i < length / sizeof(*rows); ++i) {
                 const double *p = rows[i];
@@ -460,7 +461,20 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                     case 3: CGPathAddCurveToPoint(path,NULL,p[1],p[2],p[3],p[4],p[5],p[6]); break;
                     case 4: CGPathCloseSubpath(path); break;
                     case 5: if (!dash) dash = [NSMutableArray new]; [dash addObject:@(p[1])]; break;
+                    case 6: {
+                        if (!outline) outline = CGPathCreateMutable();
+                        CGPathRef edge = CGPathCreateCopyByStrokingPath(path,NULL,p[1],(CGLineCap)((s->flags >> 4) & 3),(CGLineJoin)((s->flags >> 6) & 3),10);
+                        if (edge) {
+                            CGPathAddPath(outline,NULL,edge);
+                            CGPathRelease(edge);
+                        }
+                        break;
+                    }
                 }
+            }
+            if (outline) {
+                CGPathRelease(path);
+                path = outline;
             }
             CAShapeLayer *shape = (CAShapeLayer *)layer;
             if (s->kind == 21) {

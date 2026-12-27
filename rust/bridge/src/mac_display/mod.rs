@@ -612,13 +612,6 @@ impl Presenter {
                                 join,
                             }) = scene.masks.get(operand as usize)
                             {
-                                if !outline.is_empty() {
-                                    self.reason = format!(
-                                        "Unsupported outlined path mask at element {}",
-                                        cmd.element
-                                    );
-                                    return None;
-                                }
                                 style.kind = 21;
                                 style.rect(bounds);
                                 style.flags = u32::from(*even_odd) << 1;
@@ -631,6 +624,10 @@ impl Presenter {
                                     style.color = [1.; 4];
                                 }
                                 node.path = mac_path(data)?;
+                                if !outline.is_empty() {
+                                    style.flags |= (*cap as u32) << 4 | (*join as u32) << 6;
+                                    node.path.extend(outline.iter().map(|&width| [6., width, 0., 0., 0., 0., 0.]));
+                                }
                             } else if let Some(shell) = kind.shell(bounds) {
                                 style.kind = 14;
                                 style.shell(shell);
