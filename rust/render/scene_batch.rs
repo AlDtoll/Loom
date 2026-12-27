@@ -1116,7 +1116,8 @@ impl Painter<'_> {
                 if kind == Kind::Segments { return self.titles(batch, canvas, command.element, frame); }
                 match self.fields.get(command.instance) {
                     Some(label) if matches!(kind, Kind::TextField | Kind::SearchField) => {
-                        self.content(batch, command.element, command.instance, &[label], canvas)
+                        let layer = self.layer(command.element, command.instance, frame);
+                        self.draw(batch, &layer, &[label], canvas)
                     }
                     _ => Ok(()),
                 }

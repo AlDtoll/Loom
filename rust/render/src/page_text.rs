@@ -8,9 +8,12 @@ use loom_runtime::{
     identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
 
-pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, frame: Frame) -> Option<Frame> {
-    use loom_runtime::layout::tree::Kind;
+pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, frame: Frame, images: &[Picture]) -> Option<Frame> {
+    use loom_runtime::layout::tree::{Kind, bit};
     match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
+        Kind::SearchField if !images.is_empty() => Some(crate::search_field::SearchField::clip(
+            layer.frame, layout.layout.tree.n(layer.element).has(bit::RTL), images,
+        )),
         Kind::TextField | Kind::SearchField => Some(frame),
         _ => None,
     }

@@ -265,8 +265,9 @@ pub(super) fn draw(
                 }
                 let lines = resources.text(layer, frame, color, align)?;
                 batch.spend(lines.len())?;
+                let images = resources.attachments(layer)?;
                 let clip = resources.layout().and_then(|layout| {
-                    loom_render::page_text::field_clip(layout, layer, frame)
+                    loom_render::page_text::field_clip(layout, layer, frame, images)
                 });
                 if let Some(clip) = clip {
                     let [x, y, width, height] = placement(exact.map_or(clip, |t| t.bounds(clip)));
@@ -292,7 +293,6 @@ pub(super) fn draw(
                     color,
                     opacity,
                 )?;
-                let images = resources.attachments(layer)?;
                 batch.spend(images.len())?;
                 for mut image in images.iter().copied() {
                     if let Some(t) = exact {
