@@ -21,8 +21,14 @@ typedef NS_ENUM(uint32_t, LoomMacResource) {
 @property (nonatomic, copy, nullable) void (^wallpaperImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderSource)(CALayer *resource);
 @property (nonatomic, readonly, nullable) NSString *fallbackReason;
+@property (nonatomic, readonly) CALayer *lowerRoot;
+@property (nonatomic, readonly) CALayer *upperRoot;
+- (CALayer *)rootOfRoute:(NSUInteger)index isForeground:(BOOL)isForeground NS_SWIFT_NAME(root(route:isForeground:));
+- (nullable CALayer *)pinnedLayerOfNode:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(pinnedLayer(node:ordinal:));
+- (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(route(page:index:node:ordinal:));
 @property (nonatomic) BOOL requiresResolvedPictures;
 @property (nonatomic) BOOL providesSearchFields;
+@property (nonatomic) BOOL providesTextFields;
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);
 - (BOOL)slidePage:(uint64_t)page scroll:(uint32_t)scroll distance:(double)distance scale:(CGFloat)scale NS_SWIFT_NAME(slide(page:scroll:distance:scale:));
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale NS_SWIFT_NAME(present(page:scale:));

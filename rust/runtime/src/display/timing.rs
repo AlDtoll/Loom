@@ -194,11 +194,12 @@ pub struct MotionLimits {
     pub replicas: u16,
     pub morphology: f64,
     pub argument: f64,
+    pub samples: bool,
 }
 
 impl MotionLimits {
-    pub const TRUSTED: Self = Self { duration: 600.0, repeats: f32::INFINITY, blur: 200.0, replicas: 1000, morphology: 64., argument: f32::MAX as f64 };
-    pub const UNTRUSTED: Self = Self { duration: 10.0, repeats: 100.0, blur: 30.0, replicas: 64, morphology: 8., argument: 64.0 };
+    pub const TRUSTED: Self = Self { duration: 600.0, repeats: f32::INFINITY, blur: 200.0, replicas: 1000, morphology: 64., argument: f32::MAX as f64, samples: true };
+    pub const UNTRUSTED: Self = Self { duration: 10.0, repeats: 100.0, blur: 30.0, replicas: 64, morphology: 8., argument: 64.0, samples: false };
 
     pub fn of(trust: Trust) -> Self {
         if trust == Trust::Untrusted { Self::UNTRUSTED } else { Self::TRUSTED }

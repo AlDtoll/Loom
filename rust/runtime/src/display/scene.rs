@@ -20,7 +20,7 @@ use crate::hashing::Map;
 use crate::identity::InstanceId;
 use crate::layout::box_model::Size;
 use crate::layout::page::PageLayout;
-use crate::layout::style::flag;
+use crate::layout::style::{Align, flag};
 use crate::layout::tree::{Kind, NIL, bit};
 use crate::model::{Frame, TableRange};
 use std::sync::Arc;
@@ -105,6 +105,7 @@ pub enum Step {
     Pixels { shell: Shell, picture: u32, frame: Frame },
     Pattern { shell: Shell, pattern: u32, frame: Frame },
     Content(Op),
+    Letters { text: u32, copy: u8, frame: Frame, color: Rgba, align: Align },
     Dust { specks: TableRange, frame: Frame, opacity: f64 },
     Spark { art: Option<u32>, spot: [f64; 2], scale: f64, side: f64, tint: Option<Rgba>, color: Rgba },
     Control { kind: Kind, frame: Frame },
@@ -144,6 +145,7 @@ pub struct Scene {
     pub pixels: Vec<Arc<Pixels>>,
     pub patterns: Vec<Pattern>,
     pub arts: Vec<Arc<str>>,
+    pub letters: Vec<Arc<str>>,
     pub shaders: Vec<SceneShader>,
     pub(super) turns: Map<InstanceId, Turns>,
     spinners: Map<InstanceId, super::spinner::Spinner>,
@@ -293,6 +295,7 @@ impl Scene {
         self.pixels.clear();
         self.patterns.clear();
         self.arts.clear();
+        self.letters.clear();
         self.shaders.clear();
         self.dashes.clear();
         self.missing.clear();
@@ -332,6 +335,11 @@ impl Scope<'_> {
     #[inline(always)]
     fn is_shifted(&self) -> bool {
         self.shift.is_some_and(|shift| shift.is_uneven)
+    }
+
+    #[inline(always)]
+    fn reach(&self, grid: Grid) -> Frame {
+        if self.is_shifted() { widened_clip(self.clip, 1.0 / grid.backing.max(1.)) } else { self.clip }
     }
 
     fn transform(&self) -> Affine {
@@ -824,7 +832,7 @@ impl PageLayout {
             line_width: None,
             phase: None,
             shadow_opacity: None,
-            rect_mask: None,
+            window: None,
         }
     }
 
@@ -1132,6 +1140,18 @@ impl Traversal<'_> {
         is_near || self.layout.tree.n(e).has(bit::ROAMS)
     }
 
+    #[inline(always)]
+    fn may_stir(&self, e: u32) -> bool {
+        matches!(self, Self::Layout(page) if page.may_stir(e))
+    }
+
+    fn stirs(&mut self, e: u32) -> bool {
+        match self {
+            Self::Layout(page) => page.stirs(e),
+            Self::Displayed(_) => false,
+        }
+    }
+
     fn moved(&mut self, e: u32, kind: Kind, own: Frame, scope: &Scope, wake: &mut Option<f64>) -> Option<Shown> {
         match self {
             Self::Layout(page) => page.moved(e, kind, own, scope, wake),
@@ -1174,25 +1194,12 @@ impl Traversal<'_> {
             into.overflow = true;
             return;
         }
-        let reach_clip = if scope.is_shifted() {
-            let pad = 1.0 / grid.backing.max(1.);
-            Frame {
-                x: scope.clip.x - pad,
-                y: scope.clip.y - pad,
-                width: scope.clip.width + 2. * pad,
-                height: scope.clip.height + 2. * pad,
-            }
-        } else {
-            scope.clip
-        };
+        let reach_clip = scope.reach(grid);
         if (!scope.transforms || !self.entrances.affects_reach(e)) && !self.reaches_into(e, reach_clip, scope.origin)
             && !(empty(own) && !self.watched.is_empty() && self.watched.contains_key(&e))
         {
-            if scope.stage.is_some()
-                && !empty(reach_clip)
-                && self.reaches_into(e, widened_clip(reach_clip, CULL_MARGIN), scope.origin)
-            {
-                self.move_culled(e, scope, into.depth);
+            if scope.stage.is_some() && self.may_stir(e) {
+                self.move_near(e, scope, grid, into.depth);
             }
             return;
         }
@@ -1266,6 +1273,14 @@ impl Traversal<'_> {
                 self.moved(child, kind, self.layer(child, own), scope, wake);
             }
             self.move_panels(child, scope, depth + 1, wake);
+        }
+    }
+
+    #[inline(never)]
+    fn move_near(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, depth: usize) {
+        let clip = scope.reach(grid);
+        if !empty(clip) && self.stirs(e) && self.reaches_into(e, widened_clip(clip, CULL_MARGIN), scope.origin) {
+            self.move_culled(e, scope, depth);
         }
     }
 
@@ -1572,9 +1587,23 @@ impl Traversal<'_> {
             page.matching.note(e, shift.unwrap_or(&Shift::NONE).t.bounds(frame), shell.radii);
         }
         let effects = owned_effects.as_deref().or_else(|| self.effects.get(&e).map(Arc::as_ref));
-        if let Some(mask) = shown.and_then(|shown| shown.rect_mask) {
-            let region = Frame { x: frame.x + mask.x, y: frame.y + mask.y, ..mask };
-            pen.open(Effect::Clip(Shell { frame: region, radii: [0.; 4], smooth: false }));
+        if let Some(window) = shown.and_then(|shown| shown.window) {
+            if window.is_inverted {
+                let operand = pen.into.masks.len() as u32;
+                pen.into.masks.push(MaskOperand::Path {
+                    data: window.outside(frame).into(),
+                    outline: Vec::new(),
+                    stroke: 0.,
+                    cap: Cap::Butt,
+                    join: Join::Miter,
+                    even_odd: true,
+                });
+                pen.open(Effect::Mask { kind: MaskKind::Path, bounds: frame, stencil: u32::MAX, operand });
+            } else {
+                let mask = window.frame;
+                let region = Frame { x: frame.x + mask.x, y: frame.y + mask.y, ..mask };
+                pen.open(Effect::Clip(Shell { frame: region, radii: [window.radius; 4], smooth: window.smooth.unwrap_or(shell.smooth) && window.radius > 0. }));
+            }
         }
         let mut stencil = None;
         if !transparent && (effects.is_some() || paint.opacity != 1.0 || entrance.is_some()) {
@@ -1690,7 +1719,7 @@ impl Traversal<'_> {
         let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
-            && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN)
+            && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN) && self.stirs(e)
         {
             let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
             let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
@@ -2059,7 +2088,12 @@ impl Traversal<'_> {
             let child =
                 if copied { into.order[first + at] } else { self.layout.tree.children(e)[at] };
             if !self.paints[child as usize].masks && !inner.pinned.contains(&child) && scope.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
-                self.follow(child, inner, grid, into);
+                let ink = if copied { self.inherited_ink(child, e, inner.ink) } else { inner.ink };
+                if ink == inner.ink {
+                    self.follow(child, inner, grid, into);
+                } else {
+                    self.follow(child, &Scope { ink, ..*inner }, grid, into);
+                }
             }
         }
         into.order.truncate(first);
@@ -2588,6 +2622,9 @@ impl PageLayout {
             }
         }
         match self.content_op(e, kind, paint, frame, ink, grid) {
+            Some(Op::Text { frame, color, align }) if let Some(letters) = self.movers.letters(e) => {
+                self.put_letters(letters, frame, color, align, pen);
+            }
             Some(Op::Text { frame, mut color, align }) if self.text_morphing() => {
                 if let Some(sample) = self.text_morph(e) { color[3] *= sample.entry_opacity(); }
                 pen.put(Step::Content(Op::Text { frame, color, align }));
@@ -2599,6 +2636,31 @@ impl PageLayout {
                 pen.put(Step::Control { kind, frame: Frame { width: own.width, height: own.height, ..frame } });
             }
             None => pen.put(Step::Control { kind, frame }),
+        }
+    }
+
+    fn put_letters(&self, letters: &super::ShownLetters, frame: Frame, color: Rgba, align: Align, pen: &mut Pen<'_>) {
+        if letters.text.is_empty() {
+            return;
+        }
+        let text = pen.into.letters.len() as u32;
+        pen.into.letters.push(letters.text.clone());
+        let mut put = |copy, opacity: f64, offset, color| {
+            if opacity <= 0. {
+                return;
+            }
+            let above = pen.into.open.len();
+            if opacity < 1. {
+                pen.open(Effect::Opacity(opacity));
+            }
+            pen.put(Step::Letters { text, copy, frame: Frame { y: frame.y + offset, ..frame }, color, align });
+            pen.close(above);
+        };
+        put(0, letters.opacity, 0., color);
+        let Some((_, ink)) = letters.color else { return };
+        let ink = self.theme.color(ink, "secondary");
+        for (copy, &[offset, opacity]) in (1..).zip(&letters.copies) {
+            put(copy, opacity, offset, ink);
         }
     }
 }

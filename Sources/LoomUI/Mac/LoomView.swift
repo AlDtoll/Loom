@@ -445,7 +445,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var busyAnnouncer: ((String) -> Void)?
 
     public var backgroundToken = "background" {
-        didSet { content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken)) }
+        didSet { paintBackground(appliedTheme) }
+    }
+
+    private func paintBackground(_ theme: LoomTheme) {
+        content.backgroundColor = theme.colorOrNil(.token(backgroundToken))
+        rustPage?.paintBackground()
     }
 
     #if DEBUG
@@ -656,7 +661,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             renderer.rescaling = wasRescaling || !change.sameImageScale
             defer { renderer.rescaling = wasRescaling }
             pipeline.retheme(next, runtime: runtime, keepsLayout: keepsLayout, beforeRenderer: forgetWarmRanges)
-            content.backgroundColor = next.colorOrNil(.token(backgroundToken))
+            paintBackground(next)
             update(force: true)
         }
     }
@@ -671,7 +676,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func recolor() -> Bool {
         LoomLayerTransaction.begin(animated: false)
-        content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
+        paintBackground(appliedTheme)
         let result = pipeline.recolor(appliedTheme, root: runtime.root)
         let press = renderer.pressTarget
         if let hovered {
@@ -1171,7 +1176,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             layerContentsRedrawPolicy = .never
         }
         Renderer.prepareContentLayer(content)
-        content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
+        paintBackground(appliedTheme)
         if contextInk == nil { layer?.addSublayer(content) }
         runtime.delegate = self
         let margins = LoomRowMargins(document)

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_runtime::binary::DecodeProfile;
-use loom_runtime::display::{Display, Grid, Ink, Op, Rgba, Theme};
+use loom_runtime::display::{Display, Grid, Ink, Op, Rgba, Scene, Step, Theme};
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
@@ -104,4 +104,33 @@ fn a_display_list_keeps_its_buffers_and_leaves_out_what_is_not_seen() {
     for layer in &display.layers {
         assert!(layer.frame.y < 1.0 && layer.frame.y + layer.frame.height > 0.0);
     }
+}
+
+#[test]
+fn flattened_transparent_groups_keep_inherited_foreground_in_display_and_scene() {
+    let raw: Vec<u8> = "4c4f4f4d0400050005696e6e65720723303066663030056f75746572072366663030303000000000000603000100000501001300011200050201000300010000050300130001120005040201021100030a0003140b000314ae000302000200000203040500000700"
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
+    let document = decode(&raw, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let viewport = Size { width: 200.0, height: 200.0 };
+    page.show(&mut session, &mut Lines, viewport).unwrap();
+    let expected = [hex(0x00ff00, 1.0), hex(0xff0000, 1.0)];
+    let mut display = Display::default();
+    page.display(viewport, Grid::default(), &mut display);
+    let shown: Vec<Rgba> = display.ops.iter().filter_map(|op| match *op {
+        Op::Text { color, .. } => Some(color),
+        _ => None,
+    }).collect();
+    assert_eq!(shown, expected);
+    let mut scene = Scene::default();
+    page.scene(viewport, Grid::default(), &mut scene);
+    let painted: Vec<Rgba> = scene.commands.iter().filter_map(|cmd| match cmd.step {
+        Step::Content(Op::Text { color, .. }) => Some(color),
+        _ => None,
+    }).collect();
+    assert_eq!(painted, expected);
 }

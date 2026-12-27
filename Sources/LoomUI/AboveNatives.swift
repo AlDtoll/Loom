@@ -318,6 +318,7 @@ extension LoomView {
         let v = LoomRaisedView(frame: bounds, plane: below ? .below : .above)
         if forLift { return v }
         v.owner = self
+        if rustPage?.isLive == true { v.content.opacity = 0 }
         v.fit(bounds)
         if below {
             belowView = v
@@ -390,6 +391,7 @@ extension LoomView {
         v.scroll = x
         v.space = s.content
         v.fit(container.raisedBounds)
+        if rustPage?.isLive == true { v.content.opacity = 0 }
         container.document.addSubview(v)
         scrollRaisedViews[id] = v
         return v.content
