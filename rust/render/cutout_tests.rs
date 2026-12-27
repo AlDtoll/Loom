@@ -1,6 +1,6 @@
 use super::*;
 
-fn cuts(scale: f32) -> Vec<image::RgbaImage> {
+fn cuts(scale: f32, shape: &str) -> Vec<image::RgbaImage> {
     let mut capture = Capture::open(96., 72., scale).unwrap();
     let bounds = Frame {
         x: 18.5,
@@ -10,9 +10,9 @@ fn cuts(scale: f32) -> Vec<image::RgbaImage> {
     };
     let mut shots = Vec::new();
     for i in 0..9 {
-        let mut f = Fixture::read(
-            "quad 0 0 96 72 0 004488ff 0 00000000\nquad 5 8 41 50 9 ffbb55ff 0 00000000\nquad 18.5 12.25 59 44 14 5511eeee 0 00000000",
-        );
+        let mut f = Fixture::read(&format!(
+            "quad 0 0 96 72 0 004488ff 0 00000000\nquad 5 8 41 50 9 ffbb55ff 0 00000000\nquad 18.5 12.25 59 44 14 {shape} 0 00000000",
+        ));
         f.commands.pop();
         let mut group = |layer, children| {
             f.commands.push(Command::Group {
@@ -69,7 +69,7 @@ fn cuts(scale: f32) -> Vec<image::RgbaImage> {
 #[test]
 fn cut_and_copy_have_different_backdrop_rules() {
     let _guard = media::tests::exclusive();
-    let shots = cuts(1.);
+    let shots = cuts(1., "5d11eeee");
     for (a, b) in [(1, 2), (1, 4), (2, 5), (4, 7), (5, 8)] {
         assert!(shots[a] != shots[b], "cut {a} and {b}");
     }
@@ -77,9 +77,9 @@ fn cut_and_copy_have_different_backdrop_rules() {
     for (index, pixel) in [
         (0, [0, 0, 0, 255]),
         (1, [17, 12, 6, 255]),
-        (2, [81, 17, 223, 255]),
+        (2, [88, 17, 223, 255]),
         (4, [155, 114, 52, 255]),
-        (5, [44, 15, 97, 255]),
+        (5, [47, 14, 97, 255]),
     ] {
         assert_eq!(shots[index].get_pixel(33, 30).0, pixel);
     }
@@ -92,7 +92,7 @@ fn swift_cutouts_match_rust() {
     let dir = PathBuf::from(std::env::var_os("LOOM_SWIFT_RENDER_SHOTS").unwrap());
     let mut differences = vec![];
     for scale in [1., 1.5, 2.] {
-        for (index, candidate) in cuts(scale).into_iter().enumerate() {
+        for (index, candidate) in cuts(scale, "5511eeee").into_iter().enumerate() {
             let name = format!("cutout-{index}-{scale}.png");
             let expected = image::open(dir.join(&name)).unwrap().into_rgba8();
             assert_eq!(candidate.dimensions(), expected.dimensions());
