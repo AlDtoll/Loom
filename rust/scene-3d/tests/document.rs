@@ -651,3 +651,40 @@ fn placed_sprite_shader_nodes_composite_in_order_in_each_depth_layer() {
     assert_eq!(pixel(50, 50), [64, 64, 128, 255]);
     assert_eq!(pixel(2, 2), [0, 0, 0, 0]);
 }
+
+#[test]
+fn material_fragments_share_code_but_keep_their_own_arguments() {
+    let document = compile(
+        r##"
+shader painted """
+LOOM_MATERIAL(painted) {
+    return half4(u.args[0].x, 0.25, 0, 1);
+}
+"""
+Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background: "clear", shadows: false) {
+    Mesh(.box).position([-1,0,0]).material(.shader("painted", args: [0.75]))
+    Mesh(.box).position([1,0,0]).material(.shader("painted", args: [0.5]))
+}.frame(width: 64, height: 64)
+"##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let mut renderer = loom_raster_3d::Renderer::default();
+    let pixels = renderer.draw(frame.picture, 64, 64).unwrap().pixels;
+    let left = (32 * 64 + 16) * 4;
+    let right = (32 * 64 + 48) * 4;
+    assert_eq!(&pixels[left..left + 4], [191, 64, 0, 255]);
+    assert_eq!(&pixels[right..right + 4], [128, 64, 0, 255]);
+}

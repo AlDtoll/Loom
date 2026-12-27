@@ -39,12 +39,14 @@ fn convert(values: Values<'_>, v: Value, depth: usize) -> Option<Input<'_>> {
 #[derive(Default)]
 pub(super) struct Programs {
     table: Option<Value>,
+    pub(super) materials: HashMap<String, Arc<material::Executor>>,
     compiled: HashMap<String, Arc<Program>>,
 }
 impl Programs {
     pub(super) fn begin(&mut self, values: Values<'_>, meta: Option<Value>) {
         self.table = Record::new(values, meta.unwrap_or(Value::Null)).get("shaders");
         self.compiled.clear();
+        self.materials.clear();
     }
     pub(super) fn lookup(
         &mut self,

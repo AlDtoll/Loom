@@ -1,4 +1,5 @@
 mod geometry;
+pub(crate) mod material;
 mod navigation;
 pub(crate) mod particles;
 pub(crate) mod shaders;
@@ -503,6 +504,7 @@ impl DocumentScene {
             self.release_mesh(element.key);
         }
         self.driver.clouds.remove(&element.key);
+        self.driver.materials.remove(&element.key);
         self.driver.sprites.remove(&element.key);
         match r.text("kind").unwrap_or("group") {
             "sprites" => {
@@ -582,7 +584,12 @@ impl DocumentScene {
                     .text("case")
                     .or_else(|| r.text("material"))
                     .unwrap_or("lambert");
-                if !matches!(kind, "unlit" | "lambert" | "pbr") {
+                if kind == "shader" {
+                    if let Some(program) = material::MaterialProgram::read(mat, &mut self.programs)
+                    {
+                        self.driver.materials.insert(element.key, program);
+                    }
+                } else if !matches!(kind, "unlit" | "lambert" | "pbr") {
                     return Err(DocumentError::Unsupported(kind.to_owned()));
                 }
                 let has_record = matches!(r.get("material"), Some(Value::Record(_)));
@@ -952,6 +959,7 @@ impl DocumentScene {
                     changes.push(Command::Forget(e.key))
                 }
             }
+            self.driver.materials.retain(|k, _| next.contains_key(k));
             self.driver.sprites.retain(|k, _| next.contains_key(k));
             self.driver.clouds.retain(|k, _| next.contains_key(k));
             let expired: Vec<u64> = self
