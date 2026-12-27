@@ -68,6 +68,7 @@ impl Emitter {
         limits: &MotionLimits,
     ) -> Result<Option<Self>> {
         if !matches!(fields.record, Value::Record(_))
+            || fields.input("style")?.text() == Some("spoiler")
             || !fields.input("image")?.text().unwrap_or_default().is_empty()
             || fields.find("cells")?.is_some()
             || fields.find("colors")?.is_some()
