@@ -26,6 +26,7 @@ pub struct TextRequest<'a> {
     pub spans: Value,
     pub properties: &'a [EvaluatedProperty],
     pub font: crate::page_font::PageFont<'a>,
+    pub smooth_fonts: bool,
     pub span_values: Values<'a>,
     pub values: Values<'a>,
     pub inner: Frame,
@@ -58,6 +59,10 @@ pub fn requested<T>(
         .find(|p| p.key == 67 && p.action.is_none())
         .map_or(Value::Null, |p| p.value);
     let font = crate::page_font::PageFont::read(session, instance)?;
+    let smooth_fonts = properties.iter().rev()
+        .find(|p| p.key == 145 && p.action.is_none())
+        .map(|p| session.values().truth(p.value))
+        .transpose().map_err(|_| Error::Index)?.unwrap_or(false);
     session
         .values()
         .with_markdown_runs(style, text, spans, |text, spans, span_values| {
@@ -68,6 +73,7 @@ pub fn requested<T>(
                 spans,
                 properties,
                 font,
+                smooth_fonts,
                 span_values,
                 values: session.values(),
                 inner: place.inner,
@@ -79,7 +85,23 @@ pub fn requested<T>(
         .map_err(|_| Error::Resource)
 }
 
+fn block_shift(free: f64, alignment: Align, smooth: bool) -> f64 {
+    match alignment {
+        Align::Center if smooth => free / 2.,
+        Align::Center => (free / 2.).round(),
+        Align::End => free,
+        _ => 0.,
+    }
+}
+
 impl TextRequest<'_> {
+    pub fn block_origin(&self, size: crate::runtime::Size) -> [f64; 2] {
+        let mut origin = self.origin(size.height);
+        let free = (self.inner.width - size.width).max(0.);
+        origin[0] += block_shift(free, self.alignment, self.smooth_fonts);
+        origin
+    }
+
     pub fn origin(&self, text_height: f64) -> [f64; 2] {
         [
             self.inner.x,
@@ -390,6 +412,14 @@ impl PageText {
 #[cfg(test)]
 mod text_clipping_tests {
     use super::*;
+
+    #[test]
+    fn smooth_centering_preserves_the_fractional_block_offset() {
+        assert_eq!(block_shift(5., Align::Center, true), 2.5);
+        assert_eq!(block_shift(5., Align::Center, false), 3.);
+        assert_eq!(block_shift(5., Align::Start, true), 0.);
+        assert_eq!(block_shift(5., Align::End, true), 5.);
+    }
 
     #[test]
     fn clip_only_overflow_and_preserve_ink_beyond_the_line_box() {
