@@ -88,7 +88,7 @@ impl Transform {
             return Self::new(ia, ib, ic, id, -(ia * tx + ic * ty), -(ib * tx + id * ty));
         }
         if cfg!(target_vendor = "apple") {
-            return self.inverted_as_coregraphics();
+            return self.inverted_as_coregraphics(cfg!(target_arch = "aarch64"));
         }
         let (ia, ib) = (d / determinant, -b / determinant);
         let (ic, id) = (-c / determinant, a / determinant);
@@ -111,17 +111,18 @@ impl Transform {
         )
     }
 
-    fn inverted_as_coregraphics(self) -> Self {
+    fn inverted_as_coregraphics(self, fused: bool) -> Self {
         let Self { a, b, c, d, tx, ty } = self;
-        let k = 1.0 / a.mul_add(d, -b * c);
+        let sum = |x: f64, y: f64, rest: f64| if fused { x.mul_add(y, rest) } else { x * y + rest };
+        let k = 1.0 / sum(a, d, -b * c);
         let (ia, ib, ic, id) = (d * k, -b * k, -c * k, a * k);
         Self::new(
             ia,
             ib,
             ic,
             id,
-            -ic.mul_add(ty, ia * tx),
-            -ib.mul_add(tx, id * ty),
+            -sum(ic, ty, ia * tx),
+            -sum(ib, tx, id * ty),
         )
     }
 
@@ -484,11 +485,103 @@ mod tests {
         ],
     ];
 
+    const INTEL_INVERSES: [[u64; 12]; 6] = [
+        [
+            0x47e8ff4c0b865ac4,
+            0x3e92f51a835bdfd2,
+            0x44a52d02c7e14af6,
+            0xc1545626b8b0aa30,
+            0xc06c4b1d11e407a4,
+            0xc070ff7241d9ebcf,
+            0x37f47b74b71ed595,
+            0x353317e0e34946ec,
+            0x3b4553dae7f5f7fb,
+            0xbe892d26b4e21482,
+            0x3bc6a85ba605b1c0,
+            0xbf0abf1a1717051c,
+        ],
+        [
+            0x4069f9975cce708c,
+            0x40327d20246db840,
+            0xc156b14bb24cd60e,
+            0xc152d659f9238563,
+            0x415c457807bb2ca8,
+            0x41429dc07b2f1787,
+            0x3f7613e086ccc71c,
+            0x3e55ab4d8431406c,
+            0xbf7a9897a13eb881,
+            0xbe8e716ecf71d6a3,
+            0xc0d789b25758c53c,
+            0x3fd9d94cb70f7068,
+        ],
+        [
+            0xc020000000000000,
+            0x44a52d02c7e14af6,
+            0x414baf9254195c93,
+            0xc02c000000000000,
+            0xc04ce8cfbbc0e2d8,
+            0x40604511b8369f7a,
+            0x3a1873f092055083,
+            0x3e927e437945bdad,
+            0x3b382db34012b252,
+            0x3a0bf237824f3771,
+            0xbba89610591a55f7,
+            0x3ef0b50680920b0c,
+        ],
+        [
+            0x3e80a072b5d80b99,
+            0xc061b523af83ee77,
+            0xc023e2c33589ebe0,
+            0x44a52d02c7e14af6,
+            0xc15020f5480f873d,
+            0x404ab248a3ceaec0,
+            0x415ecb3339f4f856,
+            0x3d19c0101ebd603f,
+            0x3cdceaf47e3af615,
+            0x3b382db34012b85e,
+            0x42bf0aa1b299930b,
+            0x3e79f51affeaf7a2,
+        ],
+        [
+            0xc13b9a9fd4f127e8,
+            0x403a000000000000,
+            0x40722466e321d74e,
+            0xc05ce3a5cabab522,
+            0xc039000000000000,
+            0xc1604aa0ef0b30d9,
+            0xbea28c77f2c9f47d,
+            0xbe80b191889e0020,
+            0xbeb74bfe478933f2,
+            0xbf81b9370b1da957,
+            0xc027b8a9e34a0240,
+            0xc0f20be1eea5d005,
+        ],
+        [
+            0xc070d5f5e175a390,
+            0xc7e927aa1bdb01f8,
+            0x401c000000000000,
+            0xc060a6ac9d0c8993,
+            0x4008000000000000,
+            0x412f6022b795107d,
+            0xb838354681dce429,
+            0x3fc2492492492492,
+            0xb7f45a9644fd48b6,
+            0xb8487a05b624d78e,
+            0x3933f5300a7c60d2,
+            0xbfdb6db6db6db6db,
+        ],
+    ];
+
     #[test]
     fn inverses_as_coregraphics_gave_them() {
-        for row in INVERSES {
+        check(&INVERSES, true);
+        check(&INTEL_INVERSES, false);
+    }
+
+    fn check(rows: &[[u64; 12]], fused: bool) {
+        for row in rows {
             let [a, b, c, d, tx, ty, expected @ ..] = row.map(f64::from_bits);
-            let got = Transform::new(a, b, c, d, tx, ty).inverted_as_coregraphics();
+            let got = Transform::new(a, b, c, d, tx, ty).inverted_as_coregraphics(fused);
             let got = [got.a, got.b, got.c, got.d, got.tx, got.ty];
             assert_eq!(got.map(f64::to_bits), expected.map(f64::to_bits));
         }
