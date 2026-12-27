@@ -995,6 +995,48 @@ extern "C" fn loom_page_open(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_page_open_hosted(
+    document: *const u8,
+    length: usize,
+    trust: u32,
+    config: *const u8,
+    config_length: usize,
+    host: u64,
+    call: Option<extern "C" fn(u64, u32, u64, usize)>,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        let Some(call) = call else {
+            return REFUSED_ANSWER;
+        };
+        let asker = crate::page::host::Asker::new(host, call);
+        lend(document, length, |doc| {
+            lend(config, config_length, |settings| {
+                crate::page::open_hosted(doc, trust, settings, asker)
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_answer(request: u64, answer: *const u8, length: usize) -> bool {
+    guard(false, || {
+        lend(answer, length, |bytes| {
+            crate::page::host::answer(request, bytes)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_element(id: u64, instance: u32) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::element(id, instance))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || crate::page::motion(id))
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_page_requirements(
     document: *const u8,
     length: usize,
