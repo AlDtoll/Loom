@@ -27,6 +27,7 @@ pub struct FieldHost {
 
 #[derive(Clone, Copy)]
 pub struct FieldMode {
+    pub kind: Kind,
     pub multiline: bool,
     pub hint: bool,
     pub mirrored: bool,
@@ -81,6 +82,7 @@ impl FieldStyle {
                 && self.placeholder_lines != 1
                 && self.has_placeholder;
         FieldMode {
+            kind: self.kind,
             multiline,
             hint,
             mirrored,
@@ -112,7 +114,11 @@ impl FieldMode {
             margin: 5.0,
             scroll,
             shift,
-            rounding,
+            rounding: if self.kind == Kind::TextField {
+                rounding
+            } else {
+                0.0
+            },
         }
         .place(block.width, block.height, end_x)
     }
