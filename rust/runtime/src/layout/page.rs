@@ -124,6 +124,7 @@ pub(super) struct Bound {
     pub(super) content: u64,
     font: u64,
     new_for_drawing: bool,
+    dynamic_layer: bool,
 }
 
 pub struct TextItem<'a> {
@@ -992,6 +993,10 @@ impl PageLayout {
         Ok(())
     }
 
+    pub(crate) fn dynamic_layer(&self, element: u32) -> bool {
+        self.bound.get(element as usize).is_some_and(|b| b.dynamic_layer)
+    }
+
     pub(super) fn create(&mut self, instance: &Instance) -> u32 {
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
         let e = self.layout.tree.create_default(kind);
@@ -1002,6 +1007,7 @@ impl PageLayout {
             content: 0,
             font: 0,
             new_for_drawing: self.entrances.observes(),
+            dynamic_layer: false,
         };
         if e as usize == self.bound.len() {
             self.bound.push(bound);
@@ -1085,6 +1091,13 @@ impl PageLayout {
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
         let next = describe(index, session, &mut self.theme, &mut self.const_inks, kind, props, &self.limits)?;
+        let document = session.document();
+        self.bound[e as usize].dynamic_layer = document.tree.node(instance.node)
+            .and_then(|node| node.properties.slice(&document.tree.properties))
+            .is_some_and(|properties| properties.iter().any(|p| {
+                p.key == 199 || (matches!(p.key, 17 | 21..=23 | 44..=47 | 174)
+                    && matches!(p.value, crate::model::PropertyValue::Expression(_)))
+            }));
         let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         self.matching.name(e, id);

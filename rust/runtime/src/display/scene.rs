@@ -657,6 +657,37 @@ impl PageLayout {
         self.effects.get(&element).is_some_and(|fx| fx.wallpaper.is_some())
     }
 
+    pub fn fractional_origin(&self, element: u32, origin: [f64; 2]) -> Option<[f64; 2]> {
+        let tree = &self.layout.tree;
+        let node = tree.nodes.get(element as usize)?;
+        if !tree.style(element).has(flag::FRACTIONAL) {
+            return None;
+        }
+        let mut base = [origin[0] - node.frame.x, origin[1] - node.frame.y];
+        let mut e = node.parent;
+        for _ in 0..MAX_DEPTH {
+            let Some(parent) = tree.nodes.get(e as usize) else { break };
+            if !parent.kind.transparent() {
+                let paint = self.paints.get(e as usize)?;
+                if self.dynamic_layer(e) || paint.background != Ink::NONE || paint.clips || paint.opacity < 1. || paint.border > 0.
+                    || paint.depth != 0. || self.posed(e, parent.frame).is_some()
+                    || self.effects.get(&e).is_some_and(|fx| {
+                        fx.shadow.is_some() || fx.gradient.is_some() || fx.glass.is_some() ||
+                        fx.mask.is_some() || fx.mixing.is_some() || fx.blur > 0. ||
+                        fx.motions.as_ref().is_some_and(|m| m.duration > 0. || m.color.is_some() || m.keyframes.is_some())
+                    })
+                    || self.entrances.affects_reach(e)
+                    || matches!(parent.kind, Kind::Scroll | Kind::HScroll | Kind::Button) {
+                    break;
+                }
+                base[0] -= parent.frame.x;
+                base[1] -= parent.frame.y;
+            }
+            e = parent.parent;
+        }
+        Some(base)
+    }
+
     pub fn gradient_paint(&self, element: u32) -> Option<(&Shades, &super::Theme)> {
         Some((self.effects.get(&element)?.gradient.as_ref()?, &self.theme))
     }

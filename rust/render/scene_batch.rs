@@ -487,6 +487,15 @@ impl Painter<'_> {
             match effect {
                 Effect::Transform(t) => {
                     look.origin = scene.turn_origin(at);
+                    if even(canvas.t) && !even(placed(t))
+                        && let Some([x, y]) = self.layout.and_then(|p| p.fractional_origin(own, look.origin))
+                    {
+                        let scale = super::stage(|s| f64::from(s.scale));
+                        let (left, top) = canvas.t.apply(x, y);
+                        let anchor = Edges { left, top, right: left, bottom: top }.device(scale, false);
+                        canvas.t.tx += anchor.left / scale - left;
+                        canvas.t.ty += anchor.top / scale - top;
+                    }
                     canvas.t = placed(t).then(canvas.t);
                 }
                 Effect::Mix(mix) => look.mix = Some(mix),
