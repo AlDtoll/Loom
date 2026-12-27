@@ -916,6 +916,7 @@ impl Painter<'_> {
                 let operand = self.scene.masks.get(index as usize).ok_or(Error::Index)?;
                 self.masked(
                     batch,
+                    command.element,
                     body.start..split,
                     split..body.end,
                     canvas,
@@ -1136,6 +1137,7 @@ impl Painter<'_> {
     fn masked(
         &mut self,
         batch: &mut Batch<'_>,
+        owner: u32,
         body: std::ops::Range<usize>,
         stencil: std::ops::Range<usize>,
         canvas: Canvas,
@@ -1144,6 +1146,12 @@ impl Painter<'_> {
         operand: &MaskOperand,
         index: u32,
     ) -> Result<(), Error> {
+        let bare = |element: u32| {
+            element == owner
+                && self
+                    .layout
+                    .is_none_or(|p| p.layout.tree.nodes.get(owner as usize).is_some_and(|n| n.kids.count == 0))
+        };
         let mut trace = None;
         let mut image = None;
         let mut kind = kind;
@@ -1208,6 +1216,7 @@ impl Painter<'_> {
                     && *stroke == 0.
                     && outline.is_empty()
                     && let [command] = self.scene.commands[body.clone()]
+                    && bare(command.element)
                     && let Step::Fill { shell, color } = command.step
                     && shell.radii == [0.; 4]
                     && shell.frame == bounds
@@ -1219,6 +1228,7 @@ impl Painter<'_> {
                     && canvas.alpha == 1.
                     && even(canvas.t)
                     && let [command] = self.scene.commands[body.clone()]
+                    && bare(command.element)
                     && let Some(brush) = loom_render::scene_strokes::mask_gradient(
                         self.scene,
                         command.step,
@@ -1261,6 +1271,7 @@ impl Painter<'_> {
                 };
                 if batch.depth == 0
                     && let [command] = self.scene.commands[body.clone()]
+                    && bare(command.element)
                     && let Step::Fill { shell: own, color } = command.step
                     && loom_render::clip::can_fill_mask(
                         self.layout.and_then(|p| p.layout.tree.nodes.get(command.element as usize)).map(|n| n.kind),

@@ -779,3 +779,56 @@ fn effects_can_wrap_runtime_layers_without_copying_operations() {
         assert_eq!(got, expected, "{layer:?}");
     }
 }
+
+#[test]
+fn path_mask_keeps_child_fills_grouped_like_swift() {
+    use super::super::super as host;
+    use loom_render::drawing::{Cap, Command as SceneCommand, Effect, Join, MaskKind, MaskOperand, Scene, Shell, Step};
+    let bounds = Frame { x: 4., y: 4., width: 3., height: 40. };
+    let build = |child_element: u32| {
+        let mut scene = Scene::default();
+        scene.masks.push(MaskOperand::Path {
+            data: "M0 3C0 1.34314575 1.34314575 0 3 0L3 40C1.34314575 40 0 38.65685425 0 37Z".into(),
+            outline: Vec::new(),
+            stroke: 0.,
+            cap: Cap::Butt,
+            join: Join::Miter,
+            even_odd: false,
+        });
+        scene.commands.push(SceneCommand {
+            element: 0,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Mask { kind: MaskKind::Path, bounds, stencil: u32::MAX, operand: 0 },
+                end: 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element: child_element,
+            instance: child_element,
+            step: Step::Fill {
+                shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
+                color: [0.141, 0.506, 0.8, 1.],
+            },
+        });
+        let display = Display::default();
+        let fixture = Fixture::default();
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 50.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &fixture },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built.items().iter().any(|item| matches!(item.shape, Shape::Group(..)))
+    };
+    assert!(!build(0));
+    assert!(build(1));
+}
