@@ -1,5 +1,9 @@
 use super::super::{Frame as Recorded, Shape};
-use super::{Batch, Error, Item, exit_groups::copy_shape, layer, soft, stage};
+use super::{
+    Batch, Error, Item,
+    exit_groups::{adjust_opacity, copy_shape},
+    layer, soft, stage,
+};
 use gpui::{Bounds, Pixels, Point, px};
 use loom_render::drawing::{Swap, SwapMove, SwapPose};
 use std::{collections::HashMap, ops::Range, rc::Rc};
@@ -117,7 +121,13 @@ impl Groups {
 }
 
 impl Picture {
-    fn replay(&self, batch: &mut Batch<'_>, origin: [f64; 2], shift: [f64; 2]) -> Result<(), Error> {
+    fn replay(
+        &self,
+        batch: &mut Batch<'_>,
+        origin: [f64; 2],
+        shift: [f64; 2],
+        alpha: f64,
+    ) -> Result<(), Error> {
         let items = self.record.items.get(self.items.clone()).ok_or(Error::Index)?;
         batch.spend(items.len())?;
         let by = [0, 1].map(|axis| (origin[axis] - self.origin[axis] + shift[axis]) as f32);
@@ -131,9 +141,13 @@ impl Picture {
                 return true;
             };
             for item in items {
-                let Ok(shape) = copy_shape(&item.shape, &self.record, &mut s.frame, 0, by) else {
+                let Ok(mut shape) = copy_shape(&item.shape, &self.record, &mut s.frame, 0, by)
+                else {
                     return false;
                 };
+                if alpha < 1. && !adjust_opacity(&mut shape, alpha as f32) {
+                    return false;
+                }
                 let clip = (item.clip + by).intersect(&outer);
                 if !clip.is_empty() {
                     s.frame.items.push(Item {
@@ -149,11 +163,11 @@ impl Picture {
             return Ok(());
         }
         rewind(start);
-        if by == Point::default() || !soft::loom_turn_begin() {
+        if by == Point::default() && alpha >= 1. || !soft::loom_turn_begin() {
             return Err(Error::Effect);
         }
-        self.replay(batch, self.origin, [0.; 2])?;
-        soft::loom_turn_end(1., 0., 0., 1., by.x.into(), by.y.into(), 1.)
+        self.replay(batch, self.origin, [0.; 2], 1.)?;
+        soft::loom_turn_end(1., 0., 0., 1., by.x.into(), by.y.into(), alpha as f32)
             .then_some(())
             .ok_or(Error::Effect)
     }
@@ -217,11 +231,11 @@ pub(super) fn draw(
     let result = (|| {
         rewind(start);
         if progress <= 0. {
-            return old.replay(batch, origin, [0.; 2]);
+            return old.replay(batch, origin, [0.; 2], 1.);
         }
         let poses = motion.movement.poses(progress, swap.size);
         if motion.movement == SwapMove::Fade && layer::loom_fade_begin() {
-            old.replay(batch, origin, [0.; 2])?;
+            old.replay(batch, origin, [0.; 2], 1.)?;
             if layer::loom_fade_begin() {
                 body(batch, [0.; 2], 1.)?;
                 if layer::loom_cross_end(progress as f32) {
@@ -238,7 +252,7 @@ pub(super) fn draw(
                 if side == 1 {
                     body(batch, offset, alpha)
                 } else {
-                    old.replay(batch, origin, turn(offset))
+                    old.replay(batch, origin, turn(offset), alpha)
                 }
             })?;
         }

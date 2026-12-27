@@ -283,7 +283,7 @@ fn rescale(shape: &mut Shape, factor: f64, [cx, cy]: [f64; 2]) {
     }
 }
 
-fn adjust_opacity(shape: &mut Shape, factor: f32) {
+pub(super) fn adjust_opacity(shape: &mut Shape, factor: f32) -> bool {
     use super::super::Fill;
     let adjust = |a: &mut f32| *a = (*a * factor).clamp(0., 1.);
     match shape {
@@ -295,8 +295,9 @@ fn adjust_opacity(shape: &mut Shape, factor: f32) {
         Shape::Shadow(_, _, shadow) => adjust(&mut shadow.color.a),
         Shape::Text(_, _, _, _, _, _, opacity, _) => adjust(opacity),
         Shape::Image(draw) => adjust(&mut draw.opacity),
-        _ => {}
+        _ => return false,
     }
+    true
 }
 
 pub(super) fn copy_shape(
