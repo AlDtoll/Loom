@@ -816,7 +816,7 @@ impl Traversal<'_> {
             height: frame.height + 2.0 * spread,
         };
         let seen = !transparent && !empty(wide)
-            && (!empty(crossing(wide, clip)) || self.layout.tree.near_pager_media(e, wide, clip));
+            && (!empty(crossing(wide, clip)) || self.layout.tree.media_in_range(e, wide, clip));
         let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
             if !bare {
