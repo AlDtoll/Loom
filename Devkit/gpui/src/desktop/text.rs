@@ -12,8 +12,8 @@ use safer_ffi::prelude::*;
 use std::{
     borrow::Cow,
     cell::{OnceCell, RefCell},
-    collections::{HashMap, VecDeque, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
+    collections::{HashMap, VecDeque},
+    hash::{BuildHasherDefault, Hash, Hasher},
     ops::Range,
     rc::Rc,
     sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError},
@@ -350,6 +350,57 @@ pub(super) struct CachedClusters {
 }
 
 #[derive(Default)]
+pub(super) struct FastHash(u64);
+
+impl FastHash {
+    #[inline]
+    fn mix(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for FastHash {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        while bytes.len() >= 8 {
+            let (head, tail) = bytes.split_at(8);
+            self.mix(u64::from_le_bytes(head.try_into().unwrap()));
+            bytes = tail;
+        }
+        if bytes.len() >= 4 {
+            let (head, tail) = bytes.split_at(4);
+            self.mix(u64::from(u32::from_le_bytes(head.try_into().unwrap())));
+            bytes = tail;
+        }
+        for &b in bytes {
+            self.mix(u64::from(b));
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.mix(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.mix(i);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.mix(i as u64);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHash>>;
+
+#[derive(Default)]
 struct State {
     system: Option<Rc<WindowTextSystem>>,
     platform: Option<Arc<dyn PlatformTextSystem>>,
@@ -362,19 +413,19 @@ struct State {
     broken: String,
     order: Option<Rc<ReadingOrder>>,
     breaks: Vec<(usize, u32)>,
-    break_cache: HashMap<Box<str>, Box<[u32]>>,
-    break_order: VecDeque<Box<str>>,
-    face_metrics: HashMap<(SharedString, u32, u32, u32), LoomTextFace>,
-    cluster_cache: HashMap<u64, CachedClusters>,
+    break_cache: FastMap<u64, (Box<str>, Rc<[u32]>)>,
+    break_order: VecDeque<u64>,
+    face_metrics: FastMap<(SharedString, u32, u32, u32), LoomTextFace>,
+    cluster_cache: FastMap<u64, CachedClusters>,
     cluster_order: VecDeque<u64>,
-    recent: HashMap<u64, Rc<Block>>,
+    recent: FastMap<u64, Rc<Block>>,
     recent_order: VecDeque<u64>,
-    features: HashMap<u32, Vec<String>>,
-    blocks: HashMap<u32, Rc<Block>>,
+    features: FastMap<u32, Vec<String>>,
+    blocks: FastMap<u32, Rc<Block>>,
     #[cfg(feature = "desktop")]
-    retained: HashMap<u32, batch::Lease>,
-    sources: HashMap<u64, Vec<u32>>,
-    texts: HashMap<u64, u32>,
+    retained: FastMap<u32, batch::Lease>,
+    sources: FastMap<u64, Vec<u32>>,
+    texts: FastMap<u64, u32>,
     next: u32,
 }
 
@@ -503,7 +554,7 @@ fn f32_key(value: f32) -> u32 {
 
 fn source_key(text: &str, base: &Style) -> Option<u64> {
     let first = text.chars().next()?;
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = FastHash::default();
     first.hash(&mut hasher);
     base.font.family.as_ref().hash(&mut hasher);
     f32_key(base.font.weight.0).hash(&mut hasher);
@@ -514,7 +565,7 @@ fn source_key(text: &str, base: &Style) -> Option<u64> {
 }
 
 fn text_key(text: &str, spans: &[Span], base: &Style) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = FastHash::default();
     text.hash(&mut hasher);
     for (end, style) in spans.iter().map(|span| (span.range.end, &span.style)).chain([(text.len(), base)]) {
         let Hsla { h, s, l, a } = style.color;

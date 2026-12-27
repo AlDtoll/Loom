@@ -171,6 +171,19 @@ pub struct QuoteBox {
     pub header: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TurnedLine {
+    pub origin: [f64; 2],
+    pub turn: crate::geometry::Affine,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextBody {
+    pub top: f64,
+    pub height: f64,
+    pub rows: Vec<[f64; 2]>,
+}
+
 pub struct TextOutput<'a> {
     first_line: usize,
     view: Frame,
@@ -182,6 +195,8 @@ pub struct TextOutput<'a> {
     backgrounds: &'a mut Vec<TextBackground>,
     spoilers: &'a mut Vec<Frame>,
     lines: &'a mut Vec<TextLine>,
+    turns: &'a mut Vec<TurnedLine>,
+    body: TextBody,
     pictures: &'a mut Vec<Picture>,
 }
 
@@ -210,6 +225,23 @@ fn text_clip(view: Frame, bounds: Frame, lines: impl Iterator<Item = (f64, f64)>
 impl TextOutput<'_> {
     pub fn take_lines(&mut self) -> Vec<TextLine> {
         self.lines.split_off(self.first_line)
+    }
+
+    pub fn place_body(&mut self, body: TextBody) {
+        self.body = body;
+    }
+
+    pub fn body(&self) -> &TextBody {
+        &self.body
+    }
+
+    pub fn turned(&mut self, line: TextLine, turn: TurnedLine) -> Result<(), Error> {
+        if !(turn.turn.is_finite() && turn.origin.iter().all(|v| v.is_finite())) {
+            return Err(Error::Geometry);
+        }
+        self.line(line)?;
+        self.turns.push(turn);
+        Ok(())
     }
 
     pub fn written_lines(&self) -> &[TextLine] {
@@ -296,6 +328,7 @@ impl TextOutput<'_> {
 struct Entry {
     instance: u32,
     lines: TableRange,
+    turns: TableRange,
     pictures: TableRange,
     backgrounds: TableRange,
     spoilers: TableRange,
@@ -310,6 +343,7 @@ pub struct PageText {
     spoilers: Vec<Frame>,
     entries: Vec<Entry>,
     lines: Vec<TextLine>,
+    turns: Vec<TurnedLine>,
     pictures: Vec<Picture>,
     font_slots: Vec<u16>,
 }
@@ -327,6 +361,7 @@ fn appended(start: usize, end: usize) -> Result<TableRange, Error> {
 #[derive(Clone, Copy)]
 pub struct TextLayer<'a> {
     pub lines: &'a [TextLine],
+    pub turns: &'a [TurnedLine],
     pub attachments: &'a [Picture],
     pub backgrounds: &'a [TextBackground],
     pub spoilers: &'a [Frame],
@@ -386,6 +421,7 @@ impl PageText {
         self.backgrounds.clear();
         self.spoilers.clear();
         self.lines.clear();
+        self.turns.clear();
         self.pictures.clear();
         self.font_slots.clear();
         let mut fonts = Vec::with_capacity(8);
@@ -419,7 +455,7 @@ impl PageText {
             .map_err(|_| Error::Resource)?
             {
                 let empty = TableRange { start: 0, count: 0 };
-                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None, clip: None });
+                self.entries.push(Entry { instance: layer.instance, lines: empty, turns: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None, clip: None });
                 return Ok(());
             }
             let node = s.layout.layout.tree.n(layer.element);
@@ -429,6 +465,7 @@ impl PageText {
                 frame
             };
             let lines = self.lines.len();
+            let turns = self.turns.len();
             let pictures = self.pictures.len();
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
@@ -473,12 +510,14 @@ impl PageText {
                     spoilers: &mut self.spoilers,
                     quote: &mut quote,
                     lines: &mut self.lines,
+                    turns: &mut self.turns,
+                    body: TextBody::default(),
                     pictures: &mut self.pictures,
                 };
                 if reuse_fast(cache, layer, &fast, &mut output)? {
                     self.entries.push(Entry {
                         instance: layer.instance,
-                        lines: appended(lines, self.lines.len())?,
+                        lines: appended(lines, self.lines.len())?, turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
@@ -506,6 +545,7 @@ impl PageText {
                     self.entries.push(Entry {
                         instance: layer.instance,
                         lines: appended(lines, self.lines.len())?,
+                turns: appended(turns, self.turns.len())?,
                         pictures: appended(pictures, self.pictures.len())?,
                         backgrounds: appended(backgrounds, self.backgrounds.len())?,
                         spoilers: appended(spoilers, self.spoilers.len())?,
@@ -589,6 +629,8 @@ impl PageText {
                             spoilers: &mut self.spoilers,
                             quote: &mut quote,
                             lines: &mut self.lines,
+                    turns: &mut self.turns,
+                    body: TextBody::default(),
                             pictures: &mut self.pictures,
                         },
                     )
@@ -597,6 +639,7 @@ impl PageText {
             self.entries.push(Entry {
                 instance: layer.instance,
                 lines: appended(lines, self.lines.len())?,
+                turns: appended(turns, self.turns.len())?,
                 pictures: appended(pictures, self.pictures.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
                 spoilers: appended(spoilers, self.spoilers.len())?,
@@ -626,6 +669,7 @@ impl PageText {
         let entry = self.entry(layer)?;
         Ok(TextLayer {
             lines: entry.lines.slice(&self.lines).ok_or(Error::Index)?,
+            turns: entry.turns.slice(&self.turns).ok_or(Error::Index)?,
             attachments: entry.pictures.slice(&self.pictures).ok_or(Error::Index)?,
             backgrounds: entry
                 .backgrounds

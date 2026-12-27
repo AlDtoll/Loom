@@ -8,6 +8,9 @@ pub(crate) use swaps::{Swaps, Watched};
 mod text_morph;
 pub use text_morph::{TextMorph, GlyphPose};
 pub(crate) use text_morph::TextMorphs;
+mod text_path;
+pub use text_path::TextPath;
+pub(crate) use text_path::TextPaths;
 mod fill_blur;
 pub use fill_blur::FillBlur;
 pub(crate) mod pointer_tilt;
@@ -94,7 +97,7 @@ pub use scene::{
 };
 pub(crate) use scene::EffectTable;
 pub use shader::{
-    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureWrap,
+    SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderTexture, TextureWrap, effect_reach,
 };
 pub use space::GradientSpace;
 pub(crate) use space::GradientSpaces;
