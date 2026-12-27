@@ -39,7 +39,7 @@ fn mask(text: &str) -> Result<String> {
     Ok("•".repeat(count))
 }
 
-fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
+pub(crate) fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
     if !multiple_lines && text.contains('\n') {
         text.replace("\r\n", " ").replace('\n', " ").into()
     } else {

@@ -5,6 +5,9 @@ use super::{
 use loom_render::geometry::Affine;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 
+#[path = "desktop_field.rs"]
+mod desktop_field;
+
 #[path = "vector_clip.rs"]
 mod vector_clip;
 
@@ -330,24 +333,37 @@ pub(super) fn draw(
                 let clip = resources.layout().and_then(|layout| {
                     loom_render::page_text::field_clip(layout, layer, frame, images)
                 });
+                let field = resources.layout().and_then(|layout| {
+                    desktop_field::paint(layout, layer, clip?, op, lines)
+                });
+                let (under, over) = field.as_deref().and_then(|ops| {
+                    let index = ops.iter().position(|item| matches!(item, Op::Text { .. }))?;
+                    Some((&ops[..index], &ops[index + 1..]))
+                }).unwrap_or_default();
+                batch.spend(under.len() + over.len())?;
+                let fills = |batch: &mut Batch<'_>, ops: &[Op]| {
+                    ops.iter().try_for_each(|&op| {
+                        quad(batch, rectangle(op, opacity).ok_or(Error::Geometry)?)
+                    })
+                };
                 if let Some(clip) = clip {
                     let [x, y, width, height] = placement(exact.map_or(clip, |t| t.bounds(clip)));
                     host::loom_clip_push(x, y, width, height);
                 }
-                let painted = backgrounds.iter().try_for_each(|background| {
+                let painted = fills(batch, under).and_then(|_| backgrounds.iter().try_for_each(|background| {
                     if !background.valid() { return Err(Error::Geometry); }
                     quad(batch, Quad {
                         shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
                         color: super::faded(background.color, opacity), ..Default::default()
                     })
-                }).and_then(|_| lines.iter().copied().try_for_each(|mut line| {
+                })).and_then(|_| lines.iter().copied().try_for_each(|mut line| {
                     if let Some(t) = exact {
                         line = line.transformed(t)?;
                     } else if !line.valid() {
                         return Err(Error::Geometry);
                     }
                     batch.text(line, opacity)
-                }));
+                })).and_then(|_| fills(batch, over));
                 if clip.is_some() {
                     host::loom_clip_pop();
                 }

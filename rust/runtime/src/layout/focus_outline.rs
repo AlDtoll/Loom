@@ -33,6 +33,10 @@ impl PageLayout {
         self.focus_outline_at(session, focus, controls, 0., None)
     }
 
+    pub fn field_time(&self) -> Option<f64> {
+        self.movers.time
+    }
+
     pub fn active_field(&self, index: u32) -> Option<&ActiveField> {
         match self.outline.as_ref()? {
             FocusOutline::Field { instance, active } if *instance == index => Some(active),
@@ -108,15 +112,6 @@ impl PageLayout {
         let update = update.filter(|u| u.identity == identity);
         let key_window = update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window);
         let source = update.filter(|u| u.edit.committed_text() == text);
-        if source.is_none()
-            && self.active_field(instance).is_some_and(|f| {
-                f.identity == identity
-                    && f.edit.committed_text() == text
-                    && f.key_window == key_window
-            })
-        {
-            return Ok(());
-        }
         let edit = if let Some(source) = source {
             source.edit.for_display()
         } else if let Some(previous) = old.filter(|f| f.edit.committed_text() == text) {
@@ -131,6 +126,29 @@ impl PageLayout {
         if let Some(old) = old.filter(|old| old.edit == edit && old.key_window == key_window) {
             blink = old.blink;
         }
+        let string = |key| {
+            props.iter().rev().find_map(|p| match p.value {
+                crate::model::Value::String(id) if p.key == key && p.action.is_none() => {
+                    values.string(id).ok()
+                }
+                _ => None,
+            })
+        };
+        let prefix = if Element::from_code(node.kind) == Some(Element::TextField) {
+            crate::controls::field_label::affix(string(166).unwrap_or(""), edit.multiline).len()
+        } else {
+            0
+        };
+        let caret = string(285).and_then(|name| self.theme.resolve_color(name));
+        if self.active_field(instance).is_some_and(|f| {
+            f.identity == identity
+                && f.edit == edit
+                && f.key_window == key_window
+                && f.prefix == prefix
+                && f.caret == caret
+        }) {
+            return Ok(());
+        }
         self.set_outline(Some(FocusOutline::Field {
             instance,
             active: Box::new(ActiveField {
@@ -138,6 +156,8 @@ impl PageLayout {
                 edit,
                 key_window,
                 blink,
+                prefix,
+                caret,
             }),
         }));
         Ok(())

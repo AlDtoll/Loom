@@ -78,6 +78,8 @@ pub struct ActiveField {
     pub edit: TextEdit,
     pub key_window: bool,
     pub blink: Blink,
+    pub prefix: usize,
+    pub caret: Option<Rgba>,
 }
 
 impl ActiveField {

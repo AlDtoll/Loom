@@ -1,3 +1,4 @@
+pub use loom_runtime::controls::{field_display, field_geometry};
 pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
