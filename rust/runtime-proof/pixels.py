@@ -31,7 +31,13 @@ def capture(command, timeout, env, source=None):
         feeder = threading.Thread(target=feed) if source else None
         if feeder:
             feeder.start()
-        timer = threading.Timer(timeout, process.kill)
+        expired = threading.Event()
+
+        def stop():
+            expired.set()
+            process.kill()
+
+        timer = threading.Timer(timeout, stop)
         timer.start()
         try:
             yield process.stdout
@@ -43,6 +49,8 @@ def capture(command, timeout, env, source=None):
             if code != 0:
                 raise ValueError(f"{command[0].name} capture failed")
         except (ValueError, OSError) as exc:
+            if expired.is_set():
+                raise ValueError(f"{command[0].name} capture exceeded {timeout}s") from exc
             try:
                 process.wait(timeout=0.1)
             except subprocess.TimeoutExpired:

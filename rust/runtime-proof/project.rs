@@ -783,6 +783,7 @@ impl Report {
                         }
                     }
                     let mut shown = false;
+                    let mut pager_turns = Vec::new();
                     let state = run_step(
                         &mut session,
                         bytes,
@@ -820,6 +821,14 @@ impl Report {
                                     return Err("layout delivery limit".into());
                                 }
                             }
+                            if capture.is_some() {
+                                let moment = loom_runtime::layout::flights::Moment {
+                                    now: host.now,
+                                    reduces_motion: false,
+                                };
+                                pager_turns = page.move_scrolls(s, &mut page_layout::Cells, size, moment)
+                                    .map_err(|e| format!("scroll motion: {e:?}"))?.turns;
+                            }
                             shown = true;
                             Ok(())
                         },
@@ -831,12 +840,15 @@ impl Report {
                     let s = session.as_ref().ok_or("missing session")?;
                     if let Some(capture) = capture {
                         page.display(size, loom_runtime::display::Grid { factor: 1., backing: scale }, &mut display);
+                        if !display.is_complete() {
+                            return Err("incomplete runtime display".into());
+                        }
                         return capture(self.index, size, &Snapshot {
                             session_id: (self.index - at as usize) as u64 + 1,
                             revision: self.index as u64 + 1,
                             resources: 1,
-                            moves_on: false,
-                            pager_turns: &[],
+                            moves_on: page.is_moving(),
+                            pager_turns: &pager_turns,
                             session: s,
                             layout: &page,
                             display: &display,
