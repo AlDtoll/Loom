@@ -98,6 +98,12 @@ const EMPTY_FIELD_SLOT: FieldSlot = FieldSlot {
 
 const FIELD_CACHE_WAYS: usize = 4;
 
+fn room<T>(table: &mut Vec<T>, more: usize) {
+    if table.capacity() - table.len() < more {
+        table.reserve_exact(more.max(table.len() / 8).max(64));
+    }
+}
+
 #[derive(Default)]
 struct Copies {
     source: usize,
@@ -155,6 +161,7 @@ impl Arena {
                 return Ok(Value::String(StringId(DYNAMIC | id)));
             }
             let idx = self.ends.len() as u32;
+            room(&mut self.ends, 1);
             self.ends.push(self.text.len() as u32);
             self.empty_string = Some(idx);
             return Ok(Value::String(StringId(DYNAMIC | idx)));
@@ -171,7 +178,11 @@ impl Arena {
             }
         }
         let id = StringId(DYNAMIC | self.ends.len() as u32);
+        if self.text.capacity() - self.text.len() < text.len() {
+            self.text.reserve_exact(text.len().max(self.text.len() / 8).max(256));
+        }
         self.text.push_str(text);
+        room(&mut self.ends, 1);
         self.ends.push(self.text.len() as u32);
         Ok(Value::String(id))
     }
@@ -250,8 +261,10 @@ impl Arena {
     #[inline]
     pub(crate) fn push_record_slice(&mut self, shape: TableRange, values: &[Value]) -> Value {
         let start = self.items.len() as u32;
+        room(&mut self.items, values.len());
         self.items.extend_from_slice(values);
         let id = DYNAMIC | self.records.len() as u32;
+        room(&mut self.records, 1);
         self.records.push((
             shape,
             TableRange {
@@ -273,6 +286,7 @@ impl Arena {
         }
         self.charge(count * size_of::<Value>())?;
         let start = self.items.len();
+        room(&mut self.items, count);
         self.items.resize(start + count, Value::Null);
         for i in 0..count {
             let value = item(self, i)?;
@@ -285,6 +299,7 @@ impl Arena {
         if let Some(shape) = shape {
             self.charge(size_of::<(TableRange, TableRange)>())?;
             let id = DYNAMIC | self.records.len() as u32;
+            room(&mut self.records, 1);
             self.records.push((shape, range));
             Ok(Value::Record(id))
         } else {
@@ -301,6 +316,7 @@ impl Arena {
         }
         self.charge(size_of_val(items))?;
         let start = DYNAMIC | self.items.len() as u32;
+        room(&mut self.items, items.len());
         self.items.extend_from_slice(items);
         Ok(Value::List(TableRange {
             start,
@@ -457,9 +473,11 @@ impl Arena {
             count: shape.count,
         };
         let pending = &self.pending[from..];
+        room(&mut self.items, known.order.len());
         self.items.extend(known.order.iter().map(|&at| pending[at]));
         self.pending.truncate(from);
         let id = DYNAMIC | self.records.len() as u32;
+        room(&mut self.records, 1);
         self.records.push((shape, values));
         Ok(Some(Value::Record(id)))
     }
@@ -627,8 +645,10 @@ impl Arena {
             start: self.items.len() as u32,
             count: shape.count,
         };
+        room(&mut self.items, items.len());
         self.items.extend_from_slice(items);
         let id = DYNAMIC | self.records.len() as u32;
+        room(&mut self.records, 1);
         self.records.push((shape, values));
         Ok(Value::Record(id))
     }
@@ -983,6 +1003,14 @@ pub(crate) struct ArenaMark {
 impl Arena {
     pub(crate) fn compaction_threshold(&self) -> usize {
         self.bytes + ((self.limit() - self.bytes) / 2).min(STATE_BYTES / 4)
+    }
+
+    pub(crate) fn reserve_for(&mut self, old: &Self, mark: ArenaMark) {
+        let text = old.ends[..mark.ends].last().map_or(0, |&end| end as usize);
+        self.text.reserve_exact(text + text / 16);
+        self.ends.reserve_exact(mark.ends + mark.ends / 16);
+        self.items.reserve_exact(mark.items + mark.items / 16);
+        self.records.reserve_exact(mark.records + mark.records / 16);
     }
 
     pub(crate) fn sweep_threshold(&self) -> usize {
