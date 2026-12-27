@@ -13,6 +13,9 @@ struct Picture {
     record: Rc<Recorded>,
     items: Range<usize>,
     origin: [f64; 2],
+    bounds: super::Frame,
+    background: bool,
+    frozen: Option<Rc<super::resources::DecodedPicture>>,
 }
 
 struct Kept {
@@ -30,6 +33,8 @@ pub(super) struct Drawn {
     id: u64,
     turn: u32,
     origin: [f64; 2],
+    bounds: super::Frame,
+    background: bool,
     now: Side,
     old: Option<Picture>,
 }
@@ -83,6 +88,9 @@ impl Groups {
                     items: 0..record.items.len(),
                     record,
                     origin: swap.origin,
+                    bounds: swap.bounds,
+                    background: swap.background,
+                    frozen: None,
                 },
                 Side::Items(items) => {
                     let Some(record) = frame.clone() else {
@@ -92,6 +100,9 @@ impl Groups {
                         record,
                         items,
                         origin: swap.origin,
+                        bounds: swap.bounds,
+                        background: swap.background,
+                        frozen: None,
                     }
                 }
             };
@@ -121,6 +132,70 @@ impl Groups {
 }
 
 impl Picture {
+    fn freeze(&mut self, batch: &mut Batch<'_>) -> Result<(), Error> {
+        if self.frozen.is_some() {
+            return Ok(());
+        }
+        let bounds = self.bounds;
+        if bounds.width <= 0. || bounds.height <= 0. {
+            return Ok(());
+        }
+        let mut children = self.clone();
+        if self.background {
+            if self.items.len() <= 1
+                || !self
+                    .record
+                    .items
+                    .get(self.items.start)
+                    .is_some_and(|item| matches!(item.shape, Shape::Quad(..)))
+            {
+                return Ok(());
+            }
+            children.items.start += 1;
+        }
+        let image = super::resources::DecodedPicture::create();
+        let id = image.handle()?;
+        soft::loom_snapshot_begin();
+        let captured = children.replay(batch, self.origin, [-bounds.x, -bounds.y], 1.);
+        let done = soft::loom_snapshot_children(id, bounds.width as f32, bounds.height as f32);
+        captured?;
+        if done {
+            self.frozen = Some(Rc::new(image));
+        }
+        Ok(())
+    }
+
+    fn paint(
+        &self,
+        batch: &mut Batch<'_>,
+        origin: [f64; 2],
+        bounds: super::Frame,
+        shift: [f64; 2],
+        alpha: f64,
+    ) -> Result<(), Error> {
+        let Some(image) = self
+            .frozen
+            .as_ref()
+            .filter(|_| bounds.width > 0. && bounds.height > 0.)
+        else {
+            return self.replay(batch, origin, shift, alpha);
+        };
+        if self.background {
+            let mut background = self.clone();
+            background.items.end = self.items.start + 1;
+            background.replay(batch, origin, shift, alpha)?;
+        }
+        super::media::loom_snapshot_paint(
+            image.handle()?,
+            (bounds.x + shift[0]) as f32,
+            (bounds.y + shift[1]) as f32,
+            bounds.width as f32,
+            bounds.height as f32,
+            alpha as f32,
+        );
+        Ok(())
+    }
+
     fn replay(
         &self,
         batch: &mut Batch<'_>,
@@ -196,6 +271,7 @@ pub(super) fn draw(
     batch: &mut Batch<'_>,
     swap: &Swap,
     origin: [f64; 2],
+    bounds: super::Frame,
     turn: impl Fn([f64; 2]) -> [f64; 2],
     card: Option<super::BoxShape>,
     mut body: impl FnMut(&mut Batch<'_>, [f64; 2], f64, f64) -> Result<(), Error>,
@@ -209,11 +285,13 @@ pub(super) fn draw(
             id: swap.id,
             turn: swap.turn,
             origin,
+            bounds,
+            background: swap.snapshot.is_some_and(|(_, background)| background),
             now,
             old,
         })
     };
-    let (Some(motion), Some(old)) = (swap.motion, old) else {
+    let (Some(motion), Some(mut old)) = (swap.motion, old) else {
         body(batch, [0.; 2], 1., 1.)?;
         let items = start.min(count())..count();
         if !stage(|s| s.is_layered()) {
@@ -231,8 +309,11 @@ pub(super) fn draw(
     let progress = motion.progress;
     let result = (|| {
         rewind(start);
+        if card.is_none() && swap.snapshot.is_some() {
+            old.freeze(batch)?;
+        }
         if progress <= 0. {
-            return old.replay(batch, origin, [0.; 2], 1.);
+            return old.paint(batch, origin, bounds, [0.; 2], 1.);
         }
         if let Some(card) = card {
             let frame = card.frame;
@@ -270,7 +351,7 @@ pub(super) fn draw(
         }
         let poses = motion.movement.poses(progress, swap.size);
         if motion.movement == SwapMove::Fade && layer::loom_fade_begin() {
-            old.replay(batch, origin, [0.; 2], 1.)?;
+            old.paint(batch, origin, bounds, [0.; 2], 1.)?;
             if layer::loom_fade_begin() {
                 body(batch, [0.; 2], 1., 1.)?;
                 if layer::loom_cross_end(progress as f32) {
@@ -287,7 +368,7 @@ pub(super) fn draw(
                 if side == 1 {
                     body(batch, offset, alpha, 1.)
                 } else {
-                    old.replay(batch, origin, turn(offset), alpha)
+                    old.paint(batch, origin, bounds, turn(offset), alpha)
                 }
             })?;
         }

@@ -1160,7 +1160,15 @@ impl Traversal<'_> {
                 let effect = Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false });
                 pen.put(Step::Group { effect, end: first as u32 + 1 });
             }
-            pen.into.swaps.close(swap, pen.into.commands.len());
+            let commands = &pen.into.commands[first..];
+            let mut own = commands.iter().filter(|c| c.element == e).map(|c| c.step);
+            let snapshot = match own.next() {
+                None => Some((frame, false)),
+                Some(Step::Fill { .. }) if commands.first().is_some_and(|c| c.element == e)
+                    && own.all(|step| matches!(step, Step::Group { effect: Effect::Clip(_), .. })) => Some((frame, true)),
+                _ => None,
+            };
+            pen.into.swaps.close(swap, pen.into.commands.len(), snapshot);
         }
         if pen.into.commands.len() == first { pen.into.turn_origins.truncate(first_turn); }
         if is_flat {

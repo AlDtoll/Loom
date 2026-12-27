@@ -171,6 +171,7 @@ pub struct Swap {
     pub origin: [f64; 2],
     pub size: [f64; 2],
     pub motion: Option<Motion>,
+    pub snapshot: Option<(crate::model::Frame, bool)>,
 }
 
 pub(crate) struct Track {
@@ -290,12 +291,14 @@ impl Swaps {
             origin,
             size: [size[0], height],
             motion,
+            snapshot: None,
         });
         Some((self.table.len() - 1, motion.is_some()))
     }
 
-    pub(super) fn close(&mut self, index: usize, end: usize) {
+    pub(super) fn close(&mut self, index: usize, end: usize, snapshot: Option<(crate::model::Frame, bool)>) {
         if let Some(swap) = self.table.get_mut(index) {
+            swap.snapshot = snapshot;
             swap.range.count = (end as u32).saturating_sub(swap.range.start);
         }
     }

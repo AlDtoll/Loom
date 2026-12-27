@@ -1518,6 +1518,42 @@ Scene3D(gravity: [0, 0, 0], tickHz: 60) {
 }
 
 #[test]
+fn outgoing_children_use_the_containers_local_bounds_and_separate_background() {
+    use loom_runtime::page::{Page, Surface};
+    let surface = Surface {
+        viewport: Size {
+            width: 200.,
+            height: 200.,
+        },
+        ..Surface::default()
+    };
+    for (style, background) in [
+        ("", false),
+        (r##".background("#ffffff").cornerRadius(12).clip()"##, true),
+    ] {
+        let bytes = drawing_document(&format!(
+            r##"
+ZStack {{
+    ZStack {{
+        Rect().fill("#4488cc").frame(width: 20, height: 25)
+    }}.frame(width: 100, height: 80){style}.contentTransition("pushFromRight")
+}}.fillWidth().fillHeight()
+"##
+        ));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let swaps = snapshot.display.drawing().unwrap().swaps();
+        assert_eq!(swaps.len(), 1);
+        let (bounds, painted) = swaps[0].snapshot.unwrap();
+        assert_eq!(
+            (bounds.x, bounds.y, bounds.width, bounds.height),
+            (50., 60., 100., 80.)
+        );
+        assert_eq!(painted, background);
+    }
+}
+
+#[test]
 fn changing_a_scaled_label_shapes_the_destination_text_before_the_move() {
     use loom_render::page_text::PageText;
     use loom_runtime::{

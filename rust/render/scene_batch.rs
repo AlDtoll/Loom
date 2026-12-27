@@ -518,6 +518,7 @@ impl Painter<'_> {
             batch,
             swap,
             [place.tx, place.ty],
+            swap.snapshot.map(|(frame, _)| canvas.t.bounds(frame)).unwrap_or_default(),
             turn,
             card,
             |batch, offset, alpha, size| {
