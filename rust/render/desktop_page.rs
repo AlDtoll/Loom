@@ -77,7 +77,6 @@ impl NativePage {
         &'a mut self,
         snapshot: &Snapshot<'a, '_>,
     ) -> Result<PageScene<'a>, String> {
-        self.pictures.proof_appearance = Some(snapshot.layout.theme.dark);
         self.prepare_resources(snapshot, true)
             .map_err(|(kind, error)| format!("{kind}: {error:?}"))?;
         if self.public.is_some() {
@@ -112,6 +111,7 @@ impl NativePage {
                 ..Self::default()
             };
         }
+        self.pictures.proof_appearance = strict.then_some(snapshot.layout.theme.dark);
         if self.resources.text.revision() != Some(snapshot.into()) {
             self.public = protection::filtered(snapshot, self.empty_secret_host)
                 .map_err(|e| ("capture protection".into(), e))?;
