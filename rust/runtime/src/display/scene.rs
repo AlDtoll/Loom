@@ -795,7 +795,8 @@ impl Traversal<'_> {
             width: frame.width + 2.0 * spread,
             height: frame.height + 2.0 * spread,
         };
-        let seen = !transparent && !empty(wide) && !empty(crossing(wide, clip));
+        let seen = !transparent && !empty(wide)
+            && (!empty(crossing(wide, clip)) || self.layout.tree.near_pager_media(e, wide, clip));
         let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
             if !bare {
@@ -884,7 +885,11 @@ impl Traversal<'_> {
     }
 
     fn show_children(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
-        let children = self.layout.tree.children(e);
+        let pages = self.layout.tree.attached_slides(e);
+        let children = match &pages {
+            Some((ids, len)) => &ids[..*len],
+            None => self.layout.tree.children(e),
+        };
         let first = into.order.len();
         into.order.extend_from_slice(children);
         if children.iter().any(|&child| self.paints[child as usize].depth != 0.0) {
