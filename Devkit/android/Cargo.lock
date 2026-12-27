@@ -1943,6 +1943,7 @@ version = "0.1.0"
 dependencies = [
  "loom-ascii-3d",
  "loom-glass",
+ "loom-motion",
  "loom-pixels",
  "loom-raster-3d",
  "loom-runtime",
