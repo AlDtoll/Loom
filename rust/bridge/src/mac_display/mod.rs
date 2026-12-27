@@ -375,15 +375,34 @@ impl Presenter {
                 instance: cmd.instance,
                 ..Node::default()
             };
-            let hard_edges = || -> Option<bool> {
+            let box_edges = || -> Option<(bool, bool)> {
                 let props = item.properties.slice(s.session.properties())?;
                 let last = |key| {
                     props.iter().rev().find(|p| p.action.is_none() && p.key == key)
                         .map_or(Value::Null, |p| p.value)
                 };
                 let press = s.session.values().double(last(81));
-                Some(s.session.values().truth(last(150)).ok()?
-                    || press.is_some_and(|v| v.is_finite() && v != 1.))
+                let hard = s.session.values().truth(last(150)).ok()?
+                    || press.is_some_and(|v| v.is_finite() && v != 1.);
+                let clip = s.session.values().truth(last(42)).ok()?
+                    && s.session.values().double(last(23)).unwrap_or(0.) == 0.;
+                Some((hard, clip))
+            };
+            let mut clipped_fill = |style: &mut Style, shell: Shell, color, hard: bool, edge: usize| {
+                style.kind = 4;
+                style.shell(shell);
+                style.flags |= 2 | u32::from(hard) << 2;
+                style.color = color;
+                if shell.radii.iter().all(|&r| r == shell.radii[0])
+                    && let Some(next) = scene.commands.get(edge)
+                    && next.instance == cmd.instance
+                    && let Step::Border { shell: panel, stroke } = next.step
+                    && panel == shell && stroke.dash.count == 0 && stroke.trim.is_none()
+                {
+                    style.args[0] = metrics.stroke(stroke.width);
+                    style.args[1..5].copy_from_slice(&stroke.color);
+                    clip_borders.insert(edge);
+                }
             };
             let style = &mut node.style;
             style.rect(canvas);
@@ -531,7 +550,11 @@ impl Presenter {
                         continue;
                     }
                     let uniform = shell.radii.iter().all(|&r| r == shell.radii[0]);
-                    let hard = uniform && shell.radii[0] > 0. && hard_edges()?;
+                    let (hard, clip) = if uniform && shell.radii[0] > 0. {
+                        box_edges()?
+                    } else {
+                        (false, false)
+                    };
                     if scene.commands.get(i + 1).is_some_and(|next| {
                         next.instance == cmd.instance
                             && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
@@ -539,18 +562,22 @@ impl Presenter {
                         clip_fill = Some((i + 1, color, hard));
                         continue;
                     }
-                    style.kind = if uniform { 28 } else { 1 };
-                    style.shell(shell);
-                    if uniform && item.kind == Kind::SearchField as u8
-                        && scene.commands.get(i + 1).is_some_and(|next| {
-                            next.instance == cmd.instance
-                                && matches!(next.step, Step::Control { kind: Kind::SearchField, frame } if frame == shell.frame)
-                        })
-                    {
-                        style.flags |= 4;
+                    if clip && item.kind != Kind::SearchField as u8 {
+                        clipped_fill(style, shell, color, hard, i + 1);
+                    } else {
+                        style.kind = if uniform { 28 } else { 1 };
+                        style.shell(shell);
+                        if uniform && item.kind == Kind::SearchField as u8
+                            && scene.commands.get(i + 1).is_some_and(|next| {
+                                next.instance == cmd.instance
+                                    && matches!(next.step, Step::Control { kind: Kind::SearchField, frame } if frame == shell.frame)
+                            })
+                        {
+                            style.flags |= 4;
+                        }
+                        style.flags |= u32::from(hard) << 1;
+                        style.color = color;
                     }
-                    style.flags |= u32::from(hard) << 1;
-                    style.color = color;
                 }
                 Step::Border { shell, stroke } => {
                     if stroke.dash.count != 0 || stroke.trim.is_some() {
@@ -567,7 +594,7 @@ impl Presenter {
                     if item.kind == Kind::SearchField as u8 {
                         style.flags |= 4;
                     }
-                    if style.kind == 31 && hard_edges()? {
+                    if style.kind == 31 && box_edges()?.0 {
                         style.flags |= 2;
                     }
                 }
@@ -616,19 +643,7 @@ impl Presenter {
                             style.kind = 4;
                             style.shell(shell);
                             if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
-                                style.flags |= 2 | u32::from(hard) << 2;
-                                style.color = color;
-                                let edge = stop as usize;
-                                if shell.radii.iter().all(|&r| r == shell.radii[0])
-                                    && let Some(next) = scene.commands.get(edge)
-                                    && next.instance == cmd.instance
-                                    && let Step::Border { shell: panel, stroke } = next.step
-                                    && panel == shell && stroke.dash.count == 0 && stroke.trim.is_none()
-                                {
-                                    style.args[0] = metrics.stroke(stroke.width);
-                                    style.args[1..5].copy_from_slice(&stroke.color);
-                                    clip_borders.insert(edge);
-                                }
+                                clipped_fill(style, shell, color, hard, stop as usize);
                             }
                         }
                         Effect::Composite(_) => {
