@@ -33,6 +33,10 @@ pub trait PureHost: Sync {
     fn reply(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
 }
 
+pub trait SourceHost: Sync {
+    fn initial(&self, name: &str, values: Values<'_>, args: &[Value]) -> Result<Option<Input<'_>>>;
+}
+
 pub struct LibraryCall<'a, 'doc> {
     constants: &'a crate::binary::Constants<'doc>,
     arena: &'a mut Arena,

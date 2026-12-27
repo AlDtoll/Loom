@@ -412,6 +412,19 @@ impl loom_runtime::host::PureHost for MediaReplies<'_> {
     }
 }
 
+#[derive(Default)]
+struct Sources<'a>(std::sync::Mutex<BTreeMap<&'a str, std::collections::VecDeque<Option<Input<'a>>>>>);
+
+impl loom_runtime::host::SourceHost for Sources<'_> {
+    fn initial(&self, name: &str, _: loom_runtime::values::Values<'_>, _: &[Value])
+        -> loom_runtime::values::Result<Option<Input<'_>>>
+    {
+        self.0.lock().map_err(|_| loom_runtime::values::Error::PageFault)?
+            .get_mut(name).and_then(|queue| queue.pop_front())
+            .ok_or(loom_runtime::values::Error::InvalidReference)
+    }
+}
+
 struct Call<'a> {
     args: usize,
     answer: Option<Input<'a>>,
@@ -484,9 +497,6 @@ impl<'a> Host<'a> {
                         generation,
                         value,
                     };
-                    if let Some(value) = call.answer {
-                        self.schedule(Input::Null, send(value));
-                    }
                     if let Some(Input::List(items)) = field(call.raw, "publish") {
                         for &item in items {
                             if let Some(value) = field(item, "value") {
@@ -667,6 +677,7 @@ impl Report {
             };
             let mut answers = BTreeMap::new();
             let mut host = Host::default();
+            let mut sources = Sources::default();
             let mut media = MediaReplies::default();
             for &id in calls {
                 let Input::List(
@@ -690,6 +701,10 @@ impl Report {
                     _ => continue,
                 };
                 let (_, replies) = answers.entry(*name).or_insert((kind, Vec::new()));
+                if kind == Kind::Source {
+                    sources.0.get_mut().map_err(|_| "source host unavailable")?
+                        .entry(*name).or_default().push_back(present.then_some(*value));
+                }
                 if kind != Kind::Pure {
                     let Item::List(call) = &nodes[id].item else {
                         unreachable!()
@@ -730,7 +745,7 @@ impl Report {
             page.row_keep = Some(4.0);
             page.theme = Theme::standard(*dark);
             let mut session = None;
-            let mut environment = Some(facts.environment()?.with_pure_host(&media));
+            let mut environment = Some(facts.environment()?.with_pure_host(&media).with_source_host(&sources));
             let mut display = Display::default();
             for at in 0..*n {
                 let command = packet(stream)?;
