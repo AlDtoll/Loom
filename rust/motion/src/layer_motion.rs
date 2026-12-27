@@ -123,11 +123,11 @@ impl MatchedViews {
         self.indexed = false;
     }
     pub fn note(&mut self, id: &str, link: u64, place: MatchedPlace) {
-        self.shown.push((id.to_owned(), link, place))
+        self.shown.push((loom_strings::canonical(id).into_owned(), link, place))
     }
     pub fn add_left(&mut self, id: &str, link: u64, place: MatchedPlace) {
         if !id.is_empty() {
-            self.before.push((id.to_owned(), link, place))
+            self.before.push((loom_strings::canonical(id).into_owned(), link, place))
         }
     }
     pub fn take(&mut self, id: &str, attached: impl Fn(u64) -> bool) -> Option<MatchedPlace> {
@@ -142,7 +142,7 @@ impl MatchedViews {
             }
             self.indexed = true;
         }
-        let (link, place) = self.left.remove(id)?;
+        let (link, place) = self.left.remove(loom_strings::canonical(id).as_ref())?;
         self.taken.insert(link);
         Some(place)
     }

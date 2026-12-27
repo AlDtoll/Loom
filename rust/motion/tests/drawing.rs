@@ -52,6 +52,18 @@ fn testALeftViewPairsOnceWithItsID() {
     assert_eq!(v.take("m", |_| false), None);
 }
 #[test]
+fn canonically_equivalent_matched_ids_share_one_source() {
+    let mut views = MatchedViews::default();
+    views.note("caf\u{e9}", 1, place(1.));
+    views.note("cafe\u{301}", 2, place(2.));
+    views.begin(false);
+    assert_eq!(views.take("caf\u{e9}", |_| false), Some(place(2.)));
+    assert_eq!(views.take("cafe\u{301}", |_| false), None);
+    views.clear();
+    views.add_left("cafe\u{301}", 3, place(3.));
+    assert_eq!(views.take("caf\u{e9}", |_| false), Some(place(3.)));
+}
+#[test]
 fn testAnAttachedViewIsNotALeftSource() {
     let mut v = MatchedViews::default();
     v.note("m", 7, place(1.));
