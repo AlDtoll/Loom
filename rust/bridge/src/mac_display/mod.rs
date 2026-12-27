@@ -885,6 +885,7 @@ impl Presenter {
                 }
                 Step::Path { frame, .. }
                 | Step::Content(Op::Picture { frame, .. })
+                | Step::Fill { shell: Shell { frame, .. }, .. }
                     if item.kind == Kind::RadialProgress as u8 =>
                 {
                     if !native_controls.insert(cmd.element) {
@@ -2326,6 +2327,22 @@ fn content_below_and_above_natives_has_its_own_root_and_a_pattern_holds_its_pape
         assert_eq!([UPPER_ROOT - 1, UPPER_ROOT - 2].map(children), if roots[0] == 0 { [3, 2] } else { [0, 0] });
     }
     assert!(route(id.id, page, MOST_ROUTES, Some((whole, 0))).is_none());
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
+fn a_round_button_paints_its_own_disc_so_an_icon_can_be_cut_out_of_it() {
+    extern "C" fn accept(_: usize, _: u32, _: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        true
+    }
+    let page = crate::page::motion_tests::page("4c4f4f4d040004000672656d6f746507233030613630300577686974650000000000021f000700000501760003008d000211000502120005030a0003500b0003500000000001000100000700");
+    let id = open();
+    assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
+    let state = find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let kinds: Vec<_> = state.previous.nodes.iter().filter(|(id, _)| !is_root(*id)).map(|(_, node)| node.style.kind).collect();
+    assert_eq!(kinds, [13]);
+    drop(state);
     assert!(crate::free(id.id) && crate::free(page));
 }
 
