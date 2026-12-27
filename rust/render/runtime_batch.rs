@@ -5,6 +5,9 @@ use super::{
 use loom_render::geometry::Affine;
 use loom_render::runtime::{DisplayLayer, Op, Pose, RuntimeFrame, packed, rectangle, transform};
 
+#[path = "vector_clip.rs"]
+mod vector_clip;
+
 struct TextClip;
 
 impl Drop for TextClip {
@@ -377,6 +380,7 @@ pub(super) fn draw(
                 color,
                 tint,
             } => {
+                let _clip = vector_clip::push(frame, exact);
                 if let Some((sources, trust)) = resources.vector_source(layer) {
                     let mut plan = loom_render::vector::VectorDrawing::from_op(sources, op, trust)?;
                     if let Some(trim) = resources.layout().and_then(|layout| layout.vector_trim(layer.element)) {
