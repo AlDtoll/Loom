@@ -240,14 +240,25 @@ pub(super) fn draw(
                 }
                 let lines = resources.text(layer, frame, color, align)?;
                 batch.spend(lines.len())?;
-                for mut line in lines.iter().copied() {
+                let clip = resources.layout().and_then(|layout| {
+                    loom_render::page_text::field_clip(layout, layer, frame)
+                });
+                if let Some(clip) = clip {
+                    let [x, y, width, height] = placement(exact.map_or(clip, |t| t.bounds(clip)));
+                    host::loom_clip_push(x, y, width, height);
+                }
+                let painted = lines.iter().copied().try_for_each(|mut line| {
                     if let Some(t) = exact {
                         line = line.transformed(t)?;
                     } else if !line.valid() {
                         return Err(Error::Geometry);
                     }
-                    batch.text(line, opacity)?;
+                    batch.text(line, opacity)
+                });
+                if clip.is_some() {
+                    host::loom_clip_pop();
                 }
+                painted?;
                 super::desktop_dust::paint(
                     batch,
                     input.display,

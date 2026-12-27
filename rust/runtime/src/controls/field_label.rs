@@ -77,6 +77,18 @@ pub struct FieldLabel {
 }
 
 impl FieldLabel {
+    fn clip(&self) -> Frame {
+        if !self.lines.is_some_and(|lines| lines.multiline) {
+            return self.frame;
+        }
+        let inset = 5_f64.min(self.frame.height / 2.);
+        Frame {
+            y: self.frame.y + inset,
+            height: self.frame.height - 2. * inset,
+            ..self.frame
+        }
+    }
+
     pub fn read(
         layout: &PageLayout,
         session: &Session<'_>,
@@ -263,7 +275,7 @@ impl Display {
                 additions.push((
                     i,
                     Op::Text {
-                        frame: label.frame,
+                        frame: label.clip(),
                         color: label.color,
                         align: label.align,
                     },

@@ -1117,7 +1117,7 @@ impl Painter<'_> {
                     );
                 }
                 match self.fields.get(command.instance) {
-                    Some(label) if kind == Kind::TextField => {
+                    Some(label) if matches!(kind, Kind::TextField | Kind::SearchField) => {
                         self.content(batch, command.element, command.instance, &[label], canvas)
                     }
                     _ => Ok(()),

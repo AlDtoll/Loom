@@ -8,6 +8,14 @@ use loom_runtime::{
     identity::InstanceId, model::Value, page::Snapshot, session::{EvaluatedProperty, Session}, values::Values,
 };
 
+pub fn field_clip(layout: &crate::runtime::PageLayout, layer: &DisplayLayer, frame: Frame) -> Option<Frame> {
+    use loom_runtime::layout::tree::Kind;
+    match layout.layout.tree.nodes.get(layer.element as usize)?.kind {
+        Kind::TextField | Kind::SearchField => Some(frame),
+        _ => None,
+    }
+}
+
 pub struct TextRequest<'a> {
     pub identity: InstanceId,
     pub instance: u32,
@@ -228,7 +236,7 @@ impl PageText {
                     .map_err(|_| Error::Resource)?;
             let field_lines = field.as_ref().and_then(|label| label.lines);
             let (text, spans, inner) = if let Some(field) = field {
-                (field.text, Value::Null, frame)
+                (field.text, Value::Null, field.frame)
             } else if s.layout.layout.tree.n(layer.element).kind
                 == loom_runtime::layout::tree::Kind::TextField
             {
