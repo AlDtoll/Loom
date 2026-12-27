@@ -13,8 +13,33 @@ final class AnimationTimelineOwnershipTests: XCTestCase {
             XCTAssertTrue(layer.isAttached)
         }
         XCTAssertNil(first)
-        for _ in 0 ..< 100 { _ = timeline.makeLayer() }
+        XCTAssertEqual(timeline.placesMade, 0)
+        for step in 0 ..< 100 {
+            let layer = timeline.makeLayer()
+            timeline.commit(at: Double(step)) { $0.set(layer, .opacity, to: 0.5) }
+        }
         XCTAssertEqual(timeline.placesMade, 1)
+    }
+
+    func testLayersThatNeverChangeAreMadeAndDroppedOnAnyThread() {
+        let timeline = LoomAnimationTimeline()
+        let moving = timeline.makeLayer()
+        timeline.commit(at: 0) { $0.set(moving, .positionX, to: 10, timing: linear) }
+        DispatchQueue.concurrentPerform(iterations: 2000) { step in
+            let layer = timeline.makeLayer(.init(opacity: 0.25))
+            if step % 2 == 0 { timeline.remove(layer) }
+        }
+        timeline.advance(to: 0.5)
+        XCTAssertEqual(moving.presentation.positionX, 5)
+        XCTAssertEqual(timeline.placesMade, 1)
+    }
+
+    func testALayerStartsFromTheStateItWasMadeWith() {
+        let timeline = LoomAnimationTimeline()
+        let layer = timeline.makeLayer(.init(positionX: 20, positionY: 3, opacity: 0.5))
+        timeline.commit(at: 0) { $0.set(layer, .positionX, to: 40, timing: linear) }
+        timeline.advance(to: 0.5)
+        XCTAssertEqual(layer.presentation, LoomLayerState(positionX: 30, positionY: 3, opacity: 0.5))
     }
 
     func testALayerWithARunningAnimationLivesUntilItEnds() {

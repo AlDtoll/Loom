@@ -9,10 +9,10 @@ private struct Change {
     let segments: [StrokeKeyframes.Segment]?
     let completion: ((Bool) -> Void)?
 
-    func words(token: UInt64, into input: inout [UInt64], timeline: LoomAnimationTimeline) {
+    func words(place: UInt64, token: UInt64, into input: inout [UInt64]) {
         let property = [LoomAnimationProperty.positionX, .positionY, .opacity].firstIndex(of: property) ?? 0
         let frames: UInt64 = keyframes.isEmpty && segments == nil ? 0 : 2
-        input += [layer.timeline === timeline ? layer.place : .max, UInt64(property), destination.bitPattern, token, (timing == nil ? 0 : 1) | frames | (segments == nil ? 0 : 4)]
+        input += [place, UInt64(property), destination.bitPattern, token, (timing == nil ? 0 : 1) | frames | (segments == nil ? 0 : 4)]
         if let timing { timing.append(to: &input) }
         guard frames != 0 else { return }
         input.append(UInt64(keyframes.count))
@@ -83,18 +83,25 @@ public final class LoomAnimationTimeline {
     package var placesMade: Int { held.count }
 
     public func makeLayer(_ state: LoomLayerState = .init()) -> LoomAnimationLayer {
-        let layer = LoomAnimationLayer(state, timeline: self)
-        let made = step([0] + [layer.model.positionX, layer.model.positionY, layer.model.opacity].map(\.bitPattern), changes: 0)
-        layer.place = made.id
-        if layer.index == held.count { held.append(nil) }
-        return layer
+        LoomAnimationLayer(state, timeline: self)
     }
+
+    private func givePlace(to layer: LoomAnimationLayer) -> UInt64 {
+        if let place = layer.place { return place }
+        let place = step([0] + [layer.model.positionX, layer.model.positionY, layer.model.opacity].map(\.bitPattern), changes: 0).id
+        layer.place = place
+        if Self.index(of: place) == held.count { held.append(nil) }
+        return place
+    }
+
+    private static func index(of place: UInt64) -> Int { Int(place & 0xffff_ffff) }
 
     public func remove(_ layer: LoomAnimationLayer) {
         guard layer.timeline === self else { return }
         layer.timeline = nil
-        let gone = step([1, layer.place], changes: 0)
-        (layer.running, held[layer.index]) = (0, nil)
+        guard let place = layer.place else { return }
+        let gone = step([1, place], changes: 0)
+        (layer.running, held[Self.index(of: place)]) = (0, nil)
         let cancelled = gone.completions.compactMap { tokens.removeValue(forKey: $0.token)?.done }
         if !cancelled.isEmpty { submit(.cancellation(cancelled)) }
     }
@@ -147,7 +154,7 @@ public final class LoomAnimationTimeline {
     }
 
     private func letGo(_ layer: LoomAnimationLayer) {
-        if layer.running == 0 { held[layer.index] = nil }
+        if layer.running == 0, let place = layer.place { held[Self.index(of: place)] = nil }
     }
 
     private func giveBackDroppedPlaces() {
@@ -199,9 +206,10 @@ public final class LoomAnimationTimeline {
                 lastToken += 1
                 (token, tokens[lastToken]) = (lastToken, (change.timing == nil ? nil : change.layer, change.completion))
             }
-            change.words(token: token, into: &input, timeline: self)
-            guard change.layer.timeline === self else { continue }
-            held[change.layer.index] = change.layer
+            let place = change.layer.timeline === self ? givePlace(to: change.layer) : nil
+            change.words(place: place ?? .max, token: token, into: &input)
+            guard let place else { continue }
+            held[Self.index(of: place)] = change.layer
             if change.timing != nil { change.layer.running += 1 }
         }
         let result = step(input, changes: transaction.changes.count)

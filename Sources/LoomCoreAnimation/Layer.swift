@@ -37,8 +37,7 @@ public struct LoomLayerState: Equatable {
 
 public final class LoomAnimationLayer {
     weak var timeline: LoomAnimationTimeline?
-    var place: UInt64 = 0
-    var index: Int { Int(place & 0xffff_ffff) }
+    var place: UInt64?
     var running = 0
     public internal(set) var model: LoomLayerState
     public internal(set) var presentation: LoomLayerState
@@ -58,7 +57,7 @@ public final class LoomAnimationLayer {
         presentation = initial
     }
 
-    deinit { timeline?.forget(place) }
+    deinit { if let place { timeline?.forget(place) } }
 }
 
 public struct LoomAnimationUpdate {
