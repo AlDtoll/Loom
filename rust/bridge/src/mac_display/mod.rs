@@ -737,6 +737,20 @@ impl Presenter {
                     style.flags = kind as u32;
                     node.resource = s.resources;
                 }
+                Step::Path { frame, fill: None, stroke: Some(_), .. }
+                    if item.kind == Kind::Spinner as u8 =>
+                {
+                    if i > 0 && scene.commands.get(i - 1).is_some_and(|prior| {
+                        prior.instance == cmd.instance
+                            && matches!(prior.step, Step::Path { fill: None, stroke: Some(_), .. })
+                    }) {
+                        continue;
+                    }
+                    style.kind = 13;
+                    style.rect(frame);
+                    style.flags = Kind::Spinner as u32;
+                    node.resource = s.resources;
+                }
                 Step::Path {
                     path,
                     frame,
