@@ -203,7 +203,7 @@ impl Solving {
             }
             for &color in active_colors {
                 for part in &mut self.parts[self.colors[color].clone()] {
-                    run_local(Stage::Solve(relax), part.get_mut().unwrap_or_else(PoisonError::into_inner), local);
+                    run_local(Stage::Relax(relax), part.get_mut().unwrap_or_else(PoisonError::into_inner), local);
                 }
             }
         }
@@ -291,7 +291,7 @@ impl Work for Solving {
             END => return self.end(&mut self.group(i).ends, i),
             WARM_START => Some(Stage::WarmStart),
             PUSH => Some(Stage::Solve(push)),
-            RELAX => Some(Stage::Solve(relax)),
+            RELAX => Some(Stage::Relax(relax)),
             RESTITUTION => Some(Stage::Restitution(restitution)),
             _ => None,
         };

@@ -18,6 +18,7 @@ pub use row_facts::RowFacts;
 pub use row_inputs::RowInputs;
 pub use row_windows::Rearranged;
 mod rows;
+mod settle;
 use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -361,9 +362,11 @@ impl Tables {
 pub struct Session<'a> {
     published_size: Option<crate::layout::box_model::Size>,
     has_appearance: bool,
+    heard: crate::display::PhysicsHeard,
     loads_more: bool,
     appeared: Option<(u64, u64, usize, usize)>,
     compact_at: usize,
+    settled: settle::Settled,
     projecting: bool,
     environment_revision: u64,
     slot_revisions: Vec<u64>,
@@ -1164,6 +1167,7 @@ impl<'a> Session<'a> {
                 .get_mut(slot.0 as usize)
                 .ok_or(Error::InvalidReference)? = value;
         }
+        let imported = (frame.arena.mark(), frame.arena.used_bytes());
         if trust != Trust::App {
             frame.usage = restricted::StateUsage::admit(
                 Values {
@@ -1197,6 +1201,7 @@ impl<'a> Session<'a> {
         let next_identity = turn.ids.next();
         frame.written.clear();
         Ok(Self {
+            heard: crate::display::PhysicsHeard::of(&document),
             has_appearance: document
                 .tree
                 .properties
@@ -1205,6 +1210,7 @@ impl<'a> Session<'a> {
             loads_more: document.tree.properties.iter().any(|p| p.key == 217),
             appeared: None,
             published_size: None,
+            settled: settle::Settled::new(&frame.arena, imported.0, imported.1),
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
             environment_revision: 1,
@@ -1295,6 +1301,17 @@ impl<'a> Session<'a> {
         })
     }
 
+    pub fn advance_physics(&mut self, drawing: Option<&crate::display::Scene>, now: f64) -> Result<()> {
+        match drawing.and_then(|scene| scene.physics_worlds()) {
+            Some(worlds) => self.project(|session| crate::display::advance_physics(&worlds, session, now)),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn heard(&self) -> crate::display::PhysicsHeard {
+        self.heard
+    }
+
     pub fn trust(&self) -> Trust {
         self.trust
     }
@@ -1321,6 +1338,10 @@ impl<'a> Session<'a> {
     pub fn properties(&self) -> &[EvaluatedProperty] {
         &self.frame.properties
     }
+    pub(crate) fn environment_revision(&self) -> u64 {
+        self.environment_revision
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -1470,6 +1491,15 @@ impl<'a> Session<'a> {
     }
 
     fn dispatch(&mut self, events: &[Event<'_>], leaving: &[&appearance::View]) -> Result<()> {
+        let revision = self.revision;
+        self.run(events, leaving)?;
+        if self.revision != revision {
+            self.settle();
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, events: &[Event<'_>], leaving: &[&appearance::View]) -> Result<()> {
         let idle = match events {
             [] => true,
             [Event::Clock(time)] => {
@@ -1597,6 +1627,7 @@ impl<'a> Session<'a> {
                 self.compact_frame()?
             };
             let mark = next.arena.mark();
+            let imported = next.arena.used_bytes();
             let rebuilt = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let prior = (!reuse).then(|| self.values());
                 self.rebuild(events, leaving, &mut next, prior)
@@ -1632,6 +1663,7 @@ impl<'a> Session<'a> {
             }
             if !reuse {
                 self.compact_at = next.arena.compaction_threshold();
+                self.settled = settle::Settled::new(&next.arena, mark, imported);
                 next.arena.forget_moves();
             }
             let previous = if self.projecting { self.frame.effects.len() } else { 0 };
@@ -1674,6 +1706,7 @@ impl<'a> Session<'a> {
             .and_then(|env| env.forms.clone())
             .or_else(|| self.frame.arena.forms.clone());
         next.arena.share_copies_of(&self.frame.arena);
+        self.settled.prepare(&self.frame.arena, &mut next.arena);
         if self.projecting {
             next.animation_ms = self.frame.animation_ms;
             for effect in self.effects() {
