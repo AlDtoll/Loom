@@ -1,6 +1,7 @@
 mod geometry;
 mod navigation;
 pub(crate) mod particles;
+pub(crate) mod shaders;
 mod terrain;
 use super::*;
 use loom_runtime::layout::style::key;
@@ -176,6 +177,7 @@ impl<'a> Record<'a> {
             };
             let name = name.strip_prefix('#').unwrap_or(name);
             match name {
+                "clear" => return 0,
                 "white" => 0xffffff,
                 "black" => 0,
                 "red" => 0xe5484d,
@@ -253,6 +255,7 @@ pub struct DocumentScene {
     next: Vec<Element>,
     geometry: [Option<Bounds>; 4],
     updates: Vec<AuthoredNode>,
+    programs: shaders::Programs,
     glyphs: Vec<char>,
     emitters: Vec<(u64, EmitterSpec)>,
 }
@@ -320,6 +323,7 @@ impl DocumentScene {
             next: vec![],
             geometry: [None; 4],
             updates: vec![],
+            programs: Default::default(),
             glyphs: vec![],
             emitters: vec![],
         }
@@ -499,7 +503,16 @@ impl DocumentScene {
             self.release_mesh(element.key);
         }
         self.driver.clouds.remove(&element.key);
+        self.driver.sprites.remove(&element.key);
         match r.text("kind").unwrap_or("group") {
+            "sprites" => {
+                let r = Record::new(r.values, r.get("sprites").unwrap_or(Value::Null));
+                if let Some(spec) =
+                    shaders::Sprites::read(element.index, r, &mut self.programs, self.trust)
+                {
+                    self.driver.sprites.insert(element.key, spec);
+                }
+            }
             "particles" => {
                 let spec = Record::new(r.values, r.get("particles").unwrap_or(Value::Null));
                 self.driver.clouds.insert(
@@ -813,6 +826,10 @@ impl DocumentScene {
         self.emitters.clear();
         let mut changes = Vec::new();
         let values = session.values();
+        if self.stamp.is_none_or(|s| s.0 != session_id) {
+            self.programs.begin(values, session.document().meta);
+            self.glyphs.clear();
+        }
         let dirty = session.changed().filter(|_| {
             self.stamp.is_some_and(|(s, k, r)| {
                 s == stamp.0 && k == stamp.1 && r.checked_add(1) == Some(stamp.2)
@@ -935,6 +952,7 @@ impl DocumentScene {
                     changes.push(Command::Forget(e.key))
                 }
             }
+            self.driver.sprites.retain(|k, _| next.contains_key(k));
             self.driver.clouds.retain(|k, _| next.contains_key(k));
             let expired: Vec<u64> = self
                 .mesh_slots

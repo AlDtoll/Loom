@@ -598,3 +598,56 @@ Scene3D(camera: .ortho(size: 4, position: [0,0,10], target: [0,0,0]), background
         assert_eq!(cards[0].color[1..], [0., 0.]);
     }
 }
+
+#[test]
+fn placed_sprite_shader_nodes_composite_in_order_in_each_depth_layer() {
+    let document = compile(
+        r##"
+        shader firstPaint """
+        LOOM_INSTANCE(firstPaint) { return half4(instance.args); }
+        """
+        shader secondPaint """
+        LOOM_INSTANCE(secondPaint) { return half4(half3(instance.args.rgb), half(instance.args.w)); }
+        """
+        shader paintPlace """
+        LOOM_PLACE(paintPlace) {
+            float4 at = u.args[0];
+            return float4x4(float4(u.size.x * at.x, u.size.y * at.y, u.size.y * at.z, at.w),
+                             u.args[1], float4(0), float4(1, 0, 0, 0));
+        }
+        """
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "clear", shadows: false) {
+            Sprites3D("firstPaint", [0.5, 0.5, 0.8, 0], [0.5, 0, 0, 0.5], instances: 1, place: "paintPlace", depth: .back)
+            Sprites3D("secondPaint", [0.5, 0.5, 0.8, 0], [0, 0, 0.5, 0.5], instances: 1, place: "paintPlace", depth: .back)
+            Mesh(.box).size([1, 1, 1]).material(.unlit).color("#00FF00")
+            Sprites3D("firstPaint", [0.5, 0.5, 0.16, 0.1], [0.5, 0, 0, 0.5], instances: 1, place: "paintPlace", depth: .front)
+            Sprites3D("secondPaint", [0.5, 0.5, 0.16, -0.1], [0, 0, 0.5, 0.5], instances: 1, place: "paintPlace", depth: .front)
+            Sprites3D("secondPaint", [-5, -5, 0.2, 0], [1, 1, 1, 1], instances: 1, place: "paintPlace", depth: .front)
+        }.frame(width: 100, height: 100)
+        "##,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session
+        .instances()
+        .iter()
+        .position(|e| e.kind == 24)
+        .unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [100.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let mut renderer = loom_raster_3d::Renderer::default();
+    let pixels = renderer.draw(frame.picture, 100, 100).unwrap().pixels;
+    let pixel = |x: usize, y: usize| {
+        let i = (y * 100 + x) * 4;
+        &pixels[i..i + 4]
+    };
+    assert_eq!(pixel(15, 50), [64, 0, 128, 191]);
+    assert_eq!(pixel(39, 50), [0, 255, 0, 255]);
+    assert_eq!(pixel(50, 50), [64, 64, 128, 255]);
+    assert_eq!(pixel(2, 2), [0, 0, 0, 0]);
+}

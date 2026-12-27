@@ -2,6 +2,8 @@ use super::*;
 use loom_raster_3d::Light;
 pub struct Driver {
     pub scene: Scene,
+    pub raster_size: Option<[usize; 2]>,
+    pub(crate) sprites: std::collections::HashMap<u64, document::shaders::Sprites>,
     pub(crate) clouds: std::collections::HashMap<u64, document::particles::Cloud>,
     trust: Trust,
     pub(crate) resources: std::collections::HashMap<u32, std::sync::Arc<ModelResource>>,
@@ -39,6 +41,8 @@ impl Driver {
     pub const MAX_SCENES: usize = 4;
     pub fn new(trust: Trust) -> Self {
         Self {
+            sprites: Default::default(),
+            raster_size: None,
             clouds: Default::default(),
             scene: Scene::new(trust),
             trust,
@@ -232,6 +236,7 @@ impl Driver {
         } else {
             None
         };
+        document::shaders::draw(&self.sprites, &snapshot, picture, size, self.raster_size);
         let particles_active = document::particles::draw(
             &self.clouds,
             &snapshot,
