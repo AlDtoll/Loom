@@ -748,7 +748,17 @@ impl Report {
                 clock: Default::default(),
                 physics: std::sync::atomic::AtomicU64::new(f64::NAN.to_bits()),
             };
-            for &id in calls {
+            let repeated = if std::env::var_os("LOOM_PROOF_DRAWING_HOSTS").is_some() {
+                let asked = |id: &usize| match items[*id] {
+                    Input::List([name, kind, args, ..]) => format!("{name:?} {kind:?} {args:?}"),
+                    _ => String::new(),
+                };
+                let asked: Vec<_> = calls.iter().map(asked).collect();
+                (1..=asked.len() / 2).rev().find(|&n| asked[..n] == asked[n..2 * n]).unwrap_or(0)
+            } else {
+                0
+            };
+            for &id in &calls[repeated..] {
                 let Input::List(
                     [
                         Input::Text(name),
@@ -828,7 +838,7 @@ impl Report {
             page.theme = Theme::standard(*dark);
             page.without_tokens = capture.is_none();
             if capture.is_some() { page.theme = page.theme.with_desktop_defaults(); }
-            let mut session = None;
+            let mut session: Option<Session<'_>> = None;
             let mut environment = Some(facts.environment(strings)?.with_millisecond_clock().with_pure_host(&pure).with_source_host(&sources));
             let mut display = Display::default();
             let mut slides = loom_runtime::layout::slides::Slides::default();
@@ -842,6 +852,10 @@ impl Report {
                 }
                 let result = (|| {
                     if let Some(s) = session.as_mut() {
+                        if page.asks_for_more() {
+                            s.step_with_more(&mut page, &[]).map_err(|e| format!("load more: {e:?}"))?;
+                            host.collect(s, &reader)?;
+                        }
                         let mut input = Reader {
                             bytes: &command,
                             nodes: vec![],
@@ -951,6 +965,7 @@ impl Report {
                         if !display.is_complete() {
                             return Err("incomplete runtime display".into());
                         }
+                        page.look_for_more(s).map_err(|e| format!("look for more: {e:?}"))?;
                         return capture(self.index, size, &Snapshot {
                             seconds: host.now / 1000.0,
                             session_id: (self.index - at as usize) as u64 + 1,

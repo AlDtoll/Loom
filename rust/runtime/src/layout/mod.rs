@@ -7,6 +7,7 @@ mod geometry;
 mod headers;
 pub mod legend;
 mod lists;
+mod load_more;
 mod focus_outline;
 pub mod page;
 mod opening;

@@ -192,6 +192,7 @@ impl Input<'_> {
     }
 }
 
+#[derive(Clone)]
 pub enum Event<'a> {
     Refresh,
     Clock(f64),

@@ -290,7 +290,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
         if original["status"] != "unavailable":
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]
-        drawing = any(prefix + scene in original["error"] for prefix in ("host arguments ", "unrecorded host call ") for scene in ("g3d.", "p2d."))
+        drawing = any(word in original["error"] for word in ("host arguments ", "unrecorded host call "))
         if not stale_move and not drawing and "MissingReply(" not in original["error"]:
             return original
         del sizes[start:]
@@ -307,12 +307,12 @@ def page(row, swift, rust, timeout, corpus, store=None):
                             shutil.copyfileobj(stream, output)
                 else:
                     drawing_replies(scale, environment, hosts, mode)
-                result = compare_hosts(scale, sizes, environment, hosts, events)
+                result = compare_hosts(scale, sizes, environment, hosts, events, drawing and not stale_move)
                 return dict(result, projectionError=original["error"])
         except (OSError, EOFError, ValueError) as exc:
             return dict(status="unavailable", error=f"{original['error']}, {mode}: {exc}")
 
-    def compare_hosts(scale, sizes, environment, hosts, events):
+    def compare_hosts(scale, sizes, environment, hosts, events, drawn=False):
         try:
             command = [swift, "pixels", bundle, str(scale)]
             signature = b"LPXW" if "LOOM_PROOF_WHITE_HOST" in environment else b"LPX1"
@@ -325,7 +325,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
                 cached = cache_path(store, command, environment)
                 populate(cached, record)
             with ExitStack() as stack:
-                right = stack.enter_context(capture([rust, bundle, hosts, str(scale)], timeout, environment, events))
+                right = stack.enter_context(capture([rust, bundle, hosts, str(scale)], timeout, dict(environment, LOOM_PROOF_DRAWING_HOSTS="1") if drawn else environment, events))
                 if not right.peek(1):
                     raise ValueError("Rust emitted no frame")
                 left = stack.enter_context(gzip.open(cached, "rb") if store else capture(command, timeout, environment))
