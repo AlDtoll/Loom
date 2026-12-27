@@ -364,3 +364,29 @@ fn projective_groups_preserve_affine_columns_perspective_and_the_pivot() {
     assert!((m[7]+1./400.).abs()<1e-12);
     assert_eq!(m[15],1.);
 }
+
+#[test]
+fn chart_selection_follows_ranges_series_ids_and_boolean_lists() {
+    let bytes = hex_bytes(include_str!("fixtures/chart-selection.txt"));
+    let mut page = Page::open(&bytes);
+    let state = |page: &Page<'_>| {
+        let chart = page.scene.commands.iter().find_map(|cmd| cmd.chart(&page.session, &page.layout).unwrap()).unwrap();
+        let data = chart.data(9).unwrap();
+        let selection = chart.selection(&data).unwrap();
+        (data, selection)
+    };
+    let (data, selection) = state(&page);
+    assert_eq!(selection.range, loom_charts::Span::new(0.2,0.8));
+    assert!(selection.dual_axis);
+    assert_eq!(selection.visible,[false,true]);
+    assert_eq!(selection.pie(&data,None,None).iter().map(|s|s.series).collect::<Vec<_>>(),[1]);
+    page.session.step(&[Event::Set(SlotId(0),Input::List(&[Input::Text("unknown")])),
+        Event::Set(SlotId(1),Input::Record(&[("min",Input::Double(1.)),("end",Input::Double(1.))]))]).unwrap();
+    page.draw(VIEWPORT);
+    let (_, selection) = state(&page);
+    assert_eq!(selection.range, loom_charts::Span::new(0.9,1.));
+    assert_eq!(selection.visible,[true,true]);
+    page.session.step(&[Event::Set(SlotId(0),Input::List(&[Input::Bool(false),Input::Bool(false)]))]).unwrap();
+    page.draw(VIEWPORT);
+    assert_eq!(state(&page).1.visible,[false,false]);
+}

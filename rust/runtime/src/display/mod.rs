@@ -2,7 +2,7 @@ mod ink;
 pub use ink::{InkPlan, InkStep};
 pub use effects::{BackdropFilter, Replicas};
 mod chart;
-pub use chart::{ChartSeriesStyle, ChartSource};
+pub use chart::{ChartSelection, ChartSeriesStyle, ChartSource};
 mod affine;
 mod effects;
 mod element_transition;
