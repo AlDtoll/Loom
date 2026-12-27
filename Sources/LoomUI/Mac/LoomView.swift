@@ -4541,6 +4541,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         guard finishLazyRowRemovals(removed) else { return }
+        if compensated { publishSettlingGeometry() }
         if !prefetchPending { prefetchSettled = true }
         schedulePrefetch()
     }
