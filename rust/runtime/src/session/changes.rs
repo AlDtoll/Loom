@@ -9,7 +9,7 @@ pub(super) struct Watch {
 
 type Prior = HashMap<(InstanceId, usize), Value>;
 
-fn identical(values: Values<'_>, a: Value, b: Value, remaining: &mut usize) -> Option<bool> {
+pub(super) fn identical(values: Values<'_>, a: Value, b: Value, remaining: &mut usize) -> Option<bool> {
     *remaining = remaining.checked_sub(1)?;
     Some(match (a, b) {
         (Value::Double(x), Value::Double(y)) => x.to_bits() == y.to_bits(),
@@ -197,6 +197,7 @@ impl Turn<'_, '_> {
             prior = self.state.observed();
             self.ids = Identities::resume(self.ids.next(), &self.state.instances, self.values())?;
             self.prior = None;
+            self.before = None;
             self.windows = self
                 .state
                 .lists

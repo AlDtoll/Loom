@@ -2,6 +2,7 @@ mod appearance;
 mod view_size;
 mod changes;
 mod edits;
+mod kept_rows;
 mod list_ops;
 mod locals;
 mod row_edit;
@@ -375,6 +376,7 @@ pub struct Session<'a> {
     spare: Tables,
     revision: u64,
     next_identity: u64,
+    row_plans: kept_rows::RowPlans,
 }
 
 enum Rebuilt {
@@ -397,6 +399,7 @@ struct Turn<'a, 'd> {
     exclusive: Option<(ActionId, Option<crate::identity::InstanceId>)>,
     target: Option<crate::identity::InstanceId>,
     prior: Option<Values<'a>>,
+    before: Option<kept_rows::Before<'a>>,
     doc: &'a Document<'d>,
     hosts: &'a Hosts<'d>,
     trust: Trust,
@@ -1179,6 +1182,7 @@ impl<'a> Session<'a> {
             exclusive: None,
             prior: None,
             target: None,
+            before: None,
             doc: &document,
             hosts: &hosts,
             trust,
@@ -1214,6 +1218,7 @@ impl<'a> Session<'a> {
             frame,
             spare: Tables::default(),
             revision: 1,
+            row_plans: Default::default(),
         })
     }
 
@@ -1367,6 +1372,7 @@ impl<'a> Session<'a> {
                 exclusive: None,
                 prior: None,
                 target: None,
+                before: None,
                 doc: &self.document,
                 hosts: &self.hosts,
                 trust: self.trust,
@@ -1716,6 +1722,7 @@ impl<'a> Session<'a> {
             exclusive: None,
             prior,
             target: None,
+            before: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,
@@ -1915,6 +1922,10 @@ impl<'a> Session<'a> {
         let values = prior.unwrap_or_else(|| turn.values());
         turn.ids = Identities::resume(self.next_identity, self.instances(), values)?;
         turn.state.reads.clear();
+        turn.before = (prior.is_none() && turn.state.orders.is_empty()).then_some(kept_rows::Before {
+            frame: &self.frame,
+            plans: &self.row_plans,
+        });
         turn.build(self.document.root, None, &[], 0)?;
         turn.changes(&self.frame, prior)?;
         turn.budget.check_time()?;

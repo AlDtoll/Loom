@@ -553,6 +553,7 @@ impl Session<'_> {
             exclusive: None,
             prior: None,
             target: None,
+            before: None,
             doc: &self.document,
             hosts: &self.hosts,
             trust: self.trust,
