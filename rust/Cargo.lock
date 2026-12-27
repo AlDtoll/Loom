@@ -138,6 +138,7 @@ version = "0.1.0"
 name = "loom-render"
 version = "0.1.0"
 dependencies = [
+ "loom-glass",
  "loom-pixels",
  "loom-raster-3d",
  "loom-runtime",

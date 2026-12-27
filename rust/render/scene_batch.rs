@@ -74,6 +74,9 @@ struct Look {
     fades: bool,
 }
 
+#[path = "desktop_lens.rs"]
+mod desktop_lens;
+
 struct Painter<'a> {
     scene: &'a Scene,
     frame: RuntimeFrame<'a>,
@@ -1427,6 +1430,9 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         style: GlassStyle,
     ) -> Result<(), Error> {
+        if self.lens(batch, canvas, range.clone(), style) {
+            return Ok(());
+        }
         let mut panel = Quad::default();
         for command in &self.scene.commands[range.clone()] {
             match command.step {

@@ -28,6 +28,7 @@ pub mod vector;
 pub mod picture;
 pub mod picture_layer;
 pub mod scene_drawing;
+pub mod scene_lens;
 pub mod scene_pictures;
 
 mod scene_masks;

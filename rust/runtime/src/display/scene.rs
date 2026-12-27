@@ -144,6 +144,10 @@ impl Scene {
         style.shown_tint(self.glass_tints)
     }
 
+    pub fn allows_lenses(&self) -> bool {
+        !self.reduced_transparency
+    }
+
     pub fn set_glass_tints(&mut self, tints: super::GlassTints) {
         if self.glass_tints != tints {
             self.glass_tints = tints;
