@@ -1654,6 +1654,20 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn baked_glass_without_a_size_draws_no_outline() {
+    use loom_runtime::page::{Page, Surface};
+    for (width, count) in [(0., 0), (20., 2)] {
+        let bytes = drawing_document(&format!(
+            r#"HStack {{ Rect().frame(width: {width}, height: 16).glass(radius: 8, look: "baked", border: true, shadow: false) }}"#
+        ));
+        let surface = Surface { viewport: Size { width: 100., height: 40. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.step(&[], &[], surface, &mut Lines).unwrap();
+        assert_eq!(snapshot.display.drawing().unwrap().commands.len(), count, "{width}");
+    }
+}
+
+#[test]
 fn a_centered_label_that_changes_size_starts_at_the_corner_of_the_moving_frame() {
     use loom_render::page_text::PageText;
     use loom_runtime::{
