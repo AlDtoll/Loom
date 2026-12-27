@@ -38,7 +38,7 @@ impl Slider {
         let (mut value, mut low, mut high) = (0., 0., 1.);
         let (mut line, mut diameter, mut origin) = (None, None, None);
         let mut off = Input::Null;
-        let (mut vertical, mut linear) = (false, None);
+        let (mut vertical, mut linear, mut playback) = (false, None, None);
         for p in props.iter().filter(|p| p.action.is_none()) {
             let v = input(values, p.value)?;
             let number = v.double().filter(|n| !n.is_nan());
@@ -50,6 +50,7 @@ impl Slider {
                 119 => line = finite(),
                 154 => off = v,
                 169 => linear = (v != Input::Null).then_some(p.value),
+                170 => playback = (v != Input::Null).then_some(p.value),
                 188 => vertical = v.truthy(),
                 202 => diameter = finite().filter(|d| *d > 0.),
                 203 => origin = finite(),
@@ -82,7 +83,7 @@ impl Slider {
         };
         let bar = if let (Form::Line(_), Some(record)) = (form, linear) {
             Some(Box::new(super::linear_bar::Bar::read(
-                values, record, theme,
+                values, record, playback, theme,
             )?))
         } else {
             None

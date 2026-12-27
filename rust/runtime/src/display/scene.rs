@@ -2282,9 +2282,20 @@ impl PageLayout {
             return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
         }
         if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider.as_ref()) {
-            let motion = self.movers.loops().filter(|_| slider.is_linear()).map(|time| {
-                let curve = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                super::linear_bar::Animation { id: self.identity(e), time, curve, target: self.layout.tree.n(e).frame }
+            let motion = self.movers.time.filter(|_| slider.is_linear()).map(|time| {
+                let curve = self.movers.loops().and_then(|_| {
+                    self.effects
+                        .get(&e)
+                        .and_then(|fx| fx.motions.as_ref())
+                        .and_then(|m| m.moves())
+                });
+                super::linear_bar::Animation {
+                    id: self.identity(e),
+                    time,
+                    media: time + self.movers.media_offset,
+                    curve,
+                    target: self.layout.tree.n(e).frame,
+                }
             });
             return slider.draw(frame, self.insets(e), grid, paint, &self.theme, motion, pen);
         }
