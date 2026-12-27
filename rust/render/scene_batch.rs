@@ -1498,7 +1498,15 @@ impl Painter<'_> {
                     && shell.frame == bounds
                     && loom_render::clip::path_fits_fill(bounds, found.bounds)
                 {
-                    return Self::path_mask(batch, canvas, bounds, operand, &found, packed(color, 1.), None);
+                    return Self::path_mask(
+                        batch,
+                        canvas,
+                        bounds,
+                        operand,
+                        &found,
+                        packed(color, canvas.alpha),
+                        None,
+                    );
                 }
                 if batch.depth == 0
                     && canvas.alpha == 1.

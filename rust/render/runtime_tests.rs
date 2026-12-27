@@ -1142,3 +1142,69 @@ fn fractional_picture_content_draws_through_a_turned_layer() {
     assert!(!uses_turn(false));
     assert!(uses_turn(true));
 }
+
+#[test]
+fn bare_path_mask_fill_applies_canvas_alpha() {
+    use super::super::super as host;
+    use loom_render::drawing::{
+        Cap, Command as SceneCommand, Effect, Join, MaskKind, MaskOperand, Scene, Shell, Step,
+    };
+    struct Empty;
+    impl loom_render::runtime::Bindings for Empty {}
+    let bounds = Frame { x: 0., y: 0., width: 20., height: 20. };
+    let mut scene = Scene::default();
+    scene.masks.push(MaskOperand::Path {
+        data: "M 2 2 L 18 2 L 18 18 L 2 18 Z".into(),
+        outline: Vec::new(),
+        stroke: 0.,
+        cap: Cap::Butt,
+        join: Join::Miter,
+        even_odd: true,
+    });
+    scene.commands.push(SceneCommand {
+        element: 0,
+        instance: 0,
+        step: Step::Group { effect: Effect::Opacity(0.42), end: 3 },
+    });
+    scene.commands.push(SceneCommand {
+        element: 1,
+        instance: 0,
+        step: Step::Group {
+            effect: Effect::Mask { kind: MaskKind::Path, bounds, stencil: u32::MAX, operand: 0 },
+            end: 3,
+        },
+    });
+    scene.commands.push(SceneCommand {
+        element: 1,
+        instance: 0,
+        step: Step::Fill {
+            shell: Shell { frame: bounds, radii: [0.; 4], smooth: false },
+            color: [1., 1., 1., 1.],
+        },
+    });
+    let display = Display::default();
+    let resources = Empty;
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 20., 20.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    scene_batch::page(
+        &mut batch,
+        RuntimeFrame { display: &display, resources: &resources },
+        &scene,
+        Affine::IDENTITY,
+        1.,
+    )
+    .unwrap();
+    let built = host::end();
+    host::swap(&mut local);
+    let alpha = built
+        .items()
+        .iter()
+        .find_map(|item| match item.shape {
+            Shape::Path(_, Fill::Solid(color)) => Some((color.a * 255.0).round() as u32),
+            _ => None,
+        })
+        .expect("path mask item");
+    assert_eq!(alpha, (0.42_f64 * 255.0).round() as u32);
+}
