@@ -129,6 +129,26 @@ impl PageLayout {
         owner.or(conditional)
     }
 
+    fn shown_frame(&self, element: u32) -> Frame {
+        let tree = &self.layout.tree;
+        let mut frame = tree.n(element).frame;
+        let mut e = tree.n(element).parent;
+        while e != NIL {
+            let node = tree.n(e);
+            if !node.kind.transparent() {
+                frame.x += node.frame.x;
+                frame.y += node.frame.y;
+                if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
+                    let offset = tree.offset(e);
+                    frame.x -= offset.x;
+                    frame.y -= offset.y;
+                }
+            }
+            e = node.parent;
+        }
+        frame
+    }
+
     fn present(&self, element: u32, id: u64) -> bool {
         self.instance(element)
             .and_then(|n| self.element(n as usize))
@@ -267,6 +287,7 @@ impl ExitGroups {
                     break;
                 }
                 let node = page.layout.tree.n(element);
+                let frame = page.shown_frame(element);
                 if matches!(node.kind, Kind::Media) {
                     continue;
                 }
@@ -293,7 +314,7 @@ impl ExitGroups {
                         start,
                         end: at,
                         element,
-                        frame: node.frame,
+                        frame,
                         departure,
                     });
                 }

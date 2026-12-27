@@ -19,11 +19,21 @@ pub(super) struct Lens {
 
 impl Lens {
     pub(super) fn program(&self, factor: f64) -> Option<Vec<u8>> {
+        self.program_at(factor, 1., [0.; 2])
+    }
+
+    fn program_at(&self, factor: f64, scale: f64, by: [f64; 2]) -> Option<Vec<u8>> {
+        let frame = Frame {
+            x: self.frame.x * scale + by[0],
+            y: self.frame.y * scale + by[1],
+            width: self.frame.width * scale,
+            height: self.frame.height * scale,
+        };
         loom_render::scene_lens::program_with_path(
             self.style,
             self.tint,
-            self.frame,
-            self.radius,
+            frame,
+            self.radius * scale,
             self.viewport,
             self.scale,
             self.active,
@@ -172,6 +182,14 @@ impl Groups {
                 batch.spend(items.len())?;
                 let blur = pose.blur_radius > 0.;
                 let transformed = x != 0. || y != 0. || pose.scale != 1.;
+                let lens = |index: usize| source.lenses.iter().find(|(at, _)| *at == index).map(|(_, lens)| lens);
+                let scales = transformed && source.items.clone().zip(items).all(|(index, i)| match i.shape {
+                    Shape::Quad(..) | Shape::Text(..) | Shape::Image(_) => true,
+                    Shape::Shadow(..) => pose.scale == 1.,
+                    Shape::Glass(_) => lens(index).is_some(),
+                    _ => false,
+                });
+                let transformed = transformed && !scales;
                 if blur {
                     soft::loom_blur_begin();
                 }
@@ -183,6 +201,10 @@ impl Groups {
                 });
                 let replay = |opacity: f64| {
                     stage(|s| {
+                        let seen = s.visible_clip(None).filter(|_| scales);
+                        if scales && seen.is_none() {
+                            return Ok(());
+                        }
                         let mut fades = source.fades.iter().peekable();
                         for (index, item) in source.items.clone().zip(items) {
                             let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
@@ -197,22 +219,27 @@ impl Groups {
                             {
                                 adjust_opacity(&mut shape, track.factor(sample.time));
                             }
-                            if opacity != 1. {
+                            if opacity != 1. || scales {
                                 if let Shape::Glass(ref mut glass) = shape {
-                                    let (_, lens) = source
-                                        .lenses
-                                        .iter()
-                                        .find(|(at, _)| *at == index)
-                                        .ok_or(Error::Effect)?;
-                                    let bytes = lens.program(opacity).ok_or(Error::Effect)?;
+                                    let (scale, by) = if scales { (pose.scale, [x, y]) } else { (1., [0.; 2]) };
+                                    let bytes = lens(index).and_then(|lens| lens.program_at(opacity, scale, by)).ok_or(Error::Effect)?;
                                     *glass = crate::desktop::glass::Glass::with_content(&bytes)
                                         .ok_or(Error::Effect)?;
                                 } else {
                                     adjust_opacity(&mut shape, opacity as f32);
                                 }
                             }
+                            let mut clip = item.clip;
+                            if let Some(seen) = &seen {
+                                let place = |value: f32, axis: usize| (f64::from(value) * pose.scale + [x, y][axis]) as f32;
+                                stretch(&mut shape, pose.scale, place);
+                                if let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
+                                    *zooms = s.zooms(*scale);
+                                }
+                                clip = if covers(&item.clip, &item.shape) { *seen } else { stretched(&clip, pose.scale, place).intersect(seen) };
+                            }
                             s.frame.items.push(Item {
-                                clip: item.clip,
+                                clip,
                                 shape,
                                 curve: item.curve,
                             });
@@ -254,15 +281,36 @@ impl Groups {
     }
 }
 
-fn rescale(shape: &mut Shape, factor: f64, [cx, cy]: [f64; 2]) {
-    use gpui::{Bounds, Pixels, px};
-    let place = |value: f32, anchor: f64| (anchor + (f64::from(value) - anchor) * factor) as f32;
-    let scaled = |bounds: &mut Bounds<Pixels>| {
-        bounds.origin.x = px(place(bounds.origin.x.into(), cx));
-        bounds.origin.y = px(place(bounds.origin.y.into(), cy));
-        bounds.size.width *= factor as f32;
-        bounds.size.height *= factor as f32;
-    };
+fn rescale(shape: &mut Shape, factor: f64, center: [f64; 2]) {
+    stretch(shape, factor, |value, axis| {
+        (center[axis] + (f64::from(value) - center[axis]) * factor) as f32
+    });
+}
+
+fn covers(clip: &gpui::Bounds<gpui::Pixels>, shape: &Shape) -> bool {
+    match shape {
+        Shape::Quad(bounds, ..) => clip.intersect(bounds) == *bounds,
+        Shape::Image(image) => clip.intersect(&image.bounds) == image.bounds,
+        _ => false,
+    }
+}
+
+fn stretched(
+    bounds: &gpui::Bounds<gpui::Pixels>,
+    factor: f64,
+    place: impl Fn(f32, usize) -> f32,
+) -> gpui::Bounds<gpui::Pixels> {
+    let mut bounds = *bounds;
+    bounds.origin.x = gpui::px(place(bounds.origin.x.into(), 0));
+    bounds.origin.y = gpui::px(place(bounds.origin.y.into(), 1));
+    bounds.size.width *= factor as f32;
+    bounds.size.height *= factor as f32;
+    bounds
+}
+
+fn stretch(shape: &mut Shape, factor: f64, place: impl Fn(f32, usize) -> f32) {
+    use gpui::{Bounds, Pixels};
+    let scaled = |bounds: &mut Bounds<Pixels>| *bounds = stretched(bounds, factor, &place);
     match shape {
         Shape::Quad(bounds, radii, _, edges, _) => {
             scaled(bounds);
@@ -274,9 +322,10 @@ fn rescale(shape: &mut Shape, factor: f64, [cx, cy]: [f64; 2]) {
             scaled(&mut image.image);
             image.radii *= factor as f32;
         }
+        Shape::Shadow(bounds, ..) => scaled(bounds),
         Shape::Text(_, _, x, baseline, scale, _, _, _) => {
-            *x = place(*x, cx);
-            *baseline = place(*baseline, cy);
+            *x = place(*x, 0);
+            *baseline = place(*baseline, 1);
             *scale = (f64::from(*scale) * factor) as f32;
         }
         _ => {}
