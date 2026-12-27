@@ -128,7 +128,7 @@ impl<'a> Reader<'a> {
 fn inputs<T>(
     nodes: &[Node<'_>],
     level: usize,
-    previous: &[Input<'_>],
+    previous: Vec<Input<'_>>,
     work: &mut impl FnMut(&[Input<'_>]) -> Result<T>,
 ) -> Result<T> {
     let mut lists = Vec::new();
@@ -146,7 +146,7 @@ fn inputs<T>(
             _ => {}
         }
     }
-    let mut current = previous.to_vec();
+    let mut current = previous;
     let mut lists = lists.iter();
     let mut records = records.iter();
     for (i, node) in nodes
@@ -162,7 +162,7 @@ fn inputs<T>(
         };
     }
     if nodes.iter().any(|n| n.level > level) {
-        inputs(nodes, level + 1, &current, work)
+        inputs(nodes, level + 1, current, work)
     } else {
         work(&current)
     }
@@ -281,7 +281,7 @@ pub fn give<'a>(
     let state = r.parse(0)?;
     let blank = vec![Input::Null; r.nodes.len()];
     let err = |e| format!("{e:?}");
-    inputs(&r.nodes, 0, &blank, &mut |items| {
+    inputs(&r.nodes, 0, blank, &mut |items| {
         let fields = r.record(state)?;
         if opens || session.is_none() {
             let doc = decode(bytes, DecodeProfile::Bundled).map_err(|e| e.to_string())?;
@@ -320,7 +320,7 @@ pub fn with_state(
     inputs(
         &r.nodes[..count],
         0,
-        &vec![Input::Null; count],
+        vec![Input::Null; count],
         &mut |items| run(&slots(&doc, r.record(arg)?, items)?),
     )
 }
@@ -364,7 +364,7 @@ fn run_step<'a>(
     inputs(
         &r.nodes[..input_count],
         0,
-        &vec![Input::Null; input_count],
+        vec![Input::Null; input_count],
         &mut |items| {
             let err = |e| format!("{op}: {e:?}");
             if op == "open" {

@@ -40,7 +40,7 @@ pub(super) fn run(bytes: &[u8], header: &[u8], facts: &Resources) -> Result<()> 
     let (count, viewport, dark) = inputs(
         &meta.nodes,
         0,
-        &vec![Input::Null; meta.nodes.len()],
+        vec![Input::Null; meta.nodes.len()],
         &mut |items| {
             let Input::List(
                 [
@@ -102,7 +102,7 @@ pub(super) fn run(bytes: &[u8], header: &[u8], facts: &Resources) -> Result<()> 
         let op = reader.text(name)?;
         let arg = reader.parse(0)?;
         let nodes = &reader.nodes;
-        inputs(nodes, 0, &vec![Input::Null; nodes.len()], &mut |items| {
+        inputs(nodes, 0, vec![Input::Null; nodes.len()], &mut |items| {
             let start = Instant::now();
             let label = match op {
                 "set" => {

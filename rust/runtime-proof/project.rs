@@ -708,7 +708,7 @@ impl Report {
             return Err("missing calls".into());
         };
         let nodes = &reader.nodes;
-        inputs(nodes, 0, &vec![Input::Null; nodes.len()], &mut |items| {
+        inputs(nodes, 0, vec![Input::Null; nodes.len()], &mut |items| {
             let Input::List(
                 [
                     Input::Int(n),
