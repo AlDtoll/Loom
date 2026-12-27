@@ -515,7 +515,9 @@ final class LoomRustPage {
         isWorking = true
         defer { isWorking = false }
         let opened = page != nil, start = CACurrentMediaTime()
+        TextRasterizer.shared.beginSync()
         LoomMacDisplay.performFrame { self.present() }
+        TextRasterizer.shared.endSync()
         let spent = (CACurrentMediaTime() - start) * 1000
         LoomRustTimes.spent += spent
         if isLive { LoomRustTimes.note(view.runtime.document, opened ? reason : .open, swift: swift, rust: spent) }
