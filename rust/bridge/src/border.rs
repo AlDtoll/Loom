@@ -1399,6 +1399,35 @@ extern "C" fn loom_picture_layer_image(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_fill(
+    id: u64,
+    transform: crate::picture_layer::Transform,
+    outer: crate::picture_layer::Corners,
+    hole: bool,
+    inner: crate::picture_layer::Corners,
+    color: crate::picture_layer::Pixel,
+) -> bool {
+    guard(false, || {
+        crate::picture_layer::fill(id, transform, outer, hole, inner, color)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_picture_layer_image_color(
+    id: u64,
+    bitmap: u64,
+    frame: crate::picture_layer::Rect,
+    transform: crate::picture_layer::Transform,
+    flags: u32,
+    tint: crate::picture_layer::Pixel,
+    clip: crate::picture_layer::Corners,
+) -> bool {
+    guard(false, || {
+        crate::picture_layer::image_color(id, bitmap, frame, transform, flags, tint, clip)
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_picture_layer_corners(
     id: u64,
     transform: crate::picture_layer::Transform,

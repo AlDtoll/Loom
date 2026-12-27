@@ -132,3 +132,28 @@ fn transformed_masked_layers_match_swift_at_one_and_two_x() {
     assert_eq!(output.len(), reference.len());
     assert_eq!(output.iter().zip(reference).position(|(a, b)| a != b), None);
 }
+
+#[test]
+fn border_holes_and_crossfades_share_the_absolute_layer_origin() {
+    let bounds = frame(3., 2., 3., 1.);
+    let round = |frame| CornerClip {
+        frame,
+        radius: 0.,
+        corners: [true; 4],
+    };
+    let mut layer = PictureLayer::covering(bounds).unwrap();
+    let mut old = layer.empty();
+    layer
+        .fill_round(
+            round(bounds),
+            Some(round(frame(4., 2., 1., 1.))),
+            Affine::IDENTITY,
+            [0.5, 0., 0., 1.],
+        )
+        .unwrap();
+    assert_eq!(layer.bgra(), [128, 0, 0, 255, 0, 0, 0, 0, 128, 0, 0, 255]);
+    old.fill_round(round(bounds), None, Affine::IDENTITY, [0., 0., 1., 1.])
+        .unwrap();
+    layer.cross(&old, 0.).unwrap();
+    assert_eq!(layer.bgra(), old.bgra());
+}

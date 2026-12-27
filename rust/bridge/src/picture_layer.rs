@@ -90,6 +90,41 @@ fn change(id: u64, work: impl FnOnce(&mut Vec<PictureLayer>) -> Option<()>) -> b
     })
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Pixel {
+    pub blue: f32,
+    pub green: f32,
+    pub red: f32,
+    pub alpha: f32,
+}
+impl Pixel {
+    fn channels(self) -> [f32; 4] {
+        [self.blue, self.green, self.red, self.alpha]
+    }
+}
+
+pub(crate) fn fill(
+    id: u64,
+    transform: Transform,
+    outer: Corners,
+    hole: bool,
+    inner: Corners,
+    color: Pixel,
+) -> bool {
+    change(id, |stack| {
+        stack
+            .last_mut()?
+            .fill_round(
+                outer.clip()?,
+                if hole { Some(inner.clip()?) } else { None },
+                transform.into(),
+                color.channels(),
+            )
+            .ok()
+    })
+}
+
 pub(crate) fn image(
     id: u64,
     bitmap: u64,
@@ -99,6 +134,32 @@ pub(crate) fn image(
     tint: u32,
     clip: Corners,
 ) -> bool {
+    let [r, g, b, a] = tint.to_be_bytes().map(|v| f32::from(v) / 255.);
+    image_color(
+        id,
+        bitmap,
+        frame,
+        transform,
+        flags,
+        Pixel {
+            blue: b * a,
+            green: g * a,
+            red: r * a,
+            alpha: a,
+        },
+        clip,
+    )
+}
+
+pub(crate) fn image_color(
+    id: u64,
+    bitmap: u64,
+    frame: Rect,
+    transform: Transform,
+    flags: u32,
+    tint: Pixel,
+    clip: Corners,
+) -> bool {
     change(id, |stack| {
         if flags & !7 != 0 {
             return None;
@@ -106,12 +167,12 @@ pub(crate) fn image(
         let image = find::<PictureBitmap>(bitmap)?;
         stack
             .last_mut()?
-            .draw_image(
+            .draw_tinted(
                 &image,
                 frame.into(),
                 transform.into(),
                 flags & 1 != 0,
-                (flags & 2 != 0).then_some(tint),
+                (flags & 2 != 0).then(|| tint.channels()),
                 if flags & 4 != 0 {
                     Some(clip.clip()?)
                 } else {
@@ -145,6 +206,7 @@ pub(crate) fn group(id: u64, operation: u32, opacity: f32) -> bool {
             match operation {
                 1 => parent.composite(top, opacity).ok()?,
                 2 => parent.keep_alpha(top).ok()?,
+                3 => parent.cross(top, opacity).ok()?,
                 _ => return None,
             }
             stack.pop();

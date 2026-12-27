@@ -13,10 +13,13 @@ typedef struct { double x, y, width, height; } LoomPictureRect;
 typedef struct { double a, b, c, d, tx, ty; } LoomPictureTransform;
 typedef struct { LoomPictureRect frame; double radius; uint32_t bits; } LoomPictureCorners;
 enum { LOOM_PICTURE_NEAREST = 1, LOOM_PICTURE_TINT = 2, LOOM_PICTURE_CLIP = 4 };
-enum { LOOM_PICTURE_PUSH, LOOM_PICTURE_OVER, LOOM_PICTURE_KEEP_ALPHA };
+typedef struct { float blue, green, red, alpha; } LoomPicturePixel;
+enum { LOOM_PICTURE_PUSH, LOOM_PICTURE_OVER, LOOM_PICTURE_KEEP_ALPHA, LOOM_PICTURE_CROSS };
 
 LoomBridgeAnswer loom_picture_layer_open(LoomPictureRect frame);
 bool loom_picture_layer_image(uint64_t layer, uint64_t image, LoomPictureRect frame, LoomPictureTransform transform, uint32_t flags, uint32_t tint_rgba, LoomPictureCorners clip);
+bool loom_picture_layer_image_color(uint64_t layer, uint64_t image, LoomPictureRect frame, LoomPictureTransform transform, uint32_t flags, LoomPicturePixel premultiplied_tint, LoomPictureCorners clip);
+bool loom_picture_layer_fill(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners outer, bool has_hole, LoomPictureCorners inner, LoomPicturePixel premultiplied_color);
 bool loom_picture_layer_corners(uint64_t layer, LoomPictureTransform transform, LoomPictureCorners clip);
 bool loom_picture_layer_group(uint64_t layer, uint32_t operation, float opacity);
 LoomBridgeAnswer loom_picture_layer_bitmap(uint64_t layer);
