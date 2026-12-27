@@ -83,6 +83,8 @@ pub struct Command {
 pub struct Scene {
     pub commands: Vec<Command>,
     pub masks: Vec<MaskOperand>,
+    pub mask_bands: Vec<(u32, super::MaskBand)>,
+    moving_masks: Vec<u32>,
     pub filters: Vec<super::Morphology>,
     pub matrices: Vec<loom_motion::transforms::Matrix>,
     pub paths: Vec<Arc<str>>,
@@ -108,6 +110,18 @@ impl Scene {
         !self.overflow
     }
 
+    pub fn sample_masks(&mut self, time: f64) -> &[(u32, super::MaskBand)] {
+        self.mask_bands.clear();
+        for &group in &self.moving_masks {
+            if let Some(Command { step: Step::Group { effect: Effect::Mask { operand, bounds, .. }, .. }, .. }) = self.commands.get(group as usize)
+                && let Some(band) = self.masks.get(*operand as usize).and_then(|m| m.at(bounds.width, time))
+            {
+                self.mask_bands.push((group, band));
+            }
+        }
+        &self.mask_bands
+    }
+
     pub fn set_reduced_transparency(&mut self, reduced: bool) {
         if self.reduced_transparency != reduced {
             self.reduced_transparency = reduced;
@@ -120,6 +134,8 @@ impl Scene {
         self.paths.clear();
         self.glass.clear();
         self.masks.clear();
+        self.mask_bands.clear();
+        self.moving_masks.clear();
         self.filters.clear();
         self.matrices.clear();
         self.gradients.clear();
@@ -306,6 +322,9 @@ impl PageLayout {
             let scope = Scope { clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
+        }
+        if let Some(stage) = stage && !into.sample_masks(stage.time).is_empty() {
+            into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
         into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });
         into.drawn = now;
@@ -504,6 +523,7 @@ impl Traversal<'_> {
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
         let first = pen.into.commands.len();
         let first_glass = pen.into.glass.len();
+        let first_band = pen.into.moving_masks.len();
         let mut is_flat = false;
         let turn = shown.map(|shown| shown.turn).filter(|&turn| turn != Turn::STILL);
         let pose = match shown {
@@ -606,13 +626,18 @@ impl Traversal<'_> {
         if seen {
             self.edge(e, kind, &paint, effects, shell, shown.map(|shown| shown.edge.color), &mut pen);
         }
-        if let Some((group, owner)) = stencil {
-            self.show_stencil(group, owner, mask_scope, grid, pen.into);
+        if let Some((group, MaskKind::Content)) = stencil {
+            self.show_stencil(group, e, mask_scope, grid, pen.into);
         }
         pen.close(above);
         if is_flat {
             pen.into.commands.truncate(first);
             pen.into.glass.truncate(first_glass);
+            pen.into.moving_masks.truncate(first_band);
+        } else if !empty(crossing(frame, clip)) && let Some((group, MaskKind::Sweep | MaskKind::Shimmer)) = stencil
+            && matches!(pen.into.commands.get(group as usize).map(|c| c.step), Some(Step::Group { effect: Effect::Mask { .. }, .. }))
+        {
+            pen.into.moving_masks.push(group);
         }
     }
 
@@ -689,7 +714,7 @@ impl PageLayout {
         shell: Shell,
         entrance: Option<loom_motion::element_transition::Pose>,
         pen: &mut Pen<'_>,
-    ) -> Option<(u32, u32)> {
+    ) -> Option<(u32, MaskKind)> {
         if let Some(mixing) = effects.and_then(|effects| effects.mixing) {
             pen.open(Effect::Mix(mixing));
         }
@@ -716,8 +741,12 @@ impl PageLayout {
         let group = pen.into.commands.len() as u32;
         let operand = pen.into.masks.len() as u32;
         pen.into.masks.push(mask_operand.clone());
-        pen.open(Effect::Mask { kind, bounds: shell.frame, stencil: u32::MAX, operand });
-        (kind == MaskKind::Content).then_some((group,e))
+        let mut bounds = shell.frame;
+        if kind == MaskKind::Shimmer && self.layout.tree.n(e).kind == Kind::Text {
+            bounds = Frame {x: bounds.x - 2., y: bounds.y - 3., width: bounds.width + 4., height: bounds.height + 6.};
+        }
+        pen.open(Effect::Mask { kind, bounds, stencil: u32::MAX, operand });
+        Some((group, kind))
     }
 
     fn surface(

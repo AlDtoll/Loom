@@ -413,3 +413,30 @@ fn alpha_filters_apply_signed_morphology_and_threshold_before_tint() {
         assert_eq!(scene.filters[0].threshold,Some([255.,-127.]));
     }
 }
+
+#[test]
+fn visible_sweeps_follow_frame_time_and_stop_requesting_frames_after_removal() {
+    use loom_runtime::display::Stage;
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    page.set(3, Input::Text("thinking"));
+    let mut scene = Scene::default();
+    let render = |page: &mut Page<'_>, time, scene: &mut Scene| page.layout.scene_at(Stage::at(time),VIEWPORT,Grid::default(),scene);
+    assert!(render(&mut page,0.,&mut scene));
+    let [(group,start)] = scene.mask_bands[..] else {panic!("one moving mask")};
+    assert!(matches!(scene.commands[group as usize].step,Step::Group{effect:Effect::Mask{kind:MaskKind::Sweep,..},..}));
+    assert_eq!(scene.wake,Some(1./60.));
+    let mut display = loom_runtime::display::Display::default();
+    page.layout.display(VIEWPORT, Grid::default(), &mut display);
+    let mut snapshot_scene = Scene::default();
+    assert!(page.layout.display_scene(&display, &mut snapshot_scene));
+    assert_eq!(snapshot_scene.sample_masks(0.), &[(group, start)]);
+    assert!(!render(&mut page,0.,&mut scene));
+    assert!(render(&mut page,0.5,&mut scene));
+    assert!(scene.mask_bands[0].1.center>start.center);
+    page.set(3,Input::Text("circle"));
+    assert!(render(&mut page,1.,&mut scene));
+    assert!(scene.mask_bands.is_empty());
+    assert_eq!(scene.wake,None);
+    assert!(!render(&mut page,2.,&mut scene));
+}
