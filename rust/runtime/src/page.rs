@@ -129,6 +129,14 @@ impl MediaTime {
     }
 }
 
+#[derive(Default)]
+struct OpenConfig {
+    scene_only: bool,
+    native_loops: bool,
+    host_insets: Option<[f64; 2]>,
+    wallpaper: Option<(crate::display::HostWallpaper, i64)>,
+}
+
 impl<'doc> Page<'doc> {
     pub fn open_bytes(
         bytes: &'doc [u8],
@@ -186,7 +194,7 @@ impl<'doc> Page<'doc> {
             bindings,
             environment,
             surface,
-            false,
+            OpenConfig::default(),
             host,
         )
     }
@@ -207,7 +215,39 @@ impl<'doc> Page<'doc> {
             bindings,
             environment,
             surface,
-            true,
+            OpenConfig {
+                scene_only: true,
+                ..OpenConfig::default()
+            },
+            host,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_hosted_with_environment(
+        bytes: &[u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
+        environment: crate::environment::Environment<'doc>,
+        surface: Surface,
+        host_insets: Option<[f64; 2]>,
+        wallpaper: (crate::display::HostWallpaper, i64),
+        host: &mut (impl TextHost + AccessHost),
+    ) -> std::result::Result<Self, OpenError> {
+        Self::open_owned_configured(
+            bytes,
+            trust,
+            initial,
+            bindings,
+            environment,
+            surface,
+            OpenConfig {
+                scene_only: true,
+                native_loops: true,
+                host_insets,
+                wallpaper: Some(wallpaper),
+            },
             host,
         )
     }
@@ -220,7 +260,7 @@ impl<'doc> Page<'doc> {
         bindings: &[crate::host::NamedBinding<'_, 'doc>],
         environment: crate::environment::Environment<'doc>,
         surface: Surface,
-        scene_only: bool,
+        config: OpenConfig,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
         use crate::document::shared;
@@ -245,7 +285,7 @@ impl<'doc> Page<'doc> {
                     environment,
                 )?
             };
-            Self::open_configured(session, surface, scene_only, host).map_err(OpenError::Runtime)
+            Self::open_configured(session, surface, config, host).map_err(OpenError::Runtime)
         }))
         .unwrap_or(Err(OpenError::Runtime(Error::PageFault)))
     }
@@ -255,31 +295,44 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Self> {
-        Self::open_configured(session, surface, false, host)
+        Self::open_configured(session, surface, OpenConfig::default(), host)
     }
 
     fn open_configured(
         session: Session<'doc>,
         surface: Surface,
-        scene_only: bool,
+        config: OpenConfig,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Self> {
         surface.validate()?;
+        if config.host_insets.is_some_and(|all| all.iter().any(|n| !(0.0..=1e7).contains(n))) {
+            return Err(Error::InvalidReference);
+        }
         let mut display = Display::default();
-        display.scene_only = scene_only;
+        display.scene_only = config.scene_only;
         display.skip_field_labels = !session.document().tree.nodes.iter().any(|node| {
             matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
         });
         let document = session.document();
         let reads_media = document.functions.iter().any(|&id| document.constants.string(id) == Some("time.media"))
             || document.constants.has_string("since");
+        let mut layout = PageLayout::default();
+        if config.native_loops {
+            layout.set_native_loops(true);
+        }
+        if config.host_insets.is_some() {
+            layout.set_host_insets(config.host_insets);
+        }
+        if let Some((backdrop, phase)) = config.wallpaper {
+            layout.set_wallpaper(backdrop, phase);
+        }
         let mut page = Self {
             media: reads_media.then(MediaTime::default),
             interaction: None,
             pager_turns: Vec::new(),
             slides: Default::default(),
             session,
-            layout: PageLayout::default(),
+            layout,
             display,
             access: Vec::new(),
             surface,

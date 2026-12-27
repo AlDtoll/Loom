@@ -868,7 +868,7 @@ impl PageLayout {
     }
 
     pub fn set_wallpaper(&mut self, wallpaper: HostWallpaper, phase: i64) {
-        if self.wallpaper != (wallpaper.clone(), phase) {
+        if self.wallpaper.0 != wallpaper || self.wallpaper.1 != phase {
             self.wallpaper = (wallpaper, phase);
             self.worn += 1;
         }
