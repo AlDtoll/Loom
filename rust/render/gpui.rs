@@ -20,6 +20,10 @@ mod runtime_batch;
 
 use loom_render::clip::RoundedRect;
 
+#[path = "desktop_page.rs"]
+mod desktop_page;
+pub(crate) use desktop_page::DesktopPage;
+
 #[path = "cut.rs"]
 mod cut;
 
