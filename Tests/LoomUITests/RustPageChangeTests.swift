@@ -68,11 +68,29 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertEqual(rustView.rustPage?.isLive, true)
             for target in [15, 150, 260, 42] {
                 let id = "m\(target)"
-                XCTAssertTrue(swiftView.reveal(id: id, animated: false, flash: false)); XCTAssertTrue(rustView.reveal(id: id, animated: false, flash: false)); flush(rustView)
+                LoomRustPage.isOn = false; XCTAssertTrue(swiftView.reveal(id: id, animated: false, flash: false))
+                LoomRustPage.isOn = true; XCTAssertTrue(rustView.reveal(id: id, animated: false, flash: false)); flush(rustView)
                 XCTAssertEqual(rustView.rect(of: try XCTUnwrap(rustView.element(id: id))).minY, swiftView.rect(of: try XCTUnwrap(swiftView.element(id: id))).minY, accuracy: 2.0, "target \(id) Y mismatch")
                 let rustFirst = try XCTUnwrap(rustView.rustPage?.firstVisibleRow())
                 XCTAssertEqual(rustFirst.place, swiftView.rect(of: try XCTUnwrap(swiftView.element(id: "m\(rustFirst.index + 1)"))).minY, accuracy: 2.0, "first visible row mismatch after reveal(\(id))")
             }
+        }
+    }
+
+    func testDeferredInitialLazySkipsStickyScanUntilWake() throws {
+        try withRustUI {
+            let src = "state rows = []\nScrollView(anchor: .bottom) { List(spacing: 4) { for item, i in rows key item.id { if i == 0 || item.day != rows[i - 1].day { Text(item.day).sticky() }; Text(item.body).padding(8).fillWidth().id(\"s\\(item.id)\") } } }"
+            let items = Value.list((0 ..< 120).map { .record(["id": .int($0), "day": .string("Day \($0 / 10)"), "body": .string("msg \($0)")]) })
+            let (view, window) = try makeHostedView(src, state: ["rows": items], size: CGSize(width: 300, height: 240))
+            defer { window.close() }
+            let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
+            XCTAssertEqual(view.rustPage?.isLive, true); XCTAssertEqual(list.rowCount, 0); XCTAssertNil(list.stickyRows)
+            _ = view.runtime.applyListOps("rows", [.patch(key: .int(110), fields: ["body": .string("edited 110")], at: 110)])
+            view.updateNow(); flush(view)
+            XCTAssertEqual(list.rowCount, 0); XCTAssertNil(list.stickyRows)
+            XCTAssertTrue(view.reveal(id: "s45", animated: false, flash: false)); flush(view)
+            XCTAssertEqual(list.rowCount, 120); XCTAssertEqual(list.stickyRows?.count, 12)
+            XCTAssertEqual(try XCTUnwrap(view.element(id: "s45")).frame.height > 0, true)
         }
     }
 

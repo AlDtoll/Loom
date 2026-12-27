@@ -880,8 +880,6 @@ final class LoomRustPage {
         elements = known
         var seen: [Int32: Int] = [:], result: [Value] = []
         let deferred = view.rustDeferredLayout
-        if adoptOffset { LoomLayerTransaction.begin(animated: false) }
-        defer { if adoptOffset { LoomLayerTransaction.commit() } }
         for scroll in scrolls {
             let index = seen[scroll.node, default: 0]
             seen[scroll.node] = index + 1
@@ -889,7 +887,6 @@ final class LoomRustPage {
             let element = same[index]
             if adoptOffset {
                 element.adoptRustScroll(content: scroll.content, size: scroll.size, offset: scroll.offset)
-                (element.renderObject as? ScrollLayer)?.apply(offset: element.scrollOffset, contentSize: element.contentSize)
                 places.append(Place(element: element, rows: nil, instance: scroll.instance, offset: scroll.offset, row: scroll.row, count: 0))
             } else {
                 let lists = deferred ? [] : (scroll.row.map { row in view.runtime.lazyForEaches.filter { $0.node == row.node && $0.verticalListPlace?.scroll === element } } ?? [])
@@ -1154,6 +1151,7 @@ final class LoomRustPage {
         var moved: (instance: Int, distance: CGFloat)?
         let deferred = view.rustDeferredLayout
         for place in places {
+            if !deferred, place.row != nil, place.rows == nil { return false }
             guard let distance = place.distance(deferred: deferred) else { return false }
             guard abs(distance) > 0.01 else { continue }
             guard moved == nil, place.element?.kind == .scroll else { return false }
@@ -1192,7 +1190,7 @@ final class LoomRustPage {
     }
 
     private func settleScrolls(_ elements: inout [Int32: [Element]]?) -> Bool {
-        for _ in 0 ..< 3 {
+        for _ in 0 ..< 10 {
             guard let scrolls = distances(&elements) else { return false }
             if scrolls.isEmpty { return true }
             guard step([], scrolls) else { return false }
