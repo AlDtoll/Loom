@@ -3301,3 +3301,47 @@ Segments(titles: ["Posts", ["id": "gifts", "title": "Gifts", "icons": icons]], s
         assert_eq!((asked, snapshot.moves_on), (names.iter().map(|&name| name.to_owned()).collect(), moves), "{now}");
     }
 }
+
+#[test]
+fn hit_testing_through_pointer_tilt_reaches_projected_button() {
+    use loom_runtime::{
+        controls::{Point, actions::Tap, batch::{Input, TimedInput}},
+        page::{Page, Surface},
+    };
+    let source = r##"
+state taps = 0
+HStack(spacing: 0) {
+    Spacer()
+    Button("Tap") { taps = taps + 1 }.frame(width: 20, height: 20)
+}.frame(width: 100, height: 20).pointerTransform(yaw: 15, perspective: 200, roll: 0.7)
+"##;
+    let bytes = compiled(source);
+    let surface = Surface {
+        viewport: Size { width: 100., height: 20. },
+        now: 0.,
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let _ = page.snapshot().unwrap();
+    let tap_at = |page: &mut Page, x: f64, y: f64| {
+        let point = Point { x, y };
+        let inputs = [
+            TimedInput { time: 0.01, event: Input::Press { point } },
+            TimedInput {
+                time: 0.02,
+                event: Input::Release { point, window_local: None, cancelled: false },
+            },
+        ];
+        page.step_inputs(&[], &inputs, surface, &mut Room, |_, local, _| Tap {
+            local: local.unwrap_or_default(),
+            window: point,
+            modifiers: 0,
+        })
+            .unwrap()
+            .1
+            .to_vec()
+    };
+    assert!(tap_at(&mut page, 95., 10.).is_empty());
+    let changes = tap_at(&mut page, 75., 10.);
+    assert!(!changes.is_empty(), "expected projected tap at x=75 to hit tilted button");
+}
