@@ -595,6 +595,7 @@ final class LoomRustPage {
         display.wallpaperImage = { [weak view] _, use in if case let .pattern(image, _, _, _, _)? = view?.renderer.theme.currentWallpaper.mode { use(image) } }
         display.shaderSource = { ($0.sublayers?.first as? LoomLayer)?.shader?.source }
         display.resourceContent = { [weak self] kind, identity, instance, frame in self?.resource(kind, identity, instance, frame) }
+        display.bindDeferredPaint = { TextRasterizer.shared.bindDeferred($0, to: $1) }
         LoomRustPage.pages[host] = Unowned(page: self)
         root.show = { [weak self] in self?.flushPendingSync() }
     }
@@ -670,15 +671,11 @@ final class LoomRustPage {
             let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: Insets(), align: s.textAlign, space: LoomRasterSpace.sRGB)
             let gravity = TextRasterizer.Plan.gravity(plan.mode)
             if let cached = TextRasterizer.shared.hit(plan.key, box: box) { return LoomMacPaintImage(cached, scale, gravity, false, ImageLayer.fullCenter, true) }
-            return LoomMacPaint { layer in
-                if layer.contentsScale != scale { layer.contentsScale = scale }
-                if layer.contentsGravity != gravity { layer.contentsGravity = gravity }
-                if layer.masksToBounds { layer.masksToBounds = false }
-                if layer.contentsCenter != ImageLayer.fullCenter { layer.contentsCenter = ImageLayer.fullCenter }
-                TextRasterizer.shared.draw(plan, box: box, color: color, scale: scale, async: false, store: !TextLayer.storable(box)) {
-                    if case let .image(image) = $0 { layer.contents = image } else { layer.contents = nil }
-                }
-            }
+            let store = !TextLayer.storable(box)
+            if let job = TextRasterizer.shared.deferDirect(plan, box: box, color: color, scale: scale, store: store) { return LoomMacPaintDeferred(job, scale, gravity) }
+            let image = TextRasterizer.raster(plan, box: box, color: color, scale: scale)
+            if store, let image { TextRasterizer.shared.store(plan.key, image, box: box) }
+            return LoomMacPaintImage(image, scale, gravity, false, ImageLayer.fullCenter, true)
         }
         guard kind == .picture, s.isPlainLeaf else { return nil }
         let img = s.leafImage
