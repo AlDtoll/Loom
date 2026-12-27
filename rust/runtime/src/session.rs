@@ -37,6 +37,7 @@ use crate::host::{Effect, Hosts, Kind, Subscription};
 use crate::model::*;
 use crate::values::{Arena, Error, Result, Values};
 use crate::vm::{Budget, Machine};
+use std::sync::Arc;
 use updates::Write;
 
 #[derive(Clone, Copy, Debug)]
@@ -387,7 +388,7 @@ pub struct Session<'a> {
     projecting: bool,
     environment_revision: u64,
     slot_revisions: Vec<u64>,
-    document: Document<'a>,
+    document: Arc<Document<'a>>,
     hosts: Hosts<'a>,
     live_sources: bool,
     source_floor: u64,
@@ -1087,7 +1088,7 @@ impl<'a> Session<'a> {
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
     ) -> Result<Self> {
-        Self::create(document, trust, initial, &[], false, None)
+        Self::create(document.into(), trust, initial, &[], false, None)
     }
 
     pub fn open_with_host(
@@ -1096,18 +1097,18 @@ impl<'a> Session<'a> {
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
     ) -> Result<Self> {
-        Self::create(document, trust, initial, bindings, true, None)
+        Self::create(document.into(), trust, initial, bindings, true, None)
     }
 
     pub fn open_with_environment(
-        document: Document<'a>,
+        document: impl Into<Arc<Document<'a>>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
         environment: Environment<'a>,
     ) -> Result<Self> {
         Self::create(
-            document,
+            document.into(),
             trust,
             initial,
             bindings,
@@ -1127,7 +1128,7 @@ impl<'a> Session<'a> {
     }
 
     fn create(
-        document: Document<'a>,
+        document: Arc<Document<'a>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
@@ -1148,7 +1149,7 @@ impl<'a> Session<'a> {
     }
 
     fn start(
-        document: Document<'a>,
+        document: Arc<Document<'a>>,
         trust: Trust,
         initial: &[(SlotId, Input<'_>)],
         bindings: &[crate::host::NamedBinding<'_, 'a>],
