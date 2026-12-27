@@ -23,6 +23,7 @@ pub struct Shader {
     fills: bool,
     still: bool,
     pub is_partial: bool,
+    blurs: Vec<super::FillBlur>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +32,7 @@ pub struct SceneShader {
     pub arguments: ShaderArguments,
     pub seconds: f32,
     pub moving: bool,
+    pub blurs: Vec<super::FillBlur>,
 }
 
 #[derive(Default)]
@@ -102,6 +104,7 @@ impl Shader {
             animated: truthy("animated")? && !(fills && name == "gradient"),
             fills,
             still: truthy("still")?,
+            blurs: super::fill_blur::trailing(fields)?,
             is_partial,
         }))
     }
@@ -117,7 +120,7 @@ impl Shader {
             pen.again(FRAME);
         }
         let seconds = if self.still && !self.animated { 0.0 } else { (elapsed % LOOP) as f32 };
-        pen.shader(SceneShader { name: self.name.clone(), arguments: self.arguments, seconds, moving: now.is_some() })
+        pen.shader(SceneShader { name: self.name.clone(), arguments: self.arguments, seconds, moving: now.is_some(), blurs: self.blurs.clone() })
     }
 
     pub(super) fn fill(&self, id: InstanceId, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {

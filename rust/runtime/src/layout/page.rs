@@ -322,6 +322,7 @@ fn insets(values: Values<'_>, value: Value) -> Result<[f64; 2]> {
 }
 
 fn describe(
+    index: usize,
     session: &Session<'_>,
     theme: &mut Theme,
     const_inks: &mut Vec<[Ink; 2]>,
@@ -342,6 +343,7 @@ fn describe(
     let mut edges = [0.0; 2];
     let mut legend = None;
     let mut loading_chart = None;
+    let mut pointer_color = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
     let mut has_effects = matches!(kind, Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::Segments);
@@ -366,6 +368,7 @@ fn describe(
             paint.apply(prop.key, v);
         }
         match prop.key {
+            250 => pointer_color = crate::display::pointer_color::resting(session, index, prop.value, theme)?,
             227 if matches!(kind, Kind::SearchField | Kind::TokenField) => {
                 style.set_flag(flag::BARE_SEARCH, v.truthy());
                 style_touched = true;
@@ -446,6 +449,7 @@ fn describe(
     } else {
         None
     };
+    if pointer_color.is_some() { effects.get_or_insert_default().pointer_color = pointer_color; }
     if loading_chart.is_some() {
         effects.get_or_insert_default().loading_chart = loading_chart;
     }
@@ -1077,7 +1081,7 @@ impl PageLayout {
             .ok_or(Error::InvalidReference)?;
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
-        let next = describe(session, &mut self.theme, &mut self.const_inks, kind, props, &self.limits)?;
+        let next = describe(index, session, &mut self.theme, &mut self.const_inks, kind, props, &self.limits)?;
         let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         self.matching.name(e, id);

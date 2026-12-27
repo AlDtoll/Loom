@@ -206,6 +206,7 @@ pub struct Effects {
     pub replicas: Option<Replicas>,
     pub morphology: Option<super::Morphology>,
     pub matrix: Option<std::sync::Arc<loom_motion::transforms::Matrix>>,
+    pub(crate) pointer_color: Option<Ink>,
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
     pub missing: u16,

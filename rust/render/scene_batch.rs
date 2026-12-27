@@ -1281,7 +1281,7 @@ impl Painter<'_> {
                 }
                 Ok(())
             }
-            Step::Shader { shell, .. } => self.document_fill(batch, canvas, command.instance, shell),
+            Step::Shader { shell, shader } => self.document_fill(batch, canvas, command.instance, shell, shader),
             Step::Pattern { .. } => Ok(()),
         }
     }

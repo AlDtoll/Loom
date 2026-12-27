@@ -1158,6 +1158,7 @@ impl PageLayout {
         pen: &mut Pen<'_>,
     ) {
         let theme = &self.theme;
+        if let Some(ink) = effects.and_then(|e| e.pointer_color) { pen.put(Step::Fill { shell, color: theme.rgba(ink) }); }
         if let Some(shadow) = effects.and_then(|effects| effects.shadow)
             && !shadow.follows_content
         {

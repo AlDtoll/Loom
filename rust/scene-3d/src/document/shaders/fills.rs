@@ -143,6 +143,7 @@ mod tests {
             arguments: Default::default(),
             seconds: 0.,
             moving: false,
+            blurs: Vec::new(),
         };
         let image = fills
             .draw(Machine::new(&program).unwrap(), &shader, [17., 1.], 1.)
