@@ -132,6 +132,28 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     )
 }
 
+fn wallpaper_axis(
+    size: [f64; 2],
+    direction: [f64; 2],
+    stops: &mut [[f64; 5]],
+) -> Option<([f64; 2], [f64; 2])> {
+    let [first, last] = stops else { return None };
+    let [x, y] = [size[0] * direction[0], size[1] * direction[1]];
+    let span = x.abs() + y.abs();
+    let norm = x * x + y * y;
+    if !(norm > 0. && last[0] > first[0]) {
+        return None;
+    }
+    let point = |at: f64| {
+        let offset = (at - 0.5) * span;
+        [0.5 + x * offset / norm, 0.5 + y * offset / norm]
+    };
+    let axis = (point(first[0]), point(last[0]));
+    first[0] = 0.;
+    last[0] = 1.;
+    Some(axis)
+}
+
 fn font_weight(name: &str, fallback: f64) -> f64 {
     match name {
         "regular" => 0.,
@@ -408,11 +430,16 @@ impl Presenter {
                         match source.shape {
                             GradientShape::Linear { angle } => {
                                 let (dy, dx) = (angle - 90.).to_radians().sin_cos();
-                                let half = (dx.abs() * w + dy.abs() * h) / 2.;
-                                let (x, y) = (half * dx / w, half * dy / h);
-                                Shape::Axial {
-                                    start: [0.5 - x, 0.5 - y],
-                                    end: [0.5 + x, 0.5 + y],
+                                if s.layout.has_wallpaper(cmd.element) {
+                                    let (start, end) = wallpaper_axis([w, h], [dx, dy], &mut node.stops)?;
+                                    Shape::Axial { start, end }
+                                } else {
+                                    let half = (dx.abs() * w + dy.abs() * h) / 2.;
+                                    let (x, y) = (half * dx / w, half * dy / h);
+                                    Shape::Axial {
+                                        start: [0.5 - x, 0.5 - y],
+                                        end: [0.5 + x, 0.5 + y],
+                                    }
                                 }
                             }
                             GradientShape::Radial {
@@ -1107,4 +1134,20 @@ fn mac_moving_mask_geometry_and_limits() {
     assert_eq!(style.moving_mask(bounds, &MaskOperand::Shimmer), Some(()));
     assert_eq!(style.radii, [0., 0.15, 0.3, 1.6]);
     assert_eq!(style.args, [-0.6, -0.3, 0., 1., 1.3, 1.6]);
+}
+
+#[test]
+fn wallpaper_axis_preserves_the_ramp_beyond_the_clip() {
+    let mut stops = [[-0.375, 1., 0., 0., 1.], [1.375, 0., 1., 0., 1.]];
+    assert_eq!(
+        wallpaper_axis([400., 700.], [1., 0.], &mut stops),
+        Some(([-0.375, 0.5], [1.375, 0.5]))
+    );
+    assert_eq!(stops, [[0., 1., 0., 0., 1.], [1., 0., 1., 0., 1.]]);
+    assert_eq!(
+        wallpaper_axis([400., 200.], [0.5, -1.], &mut stops),
+        Some(([0., 1.], [1., 0.]))
+    );
+    assert_eq!(wallpaper_axis([0.; 2], [1., 0.], &mut stops), None);
+    assert_eq!(wallpaper_axis([10.; 2], [1., 0.], &mut []), None);
 }
