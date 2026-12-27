@@ -244,6 +244,18 @@ impl Pen<'_> {
         self.into.rings.entry(id).or_default()
     }
 
+    fn path_glass(&mut self, path: u32, frame: Frame, even_odd: bool, glass: super::GlassStyle, theme: &super::Theme) {
+        let tint = glass.shown_tint(self.into.glass_tints);
+        let fill = super::glass_fill(theme, glass.dark, tint, glass.strength, self.into.reduced_transparency);
+        let stroke = glass.border.then_some(Stroke {
+            width: 0.5, color: if glass.dark { [1., 1., 1., 0.12] } else { [0., 0., 0., 0.06] },
+            dash: TableRange::default(), phase: 0., trim: None, cap: Cap::Butt, join: Join::Miter,
+        });
+        let start = self.into.commands.len() as u32;
+        self.put(Step::Path { path, frame, fits: true, fill: Some(fill), even_odd, stroke });
+        self.into.glass.push((TableRange { start, count: 1 }, glass));
+    }
+
     pub(super) fn store_path(&mut self, path: String) -> u32 {
         let index = self.into.paths.len() as u32;
         self.into.paths.push(path.into());
@@ -988,7 +1000,7 @@ impl PageLayout {
             });
             let index=pen.into.paths.len() as u32;
             pen.into.paths.push(path.clone());
-            pen.put(Step::Path {
+            let outline = Step::Path {
                 path:index,
                 frame: shell.frame,
                 fits: !effects.original_size,
@@ -998,7 +1010,14 @@ impl PageLayout {
                 },
                 even_odd: effects.even_odd,
                 stroke,
-            });
+            };
+            if let Some(glass) = effects.glass {
+                if glass.lens { pen.put(outline); }
+                pen.path_glass(index, shell.frame, effects.even_odd, glass, theme);
+                if !glass.lens { pen.put(outline); }
+            } else {
+                pen.put(outline);
+            }
             return;
         }
         if let Some(glass) = effects.and_then(|e| e.glass) {
