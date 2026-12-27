@@ -57,6 +57,7 @@ static BOOL beganFrame;
     NSMutableDictionary<NSNumber *,CALayer *> *_layers;
     NSMutableDictionary<NSNumber *,CALayer *> *_prepared;
     NSString *_fallbackReason;
+    NSMutableSet<NSString *> *_missingPictures;
 }
 
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates {
@@ -79,6 +80,7 @@ static BOOL beganFrame;
         _root = root;
         _layers = [NSMutableDictionary new];
         _prepared = [NSMutableDictionary new];
+        _missingPictures = [NSMutableSet new];
     }
     return self;
 }
@@ -88,6 +90,20 @@ static BOOL beganFrame;
 }
 
 - (NSString *)fallbackReason { return _fallbackReason; }
+
+static bool missingPicture(LoomMacDisplay *display, NSNumber *key, NSString *name, BOOL mask) {
+    NSString *reason = [NSString stringWithFormat:@"Missing %@ %@", mask ? @"picture mask" : @"picture", name];
+    if (display.requiresResolvedPictures) {
+        display->_fallbackReason = reason;
+        return false;
+    }
+    if (![display->_missingPictures containsObject:reason]) {
+        [display->_missingPictures addObject:reason];
+        NSLog(@"%@", reason);
+    }
+    display->_prepared[key] = CALayer.layer;
+    return true;
+}
 
 static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64_t identity, uint32_t instance,
                   const LayerStyle *s, const uint8_t *bytes, size_t length, const uint64_t *children, size_t count) {
@@ -102,15 +118,17 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 CALayer *image = decodedLayer(handle,s->kind == 18 ? display->_presentingPage : 0,(uint32_t)s->args[0]);
                 if (image) { display->_prepared[key] = image; return true; }
                 if (s->kind == 18) {
-                    display->_fallbackReason = [NSString stringWithFormat:@"Missing decoded mask %@ for instance %u",name,instance];
-                    return false;
+                    return missingPicture(display,key,name,YES);
                 }
             }
             if (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl) return true;
             if (s->kind == LoomMacResourceText && s->args[2]) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
             CALayer *content = display.resourceLayer ? display.resourceLayer(s->kind,identity,instance,name,frame) : nil;
-            if (!content && s->kind == LoomMacResourcePicture && !length) content = CALayer.layer;
+            if (!content && s->kind == LoomMacResourcePicture) {
+                if (length) return missingPicture(display,key,name,NO);
+                content = CALayer.layer;
+            }
             if (content) display->_prepared[key] = content;
             if (!content && s->kind != LoomMacResourceText) {
                 display->_fallbackReason = [NSString stringWithFormat:@"Missing Mac resource %u for instance %u (%@)",s->kind,instance,name];
