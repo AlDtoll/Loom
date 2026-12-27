@@ -5,3 +5,16 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT"
 publish = false
+
+[[bin]]
+name = "loom-runtime-proof"
+path = "src/main.rs"
+
+[[bin]]
+name = "loom-runtime-random"
+path = "random.rs"
+
+[dependencies]
+loom-motion = { path = "../motion" }
+loom-runtime = { path = "../runtime" }
+loom-wire-bytes = { path = "../wire-bytes" }

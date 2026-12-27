@@ -5,13 +5,20 @@ const TOO_BIG: &str = "shader program does not fit the CPU evaluator";
 
 pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
     let reserved = 32 + Input::ALL.iter().filter(|i| i.available(p.kind)).map(|i| i.ty().components()).sum::<usize>();
+    let mut pure = vec![false; p.functions.len()];
+    for (i, f) in p.functions.iter().enumerate() {
+        pure[i] = stmts_pure(&f.body, &pure);
+    }
     let mut b = Builder {
         p,
         code: vec![],
         prepare: vec![],
         calls: vec![vec![]; p.functions.len()],
+        pure,
         owner: None,
         idle: false,
+        in_dynamic_control: false,
+        const_locals: vec![],
         frames: vec![],
         registers: vec![],
         stable: vec![],
@@ -41,9 +48,11 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
     let constants = std::mem::take(&mut b.prepare);
     for (i, f) in p.functions.iter().enumerate() {
         b.owner = Some(i);
+        b.in_dynamic_control = false;
         b.cost = 0.;
         b.deepest = 0;
         b.locals = f.locals.iter().map(|t| b.alloc(t.components())).collect::<Result<_>>()?;
+        b.const_locals = vec![None; f.locals.len()];
         b.result = b.alloc(f.returns.components())?;
         b.read = vec![false; f.locals.len()];
         b.writes = vec![0; f.locals.len()];
@@ -93,19 +102,87 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
     );
     let mut registers: Vec<_> = b.registers.into_iter().map(|v| [v; N]).collect();
     let mut flow = Flow { active: u32::MAX, ..Flow::default() };
-    run(&prepare, 0..settled, &b.frames, &mut registers, &mut flow, &mut |_, _, _| [0.; 4]);
+    run(&prepare, &b.code, 0..settled, &b.frames, &mut registers, &mut flow, &mut |_, _, _| [0.; 4]);
     prepare.drain(..settled);
+    let fast = b.frames.last().and_then(|entry| fast::compile(&b.code, entry, registers.len()));
     Ok(Machine {
         kind: p.kind,
         code: b.code.into(),
+        fast,
         prepare: prepare.into(),
         frames: b.frames.into(),
         registers,
         inputs: b.inputs,
         arguments: b.arguments,
         dirty: true,
+        prepared_mask: 0,
         slopes: false,
     })
+}
+
+fn stmts_pure(body: &[Stmt], pure: &[bool]) -> bool {
+    body.iter().all(|s| match s {
+        Stmt::Assign(_, path, e) => {
+            path.iter().all(|step| match step {
+                PathStep::Index(i) => expr_pure(i, pure),
+                PathStep::Swizzle(_) => true,
+            }) && expr_pure(e, pure)
+        }
+        Stmt::Branch(c, a, b) => expr_pure(c, pure) && stmts_pure(a, pure) && stmts_pure(b, pure),
+        Stmt::Loop { body, .. } => stmts_pure(body, pure),
+        Stmt::Result(e) => e.as_ref().is_none_or(|e| expr_pure(e, pure)),
+        Stmt::Exit | Stmt::Skip => true,
+    })
+}
+
+fn expr_pure(e: &Expr, pure: &[bool]) -> bool {
+    match e {
+        Expr::Float(_) | Expr::Int(_) | Expr::Uint(_) | Expr::Bool(_) | Expr::Local(_) | Expr::Global(_) => true,
+        Expr::Input(i) => !varying(*i),
+        Expr::Argument(i) | Expr::Unary(_, i) | Expr::Convert(_, i) | Expr::Swizzle(i, _) => expr_pure(i, pure),
+        Expr::Binary(_, a, b) | Expr::Index(a, b) => expr_pure(a, pure) && expr_pure(b, pure),
+        Expr::Select(c, a, b) => expr_pure(c, pure) && expr_pure(a, pure) && expr_pure(b, pure),
+        Expr::Call(i, args) => pure[*i] && args.iter().all(|a| expr_pure(a, pure)),
+        Expr::Intrinsic(k, args) => {
+            !matches!(k, Intrinsic::Dfdx | Intrinsic::Dfdy | Intrinsic::Fwidth)
+                && args.iter().all(|a| expr_pure(a, pure))
+        }
+        Expr::Construct(_, args) => args.iter().all(|a| expr_pure(a, pure)),
+        Expr::Sample(..) => false,
+    }
+}
+
+fn can_unroll_body(body: &[Stmt], slot: usize) -> bool {
+    body.iter().all(|s| match s {
+        Stmt::Assign(target, path, e) => {
+            *target != slot
+                && path.iter().all(|step| match step {
+                    PathStep::Index(i) => !expr_has_call(i),
+                    PathStep::Swizzle(_) => true,
+                })
+                && !expr_has_call(e)
+        }
+        Stmt::Branch(c, a, b) => !expr_has_call(c) && can_unroll_body(a, slot) && can_unroll_body(b, slot),
+        Stmt::Loop { .. } | Stmt::Result(_) | Stmt::Exit | Stmt::Skip => false,
+    })
+}
+
+fn expr_has_call(e: &Expr) -> bool {
+    match e {
+        Expr::Call(..) => true,
+        Expr::Float(_)
+        | Expr::Int(_)
+        | Expr::Uint(_)
+        | Expr::Bool(_)
+        | Expr::Local(_)
+        | Expr::Global(_)
+        | Expr::Input(_) => false,
+        Expr::Argument(a) | Expr::Unary(_, a) | Expr::Convert(_, a) | Expr::Swizzle(a, _) => expr_has_call(a),
+        Expr::Binary(_, a, b) | Expr::Index(a, b) => expr_has_call(a) || expr_has_call(b),
+        Expr::Select(c, a, b) => expr_has_call(c) || expr_has_call(a) || expr_has_call(b),
+        Expr::Intrinsic(_, args) | Expr::Construct(_, args) => args.iter().any(expr_has_call),
+        Expr::Sample(_, uv, lod) => expr_has_call(uv) || lod.as_deref().is_some_and(expr_has_call),
+    }
 }
 
 fn writes(body: &[Stmt], counts: &mut [usize]) {
@@ -130,8 +207,11 @@ struct Builder<'a> {
     code: Vec<Op>,
     prepare: Vec<(Option<usize>, Op)>,
     calls: Vec<Vec<usize>>,
+    pure: Vec<bool>,
     owner: Option<usize>,
     idle: bool,
+    in_dynamic_control: bool,
+    const_locals: Vec<Option<i32>>,
     frames: Vec<Frame>,
     registers: Vec<f32>,
     stable: Vec<bool>,
@@ -151,6 +231,37 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
+    fn in_entry_top(&self) -> bool {
+        self.owner == Some(self.p.functions.len() - 1) && !self.in_dynamic_control && !self.idle
+    }
+    fn expr_is_stable(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Float(_) | Expr::Int(_) | Expr::Uint(_) | Expr::Bool(_) | Expr::Global(_) => true,
+            Expr::Local(i) => {
+                if self.const_locals[*i].is_some() {
+                    return true;
+                }
+                let at = self.locals[*i];
+                let width = self.p.functions[self.frames.len()].locals[*i].components();
+                self.stable[at..at + width].iter().all(|&v| v)
+            }
+            Expr::Input(i) => !varying(*i),
+            Expr::Argument(i) | Expr::Unary(_, i) | Expr::Convert(_, i) | Expr::Swizzle(i, _) => {
+                self.expr_is_stable(i)
+            }
+            Expr::Binary(_, a, b) | Expr::Index(a, b) => self.expr_is_stable(a) && self.expr_is_stable(b),
+            Expr::Select(c, a, b) => {
+                self.expr_is_stable(c) && self.expr_is_stable(a) && self.expr_is_stable(b)
+            }
+            Expr::Call(i, args) => self.pure[*i] && args.iter().all(|a| self.expr_is_stable(a)),
+            Expr::Intrinsic(k, args) => {
+                !matches!(k, Intrinsic::Dfdx | Intrinsic::Dfdy | Intrinsic::Fwidth)
+                    && args.iter().all(|a| self.expr_is_stable(a))
+            }
+            Expr::Construct(_, args) => args.iter().all(|a| self.expr_is_stable(a)),
+            Expr::Sample(..) => false,
+        }
+    }
     fn reserve(&mut self, n: usize, stable: bool) -> usize {
         self.widths.push(n);
         let at = self.registers.len();
@@ -194,7 +305,8 @@ impl Builder<'_> {
         }
     }
     fn eval(&mut self, k: Kernel, dst: usize, args: [usize; 3], arity: usize) {
-        let stable = !k.active_only() && args[..arity].iter().all(|&a| self.stable[a]);
+        let allow_active = !k.active_only() || self.in_entry_top();
+        let stable = allow_active && args[..arity].iter().all(|&a| self.stable[a]);
         self.emit(Op::Eval(k, dst, args), dst, 1, stable)
     }
     fn copy(&mut self, dst: usize, src: usize, n: usize) {
@@ -259,27 +371,61 @@ impl Builder<'_> {
                     let cond = self.expr(c, d + 1)?;
                     let pc = self.code.len();
                     self.code.push(Op::Result);
+                    let prev_dyn = self.in_dynamic_control;
+                    self.in_dynamic_control = true;
                     self.block(a, d + 1)?;
                     let no = self.code.len();
                     self.block(b, d + 1)?;
+                    self.in_dynamic_control = prev_dyn;
                     self.code[pc] = Op::Branch { cond, no, end: self.code.len() };
                 }
                 Stmt::Loop { slot, start, count, step, body } => {
                     let outside = std::mem::take(&mut self.cost);
-                    let pc = self.code.len();
-                    self.code.push(Op::Result);
-                    let idle = self.idle;
-                    self.idle |= *count == 0;
-                    self.block(body, d + 1)?;
-                    self.idle = idle;
-                    self.cost = outside + if *count == 0 { 0. } else { (self.cost + 1.) * *count as f64 };
-                    self.code[pc] = Op::Loop {
-                        at: self.locals[*slot],
-                        start: *start,
-                        count: *count,
-                        step: *step,
-                        end: self.code.len(),
-                    };
+                    if (1..=8).contains(count) && !self.idle && can_unroll_body(body, *slot) {
+                        let saved_charged = self.charged;
+                        let mut iter_cost = 0.;
+                        let mut iter_charged = saved_charged;
+                        let prev_const = self.const_locals[*slot];
+                        for k in 0..*count {
+                            let value = start.wrapping_add((k as i32).wrapping_mul(*step));
+                            self.const_locals[*slot] = Some(value);
+                            self.cost = 0.;
+                            self.charged = saved_charged;
+                            self.block(body, d + 1)?;
+                            if k == 0 {
+                                iter_cost = self.cost;
+                                iter_charged = self.charged;
+                            }
+                        }
+                        self.const_locals[*slot] = prev_const;
+                        let final_value = f32::from_bits(
+                            start.wrapping_add((*count as i32 - 1).wrapping_mul(*step)) as u32,
+                        );
+                        self.charged = saved_charged;
+                        let lit = self.literal(final_value)?;
+                        let hoist_slot = self.in_entry_top() && !self.read[*slot] && self.writes[*slot] == 1;
+                        self.emit(Op::Store(self.locals[*slot], lit, 1), self.locals[*slot], 1, hoist_slot);
+                        self.charged = iter_charged;
+                        self.cost = outside + (iter_cost + 1.) * *count as f64;
+                    } else {
+                        let pc = self.code.len();
+                        self.code.push(Op::Result);
+                        let idle = self.idle;
+                        let prev_dyn = self.in_dynamic_control;
+                        self.idle |= *count == 0;
+                        self.in_dynamic_control = true;
+                        self.block(body, d + 1)?;
+                        self.idle = idle;
+                        self.in_dynamic_control = prev_dyn;
+                        self.cost = outside + if *count == 0 { 0. } else { (self.cost + 1.) * *count as f64 };
+                        self.code[pc] = Op::Loop {
+                            at: self.locals[*slot],
+                            start: *start,
+                            count: *count,
+                            step: *step,
+                            end: self.code.len(),
+                        };
+                    }
                 }
                 Stmt::Result(e) => {
                     let width = self.p.functions[self.frames.len()].returns.components();
@@ -289,17 +435,38 @@ impl Builder<'_> {
                         self.code.push(Op::Store(self.result, src, width))
                     }
                     self.code.push(Op::Result);
+                    self.in_dynamic_control = true;
                 }
-                Stmt::Exit => self.code.push(Op::Exit),
-                Stmt::Skip => self.code.push(Op::Skip),
+                Stmt::Exit => {
+                    self.code.push(Op::Exit);
+                    self.in_dynamic_control = true;
+                }
+                Stmt::Skip => {
+                    self.code.push(Op::Skip);
+                    self.in_dynamic_control = true;
+                }
             }
         }
         Ok(())
     }
     fn gated(&mut self, cond: usize, yes: bool, e: &Expr, d: usize) -> Result<usize> {
+        if self.in_entry_top() && self.stable[cond] && self.expr_is_stable(e) {
+            let pc = self.prepare.len();
+            self.prepare.push((self.owner, Op::Result));
+            let at = self.expr(e, d)?;
+            if self.prepare.len() == pc + 1 {
+                self.prepare.pop();
+            } else {
+                self.prepare[pc].1 = Op::Gate { cond, yes, skip: self.prepare.len() - pc - 1 };
+            }
+            return Ok(at);
+        }
         let pc = self.code.len();
         self.code.push(Op::Result);
+        let prev_dyn = self.in_dynamic_control;
+        self.in_dynamic_control = true;
         let at = self.expr(e, d)?;
+        self.in_dynamic_control = prev_dyn;
         if self.code.len() == pc + 1 {
             self.code.pop();
         } else {
@@ -316,6 +483,14 @@ impl Builder<'_> {
             Expr::Uint(i) => self.literal(f32::from_bits(*i)),
             Expr::Bool(b) => self.literal(*b as u8 as f32),
             Expr::Local(i) => {
+                if let Some(v) = self.const_locals[*i] {
+                    let saved = self.charged;
+                    let saved_cost = self.cost;
+                    let at = self.literal(f32::from_bits(v as u32))?;
+                    self.charged = saved;
+                    self.cost = saved_cost;
+                    return Ok(at);
+                }
                 self.read[*i] = true;
                 Ok(self.locals[*i])
             }
@@ -454,16 +629,27 @@ impl Builder<'_> {
                 self.deepest = self.deepest.max(depth + f.depth);
                 self.cost += f.cost + (1 + n) as f64;
                 let mut params = vec![];
+                let mut all_stable = self.in_entry_top() && self.pure[*i];
                 for (j, a) in args.iter().enumerate() {
                     let at = self.expr(a, d)?;
-                    params.push((self.frames[*i].locals[j], at, self.p.functions[*i].locals[j].components()))
+                    let width = self.p.functions[*i].locals[j].components();
+                    all_stable &= self.stable[at..at + width].iter().all(|&v| v);
+                    params.push((self.frames[*i].locals[j], at, width))
                 }
                 let dst = self.alloc(n)?;
                 self.cost += params.iter().map(|p| p.2).sum::<usize>() as f64;
-                for (to, from, n) in params {
-                    self.code.push(Op::Store(to, from, n))
+                if all_stable {
+                    for (to, from, width) in params {
+                        self.prepare.push((self.owner, Op::Store(to, from, width)));
+                    }
+                    self.prepare.push((self.owner, Op::Call { function: *i, dst }));
+                    self.stable[dst..dst + n].fill(true);
+                } else {
+                    for (to, from, width) in params {
+                        self.code.push(Op::Store(to, from, width))
+                    }
+                    self.code.push(Op::Call { function: *i, dst });
                 }
-                self.code.push(Op::Call { function: *i, dst });
                 Ok(dst)
             }
             Expr::Intrinsic(k, args) => self.intrinsic(*k, args, d),

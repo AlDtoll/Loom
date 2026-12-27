@@ -93,6 +93,15 @@ fn branch_masks_and_texture_reads() {
     });
     assert_eq!(read, [1., 2., 0., 1.]);
     assert_eq!(v[0], [1., -1., 2., 0., 0., 1., -1., -1.]);
+    read.clear();
+    let v = m.run_with(0b11111111, &mut |image, uv, lod| {
+        assert_eq!(image, Image::Input1);
+        assert!(lod.is_none());
+        read.push(uv[0]);
+        [uv[0]; 4]
+    });
+    assert_eq!(read, [1., 2., 0., 1.]);
+    assert_eq!(v[0], [1., -1., 2., -1., 0., 1., -1., -1.]);
 }
 
 #[test]

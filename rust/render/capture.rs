@@ -171,6 +171,10 @@ impl Capture {
         self.presenter.borrow().retried_media.clone()
     }
 
+    pub fn swapped_media(&self) -> Vec<String> {
+        self.presenter.borrow().swapped_media.clone()
+    }
+
     pub fn expose(&mut self) -> Result<image::RgbaImage, Error> {
         let image = self
             .context

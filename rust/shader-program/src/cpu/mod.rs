@@ -1,6 +1,7 @@
 mod placed;
 pub use placed::{Coverage, PlacedLayer, Placement, Quad, Target};
 mod build;
+mod fast;
 mod math;
 mod pack;
 use crate::*;
@@ -68,12 +69,14 @@ struct Frame {
 pub struct Machine<const N: usize = 8> {
     kind: Kind,
     code: Arc<[Op]>,
+    fast: Option<Arc<[fast::Fast]>>,
     prepare: Arc<[Op]>,
     frames: Arc<[Frame]>,
     registers: Vec<Lanes<N>>,
     inputs: [Option<usize>; Input::ALL.len()],
     arguments: [Option<usize>; 8],
     dirty: bool,
+    prepared_mask: u32,
     slopes: bool,
 }
 
@@ -173,18 +176,27 @@ impl<const N: usize> Machine<N> {
         }
     }
     fn execute(&mut self, mask: u32, sampler: &mut Sampler<'_>) {
-        let active = mask & (u32::MAX >> (32 - N));
+        let full = u32::MAX >> (32 - N);
+        let active = mask & full;
         if active == 0 {
             return;
         }
-        let body = self.entry().body.clone();
-        if self.dirty {
-            let mut flow = Flow::new(u32::MAX >> (32 - N));
-            run(&self.prepare, 0..self.prepare.len(), &self.frames, &mut self.registers, &mut flow, sampler);
+        if self.dirty || self.prepared_mask != active {
+            let mut flow = Flow::new(active);
+            run(&self.prepare, &self.code, 0..self.prepare.len(), &self.frames, &mut self.registers, &mut flow, sampler);
             self.dirty = false;
+            self.prepared_mask = active;
         }
+        if active == full {
+            if let Some(ref fast) = self.fast {
+                let entry_end = self.entry().body.end;
+                fast::run_fast(fast, &self.code, entry_end, &self.frames, &mut self.registers, sampler);
+                return;
+            }
+        }
+        let body = self.entry().body.clone();
         let mut flow = Flow::new(active);
-        run(&self.code, body, &self.frames, &mut self.registers, &mut flow, sampler);
+        run(&self.code, &self.code, body, &self.frames, &mut self.registers, &mut flow, sampler);
     }
     pub fn run_with(&mut self, mask: u32, sampler: &mut Sampler<'_>) -> [Lanes<N>; 4] {
         self.execute(mask, sampler);
@@ -264,6 +276,7 @@ fn store<const N: usize>(r: &mut [Lanes<N>], dst: usize, src: usize, n: usize, m
 
 fn run<const N: usize>(
     code: &[Op],
+    functions: &[Op],
     range: Range<usize>,
     frames: &[Frame],
     r: &mut [Lanes<N>],
@@ -331,10 +344,14 @@ fn run<const N: usize>(
                 let entered = flow.active;
                 flow.active &= flags(r[cond]);
                 let other = entered ^ flow.active;
-                run(code, pc..no, frames, r, flow, sample);
+                if flow.active != 0 && pc < no {
+                    run(code, functions, pc..no, frames, r, flow, sample);
+                }
                 let after = flow.active;
                 flow.active = other;
-                run(code, no..end, frames, r, flow, sample);
+                if flow.active != 0 && no < end {
+                    run(code, functions, no..end, frames, r, flow, sample);
+                }
                 flow.active |= after;
                 pc = end;
             }
@@ -352,7 +369,7 @@ fn run<const N: usize>(
                         }
                     }
                     inner.skipped = 0;
-                    run(code, pc..end, frames, r, &mut inner, sample);
+                    run(code, functions, pc..end, frames, r, &mut inner, sample);
                     inner.active |= inner.skipped;
                     if inner.active == 0 {
                         break;
@@ -371,7 +388,7 @@ fn run<const N: usize>(
                 let f = &frames[function];
                 r[f.clear..f.result + f.width].fill([0.; N]);
                 let mut called = flow.nested();
-                run(code, f.body.clone(), frames, r, &mut called, sample);
+                run(functions, functions, f.body.clone(), frames, r, &mut called, sample);
                 r.copy_within(f.result..f.result + f.width, dst);
             }
             Op::Result => flow.active = 0,

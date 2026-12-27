@@ -18,6 +18,8 @@ struct Picture {
     frozen: Option<Rc<super::resources::DecodedPicture>>,
     parts: Option<Rc<[Part]>>,
     live: bool,
+    #[cfg(feature = "capture")]
+    unbound: Rc<[String]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +81,8 @@ pub(super) struct Drawn {
     old: Option<Picture>,
     parts: Option<Rc<[Part]>>,
     live: bool,
+    #[cfg(feature = "capture")]
+    unbound: Rc<[String]>,
 }
 
 enum Side {
@@ -139,6 +143,8 @@ impl Groups {
                     frozen: None,
                     parts: swap.parts,
                     live: swap.live,
+                    #[cfg(feature = "capture")]
+                    unbound: swap.unbound,
                 },
                 Side::Items(items) => {
                     let Some(record) = frame.clone() else {
@@ -153,6 +159,8 @@ impl Groups {
                         frozen: None,
                         parts: swap.parts,
                         live: swap.live,
+                        #[cfg(feature = "capture")]
+                        unbound: swap.unbound,
                     }
                 }
             };
@@ -222,7 +230,23 @@ impl Picture {
             frozen: None,
             parts: None,
             live: false,
+            #[cfg(feature = "capture")]
+            unbound: Rc::new([]),
         })
+    }
+
+    #[cfg(feature = "capture")]
+    fn has_no_children(&self) -> bool {
+        self.bounds.width <= 0.
+            || self.bounds.height <= 0.
+            || self.items.is_empty()
+            || (self.background
+                && (self.items.len() <= 1
+                    || !self
+                        .record
+                        .items
+                        .get(self.items.start)
+                        .is_some_and(|item| matches!(item.shape, Shape::Quad(..)))))
     }
 
     fn freeze(&mut self, batch: &mut Batch<'_>) -> Result<(), Error> {
@@ -375,7 +399,11 @@ pub(super) fn draw<'a>(
         .and_then(|_| batch.former.and_then(|groups| groups.old(swap)).cloned());
     let start = count();
     let marked = batch.marks.found.len();
-    let keep = |now: Side, old: Option<Picture>, parts: Option<Rc<[Part]>>, batch: &mut Batch<'_>| {
+    let keep = |now: Side,
+                old: Option<Picture>,
+                parts: Option<Rc<[Part]>>,
+                #[cfg(feature = "capture")] unbound: Rc<[String]>,
+                batch: &mut Batch<'_>| {
         batch.swapped.push(Drawn {
             id: swap.id,
             turn: swap.turn,
@@ -386,27 +414,72 @@ pub(super) fn draw<'a>(
             old,
             parts,
             live: swap.live,
+            #[cfg(feature = "capture")]
+            unbound,
         })
     };
+    let mut run_body = |batch: &mut Batch<'_>| {
+        #[cfg(feature = "capture")]
+        let media_start = batch.swap_media.len();
+        #[cfg(feature = "capture")]
+        {
+            batch.swap_depth += 1;
+        }
+        let outcome = body(batch, [0.; 2], 1., 1.);
+        #[cfg(feature = "capture")]
+        {
+            batch.swap_depth -= 1;
+        }
+        outcome?;
+        #[cfg(feature = "capture")]
+        let unbound: Rc<[String]> = {
+            let list: Rc<[String]> = batch.swap_media[media_start..].into();
+            if batch.swap_depth == 0 {
+                batch.swap_media.truncate(media_start);
+            }
+            list
+        };
+        #[cfg(not(feature = "capture"))]
+        let unbound = ();
+        Ok::<_, Error>(unbound)
+    };
     let (Some(motion), Some(mut old)) = (swap.motion, old) else {
-        body(batch, [0.; 2], 1., 1.)?;
+        let _unbound = run_body(batch)?;
         let items = start.min(count())..count();
         let parts = batch.marks.parts(marked, start, pieces);
         if !stage(|s| s.is_layered()) {
-            keep(Side::Items(items), None, parts, batch);
+            keep(
+                Side::Items(items),
+                None,
+                parts,
+                #[cfg(feature = "capture")]
+                _unbound,
+                batch,
+            );
         } else if let Some(now) = copied(items) {
-            keep(Side::Copied(now), None, parts, batch);
+            keep(
+                Side::Copied(now),
+                None,
+                parts,
+                #[cfg(feature = "capture")]
+                _unbound,
+                batch,
+            );
         }
         return Ok(());
     };
     let inner = batch.swapped.len();
-    body(batch, [0.; 2], 1., 1.)?;
+    let _unbound = run_body(batch)?;
     let Some(now) = copied(start.min(count())..count()) else {
         return Ok(());
     };
     let parts = batch.marks.parts(marked, start, pieces);
     let settled = batch.marks.found.len();
     let is_new = batch.former.is_some_and(|groups| groups.is_new(swap));
+    #[cfg(feature = "capture")]
+    if is_new && !old.unbound.is_empty() && old.has_no_children() {
+        batch.swapped_media.extend(old.unbound.iter().cloned());
+    }
     let progress = motion.progress;
     let result = (|| {
         rewind(start);
@@ -484,7 +557,14 @@ pub(super) fn draw<'a>(
     }
     batch.swapped.truncate(inner);
     batch.marks.found.truncate(settled);
-    keep(Side::Copied(now), result.is_ok().then_some(old), parts, batch);
+    keep(
+        Side::Copied(now),
+        result.is_ok().then_some(old),
+        parts,
+        #[cfg(feature = "capture")]
+        _unbound,
+        batch,
+    );
     Ok(())
 }
 
@@ -580,6 +660,7 @@ mod tests {
             frozen: None,
             parts: Some(Rc::new([part(1, 0..1, false, 10., 10.), part(2, 1..3, false, 20., 23.), part(2, 2..3, true, 20., 23.)])),
             live: true,
+            unbound: Rc::new([]),
         };
         let now = record(&[50., 60.]);
         let parts = [part(1, 0..1, false, 11., 9.), part(3, 1..2, false, 60., 60.)];
@@ -592,5 +673,67 @@ mod tests {
         assert_eq!(shown, [51., 117.]);
         assert_eq!((live.items, live.origin, live.live), (0..2, [105., 0.], false));
         assert!(Picture { parts: None, ..old }.redrawn(&now, &parts, [105., 0.], |by| by).is_err());
+    }
+
+    #[test]
+    fn an_empty_swap_reports_its_old_unbound_media_once_on_swap_start() {
+        let mut groups = Groups::default();
+        let bounds = super::super::Frame { x: 0., y: 0., width: 40., height: 40. };
+        let base_swap = Swap {
+            range: Default::default(),
+            id: 7,
+            turn: 1,
+            base: [0., 0.],
+            size: [40., 40.],
+            motion: None,
+            snapshot: Some((bounds, false)),
+            live: false,
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(40.)) }, 1.);
+        super::super::super::stage(|s| {
+            s.frame.items.push(Item {
+                clip: Bounds { origin: point(px(0.), px(0.)), size: size(px(4.), px(4.)) },
+                shape: Shape::Quad(
+                    Bounds { origin: point(px(0.), px(0.)), size: size(px(4.), px(4.)) },
+                    Default::default(),
+                    Fill::Solid(gpui::black()),
+                    Default::default(),
+                    gpui::black(),
+                ),
+                curve: Default::default(),
+            });
+        });
+        let mut batch = Batch::new(Default::default(), false);
+        batch.former = Some(&groups);
+        draw(&mut batch, &base_swap, std::iter::empty(), [0., 0.], bounds, |v| v, None, |batch, _, _, _| {
+            batch.swap_media.push("participantPhoto:-1".into());
+            Ok(())
+        }).unwrap();
+        assert!(batch.swapped_media.is_empty());
+        let first = super::super::super::end();
+        groups.commit(first.frame.clone(), batch.swapped);
+
+        let running = Swap {
+            turn: 2,
+            motion: Some(loom_render::drawing::SwapMotion {
+                movement: SwapMove::Fade,
+                progress: 0.25,
+            }),
+            ..base_swap
+        };
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(40.)) }, 1.);
+        let mut second = Batch::new(Default::default(), false);
+        second.former = Some(&groups);
+        draw(&mut second, &running, std::iter::empty(), [0., 0.], bounds, |v| v, None, |_, _, _, _| Ok(())).unwrap();
+        assert_eq!(second.swapped_media, ["participantPhoto:-1"]);
+        let mid = super::super::super::end();
+        groups.commit(mid.frame.clone(), second.swapped);
+
+        super::super::super::begin(Bounds { origin: point(px(0.), px(0.)), size: size(px(40.), px(40.)) }, 1.);
+        let mut third = Batch::new(Default::default(), false);
+        third.former = Some(&groups);
+        draw(&mut third, &running, std::iter::empty(), [0., 0.], bounds, |v| v, None, |_, _, _, _| Ok(())).unwrap();
+        assert!(third.swapped_media.is_empty());
+        let _ = super::super::super::end();
     }
 }

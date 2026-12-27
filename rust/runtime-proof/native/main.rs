@@ -78,6 +78,9 @@ fn main() -> Result<(), String> {
                     unbound(&slot.source).map_err(|cause| format!("frame {step}: {cause}"))?;
                 }
             }
+            for source in capture.swapped_media() {
+                unbound(&source).map_err(|cause| format!("frame {step}: {cause}"))?;
+            }
             let dimensions = [(size.width, picture.width()), (size.height, picture.height())];
             for (points, pixels) in dimensions {
                 let extent = points * f64::from(scale);

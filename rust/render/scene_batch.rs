@@ -1812,8 +1812,16 @@ impl Painter<'_> {
                     return self.draw(batch, &layer, &[], canvas);
                 }
                 #[cfg(feature = "capture")]
-                if batch.retrying && kind == Kind::Media && frame.width > 0. && frame.height > 0. {
-                    batch.retried_media.push(self.layer(command.element, command.instance, frame));
+                if kind == Kind::Media && frame.width > 0. && frame.height > 0. {
+                    let layer = self.layer(command.element, command.instance, frame);
+                    if batch.retrying {
+                        batch.retried_media.push(layer);
+                    }
+                    if batch.swap_depth > 0
+                        && let Some(source) = self.frame.resources.media_source(&layer)
+                    {
+                        batch.swap_media.push(source);
+                    }
                 }
                 if matches!(kind, Kind::StepSlider | Kind::TimePicker | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend | Kind::PieChart) && let Some(fills) = self.frame.resources.step_fills(command.instance) {
                     return list(batch, canvas, fills, canvas.alpha);

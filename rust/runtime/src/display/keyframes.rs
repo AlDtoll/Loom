@@ -348,6 +348,10 @@ impl Playing {
         if self.source.is_constant() && self.clock.end().is_finite() {
             return Some((self.clock.end() - now).max(0.0));
         }
+        let elapsed = self.clock.elapsed(now);
+        if !self.source.is_partial && elapsed < 0.0 && elapsed.is_finite() {
+            return Some(-elapsed);
+        }
         if !self.source.only_numbers || !self.source.numbers.iter().all(|numbers| seen(numbers.channel)) {
             return None;
         }
