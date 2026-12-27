@@ -222,6 +222,87 @@ impl DesktopPage {
         .ok_or(Error::Resource)?
     }
 
+    pub(crate) fn place(
+        &mut self,
+        handle: u64,
+        surface: Surface,
+        x: f32,
+        y: f32,
+        background: u32,
+    ) -> Result<(), Error> {
+        if !x.is_finite() || !y.is_finite() {
+            return Err(Error::Geometry);
+        }
+        self.draw(handle, surface)?;
+        let scene = self.take().ok_or(Error::Resource)?;
+        let by = gpui::point(gpui::px(x), gpui::px(y));
+        super::stage(|stage| {
+            if !stage.is_painting || stage.blend.is_some() {
+                return Err(Error::Effect);
+            }
+            let outer = *stage.clips.last().ok_or(Error::Geometry)?;
+            let before = stage.frame.items.len();
+            let stops = stage.frame.stops.len();
+            let specks = scene.frame.as_ref().map_or(0, |f| f.specks);
+            if before + scene.items().len() + usize::from(background & 255 != 0)
+                > super::super::MAX_ITEMS
+                || stage.frame.specks + specks > super::super::MAX_ITEMS
+            {
+                return Err(Error::Limit);
+            }
+            if background & 255 != 0 {
+                let bounds = super::rect(x, y, surface.width, surface.height);
+                stage.frame.items.push(super::Item {
+                    clip: outer.intersect(&bounds),
+                    shape: super::Shape::Quad(
+                        bounds,
+                        Default::default(),
+                        super::Fill::Solid(super::rgba(background).into()),
+                        Default::default(),
+                        Default::default(),
+                    ),
+                    curve: gpui::CornerCurve::Circular,
+                });
+            }
+            for item in scene.items() {
+                let clip = (item.clip + by).intersect(&outer);
+                let shape = match &item.shape {
+                    super::Shape::Specks(items) => Some(super::Shape::Specks(
+                        items
+                            .iter()
+                            .map(|s| super::LoomSpeck {
+                                x: s.x + x,
+                                y: s.y + y,
+                                ..*s
+                            })
+                            .collect(),
+                    )),
+                    super::Shape::Group(..) => None,
+                    shape => super::super::replay::moved(shape, by, |at, len| {
+                        let next = stage.frame.stops.len() as u32;
+                        stage.frame.stops.extend_from_slice(
+                            &scene.stops()[at as usize..at as usize + len as usize],
+                        );
+                        next
+                    }),
+                };
+                let Some(shape) = shape else {
+                    stage.frame.items.truncate(before);
+                    stage.frame.stops.truncate(stops);
+                    return Err(Error::Effect);
+                };
+                stage.frame.items.push(super::Item {
+                    clip,
+                    shape,
+                    curve: item.curve,
+                });
+            }
+            stage.frame.specks += specks;
+            stage.frame.page_text.push(self.presenter.blocks.clone());
+            Ok(())
+        })
+    }
+
     pub(crate) fn take(&mut self) -> Option<Scene> {
         self.pending.take()
     }
