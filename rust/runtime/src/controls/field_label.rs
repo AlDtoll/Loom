@@ -270,6 +270,7 @@ pub struct FieldLabel {
     pub text: String,
     pub frame: Frame,
     pub color: Rgba,
+    pub suffix: Option<(usize, Rgba)>,
     pub align: Align,
 }
 
@@ -361,13 +362,16 @@ impl FieldLabel {
         let affixes = plain && !host_field && !secure;
         let prefix = affix(if affixes { text(PREFIX)? } else { "" }, limit > 1);
         let hint = !populated && prefix.is_empty() && bound.is_empty();
+        let mut suffix = None;
         let mut label = if hint {
             text(PLACEHOLDER)?.to_owned()
         } else {
             let mut label = prefix.into_owned();
             label.push_str(&bound);
             if affixes {
-                label.push_str(&affix(text(SUFFIX)?, limit > 1));
+                let tail = affix(text(SUFFIX)?, limit > 1);
+                suffix = (!tail.is_empty()).then_some(label.len());
+                label.push_str(&tail);
             }
             label
         };
@@ -466,6 +470,7 @@ impl FieldLabel {
             }),
             text: label,
             color,
+            suffix: suffix.map(|at| (at, layout.theme.color(paint.tint, "secondary"))),
             frame: Frame {
                 x: layer.frame.x + area.x,
                 y: layer.frame.y + area.y,

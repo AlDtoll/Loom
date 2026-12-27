@@ -347,7 +347,17 @@ pub(super) fn spans<'a>(
         Ok(())
     };
     match request.spans {
-        Value::Null => append(whole, Value::Null)?,
+        Value::Null => match request.suffix {
+            Some((at, color)) if at <= whole.count as usize => {
+                let start = at as u32;
+                append(TableRange { count: start, ..whole }, Value::Null)?;
+                append(TableRange { start, count: whole.count - start }, Value::Null)?;
+                if let Some(last) = result.last_mut() {
+                    last.face.color = super::packed(color, 1.);
+                }
+            }
+            _ => append(whole, Value::Null)?,
+        },
         Value::Spans(id) => {
             let parsed = values.spans(id).map_err(|_| Error::Index)?;
             for_each_run(&request.text, parsed.runs, &mut append)?;

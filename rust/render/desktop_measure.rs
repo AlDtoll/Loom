@@ -124,6 +124,7 @@ fn place(width: f64) -> TextPlace {
             ..Default::default()
         },
         color: [0., 0., 0., 1.],
+        suffix: None,
         alignment: Align::Start,
         natural: false,
     }

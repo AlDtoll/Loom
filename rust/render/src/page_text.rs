@@ -33,6 +33,7 @@ pub struct TextRequest<'a> {
     pub values: Values<'a>,
     pub inner: Frame,
     pub color: Rgba,
+    pub suffix: Option<(usize, Rgba)>,
     pub alignment: Align,
     pub natural: bool,
 }
@@ -41,6 +42,7 @@ pub struct TextRequest<'a> {
 pub struct TextPlace {
     pub inner: Frame,
     pub color: Rgba,
+    pub suffix: Option<(usize, Rgba)>,
     pub alignment: Align,
     pub natural: bool,
 }
@@ -80,6 +82,7 @@ pub fn requested<T>(
                 values: session.values(),
                 inner: place.inner,
                 color: place.color,
+                suffix: place.suffix,
                 alignment: place.alignment,
                 natural: place.natural,
             })
@@ -327,6 +330,7 @@ impl PageText {
                 frame
             };
             let field_lines = field.as_ref().and_then(|label| label.lines);
+            let suffix = field.as_ref().and_then(|label| label.suffix);
             let (text, spans, inner) = if let Some(field) = field {
                 (field.text, Value::Null, field.frame)
             } else if node.kind == loom_runtime::layout::tree::Kind::TextField {
@@ -357,6 +361,7 @@ impl PageText {
             let place = TextPlace {
                 inner,
                 color,
+                suffix,
                 alignment: align,
                 natural: s.layout.paint(layer.element).natural,
             };

@@ -677,3 +677,18 @@ fn focused_editor_draws_preedit_without_committing_and_restarts_the_clock() {
     assert!(blur.layout.active_field(instance).is_none());
     assert_eq!(blur.display.drawing().unwrap().wake, None);
 }
+
+#[test]
+fn the_suffix_of_a_field_has_the_color_of_a_hint() {
+    use loom_runtime::controls::field_label::FieldLabel;
+    let hex = include_str!("fixtures/field-suffix.txt").trim_end();
+    let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let mut page = Page::open_bytes(&data, Trust::App, &[], &[], surface(), &mut host).unwrap();
+    let view = page.snapshot().unwrap();
+    let labels = view.display.layers.iter().filter_map(|layer| FieldLabel::read(view.layout, view.session, layer).unwrap());
+    let [label] = labels.collect::<Vec<_>>().try_into().ok().unwrap();
+    assert_eq!(label.text, "@bot");
+    assert_eq!(label.color, view.layout.theme.token("text"));
+    assert_eq!(label.suffix, Some((1, view.layout.theme.token("secondary"))));
+}
