@@ -55,6 +55,7 @@ pub(crate) mod key {
     pub const BODY: u16 = 153;
     pub const JOINT: u16 = 159;
     pub const PREVENTS_CAPTURE: u16 = 164;
+    pub const ALONG_PATH: u16 = 265;
     pub const BACKFACE: u16 = 182;
     pub const GAME: u16 = 219;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
@@ -221,6 +222,7 @@ pub struct Effects {
     pub(super) glass_group: Option<f64>,
     pub glass: Option<super::GlassStyle>,
     pub guarded: bool,
+    pub(crate) text_path: Option<Box<super::TextPath>>,
     pub(super) one_sided: bool,
     pub missing: u16,
     pub plain_shadow: f64,
@@ -800,6 +802,7 @@ impl Effects {
                 | key::GAME
                 | key::PHYSICS | key::BODY | key::JOINT
                 | key::PREVENTS_CAPTURE
+                | key::ALONG_PATH
                 | key::BACKFACE
                 | key::ALPHA_MORPHOLOGY
         )
@@ -1051,6 +1054,9 @@ impl Effects {
                     }
                 }
                 key::JOINT => found.links = physics::links::Link::read_all(&fields, theme)?.map(Arc::new),
+                key::ALONG_PATH if matches!((kind, prop.value), (Kind::Text, Value::Record(_))) => {
+                    found.text_path = Some(Box::new(super::TextPath::read(&fields)?));
+                }
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::BACKFACE => found.one_sided = !value.truthy(),
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,

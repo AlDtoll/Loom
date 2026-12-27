@@ -21,6 +21,10 @@ pub fn line_breaks(source: &str, out: &mut Vec<u32>) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn line_breaks_rc(source: &str) -> Result<Rc<[u32]>, Error> {
+    Ok(text::batch::breaks_rc(&plain(source)?))
+}
+
 pub fn reading_parts(source: &str, out: &mut Vec<Level>) -> Result<(), Error> {
     text::batch::levels(&plain(source)?, out);
     Ok(())

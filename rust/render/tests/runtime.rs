@@ -1450,6 +1450,110 @@ fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
 }
 
 #[test]
+fn a_layer_effect_reads_what_lies_below_the_clip_around_it() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::{display::Step, page::{Page, Surface}};
+
+    let bytes = loom_compiler::compile(
+        r##"shader lifted """
+LOOM_LAYER_EFFECT(lifted) {
+    return layer.sample(position + float2(0.0, 40.0));
+}
+"""
+
+ZStack(alignment: .top) {
+    ZStack(alignment: .top) {
+        Rectangle().fill("#ff0000").frame(width: 40, height: 30).offset(y: 45)
+        Rectangle().fill("#00ff00").frame(width: 40, height: 30).offset(y: 300)
+    }.frame(width: 40, height: 80, alignment: .top).shader("lifted")
+}.frame(width: 40, height: 40, alignment: .top).clip()"##,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface { viewport: Size { width: 40., height: 40. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let colors: Vec<_> = snapshot
+        .display
+        .drawing()
+        .unwrap()
+        .commands
+        .iter()
+        .filter_map(|command| match command.step {
+            Step::Fill { color, .. } => Some(color),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(colors, [[1., 0., 0., 1.]]);
+}
+
+#[test]
+fn what_animates_inside_a_panel_of_a_scene_moves_with_the_page() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::{
+        display::{Display, Grid, Step},
+        page::{Page, Surface},
+        session::Event,
+    };
+
+    let bytes = loom_compiler::compile(
+        r##"state wide = 20
+on grow() { wide = 60 }
+Scene3D(camera: .ortho(size: 4, position: [0,0,10]), shadows: false) {
+    Panel3D(.texture, width: 2, depth: .front) {
+        ZStack(alignment: .leading) {
+            Rectangle().fill("#ff0000").frame(width: wide, height: 32).animation(duration: 1, curve: .linear)
+        }.frame(width: 80, height: 32, alignment: .leading)
+    }
+}.frame(width: 128, height: 128)"##,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let mut surface = Surface { viewport: Size { width: 128., height: 128. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let width = |page: &Page<'_>| {
+        let snapshot = page.snapshot().unwrap();
+        let panels = (0..snapshot.session.instances().len()).filter_map(|i| Display::panel(snapshot.layout, i, Grid::default()));
+        let mut fills = panels.flat_map(|panel| {
+            let commands = &panel.drawing().unwrap().commands;
+            commands.iter().filter_map(|c| if let Step::Fill { shell, .. } = c.step { Some(shell.frame.width) } else { None }).collect::<Vec<_>>()
+        });
+        fills.next().unwrap()
+    };
+    assert_eq!(width(&page), 20.);
+    page.step(&[Event::Handler("grow", &[])], &[], surface, &mut Lines).unwrap();
+    assert_eq!(width(&page), 20.);
+    surface.now = 0.5;
+    page.step(&[], &[], surface, &mut Lines).unwrap();
+    assert!((width(&page) - 40.).abs() < 0.5, "{}", width(&page));
+    surface.now = 2.;
+    page.step(&[], &[], surface, &mut Lines).unwrap();
+    assert_eq!(width(&page), 60.);
+}
+
+#[test]
 fn a_layer_effect_of_the_document_is_handed_over_as_a_program_once() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::scene_pictures::ScenePictures;
@@ -1741,6 +1845,25 @@ ZStack {{
         let scene = snapshot.display.drawing().unwrap();
         assert_eq!((scene.swaps()[0].live, scene.swap_parts().len()), (live, usize::from(live)), "{own} {outer}");
     }
+}
+
+#[test]
+fn a_text_on_a_path_reads_its_path_and_travels_with_the_clock() {
+    use loom_runtime::{display::TextPath, page::{Page, Surface}};
+    let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+    let path = |arguments: &str| {
+        let bytes = drawing_document(&format!(r#"ZStack {{ Text("Path").alongPath({arguments}) }}.fillWidth().fillHeight()"#));
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        page.step(&[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.step(&[], &[], Surface { now: 0.5, ..surface }, &mut Lines).unwrap();
+        (0..snapshot.layout.layout.tree.nodes.len() as u32).find_map(|at| snapshot.layout.text_path(at)).map(|(path, travelled)| (path.clone(), travelled))
+    };
+    let own = TextPath { rect: None, radius: 0., offset: 0., speed: 0., inset: 0., is_centered: false, copies: 1, tracking: 0. };
+    assert_eq!(path(r#"rect: [1, 2, 0, 4], radius: -3, repeat: 0"#), Some((own.clone(), 0.)));
+    assert_eq!(
+        path(r#"rect: [1, 2, 30, 40], radius: 5, offset: 6, speed: 7, inset: 8, anchor: "center", repeat: 90, tracking: 2000"#),
+        Some((TextPath { rect: Some([1., 2., 30., 40.]), radius: 5., offset: 6., speed: 7., inset: 8., is_centered: true, copies: 8, tracking: 1000. }, 3.5))
+    );
 }
 
 #[test]
@@ -2513,6 +2636,20 @@ StepSlider(value: 1, steps: ["Off", "On", "Max"], markers: [11, 15]).offTint("#1
 
 #[test]
 fn hosted_media_exit_follows_ancestor_transition_when_ancestor_leaves() {
+    let picture = loom_render::list::Picture {
+        handle: 1,
+        time: 0.,
+        shape: Default::default(),
+        image: Default::default(),
+        tint: None,
+        opacity: 1.,
+        grows: 0.,
+    };
+    leaves_with_its_ancestor(None, &["anim"]);
+    leaves_with_its_ancestor(Some(picture), &[]);
+}
+
+fn leaves_with_its_ancestor(picture: Option<loom_render::list::Picture>, expected: &[&str]) {
     use loom_render::hosted_exit::{Exits, MediaFrame};
     use loom_runtime::{
         page::{Page, Surface},
@@ -2561,7 +2698,7 @@ ZStack {
                 current: 0xffffffff,
                 width: 48.,
                 height: 48.,
-                picture: None,
+                picture,
                 sinks,
                 followers: Vec::new(),
                 owner_parent,
@@ -2580,7 +2717,7 @@ ZStack {
             Ok::<_, ()>(())
         })
         .unwrap();
-    assert_eq!(seen, vec!["anim"]);
+    assert_eq!(seen, expected);
 }
 
 #[test]

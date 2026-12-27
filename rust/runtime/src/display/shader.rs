@@ -1030,6 +1030,28 @@ fn scatter_grid(
     Some([columns as f32, rows as f32, (base + step) as f32, 0.0])
 }
 
+pub fn effect_reach(name: &str, arguments: &ShaderArguments, blurs: &[super::FillBlur], [width, height]: [f64; 2]) -> f64 {
+    let number = |slot: usize, fallback: f64| {
+        let value = f64::from(arguments[slot][0].abs());
+        if value > 0. { value } else { fallback }
+    };
+    let whole = width.max(height);
+    let own = match name {
+        "grayscale" | "tint" | "shimmer" | "noise" | "identity" | "scatter" => 0.,
+        "wave" => number(0, 4.),
+        "ripple" => number(1, 12.),
+        "pixellate" => number(0, 6.),
+        "glow" => 24.,
+        _ => whole,
+    };
+    let spread = if blurs.iter().any(|blur| blur.flags & 4 != 0) {
+        whole
+    } else {
+        blurs.iter().map(|blur| 3. * f64::from(blur.radius[0].max(blur.radius[1]))).sum()
+    };
+    own + spread
+}
+
 fn effect_moves(name: &str) -> bool {
     matches!(name, "shimmer" | "noise" | "wave" | "ripple" | "mosaic" | "scatter")
         || !BUILTIN_EFFECTS.contains(&name)
@@ -1146,6 +1168,10 @@ impl Shader {
         if let Some(argument) = self.arguments.get_mut(slot) {
             *argument = value;
         }
+    }
+
+    pub(super) fn reach(&self, size: [f64; 2]) -> f64 {
+        if self.fills { 0. } else { effect_reach(&self.name, &self.arguments, &self.blurs, size) }
     }
 
     pub(super) fn replaces_fill(&self) -> bool {

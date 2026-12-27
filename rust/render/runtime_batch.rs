@@ -347,6 +347,7 @@ pub(super) fn draw(
                     )
                 };
                 batch.spend(backgrounds.len())?;
+                let turns = cached.map_or(&[][..], |entry| entry.turns);
                 batch.spend(lines.len())?;
                 let clip = resources.layout().and_then(|layout| {
                     loom_render::page_text::field_clip(layout, layer, frame, images)
@@ -374,7 +375,15 @@ pub(super) fn draw(
                         shape: BoxShape {frame: background.frame, radii: [background.radius; 4], smooth: false},
                         color: super::faded(background.color, opacity), ..Default::default()
                     })
-                })).and_then(|_| batch.text_lines(lines, exact, opacity)).and_then(|_| fills(batch, over));
+                })).and_then(|_| {
+                    if turns.is_empty() {
+                        return batch.text_lines(lines, exact, opacity);
+                    }
+                    let outer = exact.unwrap_or(Affine::IDENTITY);
+                    lines.iter().zip(turns).try_for_each(|(line, turned)| {
+                        super::scene_batch::letter(batch, [frame.x, frame.y], *turned, outer, opacity, *line)
+                    })
+                }).and_then(|_| fills(batch, over));
                 if clip.is_some() {
                     host::loom_clip_pop();
                 }

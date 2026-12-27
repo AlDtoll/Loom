@@ -151,6 +151,10 @@ impl ShapedText {
 }
 
 impl TextPiece {
+    pub(super) fn rows(&self) -> impl Iterator<Item = u32> {
+        (0..self.passes).map(|index| text::loom_text_pass(self.handle, index).line)
+    }
+
     pub(super) fn first_line(&self) -> Option<u32> {
         (self.passes > 0).then(|| text::loom_text_pass(self.handle, 0).line)
     }
@@ -352,7 +356,7 @@ pub use media::runtime_samples::{Samples, Sampling};
 #[path = "glyph.rs"]
 mod glyph;
 pub use glyph::{
-    GlyphMask, GlyphMasks, InkMask, Level, Metrics, line_breaks, reading_parts, set_features,
+    GlyphMask, GlyphMasks, InkMask, Level, Metrics, line_breaks, line_breaks_rc, reading_parts, set_features,
 };
 
 #[path = "measured.rs"]

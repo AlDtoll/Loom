@@ -22,7 +22,7 @@ use loom_render::{
     Kind,
     drawing::{
         self, BackdropFilter, Cap, Effect, GlassStyle, GradientShape, Join, MaskKind, MaskOperand,
-        Mixing, Replicas, Scene, Shell, Step, Stroke,
+        Mixing, Replicas, Scene, Shell, Step, Stroke, effect_reach,
     },
 };
 use loom_render::{
@@ -510,6 +510,33 @@ fn turned(
     );
     result?;
     Ok(done)
+}
+
+pub(super) fn letter(
+    batch: &mut Batch<'_>,
+    origin: [f64; 2],
+    letter: loom_render::page_text::TurnedLine,
+    outer: Affine,
+    alpha: f64,
+    line: super::TextLine,
+) -> Result<(), Error> {
+    let placed = |t: Affine| {
+        let [x, y] = letter.origin;
+        let mut line = line.transformed(t)?;
+        line.x = (t.a * x + t.c * y + t.tx) as f32;
+        line.baseline = (t.b * x + t.d * y + t.ty) as f32;
+        Ok::<_, Error>(line)
+    };
+    let t = letter.turn.then(outer);
+    if t.straight() {
+        return batch.text(placed(t)?, alpha);
+    }
+    let canvas = Canvas { t, alpha, flat: false, mixing: false, shifted: false, transformed: None };
+    let mut draw = |batch: &mut Batch<'_>, inner: Canvas| batch.text(placed(inner.t)?, inner.alpha);
+    if turned(origin, None, batch, canvas, &mut draw)? {
+        return Ok(());
+    }
+    batch.text(placed(outer)?, alpha)
 }
 
 impl Painter<'_> {
@@ -1222,7 +1249,7 @@ impl Painter<'_> {
             area.height as f32,
             reach as f32,
         );
-        let result = unclipped(batch, |batch| self.inner(batch, body.start, body.end, canvas));
+        let result = self.inner(batch, body.start, body.end, canvas);
         let [gain, bias] = filter.threshold.unwrap_or([1., 0.]);
         let [r, g, b, a] = filter.tint;
         let arguments = [
@@ -1297,30 +1324,14 @@ impl Painter<'_> {
         if code == 10 && passes.is_empty() {
             return self.inner(batch, body.start, body.end, canvas);
         }
-        let number = |slot: usize, fallback: f64| {
-            let value = f64::from(shader.arguments[slot][0].abs());
-            if value > 0. { value } else { fallback }
+        let read = match effect {
+            Some(effect) if effect.reaches => "",
+            Some(_) => "identity",
+            None => &*shader.name,
         };
-        let base_reach = match code {
-            0 | 1 | 2 | 3 | 10 | 11 => 0.,
-            4 => number(0, 4.),
-            5 => number(1, 12.),
-            6 => number(0, 6.),
-            7 => bounds.width.max(bounds.height),
-            8 => 24.,
-            _ if effect.is_some_and(|effect| effect.reaches) => bounds.width.max(bounds.height),
-            _ => 0.,
-        };
-        let spread = if passes.iter().any(|p| p.flags & 4 != 0) {
-            bounds.width.max(bounds.height)
-        } else {
-            passes
-                .iter()
-                .map(|p| 3. * f64::from(p.radius[0].max(p.radius[1])))
-                .sum()
-        };
+        let spread = effect_reach(read, &shader.arguments, &shader.blurs, [bounds.width, bounds.height]);
         let area = canvas.t.bounds(bounds);
-        let reach = (base_reach + spread) * canvas.t.a.max(canvas.t.d);
+        let reach = spread * canvas.t.a.max(canvas.t.d);
         let arguments = shader.arguments;
         let seconds = shader.seconds;
         let starts = shader.starts.clone();
@@ -1332,7 +1343,7 @@ impl Painter<'_> {
             area.height as f32,
             reach as f32,
         );
-        let result = unclipped(batch, |batch| self.inner(batch, body.start, body.end, canvas));
+        let result = self.inner(batch, body.start, body.end, canvas);
         for v in arguments {
             crate::desktop::shader::loom_shader_argument(v[0], v[1], v[2], v[3]);
         }
