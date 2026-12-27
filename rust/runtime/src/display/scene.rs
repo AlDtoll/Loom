@@ -108,6 +108,7 @@ pub struct Scene {
     spinners: Map<InstanceId, super::spinner::Spinner>,
     rings: Map<InstanceId, super::infinite::Motion>,
     pub(super) strips: Map<InstanceId, super::segments::Strip>,
+    checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
     pub dashes: Vec<f64>,
@@ -126,6 +127,10 @@ pub struct Scene {
 }
 
 impl Scene {
+    pub fn checkmark_pose(&self, id: InstanceId) -> Option<[f64; 2]> {
+        self.checkmarks.get(&id).filter(|p| p.drawn).map(|p| p.pose)
+    }
+
     pub fn frame_time(&self) -> Option<f64> { self.drawn.is_finite().then_some(self.drawn) }
 
     pub fn is_complete(&self) -> bool {
@@ -461,6 +466,7 @@ impl PageLayout {
         into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
         into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
+        into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
@@ -1204,6 +1210,10 @@ impl PageLayout {
         grid: Grid,
         pen: &mut Pen<'_>,
     ) {
+        if kind == Kind::Image && let Some(on) = self.effects.get(&e).and_then(|fx| fx.checkmark) {
+            let mark = pen.into.checkmarks.entry(self.identity(e)).or_default();
+            if mark.update(on, self.movers.loops()) { pen.again(FRAME); }
+        }
         if let Some(titles) = self.effects.get(&e).and_then(|fx| fx.segments.as_deref()) {
             let strip = pen.into.strips.entry(self.identity(e)).or_default();
             if let Some(widths) = self.segment_widths.get(&e).filter(|w| w.len() == titles.labels.len()) {
