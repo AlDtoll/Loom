@@ -114,6 +114,14 @@ class PixelComparison(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no pages"):
                 select_pages(rows, previous, ["unknown"])
 
+    def test_empty_selection_has_a_covered_region_and_nonempty_bounds(self):
+        source = 'state facts = ["regions": [], "positions": [:]]\nZStack { Text(region.ink, facts.positions) }'
+        facts = sample_state(source)["facts"]
+        region = facts["regions"][0]
+        self.assertIn(facts["positions"][region["block"]], range(facts["from"], facts["to"]))
+        self.assertGreater(region["ink"]["width"], 0)
+        self.assertGreater(region["ink"]["height"], 0)
+
     def test_prior_projected_cause_survives_relocation_and_shorter_scripts(self):
         with tempfile.TemporaryDirectory() as folder:
             bundle = Path(folder) / "bundles/9"
