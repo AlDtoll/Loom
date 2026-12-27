@@ -117,16 +117,26 @@ impl Slides {
                 .into_iter()
                 .filter_map(|(id, slide)| slide.map(|s| (id, s)))
                 .collect();
-            for layer in &display.layers {
-                let e = layer.element;
-                if page.layout.tree.n(e).kind == Kind::HScroll {
-                    let id = page.identity(e);
-                    if let Some(state) = page.layout.tree.scroll(e)
-                        && !state.reveal_from.is_nan()
-                    {
-                        page.layout.tree.own_scroll(e).reveal_from = f64::NAN;
+            let mut track = |page: &mut PageLayout, e: u32| {
+                let id = page.identity(e);
+                if let Some(state) = page.layout.tree.scroll(e)
+                    && !state.reveal_from.is_nan()
+                {
+                    page.layout.tree.own_scroll(e).reveal_from = f64::NAN;
+                }
+                self.strips.push((id, active.remove(&id)));
+            };
+            if display.flat_dirty {
+                if let Some(scene) = display.drawing() {
+                    for &e in &scene.hscrolls {
+                        track(page, e);
                     }
-                    self.strips.push((id, active.remove(&id)));
+                }
+            } else {
+                for layer in &display.layers {
+                    if page.layout.tree.n(layer.element).kind == Kind::HScroll {
+                        track(page, layer.element);
+                    }
                 }
             }
         }

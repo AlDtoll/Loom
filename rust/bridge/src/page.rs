@@ -636,7 +636,7 @@ pub(crate) fn open_hosted(
                     }),
                     ..Default::default()
                 };
-                let page = Page::open_owned_with_environment(
+                let page = Page::open_scene_only_with_environment(
                     document,
                     access,
                     &initial,
@@ -933,14 +933,22 @@ pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
 }
 
 pub(crate) fn accessibility(id: u64) -> LoomBridgeAnswer {
-    bytes(|| with_page_snapshot(id, |snapshot| frame::accessibility(snapshot)).flatten())
+    bytes(|| {
+        let handle = find::<PageHandle>(id)?;
+        let mut guard = handle.try_lock().ok()?;
+        let live = guard.as_mut()?;
+        live.page.ensure_display().ok()?;
+        frame::accessibility(live.page.snapshot().ok()?)
+    })
 }
 
 pub(crate) fn frame(id: u64) -> LoomBridgeAnswer {
     bytes(|| {
         let page = find::<PageHandle>(id)?;
-        let guard = page.try_lock().ok()?;
-        frame::encode(guard.as_ref()?.page.snapshot().ok()?)
+        let mut guard = page.try_lock().ok()?;
+        let live = guard.as_mut()?;
+        live.page.ensure_display().ok()?;
+        frame::encode(live.page.snapshot().ok()?)
     })
 }
 
@@ -969,6 +977,7 @@ pub(crate) fn refresh_environment(id: u64, config: Option<&[u8]>) -> LoomBridgeA
         live.surface = surface;
         live.metrics = metrics;
         live.library = library;
+        live.page.ensure_display().ok()?;
         frame::encode(live.page.snapshot().ok()?)
     })
 }
@@ -1091,6 +1100,7 @@ fn perform(
         }
         hosted.asker
     });
+    live.page.set_scene_only(!matches!(output, Output::Display));
     let snap = live
         .page
         .step(events, scrolls, surface, &mut live.metrics)
@@ -1113,7 +1123,10 @@ fn perform(
     match output {
         Output::Advance => Some(None),
         Output::Host => frame::host(snap).map(Some),
-        Output::Display => frame::encode(snap).map(Some),
+        Output::Display => {
+            live.page.ensure_display().ok()?;
+            frame::encode(live.page.snapshot().ok()?).map(Some)
+        }
     }
 }
 

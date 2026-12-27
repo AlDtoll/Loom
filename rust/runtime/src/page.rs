@@ -179,6 +179,50 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Self, OpenError> {
+        Self::open_owned_configured(
+            bytes,
+            trust,
+            initial,
+            bindings,
+            environment,
+            surface,
+            false,
+            host,
+        )
+    }
+
+    pub fn open_scene_only_with_environment(
+        bytes: &[u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
+        environment: crate::environment::Environment<'doc>,
+        surface: Surface,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> std::result::Result<Self, OpenError> {
+        Self::open_owned_configured(
+            bytes,
+            trust,
+            initial,
+            bindings,
+            environment,
+            surface,
+            true,
+            host,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_owned_configured(
+        bytes: &[u8],
+        trust: Trust,
+        initial: &[(SlotId, Input<'_>)],
+        bindings: &[crate::host::NamedBinding<'_, 'doc>],
+        environment: crate::environment::Environment<'doc>,
+        surface: Surface,
+        scene_only: bool,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> std::result::Result<Self, OpenError> {
         use crate::document::shared;
         catch_unwind(AssertUnwindSafe(|| {
             let session = if trust == Trust::App {
@@ -201,7 +245,7 @@ impl<'doc> Page<'doc> {
                     environment,
                 )?
             };
-            Self::open(session, surface, host).map_err(OpenError::Runtime)
+            Self::open_configured(session, surface, scene_only, host).map_err(OpenError::Runtime)
         }))
         .unwrap_or(Err(OpenError::Runtime(Error::PageFault)))
     }
@@ -211,8 +255,18 @@ impl<'doc> Page<'doc> {
         surface: Surface,
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<Self> {
+        Self::open_configured(session, surface, false, host)
+    }
+
+    fn open_configured(
+        session: Session<'doc>,
+        surface: Surface,
+        scene_only: bool,
+        host: &mut (impl TextHost + AccessHost),
+    ) -> Result<Self> {
         surface.validate()?;
         let mut display = Display::default();
+        display.scene_only = scene_only;
         display.skip_field_labels = !session.document().tree.nodes.iter().any(|node| {
             matches!(Kind::from_code(node.kind), Some(Kind::TextField | Kind::SearchField | Kind::TokenField))
         });
@@ -245,6 +299,29 @@ impl<'doc> Page<'doc> {
 
     pub fn set_native_loops(&mut self) {
         self.layout.set_native_loops(true);
+    }
+
+    pub fn set_scene_only(&mut self, on: bool) {
+        self.display.scene_only = on;
+    }
+
+    pub fn ensure_display(&mut self) -> Result<()> {
+        if self.failed {
+            return Err(Error::PageFault);
+        }
+        if !self.display.flat_dirty {
+            return Ok(());
+        }
+        let changed = self
+            .layout
+            .ensure_flat_display(self.surface.viewport, self.surface.grid, &mut self.display);
+        if changed && !self.display.skip_field_labels {
+            self.display.append_field_labels(&self.layout, &self.session)?;
+        }
+        if !self.display.is_complete() {
+            return Err(Error::Limit("display layers"));
+        }
+        Ok(())
     }
 
     pub fn set_host_insets(&mut self, insets: Option<[f64; 2]>) -> Result<()> {
@@ -714,6 +791,7 @@ impl<'doc> Page<'doc> {
         }
         if self.slides.display(&mut self.layout, stage, surface.viewport, surface.grid, &mut self.display)
             && !self.display.skip_field_labels
+            && !self.display.flat_dirty
         {
             self.display.append_field_labels(&self.layout, &self.session)?;
         }

@@ -816,3 +816,46 @@ fn a_dragged_pager_shows_the_neighbor_and_glides_back_when_it_is_let_go() {
     assert!(!page.step(&[], &[], time(6.), &mut host).unwrap().moves_on);
     assert_eq!(place(&page).1, 0.);
 }
+
+#[test]
+fn scene_only_skips_flat_display_and_materializes_layers_on_demand() {
+    let hex = "4c4f4f4d040004000470616765072366663030303008696e66696e697479000101030000000007110003110005020a0003140b000314000200020d0005030f0005030100110003110005020a0003140b000314000200020d0005030f0005030102110003110005020a0003140b000314000200020d0005030f00050301041e0002c00002250200030103050600000700";
+    let data: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let mut host = Host::default();
+    let mut full = Page::open_owned_with_environment(&data, Trust::App, &[], &[], Default::default(), surface(), &mut host).unwrap();
+    let mut scene_only = Page::open_scene_only_with_environment(&data, Trust::App, &[], &[], Default::default(), surface(), &mut host).unwrap();
+    assert!(scene_only.snapshot().unwrap().display.layers.is_empty());
+    assert!(scene_only.snapshot().unwrap().display.drawing().is_some());
+    scene_only.ensure_display().unwrap();
+    assert!(scene_only.snapshot().unwrap().display.drawing().is_some());
+    assert_eq!(
+        scene_only.snapshot().unwrap().display.layers,
+        full.snapshot().unwrap().display.layers
+    );
+    assert_eq!(
+        scene_only.snapshot().unwrap().display.ops,
+        full.snapshot().unwrap().display.ops
+    );
+    let instance = (0..scene_only.snapshot().unwrap().session.instances().len())
+        .find(|&at| {
+            let s = scene_only.snapshot().unwrap();
+            s.layout.element(at).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_runtime::layout::tree::Kind::HScroll)
+        })
+        .unwrap() as u32;
+    let time = |now| Surface { now, ..surface() };
+    full.step(&[], &[Scroll { instance, distance: 160. }], time(1.), &mut host).unwrap();
+    scene_only.step(&[], &[Scroll { instance, distance: 160. }], time(1.), &mut host).unwrap();
+    assert!(scene_only.snapshot().unwrap().display.layers.is_empty());
+    full.step(&[], &[Scroll { instance, distance: -160. }], time(2.), &mut host).unwrap();
+    scene_only.step(&[], &[Scroll { instance, distance: -160. }], time(2.), &mut host).unwrap();
+    assert_eq!(scene_only.slide_targets(), full.slide_targets());
+    scene_only.ensure_display().unwrap();
+    assert_eq!(
+        scene_only.snapshot().unwrap().display.layers,
+        full.snapshot().unwrap().display.layers
+    );
+    assert_eq!(
+        scene_only.snapshot().unwrap().display.ops,
+        full.snapshot().unwrap().display.ops
+    );
+}

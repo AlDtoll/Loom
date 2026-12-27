@@ -182,6 +182,7 @@ pub struct Scene {
     pub(super) native_loops: bool,
     due: f64,
     drawn: f64,
+    pub(crate) hscrolls: Vec<u32>,
     order: Vec<u32>,
     open: Vec<u32>,
     depth: usize,
@@ -302,6 +303,7 @@ impl Scene {
         self.shaders.clear();
         self.dashes.clear();
         self.missing.clear();
+        self.hscrolls.clear();
         self.order.clear();
         self.open.clear();
         self.guarded_before = self.guarded;
@@ -1235,7 +1237,12 @@ impl Traversal<'_> {
 
     #[inline(always)]
     fn follow(&mut self, e: u32, scope: &Scope<'_>, grid: Grid, into: &mut Scene) {
-        if scope.cube.is_none() && self.may_nap(e) {
+        let naps = scope.cube.is_none()
+            && match self {
+                Self::Layout(page) => page.prepare_nap(e),
+                Self::Displayed(page) => page.may_nap(e),
+            };
+        if naps {
             self.follow_mover(e, scope, grid, into);
         } else {
             self.compose(e, scope, grid, into);
@@ -1756,6 +1763,9 @@ impl Traversal<'_> {
             && (!empty(crossing(wide, clip)) || scope.presenting && self.layout.tree.ink_in_range(e, wide, clip));
         let bare = matches!(kind, Kind::SearchField | Kind::TokenField) && self.layout.tree.style(e).has(flag::BARE_SEARCH);
         if seen {
+            if kind == Kind::HScroll && !empty(frame) && !empty(crossing(frame, clip)) {
+                pen.into.hscrolls.push(e);
+            }
             if !empty(frame) && !empty(crossing(frame, clip)) && self.active_field(pen.instance).is_some() {
                 pen.into.focused_field_seen = true;
             }

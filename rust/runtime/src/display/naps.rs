@@ -307,6 +307,19 @@ impl PageLayout {
     }
 
     #[inline(always)]
+    pub(super) fn prepare_nap(&mut self, e: u32) -> bool {
+        if self.movers.naps.listens && self.movers.lag == 0.0 && self.movers.tail == 0.0 {
+            let node = self.layout.tree.n(e);
+            if !node.has(bit::REACHED) && !self.layout.tree.style(e).has(flag::HIDDEN) {
+                self.reached(e, 0);
+            }
+            const MOVES: u16 = bit::REACHED | bit::ROAMS;
+            return self.layout.tree.n(e).bits & MOVES == MOVES;
+        }
+        false
+    }
+
+    #[inline(always)]
     pub(super) fn may_nap(&self, e: u32) -> bool {
         const MOVES: u16 = bit::REACHED | bit::ROAMS;
         self.movers.naps.listens
