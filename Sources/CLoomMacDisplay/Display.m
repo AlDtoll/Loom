@@ -136,6 +136,54 @@ static void paintDrawnBox(CALayer *layer, CGRect bounds, const double radii[4], 
     layer.masksToBounds = YES;
 }
 
+static CGImageRef shimmerCornerImage(CGFloat radius, CGFloat scale) {
+    CGFloat r = radius * scale;
+    if (!isfinite(r) || r <= 0 || r > 512) return NULL;
+    size_t c = (size_t)ceil(r);
+    size_t side = 2 * c + 1;
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, side * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    if (!ctx) return NULL;
+    CGRect rect = CGRectMake(0, 0, side, side);
+    CGContextClearRect(ctx, rect);
+    CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
+    CGPathRef path = CGPathCreateWithRoundedRect(rect, r, r, NULL);
+    CGContextAddPath(ctx, path);
+    CGPathRelease(path);
+    CGContextFillPath(ctx);
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return image;
+}
+
+static CGImageRef shimmerBandImage(CGColorRef fill, CGColorRef shine, CGFloat band, BOOL vertical) {
+    if (!isfinite(band) || band <= 0 || band > (16777216.0 / 16.0)) return NULL;
+    CGSize size = vertical ? CGSizeMake(16, band) : CGSizeMake(band, 16);
+    size_t w = (size_t)ceil(size.width), h = (size_t)ceil(size.height);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    if (!ctx) { CGColorSpaceRelease(space); return NULL; }
+    CGRect rect = (CGRect){CGPointZero, size};
+    CGContextTranslateCTM(ctx, 0, size.height);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextClearRect(ctx, rect);
+    CGContextSetFillColorWithColor(ctx, fill);
+    CGContextFillRect(ctx, rect);
+    CGContextClipToRect(ctx, rect);
+    CGColorRef clear = CGColorCreateCopyWithAlpha(shine, 0);
+    const CGFloat locs[3] = {0, 0.5, 1};
+    NSArray *colors = @[(__bridge id)clear, (__bridge id)shine, (__bridge id)clear];
+    CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, locs);
+    CGContextDrawLinearGradient(ctx, gradient, CGPointZero, vertical ? CGPointMake(0, size.height) : CGPointMake(size.width, 0), 0);
+    CGGradientRelease(gradient);
+    CGColorRelease(clear);
+    CGColorSpaceRelease(space);
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return image;
+}
+
 static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
     double radius = 0;
     CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
@@ -644,6 +692,74 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             shape.lineDashPattern = dash;
             shape.lineCap = @[kCALineCapButt,kCALineCapRound,kCALineCapSquare][(s->flags >> 4) & 3];
             shape.lineJoin = @[kCALineJoinMiter,kCALineJoinRound,kCALineJoinBevel][(s->flags >> 6) & 3];
+            break;
+        }
+        case 34: {
+            if (length != 9 * sizeof(double)) return false;
+            const double *v = (const double *)bytes;
+            BOOL vertical = (s->flags & 2) != 0;
+            BOOL isStatic = (s->flags & 4) != 0;
+            BOOL smooth = (s->flags & 1) != 0;
+            BOOL forcePath = (s->flags & 8) != 0;
+            CGFloat bandLen = s->args[0], duration = s->args[1];
+            CGFloat areaW = s->args[2], areaH = s->args[3];
+            CGFloat ox = s->args[4], oy = v[0], scale = MAX(1.0, s->args[5]);
+            CGColorRef shine = [NSColor colorWithSRGBRed:v[1] green:v[2] blue:v[3] alpha:v[4]].CGColor;
+            CGColorRef fill = [NSColor colorWithSRGBRed:v[5] green:v[6] blue:v[7] alpha:v[8]].CGColor;
+            layer.backgroundColor = color;
+            double radius = 0;
+            CACornerMask all = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+            CACornerMask mask = all;
+            BOOL uniform = uniformCorners(s->radii, &radius, &mask);
+            if (uniform && radius > 0 && !smooth && !forcePath && mask == all) {
+                CGImageRef corner = shimmerCornerImage(radius, scale);
+                if (corner) {
+                    CALayer *cornerMask = layer.mask ?: CALayer.layer;
+                    cornerMask.frame = bounds;
+                    cornerMask.contents = (__bridge id)corner;
+                    cornerMask.contentsScale = scale;
+                    CGFloat n = CGImageGetWidth(corner), c = (n - 1) / 2;
+                    cornerMask.contentsCenter = CGRectMake(c / n, c / n, 1 / n, 1 / n);
+                    CGImageRelease(corner);
+                    applyCorners(layer, 0, all, NO);
+                    layer.masksToBounds = NO;
+                    layer.mask = cornerMask;
+                } else {
+                    clipSurface(layer, bounds, s);
+                    if (!layer.mask) layer.masksToBounds = YES;
+                }
+            } else {
+                clipSurface(layer, bounds, s);
+                if (!layer.mask) layer.masksToBounds = YES;
+            }
+            CALayer *bandLayer = layer.sublayers.firstObject ?: CALayer.layer;
+            bandLayer.frame = vertical ? CGRectMake(-ox, -oy - bandLen, areaW, bandLen) : CGRectMake(-ox - bandLen, -oy, bandLen, areaH);
+            bandLayer.contentsScale = scale;
+            CGImageRef bandImg = shimmerBandImage(fill, shine, bandLen, vertical);
+            bandLayer.contents = (__bridge id)bandImg;
+            if (bandImg) CGImageRelease(bandImg);
+            CGFloat travel = (vertical ? areaH : areaW) + bandLen;
+            CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:vertical ? @"position.y" : @"position.x"];
+            move.fromValue = @0;
+            move.toValue = @(travel);
+            move.duration = duration;
+            move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            move.additive = YES;
+            CAAnimation *anim = move;
+            if (isStatic) {
+                CAAnimationGroup *group = [CAAnimationGroup animation];
+                group.animations = @[move];
+                group.duration = MAX(2.0, duration);
+                group.repeatCount = INFINITY;
+                anim = group;
+            } else {
+                move.fillMode = kCAFillModeForwards;
+                move.repeatCount = INFINITY;
+                move.beginTime = 1;
+            }
+            anim.removedOnCompletion = NO;
+            [bandLayer addAnimation:anim forKey:@"shimmer"];
+            if (!bandLayer.superlayer) layer.sublayers = @[bandLayer];
             break;
         }
         case 33: {

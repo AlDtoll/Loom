@@ -80,7 +80,7 @@ struct Node {
 
 impl Node {
     fn is_plain(&self) -> bool {
-        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=33)
+        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=34)
     }
 
     fn keeps_its_look(&self) -> bool {
@@ -255,6 +255,63 @@ fn mac_path(data: Outline<'_>) -> Option<Vec<[f64; 7]>> {
     Some(rows)
 }
 
+fn read_shimmer_band(
+    gradient: Value,
+    values: loom_runtime::values::Values<'_>,
+    theme: &loom_runtime::display::Theme,
+) -> Option<([f64; 4], [f64; 4], [f64; 4], f64, f64, Option<[f64; 2]>, [f64; 2], bool, bool)> {
+    let Value::Record(record) = gradient else { return None };
+    let (keys, fields) = values.record(record).ok()?;
+    let find = |name: &str| {
+        keys.iter()
+            .zip(fields)
+            .find_map(|(&k, &v)| (values.string(k).ok() == Some(name)).then_some(v))
+    };
+    let Value::String(kind) = find("type")? else { return None };
+    if values.string(kind).ok()? != "shimmer" {
+        return None;
+    }
+    if find("outside").is_some_and(|v| v != Value::Null) {
+        return None;
+    }
+    let Value::List(range) = find("colors")? else { return None };
+    let items = values.list(range).ok()?;
+    if items.len() < 2 {
+        return None;
+    }
+    let resolve = |value: Value| -> [f64; 4] {
+        match value {
+            Value::String(id) => values
+                .string(id)
+                .ok()
+                .and_then(|name| theme.resolve_color(name))
+                .unwrap_or([0.; 4]),
+            _ => [0.; 4],
+        }
+    };
+    let base = resolve(items[0]);
+    let shine = resolve(items[1]);
+    let fill = if items.len() > 2 { resolve(items[2]) } else { base };
+    let vertical = find("vertical").and_then(|v| values.truth(v).ok()).unwrap_or(false);
+    let is_static = find("static").and_then(|v| values.truth(v).ok()).unwrap_or(false);
+    let number = |name: &str| find(name).and_then(|v| values.double(v)).filter(|v| !v.is_nan());
+    let band = number("band").unwrap_or(if vertical { 250. } else { 320. }).max(1.);
+    let duration = number("duration").unwrap_or(if is_static { 0.7 } else { 1.5 }).max(0.05);
+    let pair = |name: &str| -> Option<[Option<f64>; 2]> {
+        let Value::List(r) = find(name)? else { return None };
+        let list = values.list(r).ok()?;
+        (list.len() == 2).then(|| [values.double(list[0]), values.double(list[1])])
+    };
+    let area = match pair("within") {
+        Some([Some(w), Some(h)]) if w > 0. && h > 0. => Some([w.min(16384.), h.min(16384.)]),
+        _ => None,
+    };
+    let origin = pair("at").map_or([0.; 2], |at| {
+        at.map(|v| v.filter(|n| n.is_finite()).unwrap_or(0.))
+    });
+    Some((base, shine, fill, band, duration, area, origin, vertical, is_static))
+}
+
 fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
     let mut value = 0.;
     for r in radii {
@@ -418,6 +475,7 @@ impl Presenter {
         let mut clip_fill = None;
         let mut clip_borders = std::collections::HashSet::new();
         let mut toggle_shadow = None;
+        let mut shimmer_done = std::collections::HashSet::new();
         let page = PagePaint::new(s.session);
         let glass: HashMap<usize, usize> = scene
             .glass
@@ -587,6 +645,27 @@ impl Presenter {
                     clip_borders.insert(edge);
                 }
             };
+            let shimmer_band = (!outside_shimmers.contains(&cmd.element))
+                .then(|| read_shimmer_band(prop_value(75), s.session.values(), &s.layout.theme))
+                .flatten();
+            let emit_shimmer = |style: &mut Style, operands: &mut Vec<f64>, shell: Shell| {
+                let Some((base, shine, fill, band, duration, area, origin, vertical, is_static)) = shimmer_band else {
+                    return false;
+                };
+                let shell = snap_shell(shell);
+                let [aw, ah] = area.unwrap_or([shell.frame.width, shell.frame.height]);
+                style.kind = 34;
+                style.shell(shell);
+                style.flags |= (u32::from(vertical) << 1)
+                    | (u32::from(is_static) << 2)
+                    | (u32::from(path_corners) << 3);
+                style.color = base;
+                style.args = [band, duration, aw, ah, origin[0], scale];
+                operands.extend([
+                    origin[1], shine[0], shine[1], shine[2], shine[3], fill[0], fill[1], fill[2], fill[3],
+                ]);
+                true
+            };
             let style = &mut node.style;
             style.rect(canvas);
             let mut gradient_clip = None;
@@ -604,6 +683,28 @@ impl Presenter {
                     node.resource = s.resources;
                 }
                 Step::Shade { .. } if outside_shimmers.contains(&cmd.element) => continue,
+                Step::Fill { shell, .. } if shimmer_band.is_some() => {
+                    if !shimmer_done.insert(cmd.element) {
+                        continue;
+                    }
+                    emit_shimmer(style, &mut node.operands, shell);
+                }
+                Step::Shade { shell, .. } if shimmer_band.is_some() => {
+                    if !shimmer_done.insert(cmd.element) {
+                        continue;
+                    }
+                    emit_shimmer(style, &mut node.operands, shell);
+                }
+                Step::Group { effect: Effect::Clip(_), end: stop }
+                    if shimmer_band.is_some()
+                        && (i + 1..stop as usize).all(|k| {
+                            scene.commands.get(k).is_some_and(|c| {
+                                c.element == cmd.element && matches!(c.step, Step::Shade { .. })
+                            })
+                        }) =>
+                {
+                    continue;
+                }
                 Step::Backdrop { shell, filter } => {
                     let shell = snap_shell(shell);
                     style.kind = 23;
