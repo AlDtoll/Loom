@@ -478,6 +478,8 @@ impl Presenter {
         let initial = self.stamp.is_none_or(|stamp| stamp.0 != s.session_id);
         let mut first_child = HashMap::new();
         let mut clip_fill = None;
+        let mut clip_opacity: Option<(usize, f64)> = None;
+        let mut fill_opacity: Option<(usize, f64)> = None;
         let mut clip_borders = std::collections::HashSet::new();
         let mut toggle_shadow: Option<(usize, [f64; 6])> = None;
         let mut toggle_track: Option<(u32, f64, f64)> = None;
@@ -985,6 +987,10 @@ impl Presenter {
                         style.flags = 16 | u32::from(hard) << 1;
                         style.color = color;
                         style.args[5] = scale;
+                        if let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i) {
+                            style.flags |= 64;
+                            style.args[0] = a;
+                        }
                     } else {
                         let native = native_radius(shell);
                         let (hard, clip) = if native.is_some_and(|r| r > 0.) {
@@ -1001,6 +1007,10 @@ impl Presenter {
                         }
                         if clip && item.kind != Kind::SearchField as u8 {
                             clipped_fill(style, shell, color, hard, i + 1);
+                            if let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i) {
+                                style.flags |= 64;
+                                style.args[5] = a;
+                            }
                         } else {
                             style.kind = if native.is_some() { 28 } else { 1 };
                             style.shell(snap_shell(shell));
@@ -1015,6 +1025,12 @@ impl Presenter {
                             }
                             style.flags |= u32::from(hard) << 1;
                             style.color = color;
+                            if style.kind == 28
+                                && let Some((_, a)) = fill_opacity.take().filter(|(index, _)| *index == i)
+                            {
+                                style.flags |= 64;
+                                style.args[0] = a;
+                            }
                         }
                     }
                 }
@@ -1136,12 +1152,65 @@ impl Presenter {
                             if has_shadow && native_radius(placed).is_some() && !drawn_corners {
                                 style.flags |= 32;
                             }
+                            if let Some((_, a)) = clip_opacity.take().filter(|(index, _)| *index == i) {
+                                style.flags |= 64;
+                                style.args[5] = a;
+                            }
                         }
                         Effect::Composite(_) => {
                             style.kind = 5;
                             style.args[0] = 1.;
                         }
                         Effect::Opacity(a) => {
+                            let clip_matches_end = |shell: Shell, c_stop: usize| {
+                                c_stop == stop as usize
+                                    || (c_stop + 1 == stop as usize
+                                        && item.kind != Kind::SearchField as u8
+                                        && scene.commands.get(c_stop).is_some_and(|next| {
+                                            next.instance == cmd.instance
+                                                && matches!(next.step, Step::Border { shell: panel, stroke }
+                                                    if panel == shell && stroke.dash.count == 0 && stroke.trim.is_none())
+                                        }))
+                            };
+                            let plain_box = !outside_shimmers.contains(&cmd.element)
+                                && shimmer_band.is_none()
+                                && !matches!(item.kind, k if k == Kind::Toggle as u8 || k == Kind::CodeField as u8 || k == Kind::RadialProgress as u8);
+                            if !drawn_corners
+                                && plain_box
+                                && let Some(fill_cmd) = scene.commands.get(i + 1)
+                                && fill_cmd.instance == cmd.instance
+                                && let Step::Fill { shell, .. } = fill_cmd.step
+                                && let Some(clip_cmd) = scene.commands.get(i + 2)
+                                && clip_cmd.instance == cmd.instance
+                                && let Step::Group { effect: Effect::Clip(clip), end: c_stop } = clip_cmd.step
+                                && clip == shell
+                                && native_radius(snap_shell(shell)).is_some()
+                                && clip_matches_end(shell, c_stop as usize)
+                            {
+                                clip_opacity = Some((i + 2, a));
+                                continue;
+                            }
+                            if !drawn_corners
+                                && shimmer_band.is_none()
+                                && let Some(clip_cmd) = scene.commands.get(i + 1)
+                                && clip_cmd.instance == cmd.instance
+                                && let Step::Group { effect: Effect::Clip(shell), end: c_stop } = clip_cmd.step
+                                && native_radius(snap_shell(shell)).is_some()
+                                && clip_matches_end(shell, c_stop as usize)
+                            {
+                                clip_opacity = Some((i + 1, a));
+                                continue;
+                            }
+                            if stop as usize == i + 2
+                                && plain_box
+                                && let Some(fill_cmd) = scene.commands.get(i + 1)
+                                && fill_cmd.instance == cmd.instance
+                                && let Step::Fill { shell, .. } = fill_cmd.step
+                                && (drawn_corners || native_radius(shell).is_some())
+                            {
+                                fill_opacity = Some((i + 1, a));
+                                continue;
+                            }
                             style.kind = 5;
                             style.args[0] = a;
                         }

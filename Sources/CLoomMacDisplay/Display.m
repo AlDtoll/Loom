@@ -373,6 +373,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     switch (s->kind) {
         case 28: case 31: {
             layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
+            layer.opacity = (s->kind == 28 && (s->flags & 64)) ? (float)s->args[0] : 1.0f;
             if (s->kind == 28 && (s->flags & 16)) {
                 paintDrawnBox(layer, bounds, s->radii, color, s->args[5]);
                 break;
@@ -435,6 +436,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         case 4: {
             layer.edgeAntialiasingMask = s->flags & 4 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerTopEdge | kCALayerBottomEdge;
+            layer.opacity = (!(s->flags & 16) && (s->flags & 64)) ? (float)s->args[5] : 1.0f;
             if (s->flags & 16) {
                 layer.borderWidth = 0;
                 layer.borderColor = NULL;
