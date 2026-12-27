@@ -1089,7 +1089,13 @@ impl PageLayout {
         let kind = mask_operand.kind();
         let group = pen.into.commands.len() as u32;
         let operand = pen.into.masks.len() as u32;
-        pen.into.masks.push(mask_operand.clone());
+        let mut mask = mask_operand.clone();
+        if let MaskOperand::Path { data, .. } = &mut mask
+            && let Some(path) = self.movers.keyed_path(e)
+        {
+            *data = path.clone();
+        }
+        pen.into.masks.push(mask);
         let mut bounds = shell.frame;
         if kind == MaskKind::Shimmer && self.layout.tree.n(e).kind == Kind::Text {
             bounds = Frame {x: bounds.x - 2., y: bounds.y - 3., width: bounds.width + 4., height: bounds.height + 6.};
@@ -1124,7 +1130,10 @@ impl PageLayout {
                 stroke(effects, paint.border, color, dash)
             });
             let index=pen.into.paths.len() as u32;
-            pen.into.paths.push(self.movers.shown_path(pen.element).unwrap_or(path).clone());
+            let keyed = self.movers.keyed_path(pen.element)
+                .filter(|_| !matches!(effects.mask, Some(MaskOperand::Path { .. })));
+            let shown = keyed.or_else(|| self.movers.shown_path(pen.element)).unwrap_or(path);
+            pen.into.paths.push(shown.clone());
             let outline = Step::Path {
                 path:index,
                 frame: shell.frame,
