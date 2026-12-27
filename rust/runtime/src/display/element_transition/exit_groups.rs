@@ -168,7 +168,7 @@ impl PageLayout {
                 let swaps = matches!(self.watched.get(&at), Some(super::super::Watched::Children { .. }));
                 return found && !swaps;
             }
-            found |= kind == Kind::Conditional || kind == Kind::ForEach && (self.animates || tree.is_lazy(at));
+            found |= matches!(kind, Kind::Conditional | Kind::ForEach);
             at = tree.n(at).parent;
         }
         found

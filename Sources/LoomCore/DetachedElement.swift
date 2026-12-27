@@ -21,7 +21,7 @@ extension Element {
         for (index, row) in rows.enumerated() {
             let element = Element(node: 0, kind: row.kind, scope: LocalScope.make(capacity: 0))
             element.updateStyle { style in
-                for (key, value) in row.properties where !(contentOnly && index == 0 && boxKeys.contains(key)) {
+                for (key, value) in row.properties where !(contentOnly && index == 0 && boxKeys.contains(key) && !(row.kind == .radialProgress && key == .background)) {
                     switch key {
                     case .binding:
                         style.apply(.value, value)
