@@ -77,6 +77,7 @@ impl Arena {
             keys: old.keys,
             records: old.records,
             spans: old.spans,
+            chunks: old.chunks,
         };
         Sweep {
             strings: vec![UNKNOWN; young.ends.len()],
@@ -84,6 +85,10 @@ impl Arena {
             spans: vec![UNKNOWN; young.spans.count()],
             lists: HashMap::new(),
             shapes: HashMap::new(),
+            chunk_strings: HashMap::new(),
+            chunk_records: HashMap::new(),
+            chunk_lists: HashMap::new(),
+            chunk_shapes: HashMap::new(),
             arena: self,
             mark: ArenaMark::default(),
             young,
