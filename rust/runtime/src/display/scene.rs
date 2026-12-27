@@ -1213,6 +1213,7 @@ impl PageLayout {
         }
         match self.content_op(e, kind, paint, frame, ink, grid) {
             Some(op) => pen.put(Step::Content(op)),
+            None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None => pen.put(Step::Control { kind, frame }),
         }
     }
