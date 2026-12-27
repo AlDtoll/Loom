@@ -175,6 +175,7 @@ pub struct PageLayout {
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
+    pub(crate) physics_trust: crate::model::Trust,
     pub(crate) limits: MotionLimits,
     pub(crate) poses: Map<u32, Pose>,
     pub(crate) pictures: usize,
@@ -227,6 +228,7 @@ impl Default for PageLayout {
             entrances: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
+            physics_trust: crate::model::Trust::Untrusted,
             limits: MotionLimits::TRUSTED,
             turn: 0,
             poses: Map::default(),
@@ -827,6 +829,7 @@ impl PageLayout {
     }
 
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
+        self.physics_trust = session.trust();
         self.limits = MotionLimits::of(session.trust());
         self.note(session);
         if self.revision == session.revision() {

@@ -3402,6 +3402,7 @@ version = "0.1.0"
 dependencies = [
  "loom-animation-clock",
  "loom-charts",
+ "loom-game",
  "loom-glass",
  "loom-motion",
  "loom-physics-2d",

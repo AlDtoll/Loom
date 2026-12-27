@@ -12,6 +12,7 @@ use crate::layout::page::input;
 use crate::layout::style::{Input, or};
 use crate::layout::tree::Kind;
 use crate::model::Value;
+use super::scene::physics;
 use crate::session::EvaluatedProperty;
 use crate::values::{Result, Values};
 use loom_motion::Curve;
@@ -52,6 +53,7 @@ pub(crate) mod key {
     pub const COLOR_ANIMATION: u16 = 148;
     pub const PHYSICS: u16 = 152;
     pub const BODY: u16 = 153;
+    pub const JOINT: u16 = 159;
     pub const PREVENTS_CAPTURE: u16 = 164;
     pub const ALPHA_MORPHOLOGY: u16 = 249;
 }
@@ -171,8 +173,9 @@ impl Replicas {
 pub struct Effects {
     pub(super) radial: Option<super::radial::Meter>,
     pub(super) checkmark: Option<bool>,
-    pub(super) physics_scale: Option<f32>,
-    pub(super) body: bool,
+    pub(super) physics: Option<Box<physics::Config>>,
+    pub(super) body: Option<Box<physics::Body>>,
+    pub(super) spring: Option<Box<physics::Spring>>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
     pub(super) ring: Option<super::infinite::Ring>,
     pub(super) toggle: Option<super::toggle::Toggle>,
@@ -267,7 +270,7 @@ impl<'a> Fields<'a> {
         Ok(name.text().map_or(Ink::NONE, |name| theme.ink(name, true)))
     }
 
-    fn point(&self, name: &str) -> Result<Option<[f64; 2]>> {
+    pub(super) fn point(&self, name: &str) -> Result<Option<[f64; 2]>> {
         let Some(&[x, y]) = self.list(name)? else {
             return Ok(None);
         };
@@ -694,7 +697,7 @@ impl Effects {
                 | key::CONTENT_MODE
                 | key::SHADER
                 | key::COLOR_ANIMATION
-                | key::PHYSICS | key::BODY
+                | key::PHYSICS | key::BODY | key::JOINT
                 | key::PREVENTS_CAPTURE
                 | key::ALPHA_MORPHOLOGY
         )
@@ -870,11 +873,11 @@ impl Effects {
                 key::ANCHOR if !matches!(kind, Kind::Scroll | Kind::HScroll) => {
                     found.anchor = Some(anchor(&fields, value)?);
                 }
-                key::PHYSICS => {
-                    found.physics_scale = Some(fields.length("scale")?
-                        .filter(|s| (1.0..=1000.0).contains(s)).unwrap_or(50.) as f32);
+                key::PHYSICS => found.physics = Some(Box::new(physics::Config::read(&fields)?)),
+                key::BODY if matches!(prop.value, Value::Record(_)) => {
+                    found.body = Some(Box::new(physics::Body::read(&fields, kind == Kind::Circle)?));
                 }
-                key::BODY => found.body = matches!(prop.value, Value::Record(_)),
+                key::JOINT => found.spring = physics::Spring::read(&fields)?.map(Box::new),
                 key::PREVENTS_CAPTURE => found.guarded = value.truthy(),
                 key::ROTATION_3D => spin = rotation_3d(&fields)?,
                 key::TRANSFORM if kind != Kind::Scene3D => matrix = surface_matrix(&fields)?,

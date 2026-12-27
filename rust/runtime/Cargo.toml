@@ -13,6 +13,7 @@ path = "../runtime-proof/session.rs"
 [dependencies]
 loom-animation-clock = { path = "../animation-clock" }
 loom-charts = { path = "../charts" }
+loom-game = { path = "../game" }
 loom-glass = { path = "../glass" }
 loom-motion = { path = "../motion" }
 loom-physics-2d = { path = "../physics-2d" }

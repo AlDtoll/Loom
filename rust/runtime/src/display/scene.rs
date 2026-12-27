@@ -1,4 +1,5 @@
 mod body;
+pub(super) mod physics;
 use super::mask::MaskOperand;
 use super::affine::Affine;
 use super::effects::{Cap, Corners, Effects, key, Join, MaskKind, Mixing, Shades, Shape};
@@ -98,6 +99,7 @@ pub struct Scene {
     moving_masks: Vec<u32>,
     pub filters: Vec<super::Morphology>,
     pub matrices: Vec<loom_motion::transforms::Matrix>,
+    simulations: physics::Simulations,
     turn_origins: Vec<(usize, [f64; 2])>,
     pub paths: Vec<Arc<str>>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
@@ -205,7 +207,7 @@ impl Scene {
 
 #[derive(Clone, Copy)]
 struct Scope {
-    physics: Option<body::Container>,
+    physics: Option<(InstanceId,body::Container)>,
     clip: Frame,
     ink: Ink,
     chosen: Option<u32>,
@@ -490,6 +492,9 @@ impl PageLayout {
         if let Some(stage) = stage && !into.sample_masks(stage.time).is_empty() {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
         }
+        if into.simulations.finish() {
+            into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+        }
         self.movers.updates.end();
         into.due = into.wake.map_or(f64::INFINITY, |wake| if wake > FRAME { now + wake } else { now });
         into.drawn = now;
@@ -759,10 +764,14 @@ impl Traversal<'_> {
             None if transparent => None,
             None => self.posed(e, frame),
         };
-        let pose = if let Some(container) = scope.physics.filter(|_| effects.is_some_and(|fx| fx.body)) {
+        let pose = if let Some((world, container)) = scope.physics
+            && let Some(body) = effects.and_then(|fx| fx.body.as_deref()) {
             let turn = self.turn(e);
             let base = self.turned(e, Turn { scale: turn.scale, ..Turn::STILL }, frame);
-            container.pose(frame, turn, base).or(pose)
+            container.pose(frame, turn, base, |position,angle| {
+                let spring = effects.and_then(|fx| fx.spring.as_deref()).copied();
+                pen.into.simulations.place(world,self.identity(e),*body,spring,frame,position,angle)
+            }).or(pose)
         } else {
             pose
         };
@@ -869,8 +878,13 @@ impl Traversal<'_> {
                     _ => None,
                 },
                 origin: if transparent { scope.origin } else { [content.x - offset.x - slide[0], content.y - offset.y - slide[1]] },
-                physics: effects.and_then(|fx| fx.physics_scale)
-                    .map(|scale| body::Container::new(content, scale)).or(scope.physics),
+                physics: effects.and_then(|fx| fx.physics.as_deref()).map(|cfg| {
+                    let id = self.identity(e);
+                    if let Some(stage) = scope.stage {
+                        pen.into.simulations.begin(id,content,*cfg,self.physics_trust,stage.time);
+                    }
+                    (id,body::Container::new(content,cfg.scale))
+                }).or(scope.physics),
                 stage: scope.stage,
             };
             pen.into.depth += 1;
