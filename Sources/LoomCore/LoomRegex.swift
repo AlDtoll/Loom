@@ -41,6 +41,7 @@ package enum LoomRegex {
 
         mutating func ask<Answer>(_ input: String, _ pattern: String, _ kind: Int, _ call: (UInt64, [UInt8], inout [UInt32]) -> Answer?) -> Answer? {
             guard let program = kept[place(of: pattern, kind)].program?.id else { return nil }
+            guard kind != filterKind else { return call(program, Array(input.utf8), &places) }
             text.removeAll(keepingCapacity: true)
             text.append(contentsOf: input.utf8)
             return call(program, text, &places)
@@ -93,7 +94,7 @@ package enum LoomRegex {
 
     static func allows(_ input: String, pattern: String, cache: ProgramCache) -> Bool {
         guard input.utf8.count <= inputLimit else { return problem(in: pattern) != nil }
-        return cache.ask(input, pattern, filterKind) { program, text, _ in loom_regex_allows(program, text, text.count) != 0 } ?? true
+        return cache.ask(input, pattern, filterKind) { program, text, _ in loom_regex_allows(program, text, text.count) == 1 } ?? true
     }
 
     static func evaluationCost(inputBytes: Int, pattern: String) -> Int {
