@@ -81,6 +81,9 @@ impl Input<'_> {
                 arena.push_text(v)?
             }
             Self::List(items) => {
+                if items.is_empty() {
+                    return Ok(arena.empty_list());
+                }
                 if items.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
                 }
@@ -94,6 +97,55 @@ impl Input<'_> {
             Self::Record(fields) => {
                 if fields.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
+                }
+                if let Some((shape, dest, count)) =
+                    arena.known_direct(fields.iter().map(|&(name, _)| name))
+                {
+                    if depth + 1 > crate::values::VALUE_DEPTH {
+                        return Err(limit);
+                    }
+                    let mut buf = [Value::Null; 32];
+                    for (i, &(name, item)) in fields.iter().enumerate() {
+                        let value = match item {
+                            Input::Null => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                Value::Null
+                            }
+                            Input::Bool(v) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                Value::Bool(v)
+                            }
+                            Input::Int(v) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                Value::Int(v)
+                            }
+                            Input::Double(v) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                Value::Double(v)
+                            }
+                            Input::Text(v) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                if v.len() > crate::values::STRING_BYTES {
+                                    return Err(Error::Limit("input string"));
+                                }
+                                *left = left.checked_sub(v.len()).ok_or(limit.clone())?;
+                                arena.push_text(v)?
+                            }
+                            Input::List(&[]) => {
+                                *left = left.checked_sub(name.len() + 16).ok_or(limit.clone())?;
+                                arena.empty_list()
+                            }
+                            other => {
+                                *left = left.checked_sub(name.len()).ok_or(limit.clone())?;
+                                other.import(constants, arena, left, depth + 1)?
+                            }
+                        };
+                        buf[dest[i] as usize] = value;
+                    }
+                    arena.charge(
+                        size_of::<(TableRange, TableRange)>() + count * size_of::<Value>(),
+                    )?;
+                    return Ok(arena.push_record_slice(shape, &buf[..count]));
                 }
                 let mut field = |a: &mut Arena, i: usize| {
                     let (name, item) = fields[i];

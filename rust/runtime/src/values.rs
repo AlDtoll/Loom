@@ -28,10 +28,31 @@ pub type Result<T> = std::result::Result<T, Error>;
 const KNOWN_ORDERS: usize = 16;
 
 struct KnownOrder {
-    names: Vec<Box<str>>,
-    order: Vec<usize>,
+    packed: Box<str>,
+    ends: Box<[u32]>,
+    order: Box<[usize]>,
+    dest: Box<[u16]>,
     shape: Option<TableRange>,
     used: u64,
+}
+
+impl KnownOrder {
+    #[inline]
+    fn matches<'s>(&self, names: impl ExactSizeIterator<Item = &'s str>) -> bool {
+        if self.ends.len() != names.len() {
+            return false;
+        }
+        let packed = self.packed.as_bytes();
+        let mut start = 0usize;
+        for (&end, name) in self.ends.iter().zip(names) {
+            let end = end as usize;
+            if &packed[start..end] != name.as_bytes() {
+                return false;
+            }
+            start = end;
+        }
+        true
+    }
 }
 
 #[derive(Default)]
@@ -39,17 +60,25 @@ struct KnownOrders {
     known: Vec<KnownOrder>,
     seen: [u64; KNOWN_ORDERS],
     next: usize,
+    last: usize,
     clock: u64,
     keys: Vec<StringId>,
     items: Vec<Value>,
 }
 
 impl KnownOrders {
+    #[inline]
     fn position<'s>(&self, names: impl ExactSizeIterator<Item = &'s str> + Clone) -> Option<usize> {
-        self.known.iter().position(|known| {
-            known.names.len() == names.len()
-                && known.names.iter().map(|name| &**name).eq(names.clone())
-        })
+        if let Some(recent) = self.known.get(self.last)
+            && recent.matches(names.clone())
+        {
+            return Some(self.last);
+        }
+        self.known
+            .iter()
+            .enumerate()
+            .find(|&(idx, known)| idx != self.last && known.matches(names.clone()))
+            .map(|(idx, _)| idx)
     }
 }
 
@@ -74,6 +103,7 @@ pub(crate) struct Arena {
     moved: Vec<u32>,
     pub(crate) app: bool,
     pub(crate) string_field: Option<(StringId, u8, Value)>,
+    empty_string: Option<u32>,
     pub(crate) forms: Option<std::sync::Arc<crate::builtins::canonical::Forms>>,
     pub(crate) spans: crate::span_storage::SpanStorage,
     text: String,
@@ -110,6 +140,15 @@ impl Arena {
             return Ok(Value::Null);
         }
         self.charge(text.len() + size_of::<u32>())?;
+        if text.is_empty() {
+            if let Some(id) = self.empty_string {
+                return Ok(Value::String(StringId(DYNAMIC | id)));
+            }
+            let idx = self.ends.len() as u32;
+            self.ends.push(self.text.len() as u32);
+            self.empty_string = Some(idx);
+            return Ok(Value::String(StringId(DYNAMIC | idx)));
+        }
         if text.len() >= size_of::<Value>() && !self.ends.is_empty() {
             let last = self.ends.len() - 1;
             let start = if last == 0 {
@@ -139,6 +178,7 @@ impl Arena {
             value: Input<'_>,
             remaining: &mut usize,
             records: &mut usize,
+            text: &mut (usize, usize),
             depth: usize,
         ) -> Result<()> {
             if depth > VALUE_DEPTH || *remaining == 0 {
@@ -148,14 +188,18 @@ impl Arena {
             match value {
                 Input::List(items) => {
                     for &item in items {
-                        count(item, remaining, records, depth + 1)?;
+                        count(item, remaining, records, text, depth + 1)?;
                     }
                 }
                 Input::Record(fields) => {
                     *records += 1;
                     for &(_, item) in fields {
-                        count(item, remaining, records, depth + 1)?;
+                        count(item, remaining, records, text, depth + 1)?;
                     }
+                }
+                Input::Text(name) => {
+                    text.0 = text.0.saturating_add(name.len());
+                    text.1 += 1;
                 }
                 _ => {}
             }
@@ -165,17 +209,47 @@ impl Arena {
         if self.items.is_empty() {
             let limit = left / 16;
             let mut remaining = limit;
-            let mut records = 0;
+            let (mut records, mut text) = (0, (0, 0));
             for &row in rows {
-                count(row, &mut remaining, &mut records, depth + 1)?;
+                count(row, &mut remaining, &mut records, &mut text, depth + 1)?;
             }
             let items = limit - remaining;
             let room = (self.limit() - self.bytes) / size_of::<Value>();
             let records = (records + records / 8).min(room / 2);
             self.items.reserve_exact((items + items / 8).min(room - records));
             self.records.reserve_exact(records);
+            let room = self.limit() - self.bytes;
+            if self.text.is_empty() {
+                self.text.reserve_exact(text.0.saturating_add(text.0 / 8).min(room));
+            }
+            if self.ends.is_empty() {
+                self.ends.reserve_exact((text.1 + text.1 / 8).min(room / size_of::<u32>()));
+            }
         }
         Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn empty_list(&self) -> Value {
+        Value::List(TableRange {
+            start: DYNAMIC | self.items.len() as u32,
+            count: 0,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn push_record_slice(&mut self, shape: TableRange, values: &[Value]) -> Value {
+        let start = self.items.len() as u32;
+        self.items.extend_from_slice(values);
+        let id = DYNAMIC | self.records.len() as u32;
+        self.records.push((
+            shape,
+            TableRange {
+                start,
+                count: values.len() as u32,
+            },
+        ));
+        Value::Record(id)
     }
 
     pub(crate) fn import_items(
@@ -264,6 +338,7 @@ impl Arena {
             return Ok(made);
         };
         self.orders.clock += 1;
+        self.orders.last = found;
         let known = &mut self.orders.known[found];
         known.used = self.orders.clock;
         if known.order.len() != keys.len() {
@@ -282,6 +357,29 @@ impl Arena {
             self.orders.known[found].shape = self.records.last().map(|&(shape, _)| shape);
         }
         made
+    }
+
+    #[inline]
+    pub(crate) fn known_direct<'s>(
+        &mut self,
+        names: impl ExactSizeIterator<Item = &'s str> + Clone,
+    ) -> Option<(TableRange, [u16; 32], usize)> {
+        if self.orders.known.is_empty() {
+            return None;
+        }
+        let found = self.orders.position(names)?;
+        let known = &mut self.orders.known[found];
+        let count = known.dest.len();
+        if count == 0 || count > 32 || count != known.ends.len() {
+            return None;
+        }
+        let shape = known.shape?;
+        self.orders.clock += 1;
+        known.used = self.orders.clock;
+        self.orders.last = found;
+        let mut dest = [0u16; 32];
+        dest[..count].copy_from_slice(&known.dest);
+        Some((shape, dest, count))
     }
 
     pub(crate) fn record_kept<'s>(
@@ -303,6 +401,7 @@ impl Arena {
             return Err(error);
         }
         self.orders.clock += 1;
+        self.orders.last = found;
         let known = &mut self.orders.known[found];
         known.used = self.orders.clock;
         let values = TableRange {
@@ -340,16 +439,39 @@ impl Arena {
         {
             order.clear();
         }
+        let mut dest = Vec::new();
+        if !order.is_empty() && order.len() <= u16::MAX as usize {
+            dest.resize(order.len(), 0);
+            for (sorted_pos, &input_pos) in order.iter().enumerate() {
+                dest[input_pos] = sorted_pos as u16;
+            }
+        }
+        let total_len: usize = names.iter().map(|n| n.len()).sum();
+        let mut packed = String::with_capacity(total_len);
+        let mut ends = Vec::with_capacity(names.len());
+        for &name in &names {
+            packed.push_str(name);
+            ends.push(packed.len() as u32);
+        }
         let learnt = KnownOrder {
-            names: names.iter().map(|&name| name.into()).collect(),
-            order,
+            packed: packed.into_boxed_str(),
+            ends: ends.into_boxed_slice(),
+            order: order.into_boxed_slice(),
+            dest: dest.into_boxed_slice(),
             shape: None,
             used: orders.clock,
         };
         if orders.known.len() < KNOWN_ORDERS {
+            orders.last = orders.known.len();
             orders.known.push(learnt);
-        } else if let Some(oldest) = orders.known.iter_mut().min_by_key(|known| known.used) {
+        } else if let Some((idx, oldest)) = orders
+            .known
+            .iter_mut()
+            .enumerate()
+            .min_by_key(|(_, known)| known.used)
+        {
             *oldest = learnt;
+            orders.last = idx;
         }
     }
 
@@ -887,6 +1009,9 @@ impl Arena {
 
     pub(crate) fn rewind(&mut self, m: ArenaMark) {
         self.string_field = None;
+        if self.empty_string.is_some_and(|id| id as usize >= m.ends) {
+            self.empty_string = None;
+        }
         self.ends.truncate(m.ends);
         self.text
             .truncate(self.ends.last().copied().unwrap_or(0) as usize);
@@ -1413,5 +1538,72 @@ mod tests {
             a.lookup_record_field(&c, second, StringId(0)).unwrap(),
             Value::Null
         );
+    }
+
+    #[test]
+    fn empty_string_deduplicates_storage_charges_each_and_resets_on_rewind() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let first = a.push_text("hello").unwrap();
+        let mark = a.mark();
+        let e1 = a.push_text("").unwrap();
+        let bytes_after_one = a.bytes;
+        let ends_after_one = a.ends.len();
+        let e2 = a.push_text("").unwrap();
+        assert_eq!(e1, e2);
+        assert_eq!(a.ends.len(), ends_after_one);
+        assert!(a.bytes > bytes_after_one);
+        let v = Values {
+            constants: &c,
+            arena: &a,
+        };
+        assert_eq!(v.text(first).unwrap(), "hello");
+        assert_eq!(v.text(e1).unwrap(), "");
+        a.rewind(mark);
+        assert!(a.empty_string.is_none());
+        let after = a.push_text("world").unwrap();
+        let e3 = a.push_text("").unwrap();
+        let v = Values {
+            constants: &c,
+            arena: &a,
+        };
+        assert_eq!(v.text(after).unwrap(), "world");
+        assert_eq!(v.text(e3).unwrap(), "");
+    }
+
+    #[test]
+    fn known_direct_handles_nested_lists_empty_lists_and_limit_errors_cleanly() {
+        let c = Constants::default();
+        let mut a = Arena::default();
+        let empty = Input::List(&[]);
+        let nested = Input::List(&[Input::Text("x"), Input::Text(""), Input::Int(42)]);
+        let row = Input::Record(&[
+            ("z", Input::Text("")),
+            ("a", nested),
+            ("m", empty),
+            ("b", Input::Bool(true)),
+        ]);
+        for _ in 0..5 {
+            let val = row.value(&c, &mut a).unwrap();
+            let v = Values {
+                constants: &c,
+                arena: &a,
+            };
+            assert_eq!(v.lookup(val, "b").unwrap(), Value::Bool(true));
+            assert_eq!(v.text(v.lookup(val, "z").unwrap()).unwrap(), "");
+            assert_eq!(v.text(v.lookup(val, "m").unwrap()).unwrap(), "[]");
+            assert_eq!(v.text(v.lookup(val, "a").unwrap()).unwrap(), "[x, , 42]");
+        }
+        let mark = a.mark();
+        let oversized = "a".repeat(STRING_BYTES + 1);
+        let bad = Input::Record(&[
+            ("z", Input::Text(&oversized)),
+            ("a", empty),
+            ("m", empty),
+            ("b", Input::Bool(false)),
+        ]);
+        assert_eq!(bad.value(&c, &mut a), Err(Error::Limit("input string")));
+        a.rewind(mark);
+        assert!(a.pending.is_empty());
     }
 }
