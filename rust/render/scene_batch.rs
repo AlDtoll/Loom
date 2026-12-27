@@ -1016,6 +1016,17 @@ impl Painter<'_> {
                     return Ok(());
                 };
                 if batch.depth == 0
+                    && *stroke == 0.
+                    && outline.is_empty()
+                    && let [command] = self.scene.commands[body.clone()]
+                    && let Step::Fill { shell, color } = command.step
+                    && shell.radii == [0.; 4]
+                    && shell.frame == bounds
+                    && loom_render::clip::path_fits_fill(bounds, found.bounds)
+                {
+                    return Self::path_mask(batch, canvas, bounds, operand, &found, packed(color, 1.), None);
+                }
+                if batch.depth == 0
                     && canvas.alpha == 1.
                     && even(canvas.t)
                     && let [command] = self.scene.commands[body.clone()]
@@ -1034,7 +1045,7 @@ impl Painter<'_> {
                     let mut clip = shape(shell);
                     clip.frame = Edges::frame(canvas.t.bounds(clip.frame)).device(scale, false).points(scale);
                     return clipped(batch, Canvas { t: Affine::IDENTITY, ..canvas }, clip, |batch| {
-                        Self::path_mask(batch, canvas, bounds, operand, &found, Some(brush))
+                        Self::path_mask(batch, canvas, bounds, operand, &found, brush.1[0].color, Some(brush))
                     });
                 }
                 let reach = outline.iter().copied().fold(*stroke, f64::max);
@@ -1088,7 +1099,7 @@ impl Painter<'_> {
             (MaskKind::Content, ..) => self.walk(batch, stencil, ink),
             (MaskKind::Image, ..) => list(batch, ink, image.as_ref().ok_or(Error::Resource)?.list(), 1.),
             (_, MaskOperand::Path { .. }, Some(trace)) => {
-                Self::path_mask(batch, ink, bounds, operand, trace, None)
+                Self::path_mask(batch, ink, bounds, operand, trace, 255, None)
             }
             _ => match kind.shell(bounds) {
                 Some(shell) => fill(batch, ink, shape(shell), BLACK),
@@ -1107,6 +1118,7 @@ impl Painter<'_> {
         bounds: Frame,
         operand: &MaskOperand,
         trace: &Trace,
+        color: u32,
         brush: Option<(Gradient, [ColorStop; 2])>,
     ) -> Result<(), Error> {
         let MaskOperand::Path {
@@ -1139,7 +1151,7 @@ impl Painter<'_> {
                 },
                 transform: place,
                 style,
-                color: stops.first().map_or(255, |s| s.color),
+                color,
                 gradient: brush.as_ref().map(|(gradient, _)| *gradient),
             };
             list(
