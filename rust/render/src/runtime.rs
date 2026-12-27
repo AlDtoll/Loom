@@ -26,6 +26,7 @@ pub trait Bindings {
     fn step_fills(&self, _instance: u32) -> Option<DisplayList<'_>> { None }
 
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
+    fn effect(&self, _name: &str) -> Option<&crate::bindings::SceneEffect> { None }
 
     fn scene_shape(&self, instance: u32, element: u32, frame: Frame) -> Result<BoxShape, Error> {
         let mut shape = BoxShape { frame, ..Default::default() };
@@ -69,6 +70,12 @@ pub trait Bindings {
 
     fn corners(&self, _layer: &DisplayLayer) -> Result<([f32; 4], bool), Error> {
         Err(Error::Resource)
+    }
+    fn text_layer(
+        &self,
+        _layer: &DisplayLayer,
+    ) -> Option<Result<crate::page_text::TextLayer<'_>, Error>> {
+        None
     }
     fn text(
         &self,

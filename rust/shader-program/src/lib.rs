@@ -6,6 +6,7 @@ mod emit;
 pub use cpu::{Coverage, Machine, PlacedLayer, Placement, Quad, Sampler, Target};
 mod validate;
 mod wire;
+mod words;
 mod work;
 
 pub use coding::Value;

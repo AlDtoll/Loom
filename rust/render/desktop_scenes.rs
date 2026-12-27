@@ -1,16 +1,32 @@
 use super::super::super::swap;
+use crate::desktop::shader_fill;
 use super::super::{Batch, DisplayList, Stage, runtime_batch, soft::panel};
 use super::{Error, NativePage, Prepared, resources::DecodedPicture};
 use loom_render::{
     Kind,
+    bindings::SceneEffect,
     drawing::Step,
     runtime::{Display, Grid},
     scene_pictures::{AtlasCell, GlyphAtlas, PanelTexture, ShaderGlyphAtlas},
 };
 use loom_render::{runtime::Snapshot, scene_pictures::ScenePictures};
 
+const MOST_EFFECT_WORK: f32 = 2e7;
+
+struct Program {
+    id: u32,
+    words: Vec<u32>,
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        shader_fill::loom_program_close(self.id);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct DesktopScenes {
+    programs: Vec<Program>,
     frames: ScenePictures,
     textures: Vec<DecodedPicture>,
     uploaded: bool,
@@ -32,6 +48,7 @@ impl DesktopScenes {
         snapshot: &Snapshot<'_, '_>,
         pictures: &mut super::resources::NamedPictures,
         handles: &mut Vec<(u32, u32)>,
+        effects: &mut Vec<SceneEffect>,
         missing: &mut Option<String>,
     ) -> Result<(), Error> {
         let scale = snapshot.display.surface().ok_or(Error::Surface)?.1.backing;
@@ -56,6 +73,21 @@ impl DesktopScenes {
             return Ok(());
         }
         self.uploaded = false;
+        effects.clear();
+        for (index, effect) in self.frames.effects().iter().enumerate() {
+            if self.programs.get(index).is_none_or(|program| program.words != effect.words) {
+                self.programs.truncate(index);
+                self.programs.push(Program {
+                    id: shader_fill::loom_program_open(effect.words.as_slice().into()),
+                    words: effect.words.clone(),
+                });
+            }
+            let program = self.programs[index].id;
+            if program > 0 && shader_fill::loom_program_cost(program) <= MOST_EFFECT_WORK {
+                effects.push(SceneEffect { name: effect.name.clone(), program, reaches: effect.reaches });
+            }
+        }
+        self.programs.truncate(self.frames.effects().len());
         handles.clear();
         let images = self.frames.images();
         for (index, image) in images.iter().enumerate() {

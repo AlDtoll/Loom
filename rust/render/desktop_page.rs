@@ -39,6 +39,7 @@ pub struct NativePage {
     reported: std::collections::HashSet<String>,
     paragraphs: resources::Paragraphs,
     empty_secret_host: bool,
+    unprotected: Option<(u64, u64)>,
     public: Option<loom_render::runtime::Display>,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
@@ -320,8 +321,17 @@ impl NativePage {
         }
         self.pictures.proof_appearance = strict.then_some(snapshot.layout.theme.dark);
         if self.resources.text.revision() != Some(snapshot.into()) {
-            self.public = protection::filtered(snapshot, self.empty_secret_host)
-                .map_err(|e| ("capture protection".into(), e))?;
+            let session_key = (snapshot.session_id, snapshot.session.revision());
+            if self.unprotected == Some(session_key) {
+                if !snapshot.display.is_complete() {
+                    return Err(("capture protection".into(), Error::Limit));
+                }
+                self.public = None;
+            } else {
+                self.public = protection::filtered(snapshot, self.empty_secret_host)
+                    .map_err(|e| ("capture protection".into(), e))?;
+                self.unprotected = self.public.is_none().then_some(session_key);
+            }
             if self.public.is_some() {
                 if strict {
                     return Err(("protected capture".into(), Error::Resource));
@@ -336,14 +346,15 @@ impl NativePage {
                 .prepare(&mut self.resources.images, snapshot)
                 .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
-            self.text_cache.begin(desktop_text_cache::Environment {
+            let env = desktop_text_cache::Environment {
                 session: snapshot.session_id,
                 resources: snapshot.resources,
                 scale: snapshot.layout.layout.scale.to_bits(),
                 theme: snapshot.layout.theme.generation(),
                 dark: snapshot.layout.theme.dark,
-            });
-            self.labels.begin(snapshot.session_id);
+            };
+            self.text_cache.begin(env);
+            self.labels.begin(env);
             self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, snapshot).map_err(|e| ("step labels".into(), e))?;
             let theme_gen = snapshot.layout.theme.generation();
@@ -353,13 +364,25 @@ impl NativePage {
             let palette_slot = &mut self.palette;
             let mut resource = None;
 
+            let mut caches = (&mut self.text_cache, &mut self.labels);
             let prepared = self.resources
                 .text
                 .prepare_layers_cached(
                     snapshot,
-                    &mut self.text_cache,
-                    |cache, key, output| cache.reuse(key, output),
-                    |cache, layer, field_lines, mut request, cache_key, output| {
+                    &mut caches,
+                    |(text_cache, labels), layer, fast_key, output| {
+                        if text_cache.reuse_fast(fast_key, output)? {
+                            return Ok(true);
+                        }
+                        labels.reuse_tick(
+                            layer.frame,
+                            fast_key,
+                            snapshot.layout.text_morph(fast_key.element),
+                            output,
+                        )
+                    },
+                    |(text_cache, _), key, output| text_cache.reuse(key, output),
+                    |(text_cache, labels), layer, field_lines, mut request, cache_key, output| {
                     if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
                         desktop_tokens::prepare(snapshot, layer, &mut request, output, &mut self.blocks, &mut self.paragraphs, |batch| self.pictures.prepare(batch, snapshot))?;
                     }
@@ -400,13 +423,17 @@ impl NativePage {
                         },
                     ) {
                         Ok(block) if field_lines.is_none() && desktop_morph::Labels::tracked(&request) => {
-                            self.labels.prepare(
+                            let fast_key = (!used_inline && search.is_none())
+                                .then(|| cache_key.map(|k| &k.fast))
+                                .flatten();
+                            labels.prepare(
                                 &mut self.paragraphs,
                                 &request,
                                 layer.frame,
                                 snapshot.layout.layout.tree.nodes.get(layer.element as usize).ok_or(Error::Index)?.frame,
                                 snapshot.layout.text_morph(layer.element),
                                 block,
+                                fast_key,
                                 output,
                             )?;
                         }
@@ -432,7 +459,7 @@ impl NativePage {
                                     .then(|| self.blocks.pop())
                                     .flatten();
                                 if let Some((block, header)) =
-                                    cache.store(cache_key, output, block, quote_header)
+                                    text_cache.store(cache_key, output, block, quote_header)
                                 {
                                     if let Some(header) = header {
                                         self.blocks.push(header);
@@ -464,6 +491,7 @@ impl NativePage {
                 snapshot,
                 &mut self.pictures,
                 &mut self.resources.scene_pictures,
+                &mut self.resources.effects,
                 &mut panel_resource,
             )
             .map_err(|e| (panel_resource.unwrap_or_else(|| "3D scene picture".into()), e))?;
