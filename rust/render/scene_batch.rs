@@ -139,7 +139,7 @@ pub(super) fn page(
         flat: false,
         mixing: false,
     };
-    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), None, |batch, range| painter.walk(batch, range, canvas))?;
+    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))?;
     if batch.hosted_depth == 0 {
         for (drawn, &(_, picture)) in painter.departing.iter().zip(frame.resources.departing_before()) {
             if !*drawn {
@@ -618,6 +618,10 @@ impl Painter<'_> {
         }
         if canvas.alpha <= 0.001 {
             return Ok(());
+        }
+        let still = Affine { tx: outer.t.tx, ty: outer.t.ty, ..canvas.t };
+        if stage == 1 && still == outer.t && (canvas.t.tx, canvas.t.ty) != (outer.t.tx, outer.t.ty) {
+            return super::exit_groups::walk(batch, scene, at..end, |batch, range| self.walk(batch, range, canvas));
         }
         look.fades = canvas.alpha < outer.alpha * 0.999 && !self.is_plain(at, end, own);
         self.mixed(batch, at..end, canvas, look)

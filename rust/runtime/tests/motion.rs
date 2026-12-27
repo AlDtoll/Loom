@@ -349,6 +349,28 @@ fn an_animated_insertion_moves_its_neighbours() {
 }
 
 #[test]
+fn a_leaving_child_stays_below_its_neighbour_in_an_element_that_is_offset() {
+    let data = bytes(include_str!("fixtures/animated-slide.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    let mut draw = |session: &mut Session<'_>, scene: &mut Scene, time: f64| {
+        page.show(session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), scene);
+    };
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    draw(&mut session, &mut scene, 1.0);
+    draw(&mut session, &mut scene, 2.0);
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    draw(&mut session, &mut scene, 2.1);
+    draw(&mut session, &mut scene, 2.39);
+    let [leaving] = scene.exits.samples.as_slice() else { panic!("one element leaves") };
+    assert!(leaving.pose.offset.x > 80.0 && leaving.pose.offset.y > 30.0);
+    let (at, scope) = leaving.before.zip(leaving.scope).unwrap();
+    assert!(matches!(scene.commands[scope - 1].step, Step::Group { effect: Effect::Transform(_), end } if at < end as usize));
+    assert!(matches!(scene.commands[at].step, Step::Fill { shell, .. } if shell.frame.width == 50.0));
+}
+
+#[test]
 fn an_animated_removal_fades_below_the_neighbour_that_follows_it() {
     let data = bytes(include_str!("fixtures/animated-insert.txt").trim_end());
     let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();

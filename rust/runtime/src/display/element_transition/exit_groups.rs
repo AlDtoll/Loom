@@ -61,6 +61,7 @@ pub struct Sample {
     pub pose: Pose,
     pub sinks: bool,
     pub before: Option<usize>,
+    pub scope: Option<usize>,
 }
 
 #[derive(Default)]
@@ -186,8 +187,9 @@ impl PageLayout {
             if !node.kind.transparent() {
                 let arrival = self.matching.arriving_frame(element);
                 let frame = arrival.unwrap_or_else(|| self.placed_frame(element));
-                origin[0] += frame.x;
-                origin[1] += frame.y;
+                let turn = self.movers.shown(element).map_or_else(|| self.turn(element), |shown| shown.turn);
+                origin[0] += frame.x + turn.offset[0];
+                origin[1] += frame.y + turn.offset[1];
                 if matches!(node.kind, Kind::Scroll | Kind::HScroll) {
                     let offset = tree.offset(element);
                     let slide = self.movers.updates.slide(element);
@@ -338,6 +340,7 @@ impl ExitGroups {
                             pose,
                             sinks,
                             before: None,
+                            scope: None,
                         });
                         self.trails.push(trail.clone());
                     }
@@ -352,9 +355,9 @@ impl ExitGroups {
         }
         let mut pending = Vec::new();
         let (mut chain, mut open) = (Vec::new(), Vec::<(u32, Option<usize>)>::new());
-        let mut scope = (0, commands.len(), None);
+        let mut scope = (0, commands.len(), None, None);
         loop {
-            let (first, end, host) = scope;
+            let (first, end, host, stop) = scope;
             let mut at = first;
             while at < end
                 && let Some(command) = commands.get(at)
@@ -374,7 +377,11 @@ impl ExitGroups {
                     && pending.len() < LIMIT
                 {
                     let parent = command.element;
-                    pending.push((start + 1, at, Some((parent, page.identity(parent).0))));
+                    let clip = Some((parent, page.identity(parent).0));
+                    pending.push((start + 1, at, clip, clip));
+                }
+                if at <= end && pending.len() < LIMIT && commands.get(start..at).is_some_and(only_shifts) {
+                    pending.push((start + 1, at, host, Some((command.element, 0))));
                 }
                 if self.places.last().is_none_or(|last| last.scope != first || last.element != command.element) {
                     let (element, id) = (command.element, page.identity(command.element).0);
@@ -382,7 +389,7 @@ impl ExitGroups {
                 }
                 chain.clear();
                 let mut from = command.element;
-                while let Some(owner) = self.memory.owner(page, from, host) {
+                while let Some(owner) = self.memory.owner(page, from, stop) {
                     chain.push(owner);
                     from = page.layout.tree.n(owner).parent;
                     if from == NIL {
@@ -417,11 +424,12 @@ impl ExitGroups {
             let Some(next) = pending.pop() else { break };
             scope = next;
         }
+        self.places.sort_by_key(|place| place.start);
         for (sample, trail) in self.samples.iter_mut().zip(&self.trails).filter(|(sample, _)| !sample.sinks) {
-            sample.before = trail.iter().find_map(|&(element, id)| {
-                let place = self.places.iter().find(|place| place.host == sample.host && place.element == element && place.id == id)?;
-                Some(place.start)
+            let place = trail.iter().find_map(|&(element, id)| {
+                self.places.iter().find(|place| place.host == sample.host && place.element == element && place.id == id)
             });
+            (sample.before, sample.scope) = place.map(|place| (place.start, place.scope)).unzip();
         }
     }
 
@@ -463,7 +471,13 @@ impl ExitGroups {
     }
 }
 
+fn only_shifts(steps: &[Command]) -> bool {
+    let [Command { step: Step::Group { effect: Effect::Transform(by), .. }, element, .. }, next, ..] = steps else { return false };
+    let dresses = matches!(next.step, Step::Group { effect: Effect::Project { .. } | Effect::Mix(_) | Effect::Opacity(_) | Effect::Blur(_), .. });
+    (by.a, by.b, by.c, by.d) == (1., 0., 0., 1.) && (next.element != *element || !dresses)
+}
+
 fn followers(places: &[Place], source: &Source) -> Followers {
-    let after = places.iter().filter(|place| place.scope == source.scope && place.start >= source.end);
+    let after = places.iter().filter(|place| place.host == source.host.map(|(e, _)| e) && place.start >= source.end);
     after.take(TRAIL).map(|place| (place.element, place.id)).collect()
 }

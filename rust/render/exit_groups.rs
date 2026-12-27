@@ -59,7 +59,6 @@ pub(super) fn walk(
     batch: &mut Batch<'_>,
     scene: &drawing::Scene,
     scope: Range<usize>,
-    host: Option<u32>,
     mut draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if batch.hosted_depth != 0 {
@@ -81,7 +80,7 @@ pub(super) fn walk(
         }
     }
     if ghosts.is_some() {
-        let places = scene.exits.samples.iter().filter(|sample| sample.host == host);
+        let places = scene.exits.samples.iter().filter(|sample| sample.scope == Some(scope.start));
         cuts.extend(places.filter_map(|sample| sample.before).filter(|at| scope.contains(at)));
     }
     cuts.sort_unstable();
@@ -90,7 +89,7 @@ pub(super) fn walk(
     let mut items = Vec::with_capacity(cuts.len());
     for (index, &cut) in cuts.iter().enumerate() {
         if let Some(ghosts) = ghosts {
-            ghosts.draw(scene, batch, false, host, Some(cut))?;
+            ghosts.draw(scene, batch, false, Some(cut), |sample| sample.scope == Some(scope.start))?;
         }
         items.push(stage(|s| s.frame.items.len()));
         if let Some(&next) = cuts.get(index + 1) {
@@ -121,11 +120,11 @@ pub(super) fn clipped(
     draw: impl FnMut(&mut Batch<'_>, Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     if let Some(groups) = batch.previous.filter(|_| batch.hosted_depth == 0) {
-        groups.draw(scene, batch, true, Some(element), None)?;
-        walk(batch, scene, body, Some(element), draw)?;
-        groups.draw(scene, batch, false, Some(element), None)
+        groups.draw(scene, batch, true, None, |sample| sample.host == Some(element))?;
+        walk(batch, scene, body, draw)?;
+        groups.draw(scene, batch, false, None, |sample| sample.host == Some(element))
     } else {
-        walk(batch, scene, body, Some(element), draw)
+        walk(batch, scene, body, draw)
     }
 }
 
@@ -154,9 +153,9 @@ impl Groups {
         let Some(scene) = frame.display.drawing() else {
             return runtime_batch::submit(frame, batch, clip);
         };
-        self.draw(scene, batch, true, None, None)?;
+        self.draw(scene, batch, true, None, |sample| sample.host.is_none())?;
         runtime_batch::submit(frame, batch, clip)?;
-        self.draw(scene, batch, false, None, None)
+        self.draw(scene, batch, false, None, |sample| sample.host.is_none())
     }
 
     fn draw(
@@ -164,14 +163,14 @@ impl Groups {
         scene: &drawing::Scene,
         batch: &mut Batch<'_>,
         sinks: bool,
-        host: Option<u32>,
         before: Option<usize>,
+        belongs: impl Fn(&drawing::ExitSample) -> bool,
     ) -> Result<(), Error> {
         for sample in scene
             .exits
             .samples
             .iter()
-            .filter(|s| s.sinks == sinks && s.host == host && s.before == before)
+            .filter(|s| s.sinks == sinks && s.before == before && belongs(s))
         {
             let pose = sample.pose;
             let rect = sample.frame;
