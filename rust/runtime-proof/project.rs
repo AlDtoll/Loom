@@ -851,17 +851,26 @@ impl Report {
                     continue;
                 }
                 let result = (|| {
+                    let mut asked = Vec::new();
                     if let Some(s) = session.as_mut() {
-                        if page.asks_for_more() {
-                            s.step_with_more(&mut page, &[]).map_err(|e| format!("load more: {e:?}"))?;
-                            host.collect(s, &reader)?;
-                        }
                         let mut input = Reader {
                             bytes: &command,
                             nodes: vec![],
                         };
                         let op = input.parse(0)?;
-                        if capture.is_some() { outline.record(s, &mut page, &mut input, op, host.now / 1000.)?; }
+                        if input.text(op) == Ok("handle") {
+                            asked = page.take_more_requests();
+                        } else if page.asks_for_more() {
+                            s.step_with_more(&mut page, &[]).map_err(|e| format!("unrecorded host call after loadMore: {e:?}"))?;
+                            host.collect(s, &reader)?;
+                        }
+                        if capture.is_some() {
+                            let before = s.revision();
+                            outline.record(s, &mut page, &mut input, op, host.now / 1000.)?;
+                            if s.revision() != before {
+                                host.collect(s, &reader)?;
+                            }
+                        }
                         match input.text(op)? {
                             "advance" => {
                                 let id = input.parse(0)?;
@@ -898,6 +907,7 @@ impl Report {
                         &[],
                         true,
                         Some((&bindings, environment.take().unwrap_or_default())),
+                        &asked,
                         |s| {
                             host.collect(s, &reader)?;
                             if at == 0 && *rtl {

@@ -2,7 +2,6 @@ use super::{Input, Item, Reader, Result, Session, instance};
 use loom_runtime::controls::{
     actions::{Actions, Tap},
     batch::{Change, Controls, Input as KeyInput, TimedInput},
-    widgets::Kind,
 };
 use loom_runtime::{controls::page::ControlPage, identity::InstanceId, layout::page::PageLayout};
 
@@ -74,13 +73,7 @@ impl KeyboardOutline {
                     .map_err(|e| format!("keyboard scene: {e:?}"))?;
                 let event = if key == "tab" {
                     KeyInput::Traverse { forward: !shift }
-                } else if let Some(i) = focus
-                    && let Some(scene) = self.controls.scene()
-                    && scene
-                        .targets
-                        .get(i as usize)
-                        .is_some_and(|t| matches!(t.control.kind, Kind::Slider))
-                {
+                } else if focus.is_some() {
                     KeyInput::Key(key)
                 } else {
                     return Ok(());

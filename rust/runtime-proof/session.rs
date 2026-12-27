@@ -337,7 +337,7 @@ pub fn step_with<'a>(
     scrolls: bool,
     settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
 ) -> Result<bool> {
-    run_step(session, bytes, frame, strings, scrolls, None, settle)
+    run_step(session, bytes, frame, strings, scrolls, None, &[], settle)
 }
 
 fn run_step<'a>(
@@ -347,6 +347,7 @@ fn run_step<'a>(
     strings: Strings<'a>,
     scrolls: bool,
     bindings: Option<(&[Binding<'a>], Environment<'a>)>,
+    asked: &[String],
     settle: impl FnOnce(&mut Session<'a>) -> Result<()>,
 ) -> Result<bool> {
     let mut bindings = bindings;
@@ -411,7 +412,10 @@ fn run_step<'a>(
                         let Some((Input::Text(name), args)) = args.split_first() else {
                             return Err("missing handler name".into());
                         };
-                        s.step(&[Event::Handler(name, args)]).map_err(err)?;
+                        let ids: Vec<_> = asked.iter().map(|id| [Input::Text(id)]).collect();
+                        let more = ids.iter().map(|id| Event::Handler("loadMore", id));
+                        let events: Vec<_> = more.chain([Event::Handler(name, args)]).collect();
+                        s.step(&events).map_err(err)?;
                     }
                     "observe" | "idle" => s.step(&[]).map_err(err)?,
                     "tap" | "type" | "menu" | "focus" | "select" | "move" if bindings.is_some() => {

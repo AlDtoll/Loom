@@ -148,6 +148,10 @@ impl PageLayout {
         !self.load_more.asked.is_empty()
     }
 
+    pub fn take_more_requests(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.load_more.asked)
+    }
+
     fn loading_scroll(&self, element: u32) -> Option<u32> {
         let tree = &self.layout.tree;
         let along = matches!(tree.n(element).kind, Kind::HScroll | Kind::HList | Kind::HStack);
@@ -250,7 +254,7 @@ impl PageLayout {
 
 impl Session<'_> {
     pub fn step_with_more(&mut self, layout: &mut PageLayout, events: &[Event<'_>]) -> Result<()> {
-        let asked = std::mem::take(&mut layout.load_more.asked);
+        let asked = layout.take_more_requests();
         if asked.is_empty() {
             return self.step(events);
         }
