@@ -1212,6 +1212,37 @@ extern "C" fn loom_picture_paint(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn loom_picture_coverage(
+    width: usize,
+    height: usize,
+    even_odd: bool,
+    program: *const f64,
+    count: usize,
+    output: *mut f32,
+    length: usize,
+) -> bool {
+    guard(false, || {
+        use loom_render::picture::PictureBitmap;
+        let size = [width, height];
+        if PictureBitmap::byte_count(size).map(|n| n / 4) != Ok(length) {
+            return false;
+        }
+        let program = if count == 0 {
+            NonNull::dangling().as_ptr()
+        } else {
+            program
+        };
+        fill(program, count, output, length, |program, output| {
+            let Ok(values) = PictureBitmap::coverage(size, even_odd, program) else {
+                return false;
+            };
+            output.copy_from_slice(&values);
+            true
+        }) == DONE
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn loom_picture_read(id: u64, output: *mut u8, length: usize) -> bool {
     guard(false, || {
         let Some(bitmap) = find::<loom_render::picture::PictureBitmap>(id) else {
@@ -1225,6 +1256,46 @@ extern "C" fn loom_picture_read(id: u64, output: *mut u8, length: usize) -> bool
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn joined_picture_masks_preserve_fractional_edges_and_winding() {
+        let place = [1., 0., 0., 1., 0., 0.];
+        let bounds = [0.25, 0., 2., 1., 1.125, 0.5, 1.75, 1.];
+        let mut shape = Vec::from(place);
+        shape.extend(place);
+        shape.push(0.);
+        shape.extend(bounds);
+        shape.extend(&bounds[..4]);
+        let mut coverage = [0.; 2];
+        let draw = |program: &[f64], odd, values: &mut [f32]| {
+            loom_picture_coverage(
+                2,
+                1,
+                odd,
+                program.as_ptr(),
+                program.len(),
+                values.as_mut_ptr(),
+                values.len(),
+            )
+        };
+        assert!(draw(&shape, false, &mut coverage));
+        assert_eq!(coverage, [0.75, 1.]);
+        shape.extend_from_within(..);
+        assert!(draw(&shape, true, &mut coverage));
+        assert_eq!(coverage, [0., 0.]);
+        assert!(!draw(&shape, false, &mut coverage[..1]));
+        assert!(!draw(&shape[..5], false, &mut coverage));
+        assert!(loom_picture_coverage(
+            2,
+            1,
+            false,
+            null(),
+            0,
+            coverage.as_mut_ptr(),
+            2
+        ));
+        assert_eq!(coverage, [0., 0.]);
+    }
 
     #[test]
     fn incremental_paint_preserves_the_source_and_checks_mask_bounds() {

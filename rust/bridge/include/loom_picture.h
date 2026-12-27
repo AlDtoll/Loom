@@ -6,6 +6,7 @@ LoomBridgeAnswer loom_picture_bgra(size_t width, size_t height, size_t stride, c
 LoomBridgeAnswer loom_picture_draw(size_t width, size_t height, bool opaque, const double *_Nullable program, size_t count, const uint64_t *_Nullable images, size_t image_count);
 typedef struct { size_t first_column, end_column, first_row, end_row; bool crisp; } LoomPictureClip;
 LoomBridgeAnswer loom_picture_paint(uint64_t id, bool opaque, LoomPictureClip clip, const float *_Nullable mask, size_t mask_count, const double *_Nullable program, size_t count, const uint64_t *_Nullable images, size_t image_count);
+bool loom_picture_coverage(size_t width, size_t height, bool even_odd, const double *_Nullable program, size_t count, float *_Nonnull output, size_t length);
 bool loom_picture_read(uint64_t id, uint8_t *_Nonnull output, size_t length);
 
 typedef struct { double x, y, width, height; } LoomPictureRect;
