@@ -357,6 +357,21 @@ fn first_realization_does_not_animate_but_appending_to_visible_rows_does() {
 }
 
 #[test]
+fn what_appears_below_the_window_is_at_rest_when_it_scrolls_in() {
+    let bytes = page(FLIGHTS);
+    let groups = |by| {
+        let mut shown = Shown::open(&bytes);
+        shown.present(1.0);
+        shown.act(Act::Do("enter"));
+        shown.present(1.01);
+        shown.act(Act::Wheel(0, by));
+        shown.present(1.03);
+        shown.display.flight_groups().len()
+    };
+    assert_eq!([0.0, 400.0, 720.0].map(groups), [18, 8, 0]);
+}
+
+#[test]
 fn a_branch_replaced_inside_a_row_is_shown_at_once_and_one_outside_the_list_fades_in() {
     let bytes = page(ROW_BRANCH);
     let mut shown = Shown::open(&bytes);
