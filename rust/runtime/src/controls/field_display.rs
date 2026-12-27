@@ -301,3 +301,68 @@ mod tests {
         }
     }
 }
+
+pub struct FieldContent<'a> {
+    pub clip: Frame,
+    pub ops: &'a [Op],
+}
+
+impl FieldDisplay {
+    pub fn draw_local(
+        &mut self,
+        layer: DisplayLayer,
+        search_shift: f64,
+        geometry: &super::field_geometry::FieldLayout<'_, impl super::field_geometry::ShapedField>,
+        paint: FieldPaint<'_>,
+        glyphs_and_spelling: &[Op],
+    ) -> Option<f64> {
+        let x = layer.frame.x + search_shift;
+        let y = layer.frame.y;
+        let clip = geometry.placement.clip;
+        let clip = Frame {
+            x: clip.x + x,
+            y: clip.y + y,
+            ..clip
+        };
+        let (_, delay) = self.draw(layer, clip, paint, geometry, glyphs_and_spelling);
+        for op in &mut self.display.ops {
+            let frame = match op {
+                Op::Fill { frame, .. }
+                | Op::Corners { frame, .. }
+                | Op::Stroke { frame, .. }
+                | Op::Text { frame, .. }
+                | Op::Picture { frame, .. }
+                | Op::Vector { frame, .. } => frame,
+            };
+            frame.x += x;
+            frame.y += y;
+        }
+        delay
+    }
+
+    pub fn content(&self) -> Option<FieldContent<'_>> {
+        let layer = self.display.layers.first()?;
+        Some(FieldContent {
+            clip: layer.clip,
+            ops: self.display.ops(0),
+        })
+    }
+}
+
+impl crate::page::Snapshot<'_, '_> {
+    pub fn visit_field_content<'a>(
+        &self,
+        mut field: impl FnMut(&DisplayLayer) -> Option<FieldContent<'a>>,
+        mut layer: impl FnMut(&DisplayLayer, &[Op], Option<FieldContent<'a>>),
+    ) {
+        use crate::layout::tree::Kind;
+        for (index, visible) in self.display.layers.iter().enumerate() {
+            let kind = self.layout.layout.tree.n(visible.element).kind;
+            let part = match kind {
+                Kind::TextField | Kind::SearchField | Kind::TokenField => field(visible),
+                _ => None,
+            };
+            layer(visible, self.display.ops(index), part);
+        }
+    }
+}
