@@ -823,7 +823,8 @@ impl Traversal<'_> {
         }
         let [x, y] = scope.origin;
         let around = |frame: Frame| Frame { x: frame.x + x, y: frame.y + y, ..frame };
-        let content = around(match shown {
+        let arrival = self.matching.arriving_frame(e);
+        let content = arrival.unwrap_or_else(|| around(match shown {
             Some(Shown { frame, .. }) => Frame {
                 x: own.x + frame.x - layer.x,
                 y: own.y + frame.y - layer.y,
@@ -831,8 +832,16 @@ impl Traversal<'_> {
                 height: own.height + frame.height - layer.height,
             },
             None => own,
-        });
-        let frame = around(shown.map_or(layer, |shown| shown.frame));
+        }));
+        let frame = arrival.map_or_else(
+            || around(shown.map_or(layer, |shown| shown.frame)),
+            |f| Frame {
+                x: f.x + (layer.x - own.x),
+                y: f.y + (layer.y - own.y),
+                width: (f.width + (layer.width - own.width)).max(0.),
+                height: (f.height + (layer.height - own.height)).max(0.),
+            },
+        );
         let effects = effects.as_deref();
         if !transparent && paint.opacity <= UNSEEN {
             return;
@@ -876,10 +885,6 @@ impl Traversal<'_> {
                 Some(pose.map_or(scale, |model| scale.then(model)).then(shifted))
             }
             _ => pose,
-        };
-        let pose = match self.matching.transform(e) {
-            Some(travel) => Some(pose.map_or(travel, |p| p.then(travel))),
-            None => pose,
         };
         let pose = self.row_flight(e).map(|r| Affine::moved(r.offset(),0.)).map_or(pose,|shift|Some(pose.map_or(shift,|t|t.then(shift))));
         if let Some(pose) = pose {
