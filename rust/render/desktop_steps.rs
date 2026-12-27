@@ -61,11 +61,6 @@ fn styled_lines<'a>(
         let line = block.measured_line(0, false)?;
         let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
         let grid = loom_render::text::LineGrid::new(height, (height * 0.12).floor(), 0.);
-        let ascent = if rounded || width.is_some() {
-            grid.baseline(0)
-        } else {
-            f64::from(metrics.ascent).floor()
-        };
         let label = Label {
             block: block.handle(),
             width: width.map_or(
@@ -76,8 +71,12 @@ fn styled_lines<'a>(
                 },
                 |limit| line.width.min(limit).ceil(),
             ),
-            height: if rounded { grid.advance() } else { height },
-            ascent,
+            height: if rounded || width.is_none() {
+                grid.advance()
+            } else {
+                height
+            },
+            ascent: grid.baseline(0),
         };
         blocks.push(block);
         Ok(label)
