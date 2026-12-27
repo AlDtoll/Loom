@@ -1,5 +1,6 @@
 use super::{
     Error, TableRange,
+    desktop_text_cache::Environment,
     resources::{Paragraphs, ShapedText, TextPiece},
 };
 use crate::desktop::text;
@@ -7,17 +8,62 @@ use loom_render::{
     Frame,
     drawing::TextMorph,
     list::TextLine,
-    page_text::{TextOutput, TextRequest},
+    page_text::{TextFastKey, TextOutput, TextRequest},
     text::Value,
 };
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Labels {
-    session: u64,
+    env: Option<Environment>,
     previous: HashMap<u64, Label>,
     current: HashMap<u64, Label>,
-    pieces: Vec<TextPiece>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MorphFast {
+    env: Environment,
+    session_revision: u64,
+    instance: u32,
+    kind: u8,
+    alignment: u8,
+    natural: bool,
+    dims: [u64; 20],
+}
+
+impl MorphFast {
+    fn of(env: Environment, layer_frame: Frame, key: &TextFastKey) -> Self {
+        Self {
+            env,
+            session_revision: key.session_revision,
+            instance: key.instance,
+            kind: key.kind,
+            alignment: key.alignment as u8,
+            natural: key.natural,
+            dims: [
+                layer_frame.x.to_bits(),
+                layer_frame.y.to_bits(),
+                layer_frame.width.to_bits(),
+                layer_frame.height.to_bits(),
+                key.frame.x.to_bits(),
+                key.frame.y.to_bits(),
+                key.frame.width.to_bits(),
+                key.frame.height.to_bits(),
+                key.local.x.to_bits(),
+                key.local.y.to_bits(),
+                key.local.width.to_bits(),
+                key.local.height.to_bits(),
+                key.inner.x.to_bits(),
+                key.inner.y.to_bits(),
+                key.inner.width.to_bits(),
+                key.inner.height.to_bits(),
+                key.color[0].to_bits(),
+                key.color[1].to_bits(),
+                key.color[2].to_bits(),
+                key.color[3].to_bits(),
+            ],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +119,10 @@ struct Label {
     target: Run,
     starts: Vec<Start>,
     shown: Vec<Start>,
+    hits: Option<Vec<Option<usize>>>,
+    taken: Vec<bool>,
+    fast: Option<MorphFast>,
+    clip: Option<Frame>,
 }
 
 struct Run {
@@ -83,6 +133,7 @@ struct Run {
     frame: Frame,
     local: Frame,
     color: u32,
+    glyphs: Option<Vec<Glyph>>,
 }
 
 struct Glyph {
@@ -96,34 +147,38 @@ struct Glyph {
 }
 
 impl Run {
-    fn glyphs(&self) -> Result<Vec<Glyph>, Error> {
-        let id = self.block.handle();
-        let center_y =
-            (f64::from(text::loom_text_descent(id)) - f64::from(text::loom_text_ascent(id))) * 0.5;
-        let mut result = Vec::new();
-        for &bytes in &self.ranges {
-            let piece = self.block.piece(bytes, false)?;
-            let Some(source) = piece.first_line() else {
-                continue;
-            };
-            let line = source as usize;
-            let pass = self.lines.get(line).ok_or(Error::Index)?;
-            let extent =
-                text::loom_text_extent(id, line as u32, bytes.start, bytes.start + bytes.count);
-            let x = f64::from(pass.x) + f64::from(extent.left);
-            let y = f64::from(pass.baseline);
-            let width = f64::from(extent.right) - f64::from(extent.left);
-            result.push(Glyph {
-                bytes,
-                line,
-                x,
-                y,
-                width,
-                center_y: y + center_y,
-                piece,
-            });
+    fn glyphs_cached(&mut self) -> Result<&[Glyph], Error> {
+        if self.glyphs.is_none() {
+            let id = self.block.handle();
+            let center_y = (f64::from(text::loom_text_descent(id))
+                - f64::from(text::loom_text_ascent(id)))
+                * 0.5;
+            let mut result = Vec::with_capacity(self.ranges.len());
+            for &bytes in &self.ranges {
+                let piece = self.block.piece(bytes, false)?;
+                let Some(source) = piece.first_line() else {
+                    continue;
+                };
+                let line = source as usize;
+                let pass = self.lines.get(line).ok_or(Error::Index)?;
+                let extent =
+                    text::loom_text_extent(id, line as u32, bytes.start, bytes.start + bytes.count);
+                let x = f64::from(pass.x) + f64::from(extent.left);
+                let y = f64::from(pass.baseline);
+                let width = f64::from(extent.right) - f64::from(extent.left);
+                result.push(Glyph {
+                    bytes,
+                    line,
+                    x,
+                    y,
+                    width,
+                    center_y: y + center_y,
+                    piece,
+                });
+            }
+            self.glyphs = Some(result);
         }
-        Ok(result)
+        Ok(self.glyphs.as_deref().unwrap())
     }
 
     fn bytes(glyphs: &[Glyph]) -> Vec<std::ops::Range<usize>> {
@@ -137,7 +192,7 @@ impl Run {
 impl Glyph {
     fn draw(
         &self,
-        run: &Run,
+        lines: &[TextLine],
         output: &mut TextOutput<'_>,
         dx: f64,
         dy: f64,
@@ -148,7 +203,7 @@ impl Glyph {
             return Ok(());
         }
         let cx = self.x + self.width * 0.5;
-        for pass in self.piece.lines(&run.lines) {
+        for pass in self.piece.lines(lines) {
             let mut line = pass?;
             line.x = (cx + dx + (f64::from(line.x) - cx) * scale) as f32;
             line.baseline =
@@ -162,14 +217,13 @@ impl Glyph {
 }
 
 impl Labels {
-    pub(super) fn begin(&mut self, session: u64) {
+    pub(super) fn begin(&mut self, env: Environment) {
         self.previous.clear();
-        if self.session == session {
+        if self.env.is_some_and(|old| old.session == env.session) {
             std::mem::swap(&mut self.current, &mut self.previous);
         }
         self.current.clear();
-        self.pieces.clear();
-        self.session = session;
+        self.env = Some(env);
     }
 
     pub(super) fn finish(&mut self) {
@@ -186,6 +240,63 @@ impl Labels {
             && matches!(transition.map(|p|p.value),Some(Value::String(id)) if request.values.string(id)==Ok("textMorph"))
     }
 
+    pub(super) fn reuse_tick(
+        &mut self,
+        layer_frame: Frame,
+        key: &TextFastKey,
+        sample: Option<TextMorph>,
+        output: &mut TextOutput<'_>,
+    ) -> Result<bool, Error> {
+        let Some(env) = self.env else {
+            return Ok(false);
+        };
+        let expected = MorphFast::of(env, layer_frame, key);
+        let id = key.identity.0;
+        let Some(last) = self.previous.get(&id) else {
+            return Ok(false);
+        };
+        if last.fast != Some(expected) {
+            return Ok(false);
+        }
+        let mut label = self.previous.remove(&id).unwrap();
+        if let Some(clip) = label.clip {
+            output.set_clip(Some(clip));
+        }
+        if let Some(timing) = sample {
+            if let Some(old) = &mut label.source
+                && !old.ranges.is_empty()
+                && !label.target.ranges.is_empty()
+            {
+                draw_cached(
+                    old,
+                    &mut label.target,
+                    &label.starts,
+                    &mut label.hits,
+                    &mut label.taken,
+                    &mut label.shown,
+                    timing,
+                    output,
+                )?;
+            } else {
+                label.shown.clear();
+                for &line in &label.target.lines {
+                    output.line(line)?;
+                }
+            }
+        } else {
+            label.source = None;
+            label.starts.clear();
+            label.hits = None;
+            label.shown.clear();
+            for &line in &label.target.lines {
+                output.line(line)?;
+            }
+        }
+        self.current.insert(id, label);
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare(
         &mut self,
         cache: &mut Paragraphs,
@@ -194,6 +305,7 @@ impl Labels {
         local: Frame,
         sample: Option<TextMorph>,
         block: ShapedText,
+        fast_key: Option<&TextFastKey>,
         output: &mut TextOutput<'_>,
     ) -> Result<(), Error> {
         let face = super::face(request)?;
@@ -216,7 +328,15 @@ impl Labels {
             }
         }
         let key = request.identity.0;
-        let target = Run {
+        let can_reuse = output.written_backgrounds().is_empty()
+            && output.written_spoilers().is_empty()
+            && output.written_pictures().is_empty()
+            && output.current_quote().is_none();
+        let fast = can_reuse
+            .then(|| self.env.zip(fast_key).map(|(env, fk)| MorphFast::of(env, frame, fk)))
+            .flatten();
+        let clip = output.current_clip();
+        let mut target = Run {
             value: request.text.clone(),
             frame,
             local,
@@ -224,23 +344,34 @@ impl Labels {
             block,
             ranges,
             color: face.color,
+            glyphs: None,
         };
-        let (source, starts) = match self.previous.remove(&key) {
+        let (mut source, starts, mut taken) = match self.previous.remove(&key) {
             Some(last) if sample.is_some() => {
                 if last.target.value != target.value {
-                    (Some(last.target), last.shown)
+                    (Some(last.target), last.shown, last.taken)
                 } else {
-                    (last.source, last.starts)
+                    (last.source, last.starts, last.taken)
                 }
             }
-            _ => (None, Vec::new()),
+            _ => (None, Vec::new(), Vec::new()),
         };
+        let mut hits = None;
         let mut shown = Vec::new();
-        if let (Some(old), Some(timing)) = (&source, sample)
+        if let (Some(old), Some(timing)) = (&mut source, sample)
             && !old.ranges.is_empty()
             && !target.ranges.is_empty()
         {
-            shown = self.draw(old, &target, &starts, timing, output)?;
+            draw_cached(
+                old,
+                &mut target,
+                &starts,
+                &mut hits,
+                &mut taken,
+                &mut shown,
+                timing,
+                output,
+            )?;
         } else {
             for &line in &target.lines {
                 output.line(line)?;
@@ -253,113 +384,125 @@ impl Labels {
                 target,
                 starts,
                 shown,
+                hits,
+                taken,
+                fast,
+                clip,
             },
         );
         Ok(())
     }
+}
 
-    fn draw(
-        &mut self,
-        old: &Run,
-        new: &Run,
-        starts: &[Start],
-        timing: TextMorph,
-        output: &mut TextOutput<'_>,
-    ) -> Result<Vec<Start>, Error> {
-        let lines = old.lines.len().max(new.lines.len());
-        let mut sx = new.frame.x - old.frame.x;
-        let mut sy = new.frame.y - old.frame.y;
-        let dx = old.local.x - new.local.x;
-        let dy = old.local.y - new.local.y;
-        if dx.abs() <= old.local.width.max(new.local.width)
-            && dy.abs() <= old.local.height.max(new.local.height)
-        {
-            sx += dx;
-            sy += dy;
-        }
-        if old.block.truncated || new.block.truncated || old.ranges.len() + new.ranges.len() > 600 {
-            for (run, entering) in [(old, false), (new, true)] {
-                for (index, mut line) in run.lines.iter().copied().enumerate() {
-                    let pose = timing.band(entering, index, lines);
-                    if pose.opacity <= 0. {
-                        continue;
-                    }
-                    if !entering {
-                        line.x += sx as f32;
-                        line.baseline += sy as f32;
-                    }
-                    line.baseline += pose.y as f32;
-                    line.opacity *= pose.opacity as f32;
-                    output.line(line)?;
-                }
-            }
-            return Ok(Vec::new());
-        }
-        let a = old.glyphs()?;
-        let b = new.glyphs()?;
-        let starts = if starts.len() == a.len() { starts } else { &[] };
-        let hits = loom_render::text_pairs::pairs(
-            &old.value,
-            &Run::bytes(&a),
-            &new.value,
-            &Run::bytes(&b),
-        );
-        let mut taken = vec![false; b.len()];
-        let mut shown = vec![Start::REST; b.len()];
-        for (i, (g, hit)) in a.iter().zip(&hits).enumerate() {
-            if hit.is_none() {
-                let known = starts.get(i).copied().unwrap_or(Start::REST);
-                let pose = timing.pose(false, g.line, lines);
-                let step = known.removed(sx, sy, -pose.y / 2., 1. - pose.opacity);
-                g.draw(old, output, step.x, step.y, step.scale, step.opacity)?;
-            }
-        }
-        let t = timing.movement();
-        let fade = timing.crossfade();
-        for (i, (g, hit)) in a.iter().zip(&hits).enumerate() {
-            let Some(index) = *hit else { continue };
-            let h = &b[index];
-            taken[index] = true;
-            let known = starts.get(i).copied().unwrap_or(Start::REST);
-            let dx = g.x + sx - h.x;
-            let dy = g.y + sy - h.y;
-            let ghost = old.color != new.color
-                || (g.width - h.width).abs() > 0.01
-                || ((g.center_y - g.y) - (h.center_y - h.y)).abs() > 0.01;
-            if ghost {
-                let old_step = known.ghost(sx, sy, dx, dy, t, fade);
-                g.draw(
-                    old,
-                    output,
-                    old_step.x,
-                    old_step.y,
-                    old_step.scale,
-                    old_step.opacity,
-                )?;
-            }
-            let step = known.moved(dx, dy, t, fade, ghost);
-            h.draw(new, output, step.x, step.y, step.scale, step.opacity)?;
-            if step.opacity > 0. {
-                shown[index] = step;
-            }
-        }
-        for (index, (g, matched)) in b.iter().zip(taken).enumerate() {
-            if !matched {
-                let pose = timing.pose(true, g.line, lines);
-                g.draw(new, output, 0., pose.y, pose.scale, pose.opacity)?;
-                if pose.opacity > 0. {
-                    shown[index] = Start {
-                        x: 0.,
-                        y: pose.y,
-                        scale: pose.scale,
-                        opacity: pose.opacity,
-                    };
-                }
-            }
-        }
-        self.pieces.extend(a.into_iter().chain(b).map(|g| g.piece));
-        Ok(shown)
+#[allow(clippy::too_many_arguments)]
+fn draw_cached(
+    old: &mut Run,
+    new: &mut Run,
+    starts: &[Start],
+    hits_slot: &mut Option<Vec<Option<usize>>>,
+    taken: &mut Vec<bool>,
+    shown: &mut Vec<Start>,
+    timing: TextMorph,
+    output: &mut TextOutput<'_>,
+) -> Result<(), Error> {
+    let lines = old.lines.len().max(new.lines.len());
+    let mut sx = new.frame.x - old.frame.x;
+    let mut sy = new.frame.y - old.frame.y;
+    let dx = old.local.x - new.local.x;
+    let dy = old.local.y - new.local.y;
+    if dx.abs() <= old.local.width.max(new.local.width)
+        && dy.abs() <= old.local.height.max(new.local.height)
+    {
+        sx += dx;
+        sy += dy;
     }
+    if old.block.truncated || new.block.truncated || old.ranges.len() + new.ranges.len() > 600 {
+        shown.clear();
+        for (run, entering) in [(&*old, false), (&*new, true)] {
+            for (index, mut line) in run.lines.iter().copied().enumerate() {
+                let pose = timing.band(entering, index, lines);
+                if pose.opacity <= 0. {
+                    continue;
+                }
+                if !entering {
+                    line.x += sx as f32;
+                    line.baseline += sy as f32;
+                }
+                line.baseline += pose.y as f32;
+                line.opacity *= pose.opacity as f32;
+                output.line(line)?;
+            }
+        }
+        return Ok(());
+    }
+    let old_color = old.color;
+    let new_color = new.color;
+    old.glyphs_cached()?;
+    new.glyphs_cached()?;
+    let a = old.glyphs.as_deref().unwrap();
+    let b = new.glyphs.as_deref().unwrap();
+    let old_lines = &old.lines;
+    let new_lines = &new.lines;
+    let starts = if starts.len() == a.len() { starts } else { &[] };
+    let hits = hits_slot.get_or_insert_with(|| {
+        loom_render::text_pairs::pairs(&old.value, &Run::bytes(a), &new.value, &Run::bytes(b))
+    });
+    taken.clear();
+    taken.resize(b.len(), false);
+    shown.clear();
+    shown.resize(b.len(), Start::REST);
+    for (i, (g, hit)) in a.iter().zip(hits.iter()).enumerate() {
+        if hit.is_none() {
+            let known = starts.get(i).copied().unwrap_or(Start::REST);
+            let pose = timing.pose(false, g.line, lines);
+            let step = known.removed(sx, sy, -pose.y / 2., 1. - pose.opacity);
+            g.draw(old_lines, output, step.x, step.y, step.scale, step.opacity)?;
+        }
+    }
+    let t = timing.movement();
+    let fade = timing.crossfade();
+    for (i, (g, hit)) in a.iter().zip(hits.iter()).enumerate() {
+        let Some(index) = *hit else { continue };
+        let h = &b[index];
+        taken[index] = true;
+        let known = starts.get(i).copied().unwrap_or(Start::REST);
+        let dx = g.x + sx - h.x;
+        let dy = g.y + sy - h.y;
+        let ghost = old_color != new_color
+            || (g.width - h.width).abs() > 0.01
+            || ((g.center_y - g.y) - (h.center_y - h.y)).abs() > 0.01;
+        if ghost {
+            let old_step = known.ghost(sx, sy, dx, dy, t, fade);
+            g.draw(
+                old_lines,
+                output,
+                old_step.x,
+                old_step.y,
+                old_step.scale,
+                old_step.opacity,
+            )?;
+        }
+        let step = known.moved(dx, dy, t, fade, ghost);
+        h.draw(new_lines, output, step.x, step.y, step.scale, step.opacity)?;
+        if step.opacity > 0. {
+            shown[index] = step;
+        }
+    }
+    for (index, (g, &matched)) in b.iter().zip(taken.iter()).enumerate() {
+        if !matched {
+            let pose = timing.pose(true, g.line, lines);
+            g.draw(new_lines, output, 0., pose.y, pose.scale, pose.opacity)?;
+            if pose.opacity > 0. {
+                shown[index] = Start {
+                    x: 0.,
+                    y: pose.y,
+                    scale: pose.scale,
+                    opacity: pose.opacity,
+                };
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

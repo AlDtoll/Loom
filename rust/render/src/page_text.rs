@@ -47,14 +47,23 @@ pub struct TextPlace {
     pub natural: bool,
 }
 
-pub struct TextLayerKey<'a> {
+#[derive(Clone, Copy)]
+pub struct TextFastKey {
     pub identity: InstanceId,
+    pub element: u32,
+    pub instance: u32,
     pub kind: u8,
+    pub session_revision: u64,
     pub frame: Frame,
+    pub local: Frame,
     pub inner: Frame,
     pub color: Rgba,
     pub alignment: Align,
     pub natural: bool,
+}
+
+pub struct TextLayerKey<'a> {
+    pub fast: TextFastKey,
     pub font: crate::page_font::PageFont<'a>,
     pub properties: &'a [EvaluatedProperty],
     pub values: Values<'a>,
@@ -342,6 +351,7 @@ impl PageText {
         self.prepare_layers_cached(
             s,
             &mut (),
+            |_, _, _, _| Ok(false),
             |_, _, _| Ok(false),
             |_, layer, field_lines, request, _, output| shape(layer, field_lines, request, output),
         )
@@ -351,6 +361,12 @@ impl PageText {
         &mut self,
         s: &Snapshot<'_, '_>,
         cache: &mut C,
+        mut reuse_fast: impl FnMut(
+            &mut C,
+            &DisplayLayer,
+            &TextFastKey,
+            &mut TextOutput<'_>,
+        ) -> Result<bool, Error>,
         mut reuse: impl FnMut(&mut C, &TextLayerKey<'_>, &mut TextOutput<'_>) -> Result<bool, Error>,
         mut shape: impl FnMut(
             &mut C,
@@ -372,8 +388,8 @@ impl PageText {
         self.lines.clear();
         self.pictures.clear();
         self.font_slots.clear();
-        self.font_slots.resize(s.session.instances().len(), 0);
         let mut fonts = Vec::with_capacity(8);
+        let session_revision = s.session.revision();
         crate::scene_content::visit_text(s.display, |layer, op| {
             let Op::Text {
                 frame,
@@ -412,12 +428,6 @@ impl PageText {
             } else {
                 frame
             };
-            let font = crate::page_font::PageFont::read_indexed(
-                &mut self.font_slots,
-                &mut fonts,
-                s.session,
-                layer.instance,
-            )?;
             let lines = self.lines.len();
             let pictures = self.pictures.len();
             let backgrounds = self.backgrounds.len();
@@ -439,17 +449,18 @@ impl PageText {
                     width: (frame.width - padding.horizontal()).max(0.),
                     height: (frame.height - padding.vertical()).max(0.),
                 };
-                let key = TextLayerKey {
+                let fast = TextFastKey {
                     identity: item.identity,
+                    element: layer.element,
+                    instance: layer.instance,
                     kind: item.kind,
+                    session_revision,
                     frame,
+                    local: node.frame,
                     inner,
                     color,
                     alignment: align,
                     natural,
-                    font,
-                    properties: props,
-                    values: s.session.values(),
                 };
                 let mut output = TextOutput {
                     first_line: lines,
@@ -463,6 +474,33 @@ impl PageText {
                     quote: &mut quote,
                     lines: &mut self.lines,
                     pictures: &mut self.pictures,
+                };
+                if reuse_fast(cache, layer, &fast, &mut output)? {
+                    self.entries.push(Entry {
+                        instance: layer.instance,
+                        lines: appended(lines, self.lines.len())?,
+                        pictures: appended(pictures, self.pictures.len())?,
+                        backgrounds: appended(backgrounds, self.backgrounds.len())?,
+                        spoilers: appended(spoilers, self.spoilers.len())?,
+                        quote,
+                        clip,
+                    });
+                    return Ok(());
+                }
+                if self.font_slots.is_empty() {
+                    self.font_slots.resize(s.session.instances().len(), 0);
+                }
+                let font = crate::page_font::PageFont::read_indexed(
+                    &mut self.font_slots,
+                    &mut fonts,
+                    s.session,
+                    layer.instance,
+                )?;
+                let key = TextLayerKey {
+                    fast,
+                    font,
+                    properties: props,
+                    values: s.session.values(),
                 };
                 if reuse(cache, &key, &mut output)? {
                     self.entries.push(Entry {
@@ -491,6 +529,15 @@ impl PageText {
                     shape(cache, layer, None, request, Some(&key), &mut output)
                 })??;
             } else {
+                if self.font_slots.is_empty() {
+                    self.font_slots.resize(s.session.instances().len(), 0);
+                }
+                let font = crate::page_font::PageFont::read_indexed(
+                    &mut self.font_slots,
+                    &mut fonts,
+                    s.session,
+                    layer.instance,
+                )?;
                 let field =
                     loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
                         .map_err(|_| Error::Resource)?;
