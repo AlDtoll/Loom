@@ -188,6 +188,11 @@ impl Presenter {
                                 format!("Unsupported {mode:?} blend at element {}", cmd.element);
                             return None;
                         }
+                        other => {
+                            self.reason =
+                                format!("Unsupported effect {other:?} at element {}", cmd.element);
+                            return None;
+                        }
                     }
                 }
                 Step::Content(op) => {
@@ -326,7 +331,7 @@ impl Presenter {
                     let kind = match step {
                         Step::Path { .. } => "path",
                         Step::Shade { .. } => "gradient",
-                        Step::Backdrop(_) => "backdrop",
+                        Step::Backdrop { .. } => "backdrop",
                         _ => "drawing command",
                     };
                     self.reason = format!("Unsupported {kind} at element {}", cmd.element);
