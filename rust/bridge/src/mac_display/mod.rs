@@ -94,6 +94,55 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     )
 }
 
+fn font_weight(name: &str, fallback: f64) -> f64 {
+    match name {
+        "regular" => 0.,
+        "medium" => 0.23,
+        "semibold" => 0.3,
+        "bold" => 0.4,
+        "heavy" => 0.56,
+        "light" => -0.4,
+        _ => fallback,
+    }
+}
+
+fn apply_uniform_span(
+    style: &mut Style,
+    spans: Value,
+    values: loom_runtime::values::Values<'_>,
+    theme: &loom_runtime::display::Theme,
+) {
+    let Value::List(range) = spans else { return };
+    let Ok([Value::Record(record)]) = values.list(range) else {
+        return;
+    };
+    let Ok((keys, fields)) = values.record(*record) else {
+        return;
+    };
+    for (&key, &field) in keys.iter().zip(fields) {
+        match (values.string(key), field) {
+            (Ok("color"), Value::String(id)) => {
+                if let Some(color) = values
+                    .string(id)
+                    .ok()
+                    .and_then(|name| theme.resolve_color(name))
+                {
+                    style.color = color;
+                }
+            }
+            (Ok("size"), value) => {
+                if let Some(size) = values.double(value).filter(|n| n.is_finite()) {
+                    style.args[0] = size.clamp(1., 200.);
+                }
+            }
+            (Ok("weight"), Value::String(id)) => {
+                style.args[1] = font_weight(values.string(id).unwrap_or(""), style.args[1]);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn mac_path(data: &str) -> Option<Vec<[f64; 7]>> {
     use loom_vectors::path::{CLOSE, CUBIC, LINE, MOVE, Path, QUAD};
     let path = Path::parse(data.as_bytes())?;
@@ -423,7 +472,8 @@ impl Presenter {
                                 (frame.width - pad.horizontal()).max(0.),
                                 (frame.height - pad.vertical()).max(0.),
                             ];
-                            node.name = s.layout.content(s.session, cmd.instance).ok()?.0;
+                            let (label, spans) = s.layout.content(s.session, cmd.instance).ok()?;
+                            node.name = label;
                             let props = item.properties.slice(s.session.properties())?;
                             let values = s.session.values();
                             let last = |key| {
@@ -463,15 +513,8 @@ impl Presenter {
                                 .filter(|v| v.is_finite())
                                 .unwrap_or(base)
                                 .clamp(1., 200.);
-                            style.args[1] = match text(26) {
-                                "regular" => 0.,
-                                "medium" => 0.23,
-                                "semibold" => 0.3,
-                                "bold" => 0.4,
-                                "heavy" => 0.56,
-                                "light" => -0.4,
-                                _ => weight,
-                            };
+                            style.args[1] = font_weight(text(26), weight);
+                            apply_uniform_span(style, spans, values, &s.layout.theme);
                         }
                         Op::Fill {
                             frame,
