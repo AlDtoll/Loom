@@ -197,6 +197,7 @@ final class LoomRustPage {
     private var isWorking = false
     private(set) var isLive = false
     private var comparison: DispatchWorkItem?
+    private weak var adopted: CALayer?
 
     init(_ view: LoomView) {
         self.view = view
@@ -395,6 +396,7 @@ final class LoomRustPage {
         let parent = glass?.superlayer ?? root
         if let glass { parent.insertSublayer(overlay, above: glass) } else { parent.insertSublayer(overlay, at: 0) }
         overlay.frame = parent.convert(frame, from: root)
+        adopted = overlay
     }
 
     private func attach() {
@@ -483,7 +485,9 @@ final class LoomRustPage {
 
     private func compare() {
         guard isLive, view.window != nil else { return }
-        let name = view.runtime.document.rustSignature
+        let name = view.runtime.document.rustSignature, shared = adopted?.isHidden == false ? adopted : nil
+        shared?.isHidden = true
+        defer { shared?.isHidden = false }
         guard let difference = LoomRustCompare.difference([view.belowView?.content, view.content, view.raisedView?.content].compactMap { $0 }, root, scale: view.renderer.scale, page: name) else { return }
         LoomRustFallbacks.noteCompared(name, difference)
     }
