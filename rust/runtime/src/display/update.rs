@@ -70,6 +70,10 @@ impl Updates {
         self.now = self.next.take();
     }
 
+    pub fn coming(&self) -> Option<Update> {
+        self.now.or(self.next)
+    }
+
     pub fn end(&mut self) {
         self.now = None;
         self.left.clear();

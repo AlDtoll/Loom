@@ -582,7 +582,7 @@ impl PageLayout {
         if !scope.flies {
             return self.show_body(e, scope, grid, into);
         }
-        let entrance = self.entrances.pose(e);
+        let mut entrance = self.entrances.pose(e);
         if entrance.is_some() || self.matching.named(e) || self.row_flight(e).is_some() {
             let mut frame = self.layout.tree.n(e).frame;
             for by in into.above.iter().rev() {
@@ -590,8 +590,12 @@ impl PageLayout {
                 frame.y += by[1];
             }
             if scope.skips && self.matching.named(e) {
-                let curve = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                self.matching.sample(e, frame, curve);
+                let own = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                let curve = own.or_else(|| self.movers.updates.coming().map(|update| self.limits.curve(update.curve)));
+                if self.matching.sample(e, frame, curve) {
+                    self.entrances.arrived(e);
+                    entrance = None;
+                }
             }
             let mut matched = self.matching.transform(e);
             if let Some(swipe) = self.row_flight(e) {

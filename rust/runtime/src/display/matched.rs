@@ -17,6 +17,8 @@ pub(crate) struct Matches {
     ids: Map<u32, Arc<str>>,
     shown: Map<u32, Frame>,
     left: MatchedViews,
+    leaving: Vec<u32>,
+    taken: Vec<(u32, u32)>,
     moving: Map<u32, Travel>,
     sampled: Map<u32, Affine>,
     clock: Option<(Size, Grid, f64)>,
@@ -30,15 +32,19 @@ impl Matches {
         if self.ids.get(&e).map_or("", |old| old.as_ref()) == id {
             return;
         }
-        self.forget(e);
-        if !id.is_empty() {
+        if id.is_empty() {
+            self.ids.remove(&e);
+            self.forget(e);
+        } else {
             self.ids.insert(e, id.into());
         }
     }
 
     pub fn forget(&mut self, e: u32) {
+        let shown = self.shown.remove(&e);
         if !self.ids.is_empty() {
-            if let (Some(id), Some(f)) = (self.ids.remove(&e), self.shown.remove(&e)) {
+            if let (Some(id), Some(f)) = (self.ids.remove(&e), shown) {
+                self.leaving.push(e);
                 self.left.add_left(
                     &id,
                     u64::from(e),
@@ -49,8 +55,6 @@ impl Matches {
                     },
                 );
             }
-        } else if !self.shown.is_empty() {
-            self.shown.remove(&e);
         }
         if !self.moving.is_empty() {
             self.moving.remove(&e);
@@ -61,6 +65,7 @@ impl Matches {
     }
 
     pub fn begin(&mut self, stage: Stage, size: Size, grid: Grid) {
+        self.taken.clear();
         if stage.reduces_motion
             || self
                 .clock
@@ -68,6 +73,7 @@ impl Matches {
         {
             self.shown.clear();
             self.left.clear();
+            self.leaving.clear();
             self.moving.clear();
             self.sampled.clear();
         }
@@ -83,7 +89,11 @@ impl Matches {
     }
 
     pub fn end(&mut self) {
+        self.leaving.clear();
         self.left.clear();
+    }
+    pub fn taker(&self, e: u32) -> Option<u32> {
+        self.taken.iter().find(|(old, _)| *old == e).map(|&(_, new)| new)
     }
     pub fn moving(&self) -> bool {
         !self.moving.is_empty()
@@ -107,15 +117,21 @@ impl Matches {
         self.sampled.get(&e).copied()
     }
 
-    pub fn sample(&mut self, e: u32, frame: Frame, curve: Option<Curve>) {
+    pub fn sample(&mut self, e: u32, frame: Frame, curve: Option<Curve>) -> bool {
         let Some((_, _, now)) = self.clock else {
-            return;
+            return false;
         };
-        let Some(id) = self.ids.get(&e) else { return };
+        let Some(id) = self.ids.get(&e) else { return false };
+        let mut arrives = false;
         if !self.shown.contains_key(&e)
             && let Some(curve) = curve
             && let Some(old) = self.left.take(id, |_| false)
         {
+            arrives = true;
+            let left = &self.left;
+            if let Some(at) = self.leaving.iter().position(|&old| left.is_taken(u64::from(old))) {
+                self.taken.push((self.leaving.swap_remove(at), e));
+            }
             let r = old.frame;
             let from = Frame {
                 x: r.origin.x,
@@ -161,6 +177,7 @@ impl Matches {
             }
         }
         self.shown.insert(e, shown);
+        arrives
     }
 }
 
@@ -198,6 +215,7 @@ mod tests {
         let bounds = |m: &Matches, e, f| m.transform(e).unwrap().bounds(f);
         assert_eq!(bounds(&matched, 2, end), start);
         matched.end();
+        assert!(matched.taker(1) == Some(2) && matched.taker(2).is_none());
         matched.begin(Stage::at(1.5), size, Grid::default());
         matched.sample(2, end, curve);
         let middle = bounds(&matched, 2, end);
@@ -210,8 +228,12 @@ mod tests {
             }
         );
         assert_eq!(matched.arriving_frame(2), Some(middle));
+        assert!(matched.taker(1).is_none());
+        matched.name(2, "bar");
+        matched.sample(2, end, curve);
+        assert_eq!(bounds(&matched, 2, end), middle);
         matched.forget(2);
-        matched.name(3, "pill");
+        matched.name(3, "bar");
         matched.sample(3, start, curve);
         assert_eq!(bounds(&matched, 3, start), middle);
         matched.end();

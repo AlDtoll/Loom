@@ -89,6 +89,10 @@ impl Entrances {
         }
     }
 
+    pub(crate) fn arrived(&mut self, e: u32) {
+        self.active.remove(&e);
+    }
+
     pub(crate) fn pose(&self, e: u32) -> Option<Pose> {
         self.active.get(&e).map(|moving| moving.pose(self.time))
     }

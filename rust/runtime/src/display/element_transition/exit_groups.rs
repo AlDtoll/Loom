@@ -64,6 +64,16 @@ pub struct Sample {
     pub scope: Option<usize>,
 }
 
+impl Sample {
+    fn painted_at(&self, commands: &[Command]) -> usize {
+        let end = || commands.iter().rev().find_map(|command| match command.step {
+            Step::Group { effect: Effect::Clip(_), end } if Some(command.element) == self.host => Some(end as usize),
+            _ => None,
+        });
+        self.before.or_else(end).unwrap_or(commands.len())
+    }
+}
+
 #[derive(Default)]
 pub struct ExitGroups {
     pub sources: Vec<Source>,
@@ -71,6 +81,7 @@ pub struct ExitGroups {
     active: Vec<HostedExit<(u32, Frame, bool, Host, Option<ExitScale>, Host, [f64; 2], Followers)>>,
     places: Vec<Place>,
     trails: Vec<Followers>,
+    taken: Vec<(u64, u32)>,
     screen: Option<(InstanceId, Size, Grid)>,
     time: f64,
     memory: memory::Memory,
@@ -294,6 +305,9 @@ impl ExitGroups {
         let changed = self.memory.begin(page, &mut self.sources);
         let places = std::mem::take(&mut self.places);
         let update = page.update_duration();
+        for (id, _) in self.taken.drain(..) {
+            self.active.retain(|exit| exit.id() != id);
+        }
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             if self.active.len() >= LIMIT
                 || page.present(source.element, source.id)
@@ -314,6 +328,7 @@ impl ExitGroups {
             );
             if let Some(exit) = HostedExit::start(source.departure.as_ref().clone().during(update), data, now) {
                 self.active.push(exit);
+                self.taken.extend(page.matching.taker(source.element).map(|new| (source.id, new)));
             }
         }
         self.active.retain_mut(|exit| {
@@ -430,6 +445,10 @@ impl ExitGroups {
                 self.places.iter().find(|place| place.host == sample.host && place.element == element && place.id == id)
             });
             (sample.before, sample.scope) = place.map(|place| (place.start, place.scope)).unzip();
+        }
+        for &(id, new) in &self.taken {
+            let arrival = commands.iter().position(|command| command.element == new).unwrap_or(commands.len());
+            self.samples.retain(|sample| sample.id != id || sample.painted_at(commands) <= arrival);
         }
     }
 
