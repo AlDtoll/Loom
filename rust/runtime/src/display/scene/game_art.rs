@@ -13,18 +13,18 @@ pub(in crate::display) struct GameArt {
     draw: Option<std::collections::BTreeSet<String>>,
 }
 
-fn record<'a>(source: &Fields<'a>, record: Value) -> Fields<'a> {
+pub(super) fn record<'a>(source: &Fields<'a>, record: Value) -> Fields<'a> {
     Fields {
         values: source.values,
         record,
     }
 }
 
-fn integer(f: &Fields<'_>, key: &str) -> Option<i64> {
+pub(super) fn integer(f: &Fields<'_>, key: &str) -> Option<i64> {
     f.values.integer(f.find(key).ok()??)
 }
 
-fn image(f: &Fields<'_>) -> Option<Atlas> {
+pub(super) fn image(f: &Fields<'_>) -> Option<Atlas> {
     let art = record(f, f.find("pixels").ok()??);
     let width = usize::try_from(integer(&art, "w")?).ok()?;
     let height = usize::try_from(integer(&art, "h")?).ok()?;
@@ -217,7 +217,7 @@ fn parts(
         })
 }
 
-fn place(
+pub(super) fn place(
     frame: Frame,
     scale: f64,
     pen: &mut Pen<'_>,

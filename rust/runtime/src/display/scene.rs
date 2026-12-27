@@ -1,5 +1,6 @@
 mod body;
 pub(super) mod game_art;
+pub(crate) mod sprite;
 pub(super) mod physics;
 use super::mask::MaskOperand;
 use super::affine::Affine;
@@ -100,6 +101,8 @@ pub struct Scene {
     moving_masks: Vec<u32>,
     pub filters: Vec<super::Morphology>,
     pub matrices: Vec<loom_motion::transforms::Matrix>,
+    sprite_notes: Vec<sprite::Note>,
+    sprites: Map<InstanceId,sprite::Track>,
     simulations: physics::Simulations,
     turn_origins: Vec<(usize, [f64; 2])>,
     pub paths: Vec<Arc<str>>,
@@ -183,6 +186,7 @@ impl Scene {
     }
 
     fn clear(&mut self) {
+        self.sprite_notes.clear();
         self.turn_origins.clear();
         self.commands.clear();
         self.paths.clear();
@@ -477,6 +481,7 @@ impl PageLayout {
         }
         into.shown = shown;
         into.begin_wallpapers();
+        into.sprites.retain(|_, item| std::mem::take(&mut item.drawn));
         into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
         into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
@@ -493,6 +498,9 @@ impl PageLayout {
         }
         if let Some(stage) = stage && !into.sample_masks(stage.time).is_empty() {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+        }
+        if !into.sprite_notes.is_empty() && self.sprite_notes.is_empty() {
+            std::mem::swap(&mut self.sprite_notes, &mut into.sprite_notes);
         }
         if into.simulations.finish() {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
@@ -846,7 +854,7 @@ impl Traversal<'_> {
         }
         let clips = self.clips_children(e, kind);
         let body = pen.into.open.len();
-        let shows = seen && (!is_plain(kind) || effects.is_some_and(|fx| fx.game_art.is_some())) && !empty(frame);
+        let shows = seen && (!is_plain(kind) || effects.is_some_and(|fx| fx.game_art.is_some() || fx.sprite.is_some())) && !empty(frame);
         if shows && clips_itself(kind) {
             self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
@@ -1266,6 +1274,9 @@ impl PageLayout {
         {
             let time = self.movers.loops().filter(|_| animated);
             return super::chart_loading::draw(frame, legend, &self.chart_widths, self.theme.dark, time, pen);
+        }
+        if let Some(sprite) = self.effects.get(&e).and_then(|fx| fx.sprite.as_deref()) {
+            return sprite.draw(frame, grid, self.identity(e), self.movers.loops(), pen);
         }
         if let Some(art) = self.effects.get(&e).and_then(|fx| fx.game_art.as_deref()) {
             return art.draw(frame,clip,grid,pen);

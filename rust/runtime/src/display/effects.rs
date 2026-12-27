@@ -175,6 +175,7 @@ pub struct Effects {
     pub(crate) loading_chart: Option<bool>,
     pub(super) radial: Option<super::radial::Meter>,
     pub(super) checkmark: Option<bool>,
+    pub(super) sprite: Option<Arc<super::scene::sprite::Sprite>>,
     pub(super) game_art: Option<Arc<super::scene::game_art::GameArt>>,
     pub(super) physics: Option<Box<physics::Config>>,
     pub(super) body: Option<Box<physics::Body>>,
@@ -906,7 +907,12 @@ impl Effects {
                 key::ANCHOR if !matches!(kind, Kind::Scroll | Kind::HScroll) => {
                     found.anchor = Some(anchor(&fields, value)?);
                 }
-                key::GAME => found.game_art = super::scene::game_art::GameArt::read(&fields).map(Arc::new),
+                key::GAME => {
+                    found.game_art = super::scene::game_art::GameArt::read(&fields).map(Arc::new);
+                    let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
+                        .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
+                    found.sprite = super::scene::sprite::Sprite::read(&fields, id.text().unwrap_or("")).map(Arc::new);
+                }
                 key::PHYSICS => found.physics = Some(Box::new(physics::Config::read(&fields)?)),
                 key::BODY if matches!(prop.value, Value::Record(_)) => {
                     found.body = Some(Box::new(physics::Body::read(&fields, kind == Kind::Circle)?));

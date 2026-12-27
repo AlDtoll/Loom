@@ -32,6 +32,7 @@ pub use glass::{GlassStyle, GlassTints, glass_fill};
 pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
+pub(crate) use scene::sprite::Note as SpriteNote;
 mod slider;
 mod segments;
 pub use segments::SegmentTitles;
