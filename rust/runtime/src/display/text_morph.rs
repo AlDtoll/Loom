@@ -12,6 +12,7 @@ pub struct GlyphPose {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextMorph {
+    from_empty: bool,
     start: f64,
     elapsed: f64,
     curve: Option<Curve>,
@@ -22,7 +23,18 @@ impl TextMorph {
         self.curve.map_or(0.32, |c| c.duration.clamp(0.15, 0.6))
     }
 
+    pub(super) fn entry_opacity(self) -> f64 {
+        if self.from_empty {
+            Curve::named("easeOut", 0.22, 0.).progress(self.elapsed)
+        } else {
+            1.
+        }
+    }
+
     fn end(self) -> f64 {
+        if self.from_empty {
+            return 0.22;
+        }
         let duration = self.duration();
         let settle = match self.curve {
             None => duration,
@@ -101,7 +113,7 @@ impl TextMorph {
 #[derive(Default)]
 pub(crate) struct TextMorphs {
     labels: Map<u32, String>,
-    pending: Map<u32, Option<Curve>>,
+    pending: Map<u32, (Option<Curve>, bool)>,
     active: Map<u32, TextMorph>,
 }
 
@@ -117,7 +129,8 @@ impl TextMorphs {
             if *previous == text {
                 return;
             }
-            self.pending.insert(element, curve);
+            let empty = self.pending.get(&element).map_or(previous.is_empty(), |p| p.1);
+            self.pending.insert(element, (curve, empty));
         }
         self.labels.insert(element, text);
     }
@@ -130,10 +143,11 @@ impl TextMorphs {
             self.active.clear();
             return changed;
         }
-        for (element, curve) in self.pending.drain() {
+        for (element, (curve, from_empty)) in self.pending.drain() {
             self.active.insert(
                 element,
                 TextMorph {
+                    from_empty,
                     start: stage.time,
                     elapsed: 0.,
                     curve,
@@ -165,6 +179,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn text_morph_without_source_glyphs_uses_the_content_fade() {
+        let mut labels = TextMorphs::default();
+        labels.update(7, String::new(), None);
+        labels.tick(Stage::at(0.));
+        labels.update(7, "label".into(), None);
+        labels.tick(Stage::at(0.));
+        assert_eq!(labels.active[&7].entry_opacity(), 0.);
+        labels.tick(Stage::at(0.11));
+        assert!((0.5..1.).contains(&labels.active[&7].entry_opacity()));
+        labels.tick(Stage::at(0.22));
+        assert!(labels.active.is_empty());
+    }
+
+    #[test]
     fn text_morph_ticks_only_until_settled() {
         let mut labels = TextMorphs::default();
         labels.update(3, "1".into(), None);
@@ -189,6 +217,7 @@ mod tests {
     #[test]
     fn text_morph_bands_keep_their_scale_and_stagger() {
         let sample = TextMorph {
+            from_empty: false,
             start: 0.,
             elapsed: 0.12,
             curve: None,

@@ -1574,6 +1574,10 @@ impl PageLayout {
             }
         }
         match self.content_op(e, kind, paint, frame, ink, grid) {
+            Some(Op::Text { frame, mut color, align }) if self.text_morphing() => {
+                if let Some(sample) = self.text_morph(e) { color[3] *= sample.entry_opacity(); }
+                pen.put(Step::Content(Op::Text { frame, color, align }));
+            }
             Some(op) => pen.put(Step::Content(op)),
             None if kind == Kind::Segments => pen.put(Step::Control { kind, frame: super::list::inset(frame, self.insets(e)) }),
             None => pen.put(Step::Control { kind, frame }),
