@@ -133,6 +133,17 @@ fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
     )
 }
 
+fn snapped(frame: Frame, scale: f64) -> Frame {
+    let edge = |v: f64| (v * scale).round() / scale;
+    let (x, y) = (edge(frame.x), edge(frame.y));
+    Frame {
+        x,
+        y,
+        width: (edge(frame.x + frame.width) - x).max(0.),
+        height: (edge(frame.y + frame.height) - y).max(0.),
+    }
+}
+
 fn wallpaper_axis(
     size: [f64; 2],
     direction: [f64; 2],
@@ -774,6 +785,18 @@ impl Presenter {
                         ops: 0,
                     };
                     node.resource = s.resources;
+                    let props = item.properties.slice(s.session.properties())?;
+                    let last = |key| {
+                        props
+                            .iter()
+                            .rev()
+                            .find(|p| p.action.is_none() && p.key == key)
+                            .map(|p| p.value)
+                            .unwrap_or(Value::Null)
+                    };
+                    let snap = !s.layout.moves(cmd.element)
+                        && last(loom_runtime::layout::style::key::PIXEL_SNAP) != Value::Bool(false);
+                    let content_frame = |frame| if snap { snapped(frame, scale) } else { frame };
                     match op {
                         Op::Text {
                             frame,
@@ -784,24 +807,16 @@ impl Presenter {
                             style.color = color;
                             style.flags = align as u32;
                             let pad = s.layout.insets(cmd.element);
-                            style.frame = [
-                                frame.x + pad.leading,
-                                frame.y + pad.top,
-                                (frame.width - pad.horizontal()).max(0.),
-                                (frame.height - pad.vertical()).max(0.),
-                            ];
+                            let frame = content_frame(frame);
+                            style.rect(content_frame(Frame {
+                                x: frame.x + pad.leading,
+                                y: frame.y + pad.top,
+                                width: (frame.width - pad.horizontal()).max(0.),
+                                height: (frame.height - pad.vertical()).max(0.),
+                            }));
                             let (label, spans) = s.layout.content(s.session, cmd.instance).ok()?;
                             node.name = label;
-                            let props = item.properties.slice(s.session.properties())?;
                             let values = s.session.values();
-                            let last = |key| {
-                                props
-                                    .iter()
-                                    .rev()
-                                    .find(|p| p.action.is_none() && p.key == key)
-                                    .map(|p| p.value)
-                                    .unwrap_or(Value::Null)
-                            };
                             let text = |key| match last(key) {
                                 Value::String(i) => values.string(i).unwrap_or(""),
                                 _ => "",
@@ -850,13 +865,14 @@ impl Presenter {
                             }; 4];
                         }
                         Op::Picture { frame, radius } => {
-                            style.rect(frame);
                             style.radii = [radius; 4];
                             if let Some(slot) = page.media_slot(&layer).ok()? {
+                                style.rect(frame);
                                 style.kind = 11;
                                 node.name = slot.source.into_owned();
                             } else {
                                 style.kind = 10;
+                                style.rect(content_frame(frame));
                                 node.name = page.image_name(&layer).ok()?.unwrap_or("").into();
                             }
                         }
@@ -1186,4 +1202,13 @@ fn wallpaper_axis_preserves_the_ramp_beyond_the_clip() {
     );
     assert_eq!(wallpaper_axis([0.; 2], [1., 0.], &mut stops), None);
     assert_eq!(wallpaper_axis([10.; 2], [1., 0.], &mut []), None);
+}
+
+#[test]
+fn static_content_rounds_opposite_edges_at_the_backing_scale() {
+    let frame = Frame { x: -1.5, y: 2.25, width: 3.75, height: 2.25 };
+    let one = snapped(frame, 1.);
+    assert_eq!([one.x, one.y, one.width, one.height], [-2., 2., 4., 3.]);
+    let two = snapped(frame, 2.);
+    assert_eq!([two.x, two.y, two.width, two.height], [-1.5, 2.5, 4., 2.]);
 }
