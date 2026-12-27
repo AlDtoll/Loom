@@ -136,12 +136,14 @@ impl NativePage {
 
             self.resources
                 .text
-                .prepare(snapshot, |request, output| {
+                .prepare_layers(snapshot, |layer, request, output| {
+                    let search = loom_render::search_field::SearchField::read(snapshot, layer, &request)?;
                     match desktop_rows::shape(
                         &mut self.paragraphs,
                         &request,
                         output,
                         &mut palette,
+                        search.as_ref(), snapshot.layout.layout.scale,
                         |batch| self.pictures.prepare(batch, snapshot),
                         |kind, name| {
                             let message = format!(

@@ -270,7 +270,9 @@ pub(super) fn shape(
     request: &loom_render::page_text::TextRequest<'_>,
     output: &mut loom_render::page_text::TextOutput<'_>,
     theme: &mut loom_render::runtime::Theme,
-    resolve: impl FnOnce(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
+    search: Option<&loom_render::search_field::SearchField>,
+    scale: f64,
+    mut resolve: impl FnMut(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
     missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<resources::ShapedText, Error> {
     use super::{desktop_text, face};
@@ -297,7 +299,7 @@ pub(super) fn shape(
             .into_iter()
             .map(|item| ((item.span, item.emoji), item.request))
             .unzip();
-        let assets = loom_render::page_images::PageImages::resolve_inline(requests, resolve)?;
+        let assets = loom_render::page_images::PageImages::resolve_inline(requests, &mut resolve)?;
         if assets.len() != indices.len() {
             return Err(Error::Index);
         }
@@ -427,7 +429,14 @@ pub(super) fn shape(
             output.attachment(picture)?;
         }
     }
-    measured.paint(request, output)?;
+    if let Some(search) = search {
+        let assets = loom_render::page_images::PageImages::resolve_inline(search.requests(request), resolve)?;
+        let size = measured.answer(true).size;
+        let origin = search.paint([size.width, size.height], scale, &assets, output)?;
+        measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
+    } else {
+        measured.paint(request, output)?;
+    }
     Ok(block)
 }
 

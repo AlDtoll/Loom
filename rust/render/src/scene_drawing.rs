@@ -229,7 +229,7 @@ impl SceneDrawing {
                         None => drawing.quad(Quad::default()),
                     }
                 }
-                Step::Control { kind: Kind::TextField, frame } => {
+                Step::Control { kind: Kind::TextField | Kind::SearchField, frame } => {
                     let label = fields.get(item.instance).ok_or(Error::Resource)?;
                     drawing.content(item.instance, item.element, frame, viewport, Some(label))
                 }

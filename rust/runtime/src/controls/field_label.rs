@@ -15,6 +15,7 @@ const PLACEHOLDER: u16 = 33;
 const DISABLED: u16 = 58;
 const SECURE: u16 = 63;
 const PLACEHOLDER_LINES: u16 = 151;
+const BARE_SEARCH: u16 = 227;
 const PREFIX: u16 = 166;
 const SUFFIX: u16 = 175;
 const SECRET_FIELD: u16 = 241;
@@ -47,7 +48,8 @@ impl FieldLabel {
             .nodes
             .get(layer.element as usize)
             .ok_or(Error::InvalidReference)?;
-        if node.kind != Kind::TextField {
+        let search = node.kind == Kind::SearchField;
+        if !search && node.kind != Kind::TextField {
             return Ok(None);
         }
         let instance = session
@@ -87,31 +89,36 @@ impl FieldLabel {
             layout.content(session, layer.instance)?.0
         };
         let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
-        let prefix = affix(if host_field { "" } else { text(PREFIX)? }, limit > 1);
+        let affixes = !search && !host_field;
+        let prefix = affix(if affixes { text(PREFIX)? } else { "" }, limit > 1);
         let hint = prefix.is_empty() && bound.is_empty();
-        let label = if hint {
+        let mut label = if hint {
             text(PLACEHOLDER)?.to_owned()
         } else {
             let mut label = prefix.into_owned();
             label.push_str(&bound);
-            label.push_str(&affix(text(SUFFIX)?, limit > 1));
+            if affixes {
+                label.push_str(&affix(text(SUFFIX)?, limit > 1));
+            }
             label
         };
         if label.is_empty() {
-            return Ok(None);
+            if !search { return Ok(None); }
+            label.push('\u{200b}');
         }
         let paint = layout.paint(layer.element);
         let rtl = layout.layout.tree.n(layer.element).has(bit::RTL);
+        let padding = layout.layout.tree.style(layer.element).padding;
         let style = FieldStyle {
-            kind: Kind::TextField,
+            kind: node.kind,
             rtl,
             align: paint.align,
             line_limit: limit,
             placeholder_lines: values.integer(get(PLACEHOLDER_LINES)).unwrap_or(1),
             has_placeholder: hint,
-            leading_padding: layout.layout.tree.style(layer.element).padding.leading,
+            leading_padding: padding.leading,
         };
-        let area = style.plain_area(
+        let mut area = style.plain_area(
             Size {
                 width: layer.frame.width,
                 height: layer.frame.height,
@@ -122,6 +129,28 @@ impl FieldLabel {
                 aligns_by_writing_direction: false,
             },
         );
+        let mut align = if limit > 1 || rtl && paint.align == Align::End {
+            paint.align
+        } else {
+            Align::Start
+        };
+        if search {
+            let bare = values.truth(get(BARE_SEARCH))?;
+            if bare && hint {
+                return Ok(None);
+            }
+            let frames = super::search::Layout {
+                size: super::Point {
+                    x: layer.frame.width,
+                    y: layer.frame.height,
+                },
+                clear_size: super::Point { x: 16., y: 16. },
+                left: !hint,
+                bare_insets: bare.then_some((padding.leading, padding.trailing)),
+                ..Default::default()
+            };
+            (area, align) = frames.label_area(hint, rtl);
+        }
         let mut color = if hint {
             layout.theme.color(paint.tint, "secondary")
         } else {
@@ -133,7 +162,7 @@ impl FieldLabel {
             }
             layout.theme.color(foreground, "text")
         };
-        if !hint && values.truth(get(DISABLED))? {
+        if !search && !hint && values.truth(get(DISABLED))? {
             color[3] *= 0.5;
         }
         Ok(Some(Self {
@@ -144,13 +173,7 @@ impl FieldLabel {
                 y: layer.frame.y + area.y,
                 ..area
             },
-            align: if limit > 1 {
-                paint.align
-            } else if rtl && paint.align == Align::End {
-                Align::End
-            } else {
-                Align::Start
-            },
+            align,
         }))
     }
 }

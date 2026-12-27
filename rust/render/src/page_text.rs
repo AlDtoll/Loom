@@ -113,6 +113,14 @@ impl PageText {
         s: &Snapshot<'_, '_>,
         mut shape: impl FnMut(TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
     ) -> Result<bool, Error> {
+        self.prepare_layers(s, |_, request, output| shape(request, output))
+    }
+
+    pub fn prepare_layers(
+        &mut self,
+        s: &Snapshot<'_, '_>,
+        mut shape: impl FnMut(&DisplayLayer, TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         let stamp = Revision::from(s);
         if self.revision == Some(stamp) {
             return Ok(false);
@@ -202,7 +210,7 @@ impl PageText {
                     natural: s.layout.paint(layer.element).natural,
                 };
                 shape(
-                    request,
+                    layer, request,
                     &mut TextOutput {
                         backgrounds: &mut self.backgrounds,
                         lines: &mut self.lines,
