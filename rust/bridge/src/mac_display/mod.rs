@@ -114,67 +114,6 @@ impl Presenter {
                     style.shell(shell);
                     style.color = color;
                 }
-                Step::Backdrop(shell) => {
-                    use loom_render::{
-                        glass::{Appearance, Panel},
-                        list::BoxShape,
-                    };
-                    let values = s.session.values();
-                    let props = item.properties.slice(s.session.properties())?;
-                    let Value::Record(r) = props.iter().rev().find(|p| p.key == 87)?.value else {
-                        return None;
-                    };
-                    let (keys, vals) = values.record(r).ok()?;
-                    let field = |name: &str| {
-                        keys.iter()
-                            .zip(vals)
-                            .find_map(|(k, v)| (values.string(*k).ok() == Some(name)).then_some(*v))
-                    };
-                    let text = |name| match field(name) {
-                        Some(Value::String(id)) => values.string(id).ok(),
-                        _ => None,
-                    };
-                    if text("material") != Some("glass") {
-                        return None;
-                    }
-                    let theme = &s.layout.theme;
-                    let panel = Panel {
-                        radius: field("radius").and_then(|v| values.double(v)),
-                        appearance: match text("appearance") {
-                            Some("light") => Appearance::Light,
-                            Some("dark") => Appearance::Dark,
-                            Some("chrome") => Appearance::Chrome,
-                            _ => Appearance::System,
-                        },
-                        tint: text("tint").map(|name| theme.token(name)),
-                        tint_alpha: field("tintAlpha").and_then(|v| values.double(v)),
-                        border: field("border").and_then(|v| values.truth(v).ok()),
-                        ..Panel::default()
-                    };
-                    let look = panel.resolve(
-                        theme,
-                        BoxShape {
-                            frame: shell.frame,
-                            radii: shell.radii.map(|v| v as f32),
-                            smooth: shell.smooth,
-                        },
-                        None,
-                        Default::default(),
-                    );
-                    style.kind = 14;
-                    style.shell(shell);
-                    style.color = look.fill;
-                    style.radii = look.glass.panel.shape.radii.map(f64::from);
-                    style.args[0] = look.glass.panel.border as f64;
-                    style.args[1..5].copy_from_slice(
-                        &look
-                            .glass
-                            .panel
-                            .border_color
-                            .to_be_bytes()
-                            .map(|v| f64::from(v) / 255.),
-                    );
-                }
                 Step::Border { shell, stroke } => {
                     if stroke.dash.count != 0 || stroke.trim.is_some() {
                         return None;
