@@ -1,6 +1,10 @@
 use crate::screen_build::{Input, ScreenHeader, digest, digest_bytes};
 use crate::{Prelude, Record, Value, json};
-use std::{collections::HashMap, io::Read, path::Path};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, Read},
+    path::Path,
+};
 
 pub(super) struct CacheRecord {
     pub inputs: Vec<Input>,
@@ -29,12 +33,18 @@ impl Input {
 
     fn matches_file(&self) -> bool {
         let read = || -> Option<bool> {
-            let mut file = crate::command::driver::open(Path::new(&self.path)).ok()?;
+            let file = crate::command::driver::open(Path::new(&self.path)).ok()?;
             let info = file.metadata().ok()?;
             if !info.is_file() {
                 return None;
             }
-            if self.size >= 0 && info.len() != self.size as u64 {
+            let mut file = BufReader::new(file);
+            let bom = file.fill_buf().ok()?.starts_with(&[0xef, 0xbb, 0xbf]);
+            if bom {
+                file.consume(3);
+            }
+            let size = info.len().saturating_sub(if bom { 3 } else { 0 });
+            if self.size >= 0 && size != self.size as u64 {
                 return Some(false);
             }
             let mut buffer = [0u8; 16384];
@@ -50,7 +60,7 @@ impl Input {
                     return Some(self.size >= 0 && count == self.size as u64 && format!("{hash:x}") == self.hash);
                 }
                 count += n as u64;
-                if count > info.len() {
+                if count > size {
                     return Some(false);
                 }
                 hash = digest_bytes(hash, &buffer[tail..tail + n]);

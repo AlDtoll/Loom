@@ -141,3 +141,32 @@ fn linked_sources_survive_cache_and_output_aliases() {
     assert_eq!(fs::read(source.join("only.loom")).unwrap(), b"Text(\"keep\")");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn build_inputs_hash_decoded_text_and_report_file_failures() {
+    use loom_compiler::command::driver::Profile;
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("loom-folder-encoding-{}", std::process::id()));
+    let source = dir.join("Loom");
+    fs::create_dir_all(&source).unwrap();
+    let page = source.join("page.loom");
+    let module = source.join("module.loom");
+    let text = "import \"./module.loom\"\nText(greeting())";
+    let imported = "export func greeting() = \"hello\"";
+    fs::write(&page, format!("\u{feff}{text}")).unwrap();
+    fs::write(&module, format!("\u{feff}{imported}")).unwrap();
+    let profile = Profile::load(None, None, None, &[]).unwrap();
+    let compiled = profile.compile_screen(&page, |_| Ok(())).unwrap();
+    assert_eq!(compiled.inputs[0].hash, digest(text));
+    assert_eq!(compiled.inputs[1].hash, digest(imported));
+    for compiled in [2, 0] {
+        let result = profile.build_folder(&source, &dir.join("out"), &dir.join("cache"), "version", |_| Ok(()));
+        assert!(result.errors.is_empty());
+        assert_eq!(result.compiled.len(), compiled);
+    }
+    let missing = profile.compile_screen(&source.join("missing.loom"), |_| Ok(())).unwrap_err();
+    assert!(missing.contains(if cfg!(target_os = "macos") { "there is no such file" } else { "file doesn’t exist" }));
+    fs::write(&page, [255, 254, 250]).unwrap();
+    assert!(profile.compile_screen(&page, |_| Ok(())).unwrap_err().contains("the correct format"));
+    fs::remove_dir_all(dir).unwrap();
+}
