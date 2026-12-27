@@ -110,7 +110,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = s->kind >= 4 && s->kind <= 8;
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14;
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
@@ -148,6 +148,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.cornerRadius = 0;
                 layer.mask = mask;
             }
+            break;
+        }
+        case 14: {
+            CAShapeLayer *mask = (CAShapeLayer *)layer.mask ?: CAShapeLayer.layer;
+            mask.frame = bounds;
+            CGPathRef path = CGPathCreateWithRoundedRect((CGRect){CGPointZero,bounds.size},s->radii[0],s->radii[0],NULL);
+            mask.path = path;
+            CGPathRelease(path);
+            layer.mask = mask;
             break;
         }
         case 5: layer.opacity = s->args[0]; break;

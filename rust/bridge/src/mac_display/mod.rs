@@ -173,10 +173,15 @@ impl Presenter {
                             style.kind = 8;
                             style.args[0] = r;
                         }
-                        Effect::Mask { kind, .. } => {
-                            self.reason =
-                                format!("Unsupported {kind:?} mask at element {}", cmd.element);
-                            return None;
+                        Effect::Mask { kind, bounds, .. } => {
+                            if let Some(shell) = kind.shell(bounds) {
+                                style.kind = 14;
+                                style.shell(shell);
+                            } else {
+                                self.reason =
+                                    format!("Unsupported {kind:?} mask at element {}", cmd.element);
+                                return None;
+                            }
                         }
                         Effect::Mix(mode) => {
                             self.reason =
