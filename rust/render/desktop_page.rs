@@ -103,6 +103,7 @@ impl NativePage {
         slots: &mut Vec<(u32, super::Picture)>,
         exits: &mut loom_render::hosted_exit::Exits,
         leaving: &mut Vec<(bool, super::Picture)>,
+        leaving_before: &mut Vec<(u32, super::Picture)>,
         pictures: &mut resources::NamedPictures,
         snapshot: &Snapshot<'_, '_>,
         mut missing: impl FnMut(&str) -> Result<(), String>,
@@ -111,12 +112,30 @@ impl NativePage {
         use loom_render::{geometry::Affine, placement::Placement, runtime::Size};
         slots.clear();
         leaving.clear();
+        leaving_before.clear();
         pictures.begin_slots();
         exits.begin(snapshot).map_err(|e| format!("hosted exits: {e:?}"))?;
         let paint = PagePaint::new(snapshot.session);
         let scale = snapshot.layout.layout.scale;
-        for entry in paint.presented_media(snapshot.layout, snapshot.display) {
-            let (layer, slot) = entry.map_err(|e| format!("hosted slot: {e:?}"))?;
+        let places = paint
+            .presented_media_places(snapshot.layout, snapshot.display)
+            .map_err(|e| format!("hosted slot: {e:?}"))?;
+        let mut order: Vec<(u32, u64)> = Vec::new();
+        if (!places.is_empty() || exits.has_active())
+            && let Some(drawing) = snapshot.display.drawing()
+        {
+            let instances = snapshot.session.instances();
+            let mut seen = std::collections::HashSet::new();
+            for cmd in &drawing.commands {
+                if let Some(inst) = instances.get(cmd.instance as usize)
+                    && seen.insert(inst.identity.0)
+                {
+                    order.push((cmd.instance, inst.identity.0));
+                }
+            }
+        }
+        for media in places {
+            let (layer, slot) = (media.layer, media.slot);
             let (frame, requested) = PagePaint::media_geometry(snapshot.layout, &layer)
                 .map_err(|e| format!("hosted size: {e:?}"))?;
             if slot.source.is_empty()
@@ -134,6 +153,11 @@ impl NativePage {
             let style = snapshot.layout.paint(layer.element);
             let current = packed(snapshot.layout.theme.color(style.foreground, "text"), 1.);
             let index = layer.instance as usize;
+            let followers: Vec<u64> = order
+                .iter()
+                .position(|&(inst, _)| inst == layer.instance)
+                .map(|at| order[at + 1..].iter().take(512).map(|&(_, id)| id).collect())
+                .unwrap_or_default();
             let mut remember = |picture| {
                 if let Some(departure) = snapshot.layout.departure(index, index, 0.) {
                     let saved = loom_render::hosted_exit::MediaFrame {
@@ -144,6 +168,7 @@ impl NativePage {
                         height: requested.height,
                         picture,
                         sinks: departure.sinks,
+                        followers: followers.clone(),
                     };
                     exits.remember(departure, saved).map_err(|e| format!("hosted exits: {e:?}"))?;
                 }
@@ -204,7 +229,12 @@ impl NativePage {
                 return Err(format!("hosted placement {}", slot.source));
             }
             if let Some(picture) = picture {
-                remember(Some(picture))?;
+                let mut departing = picture;
+                if media.transform != Affine::IDENTITY && media.transform.straight() {
+                    departing = departing.transformed(media.transform);
+                }
+                departing.opacity *= media.opacity as f32;
+                remember(Some(departing))?;
                 slots.push((layer.instance, picture));
             }
         }
@@ -217,7 +247,13 @@ impl NativePage {
             }
             let mut picture = picture.ok_or_else(|| format!("hosted exit {}", saved.source))?;
             picture.handle = image.id;
-            leaving.push((saved.sinks, picture));
+            if !saved.sinks
+                && let Some(&(before, _)) = order.iter().find(|&&(_, id)| saved.followers.contains(&id))
+            {
+                leaving_before.push((before, picture));
+            } else {
+                leaving.push((saved.sinks, picture));
+            }
             Ok(())
         })?;
         slots.sort_unstable_by_key(|p| p.0);
@@ -235,7 +271,7 @@ impl NativePage {
             self.exits = Default::default();
         }
         let visible = protection::snapshot(snapshot, self.public.as_ref());
-        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.pictures, &visible, |_| Ok(()), bound)
+        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, &visible, |_| Ok(()), bound)
             .map_err(|_| Error::Resource)
     }
 
@@ -256,7 +292,7 @@ impl NativePage {
         if self.public.is_some() {
             return Err("protected capture".into());
         }
-        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.pictures, snapshot, missing, |_| false)?;
+        Self::prepare_slots(&mut self.slots, &mut self.exits, &mut self.resources.departing_pictures, &mut self.resources.departing_before, &mut self.pictures, snapshot, missing, |_| false)?;
         Ok(self.resources.scene(
             snapshot,
             Prepared {

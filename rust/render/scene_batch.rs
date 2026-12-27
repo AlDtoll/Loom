@@ -102,6 +102,7 @@ struct Painter<'a> {
     outlines: StrokeOutlines,
     anchors: loom_render::scene_strokes::AnchoredPaths,
     swap: usize,
+    departing: Vec<bool>,
 }
 
 struct Trace {
@@ -130,6 +131,7 @@ pub(super) fn page(
         outlines: StrokeOutlines::default(),
         anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
         swap: 0,
+        departing: vec![false; frame.resources.departing_before().len()],
     };
     let canvas = Canvas {
         t,
@@ -137,7 +139,15 @@ pub(super) fn page(
         flat: false,
         mixing: false,
     };
-    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))
+    super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))?;
+    if batch.hosted_depth == 0 {
+        for (drawn, &(_, picture)) in painter.departing.iter().zip(frame.resources.departing_before()) {
+            if !*drawn {
+                batch.picture(picture, 1.)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn even(t: Affine) -> bool {
@@ -417,7 +427,20 @@ impl Painter<'_> {
         while at < range.end {
             batch.spend(1)?;
             let scene = self.scene;
-            let step = scene.commands.get(at).ok_or(Error::Index)?.step;
+            let command = scene.commands.get(at).ok_or(Error::Index)?;
+            if batch.hosted_depth == 0 && !self.departing.is_empty() {
+                for (drawn, &(before, picture)) in self
+                    .departing
+                    .iter_mut()
+                    .zip(self.frame.resources.departing_before())
+                {
+                    if !*drawn && before == command.instance {
+                        *drawn = true;
+                        batch.picture(picture, 1.)?;
+                    }
+                }
+            }
+            let step = command.step;
             if let Some(end) = self.swapped(batch, canvas, at, range_end)? {
                 at = end;
                 continue;

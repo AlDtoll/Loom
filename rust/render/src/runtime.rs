@@ -46,6 +46,10 @@ pub trait Bindings {
         &[]
     }
 
+    fn departing_before(&self) -> &[(u32, Picture)] {
+        &[]
+    }
+
     fn hosted_pictures(&self) -> &[(u32, Picture)] {
         &[]
     }
@@ -275,6 +279,10 @@ impl Input<'_> {
         if departing.len() > MAX_COMMANDS || departing.iter().any(|(_, p)| !p.valid()) {
             return Err(Error::Resource);
         }
+        let departing_before = frame.resources.departing_before();
+        if departing_before.len() > MAX_COMMANDS || departing_before.iter().any(|(_, p)| !p.valid()) {
+            return Err(Error::Resource);
+        }
         let pictures = frame.resources.hosted_pictures();
         if pictures.len() > MAX_COMMANDS
             || pictures.windows(2).any(|p| p[0].0 >= p[1].0)
@@ -292,6 +300,7 @@ impl Input<'_> {
             .filter(|_| {
                 pictures.is_empty()
                     && departing.is_empty()
+                    && departing_before.is_empty()
                     && hosts.is_empty()
                     && display.flight_groups().is_empty()
                     && display.ops.len() >= 32

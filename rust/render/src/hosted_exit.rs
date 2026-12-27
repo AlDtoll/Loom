@@ -16,6 +16,7 @@ pub struct MediaFrame {
     pub height: f64,
     pub picture: Option<Picture>,
     pub sinks: bool,
+    pub followers: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -27,6 +28,10 @@ pub struct Exits {
 }
 
 impl Exits {
+    pub fn has_active(&self) -> bool {
+        !self.active.is_empty()
+    }
+
     pub fn begin(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
         let now = snapshot.seconds;
         if !now.is_finite() {

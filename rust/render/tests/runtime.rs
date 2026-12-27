@@ -198,6 +198,13 @@ fn solid_batches_validate_every_layer_and_operation() {
     assert_eq!(Input::Runtime(RuntimeFrame {
         display: &display, resources: &exit,
     }).validated_solid_clip(), Ok(None));
+    let before = loom_render::bindings::Prepared {
+        departing_before: &[(layer.instance, picture)],
+        ..Default::default()
+    };
+    assert_eq!(Input::Runtime(RuntimeFrame {
+        display: &display, resources: &before,
+    }).validated_solid_clip(), Ok(None));
     display.layers[1].clip.x = 1.;
     assert_eq!(solid(&display), Ok(None));
     display.layers[1].clip.x = 0.;
@@ -641,6 +648,54 @@ fn media_inside_an_invisible_stack_does_not_ask_the_host() {
         let presented = source.presented_media(&page, &display).collect::<Result<Vec<_>, _>>().unwrap();
         assert_eq!(presented.len(), alpha as usize);
     }
+}
+
+#[test]
+fn presented_media_places_keep_group_transforms_and_opacity() {
+    use loom_compiler::Options;
+    use loom_render::{geometry::Affine, page_paint::PagePaint};
+    use loom_runtime::display::Stage;
+
+    let source = r#"
+ZStack(alignment: .topLeading) {
+    ZStack(alignment: .topLeading) {
+        Media("reaction:1").frame(width: 300, height: 300).offset(x: 251, y: 151)
+    }.opacity(0.5)
+    Media("reaction:2").frame(width: 300, height: 300).offset(x: -1, y: -51)
+}.frame(width: 400, height: 700)
+"#;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Default::default(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 400., height: 700. };
+    let mut display = Display::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    page.display_at(Stage::at(0.), size, Grid::default(), &mut display);
+    let paint = PagePaint::new(&session);
+    let places = paint.presented_media_places(&page, &display).unwrap();
+    assert_eq!(places.len(), 2);
+    assert_eq!(places[0].slot.source, "reaction:1");
+    assert_eq!(places[0].transform, Affine { tx: 251., ty: 151., ..Affine::IDENTITY });
+    assert_eq!(places[0].opacity, 0.5);
+    assert_eq!(places[1].slot.source, "reaction:2");
+    assert_eq!(places[1].transform, Affine { tx: -1., ty: -51., ..Affine::IDENTITY });
+    assert_eq!(places[1].opacity, 1.);
 }
 
 #[test]

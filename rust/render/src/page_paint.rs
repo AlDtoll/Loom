@@ -17,6 +17,13 @@ pub struct MediaSlot<'a> {
     pub mode: std::borrow::Cow<'a, str>,
 }
 
+pub struct PresentedMedia<'a> {
+    pub layer: DisplayLayer,
+    pub slot: MediaSlot<'a>,
+    pub transform: crate::geometry::Affine,
+    pub opacity: f64,
+}
+
 pub struct ImageRequest<'a> {
     pub identity: loom_runtime::identity::InstanceId,
     pub name: std::borrow::Cow<'a, str>,
@@ -227,6 +234,105 @@ impl<'a> PagePaint<'a> {
                 .transpose()
                 .map(|s| s.map(|slot| (*layer, slot)))
         }))
+    }
+
+    pub fn presented_media_places(
+        &self,
+        layout: &PageLayout,
+        display: &crate::runtime::Display,
+    ) -> Result<Vec<PresentedMedia<'a>>, Error> {
+        let mut found = Vec::new();
+        if let Some(drawing) = display.drawing() {
+            let mut transform = crate::geometry::Affine::IDENTITY;
+            let mut opacity = 1.;
+            let mut stack: Vec<(usize, crate::geometry::Affine, f64)> = Vec::new();
+            for (index, command) in drawing.commands.iter().enumerate() {
+                while let Some(&(end, saved_t, saved_a)) = stack.last() {
+                    if end > index {
+                        break;
+                    }
+                    stack.pop();
+                    transform = saved_t;
+                    opacity = saved_a;
+                }
+                match command.step {
+                    crate::drawing::Step::Group { effect, end } => match effect {
+                        crate::drawing::Effect::Transform(t) => {
+                            stack.push((end as usize, transform, opacity));
+                            let next = crate::geometry::Affine {
+                                a: t.a,
+                                b: t.b,
+                                c: t.c,
+                                d: t.d,
+                                tx: t.tx,
+                                ty: t.ty,
+                            };
+                            transform = next.then(transform);
+                        }
+                        crate::drawing::Effect::Opacity(by) => {
+                            stack.push((end as usize, transform, opacity));
+                            opacity *= by;
+                        }
+                        crate::drawing::Effect::Clip(_)
+                            if layout
+                                .layout
+                                .tree
+                                .nodes
+                                .get(command.element as usize)
+                                .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll)) =>
+                        {
+                            stack.push((end as usize, transform, opacity));
+                            let offset = layout.layout.tree.offset(command.element);
+                            let [x, y] = crate::clip::scroll_shift(
+                                transform,
+                                [offset.x, offset.y],
+                                layout.layout.scale,
+                            );
+                            let next = crate::geometry::Affine {
+                                tx: x,
+                                ty: y,
+                                ..crate::geometry::Affine::IDENTITY
+                            };
+                            transform = next.then(transform);
+                        }
+                        _ => {}
+                    },
+                    crate::drawing::Step::Control {
+                        kind: Kind::Media,
+                        frame,
+                    } => {
+                        let layer = DisplayLayer {
+                            element: command.element,
+                            instance: command.instance,
+                            frame,
+                            clip: frame,
+                            opacity: 1.,
+                            ops: 0,
+                        };
+                        if let Some(slot) = self.media_slot(&layer)? {
+                            found.push(PresentedMedia {
+                                layer,
+                                slot,
+                                transform,
+                                opacity,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(found);
+        }
+        for entry in self.presented_media(layout, display) {
+            let (layer, slot) = entry?;
+            found.push(PresentedMedia {
+                layer,
+                slot,
+                transform: crate::geometry::Affine::IDENTITY,
+                opacity: layer.opacity,
+            });
+        }
+        Ok(found)
     }
 
     pub fn visible_media_slot(
