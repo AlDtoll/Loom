@@ -518,12 +518,6 @@ impl Pen<'_> {
         self.into
     }
 
-    pub(super) fn store_path(&mut self, path: String) -> u32 {
-        let index = self.into.paths.len() as u32;
-        self.into.paths.push(super::PathSource::Text(path.into()));
-        index
-    }
-
     pub(super) fn toggle_position(&mut self, id: InstanceId, on: bool, now: Option<f64>) -> f64 {
         let position = self.into.toggle_positions.entry(id).or_insert_with(|| super::toggle::Position::new(on));
         let (place, moving) = position.update(on, now);
