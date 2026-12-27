@@ -81,6 +81,9 @@ impl World {
         if self.awake.is_empty() {
             return;
         }
+        if self.def.enable_sleep {
+            self.islands.make_room(self.states.len());
+        }
         self.solve(dt, substeps.clamp(1, 16));
         profile.solve = clock.lap();
         let longest_rest = self.finalize(dt);
