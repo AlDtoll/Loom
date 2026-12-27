@@ -246,7 +246,14 @@ impl PageLayout {
         }
         let flat = self.display(viewport, grid, into);
         self.matching.end();
-        if self.effects.is_empty() && !into.layers.iter().any(|layer| matches!(self.layout.tree.n(layer.element).kind, Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)) {
+        let transformed_container = self.poses.keys().any(|&e| {
+            let node = self.layout.tree.n(e);
+            node.kids.count != 0 && self.posed(e, node.frame).is_some()
+        });
+        if self.effects.is_empty() && !transformed_container && !into.layers.iter().any(|layer| {
+            matches!(self.layout.tree.n(layer.element).kind,
+                Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
+        }) {
             return flat || drawing.is_some();
         }
         let scene = drawing.get_or_insert_with(Default::default);
