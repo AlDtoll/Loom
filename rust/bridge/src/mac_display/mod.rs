@@ -355,6 +355,7 @@ impl Presenter {
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(panel?.frame);
+                    node.resource = s.resources;
                 }
                 Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
                     style.control(shell.frame, item.kind);
@@ -908,10 +909,8 @@ impl Presenter {
             {
                 return None;
             }
-            if matches!(style.kind, 9..=13) {
-                style.args[5] = scale;
-            }
             if matches!(style.kind, 9..=13 | 40) {
+                style.args[5] = scale;
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let mut hasher = DefaultHasher::new();
                 crate::page::host::element(s.session, cmd.instance).hash(&mut hasher);
