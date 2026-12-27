@@ -23,6 +23,21 @@ class NamedMediaTests(unittest.TestCase):
             self.assertEqual(lookup("photo:99", files), media / "album.png")
             self.assertIsNone(lookup("peer:42", files))
 
+    def test_asset_search_stays_within_the_four_desktop_search_locations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            page = root / "a/b/c/d/page.loom"
+            page.parent.mkdir(parents=True)
+            page.touch()
+            distant = root / "media/media.json"
+            distant.parent.mkdir()
+            distant.touch()
+            self.assertIsNone(discover(page))
+            assets = root / "a/assets/media/media.json"
+            assets.parent.mkdir(parents=True)
+            assets.touch()
+            self.assertEqual(discover(page), assets)
+
     def test_manifest_cannot_name_an_external_image(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "media.json"

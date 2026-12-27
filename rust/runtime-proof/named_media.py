@@ -11,10 +11,11 @@ import tempfile
 
 
 def discover(page):
-    for folder in page.resolve(strict=True).parents:
-        candidate = folder / "media/media.json"
-        if candidate.is_file():
-            return candidate
+    for folder in page.resolve().parents[:4]:
+        for relative in ("media/media.json", "assets/media/media.json"):
+            candidate = folder / relative
+            if candidate.is_file():
+                return candidate
     return None
 
 
