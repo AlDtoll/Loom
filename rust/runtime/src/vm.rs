@@ -13,7 +13,8 @@ const DEPTH_UNIT: usize = 128;
 
 pub(crate) struct Budget {
     deadline: Option<Instant>,
-    work: Option<usize>,
+    work: usize,
+    enforced: bool,
     action_floor: Option<usize>,
     expression: usize,
 }
@@ -22,7 +23,8 @@ impl Budget {
     pub(crate) fn frame() -> Self {
         Self {
             deadline: Some(Instant::now() + Duration::from_secs(2)),
-            work: Some(4_000_000),
+            work: 4_000_000,
+            enforced: true,
             action_floor: None,
             expression: 0,
         }
@@ -32,7 +34,8 @@ impl Budget {
         if trust == Trust::App {
             Self {
                 deadline: None,
-                work: None,
+                work: usize::MAX,
+                enforced: false,
                 action_floor: None,
                 expression: 0,
             }
@@ -42,7 +45,7 @@ impl Budget {
     }
 
     pub(crate) fn left(&self) -> usize {
-        self.work.unwrap_or(0)
+        self.work
     }
 
     pub(crate) fn in_action(&self) -> bool {
@@ -50,7 +53,7 @@ impl Budget {
     }
 
     pub(crate) fn begin_action(&mut self) {
-        self.action_floor = self.work.map(|work| work.saturating_sub(1_000_000));
+        self.action_floor = self.enforced.then(|| self.work.saturating_sub(1_000_000));
     }
 
     pub(crate) fn end_action(&mut self) {
@@ -65,15 +68,15 @@ impl Budget {
     }
 
     pub(crate) fn charge(&mut self, n: usize) -> Result<()> {
-        let Some(work) = self.work else {
+        if !self.enforced {
+            self.work = self.work.saturating_sub(n);
             return Ok(());
-        };
-        let remaining = work.checked_sub(n).ok_or(Error::Limit("frame work"))?;
-        self.work = Some(remaining);
-        if self.action_floor.is_some_and(|floor| remaining < floor) {
+        }
+        self.work = self.work.checked_sub(n).ok_or(Error::Limit("frame work"))?;
+        if self.action_floor.is_some_and(|floor| self.work < floor) {
             return Err(Error::Limit("action work"));
         }
-        if remaining % 256 < n {
+        if self.work % 256 < n {
             self.check_time()?;
         }
         Ok(())
