@@ -18,7 +18,7 @@ use loom_runtime::{
     },
     model::{SlotId, Trust},
     page::{Page, Scroll, Surface},
-    session::{Event, Input},
+    session::{Event, Input, ListOp},
 };
 use std::{collections::HashMap, sync::Mutex};
 
@@ -416,7 +416,46 @@ pub(crate) fn requirements(
     })
 }
 
-fn event<'a>(value: Input<'a>) -> Option<Event<'a>> {
+fn optional_integer<T: TryFrom<i64>>(value: Input<'_>) -> Option<Option<T>> {
+    match value {
+        Input::Null => Some(None),
+        value => Some(Some(integer(value)?)),
+    }
+}
+
+fn list_operation(value: Input<'_>) -> Option<ListOp<'_>> {
+    Some(match list(value)? {
+        &[Input::Int(0), at, record] => ListOp::Insert {
+            at: integer(at)?,
+            record,
+        },
+        &[Input::Int(1), key, record, at] => ListOp::Update {
+            key,
+            record,
+            at: optional_integer(at)?,
+        },
+        &[Input::Int(2), key, Input::Record(fields), at] => ListOp::Patch {
+            key,
+            fields,
+            at: optional_integer(at)?,
+        },
+        &[Input::Int(3), key, at] => ListOp::Remove {
+            key,
+            at: optional_integer(at)?,
+        },
+        &[Input::Int(4), key, to, from] => ListOp::Move {
+            key,
+            to: integer(to)?,
+            from: optional_integer(from)?,
+        },
+        _ => return None,
+    })
+}
+
+fn event<'a>(
+    value: Input<'a>,
+    batches: &mut impl Iterator<Item = &'a [ListOp<'a>]>,
+) -> Option<Event<'a>> {
     Some(match list(value)? {
         &[Input::Int(0), id, v] => Event::Set(SlotId(integer(id)?), v),
         &[Input::Int(1), name, args] => Event::Handler(text(name)?, list(args)?),
@@ -440,6 +479,21 @@ fn event<'a>(value: Input<'a>) -> Option<Event<'a>> {
             instance: integer(instance)?,
             from: integer(from)?,
             to: integer(to)?,
+        },
+        &[Input::Int(7), slot, field, generation, _] => Event::ListOps {
+            slot: SlotId(integer(slot)?),
+            field: match field {
+                Input::Null => None,
+                name => Some(text(name)?),
+            },
+            generation: optional_integer(generation)?,
+            ops: batches.next()?,
+        },
+        &[Input::Int(8), slot, generation, name, args] => Event::SourceHandler {
+            slot: SlotId(integer(slot)?),
+            generation: integer(generation)?,
+            name: text(name)?,
+            arguments: list(args)?,
         },
         _ => return None,
     })
@@ -581,10 +635,24 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
                 let replies = library::Replies::read(extra)?;
                 let surface = surface(*settings)?;
                 let metrics = Measurements::new(*metrics)?;
-                let events = list(*events)?
+                let inputs = list(*events)?;
+                let mut batches = Vec::new();
+                for &value in inputs {
+                    if let &[Input::Int(7), _, _, _, ops] = list(value)? {
+                        batches.push(
+                            list(ops)?
+                                .iter()
+                                .copied()
+                                .map(list_operation)
+                                .collect::<Option<Vec<_>>>()?,
+                        );
+                    }
+                }
+                let mut batches = batches.iter().map(Vec::as_slice);
+                let events = inputs
                     .iter()
                     .copied()
-                    .map(event)
+                    .map(|value| event(value, &mut batches))
                     .collect::<Option<Vec<_>>>()?;
                 let scrolls = list(*scrolls)?
                     .iter()

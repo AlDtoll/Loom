@@ -890,6 +890,62 @@ mod page_tests {
     }
 
     #[test]
+    fn list_deltas_and_source_handlers_cross_the_same_page_turn() {
+        let doc = [
+            76, 79, 79, 77, 6, 0, 6, 0, 4, 114, 111, 119, 115, 4, 114, 101, 115, 116, 4, 116, 105,
+            99, 107, 8, 116, 105, 109, 101, 46, 110, 111, 119, 8, 114, 101, 99, 101, 105, 118, 101,
+            100, 1, 1, 2, 0, 2, 1, 8, 0, 6, 0, 3, 3, 0, 1, 4, 1, 1, 2, 0, 1, 1, 4, 5, 1, 0, 1, 17,
+            0, 2, 10, 0, 3, 60, 11, 0, 3, 60, 0, 0, 1, 5, 1, 0, 1, 1, 0, 0, 7, 0, 0,
+        ];
+        let string = |s: &str| {
+            let mut v = vec![5];
+            v.extend((s.len() as u32).to_le_bytes());
+            v.extend(s.as_bytes());
+            v
+        };
+        let binding = list(&[string("time.now"), int(2), int(0), int(0), int(2)]);
+        let cfg = packet(list(&[binding]), list(&[]));
+        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
+        let generation = crate::with_page_snapshot(page.id, |s| match s.session.effects()[0] {
+            loom_runtime::host::Effect::Subscribe { generation, .. } => generation as i64,
+            _ => panic!("expected subscription"),
+        })
+        .unwrap();
+        let delta = |ops: &[Vec<u8>]| list(&[int(7), int(0), string("rest"), vec![0], list(ops)]);
+        let handler = |n| list(&[int(8), int(1), int(n), string("received"), list(&[int(42)])]);
+        let send = |events: &[Vec<u8>]| {
+            let commands = packet(list(events), list(&[]));
+            loom_page_step(page.id, commands.as_ptr(), commands.len())
+        };
+        let insert = list(&[int(0), int(0), string("row")]);
+        let invalid = list(&[int(2), string("row"), int(0), vec![0]]);
+        assert_eq!(send(&[delta(&[insert.clone(), invalid])]).state, REFUSED);
+        let result = frame(send(&[delta(&[insert]), handler(generation)]));
+        assert!(result.windows(8).any(|s| s == b"received"));
+        let state = crate::with_page_snapshot(page.id, |s| {
+            let values = s.session.values();
+            let loom_runtime::model::Value::Record(id) = s.session.state()[0] else {
+                panic!()
+            };
+            let (_, fields) = values.record(id).unwrap();
+            let loom_runtime::model::Value::List(rows) = fields[0] else {
+                panic!()
+            };
+            values
+                .list(rows)
+                .unwrap()
+                .iter()
+                .map(|&v| values.text(v).unwrap())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+        assert_eq!(state, ["row"]);
+        let stale = send(&[handler(generation + 1)]);
+        assert_eq!((stale.id, stale.state), (0, DONE));
+        assert!(loom_bridge_free(page.id));
+    }
+
+    #[test]
     fn a_host_turn_returns_only_scheduling_and_effects_and_reuses_an_idle_frame() {
         let doc = [
             76, 79, 79, 77, 4, 0, 4, 0, 5, 99, 111, 117, 110, 116, 12, 115, 99, 114, 101, 101, 110,

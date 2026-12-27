@@ -6,6 +6,8 @@ The host can read page metadata and its bound state slots in one batch after a c
 
 For a presenter that draws directly from the page handle, use loom_page_turn. A zero-length request reads the current host effects, including opening subscriptions. A nonempty packet advances the page exactly as loom_page_step does. LPH1 carries the same session, revision, resources, motion flag and optional deadline as LPF1, followed immediately by its counted effects. An idle turn returns a successful zero-length answer. Dispatch each batch once, before the next turn.
 
+For a library subscription that calls applyListOps, send event [7, slot, fieldOrNull, generationOrNull, operations]. Operations are [0, at, record] to insert, [1, key, record, atOrNull] to update, [2, key, fieldsRecord, atOrNull] to patch, [3, key, atOrNull] to remove and [4, key, to, fromOrNull] to move. An optional index is a lookup hint. A null generation identifies a direct host write. For a handler published by a subscription, send [8, slot, generation, handlerName, arguments]. The live runtime ignores deliveries from retired generations.
+
 ## Input
 
 The four-byte magic LPI1 precedes one value. Integers, doubles, lengths and fixed fields use little endian. Each value starts with one byte. Tags 0, 1 and 2 are null, false and true. Tag 3 has a signed 64-bit integer, 4 a binary64 number, 5 a UTF-8 string preceded by its u32 byte length, 6 a u32 count and that many values, and 7 a u32 count and that many pairs of a length-prefixed UTF-8 key and a value. The packet limit is 16 MiB, 262,144 nodes, 64 levels and 1 MiB per string.
