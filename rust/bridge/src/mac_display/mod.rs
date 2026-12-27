@@ -361,11 +361,11 @@ impl Presenter {
                             style.kind = 28;
                         }
                     }
-                    if style.kind == 1 && scene.commands.get(i + 1).is_some_and(|next| {
+                    if scene.commands.get(i + 1).is_some_and(|next| {
                         next.instance == cmd.instance
                             && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
                     }) {
-                        clip_fill = Some((i + 1, color));
+                        clip_fill = Some((i + 1, color, style.kind == 28));
                         continue;
                     }
                     style.shell(shell);
@@ -401,8 +401,8 @@ impl Presenter {
                         Effect::Clip(shell) => {
                             style.kind = 4;
                             style.shell(shell);
-                            if let Some((_, color)) = clip_fill.take().filter(|(index, _)| *index == i) {
-                                style.flags |= 2;
+                            if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
+                                style.flags |= 2 | u32::from(hard) << 2;
                                 style.color = color;
                             }
                         }
