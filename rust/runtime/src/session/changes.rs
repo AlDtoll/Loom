@@ -9,29 +9,54 @@ pub(super) struct Watch {
 
 type Prior = HashMap<(InstanceId, usize), Value>;
 
+fn identical(values: Values<'_>, a: Value, b: Value, remaining: &mut usize) -> Option<bool> {
+    *remaining = remaining.checked_sub(1)?;
+    Some(match (a, b) {
+        (Value::Double(x), Value::Double(y)) => x.to_bits() == y.to_bits(),
+        (Value::String(x), Value::String(y)) if x != y => {
+            let (x, y) = (values.string(x).ok()?, values.string(y).ok()?);
+            if x.len() != y.len() {
+                return Some(false);
+            }
+            *remaining = remaining.checked_sub(x.len())?;
+            x == y
+        }
+        (Value::List(x), Value::List(y)) if x != y => {
+            let (x, y) = (values.list(x).ok()?, values.list(y).ok()?);
+            x.len() == y.len() && all_identical(values, x, y, remaining)?
+        }
+        (Value::Record(x), Value::Record(y)) if x != y => {
+            let (x, y) = (values.record(x).ok()?, values.record(y).ok()?);
+            x.0 == y.0 && all_identical(values, x.1, y.1, remaining)?
+        }
+        _ => a == b,
+    })
+}
+
+fn all_identical(
+    values: Values<'_>,
+    a: &[Value],
+    b: &[Value],
+    remaining: &mut usize,
+) -> Option<bool> {
+    for (&a, &b) in a.iter().zip(b) {
+        if !identical(values, a, b, remaining)? {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
 pub(super) fn same_property(
     values: Values<'_>,
     a: &EvaluatedProperty,
     b: &EvaluatedProperty,
     remaining: &mut usize,
 ) -> bool {
-    if a == b {
-        return true;
-    }
-    let (Value::String(x), Value::String(y)) = (a.value, b.value) else {
-        return false;
-    };
-    if a.key != b.key || a.binding != b.binding || a.action != b.action {
-        return false;
-    }
-    let (Ok(x), Ok(y)) = (values.string(x), values.string(y)) else {
-        return false;
-    };
-    if x.len() != y.len() || x.len() > *remaining {
-        return false;
-    }
-    *remaining -= x.len();
-    x == y
+    a.key == b.key
+        && a.binding == b.binding
+        && a.action == b.action
+        && identical(values, a.value, b.value, remaining).unwrap_or(false)
 }
 
 impl FrameState {
@@ -39,12 +64,8 @@ impl FrameState {
         &mut self,
         prior: &mut Self,
         constants: &crate::binary::Constants<'_>,
+        fresh: u64,
     ) {
-        if self.instances.len() != prior.instances.len()
-            || self.properties.len() != prior.properties.len()
-        {
-            return;
-        }
         let values = Values {
             constants,
             arena: &self.arena,
@@ -52,16 +73,36 @@ impl FrameState {
         let mut remaining = crate::values::STRING_BYTES;
         let mut changed = prior.changed.take().unwrap_or_default();
         changed.clear();
-        for (index, (current, old)) in self.instances.iter().zip(&prior.instances).enumerate() {
-            if current.identity != old.identity
-                || current.node != old.node
+        let mut same_shape = self.instances.len() == prior.instances.len()
+            && self.properties.len() == prior.properties.len();
+        let mut places: Option<HashMap<InstanceId, usize>> = None;
+        let mut next = 0;
+        for (index, current) in self.instances.iter().enumerate() {
+            let mut old = prior.instances.get(next);
+            if old.is_none_or(|old| old.identity != current.identity) {
+                same_shape = false;
+                if current.identity.0 >= fresh {
+                    continue;
+                }
+                let places = places.get_or_insert_with(|| {
+                    let rest = prior.instances.iter().enumerate().skip(next);
+                    rest.map(|(at, old)| (old.identity, at)).collect()
+                });
+                let Some(&at) = places.get(&current.identity) else {
+                    return;
+                };
+                next = at;
+                old = prior.instances.get(at);
+            }
+            let Some(old) = old else { return };
+            next += 1;
+            if current.node != old.node
                 || current.kind != old.kind
-                || current.parent != old.parent
-                || current.row_index != old.row_index
                 || current.properties.count != old.properties.count
             {
                 return;
             }
+            same_shape &= current.parent == old.parent && current.row_index == old.row_index;
             if current.properties.count == 0 {
                 continue;
             }
@@ -79,7 +120,11 @@ impl FrameState {
                 changed.push(index as u32);
             }
         }
-        self.changed = Some(changed);
+        if same_shape {
+            self.changed = Some(changed);
+        } else {
+            self.altered = Some(changed);
+        }
     }
 
     fn observed(&self) -> Prior {

@@ -605,6 +605,7 @@ impl Session<'_> {
             }
         }
         self.frame.changed = None;
+        self.frame.altered = None;
         self.frame.rearranged = Some(news);
         if !self.projecting {
             self.frame.effects.clear();

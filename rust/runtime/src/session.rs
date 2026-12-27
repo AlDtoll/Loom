@@ -268,6 +268,7 @@ struct FrameState {
     written: Vec<SlotId>,
     watches: Vec<changes::Watch>,
     changed: Option<Vec<u32>>,
+    altered: Option<Vec<u32>>,
     rearranged: Option<Rearranged>,
     leaving: usize,
     reused: Vec<Range<u32>>,
@@ -1323,6 +1324,10 @@ impl<'a> Session<'a> {
         self.frame.changed.as_deref()
     }
 
+    pub(crate) fn altered(&self) -> Option<&[u32]> {
+        self.frame.altered.as_deref()
+    }
+
     pub fn rearranged(&self) -> Option<&Rearranged> {
         self.frame.rearranged.as_ref()
     }
@@ -1591,6 +1596,7 @@ impl<'a> Session<'a> {
                 self.rebuild(events, leaving, &mut next, prior)
             }))
             .unwrap_or(Err(Error::PageFault));
+            let known = self.next_identity;
             let update = match rebuilt {
                 Ok(Rebuilt::Tree(next_identity)) => {
                     self.next_identity = next_identity;
@@ -1610,7 +1616,7 @@ impl<'a> Session<'a> {
                 }
             };
             if reuse && update.is_none() {
-                next.compare_tree(&mut self.frame, &self.document.constants);
+                next.compare_tree(&mut self.frame, &self.document.constants, known);
             }
             if events.iter().any(|e| matches!(e, Event::Move { .. })) {
                 self.environment_revision = revision;
