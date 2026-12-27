@@ -1194,6 +1194,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public var isTyping: Bool { editing != nil }
+    public var isWriting: Bool { editing?.input.string.isEmpty == false || screen.isWriting }
     public var takesTyping: Bool { isTyping && RenderWindows.current.screen?.showsMenu != true }
 
     public func takesPaste() -> Bool { takesTyping && editing?.input.performCommand("paste:") == true }
@@ -1915,6 +1916,14 @@ public final class DesktopStage: LoomWindowSystem {
         if !holdsText { window.applyResponder(for: event) }
         let target = window.focusTarget, before = selectedText(in: editor(window.focusedTextInput))
         defer { if window.focusTarget === target { offerSelection(in: editor(window.focusedTextInput), unless: before) } }
+        return window.send(event)
+    }
+
+    public var takesBackAsEscape: Bool { screen.showsMenu || LoomMenuPresenter.isShown || window.router.hasKey(53, atLeast: .modal) }
+
+    public func goBack() -> Bool {
+        let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
+        event.keyCode = LoomKeyNames.pointerBack
         return window.send(event)
     }
 
