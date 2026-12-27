@@ -130,6 +130,10 @@ pub(super) fn prepare(
                 command.instance,
                 StepFills::chart_error(frame, label, secondary),
             ));
+        } else if let Some(chart) = StepFills::step_chart(&source, snapshot, frame, |text, size, weight| {
+            line(text, size, weight, Some(frame.width), false)
+        })? {
+            steps.push((command.instance, chart));
         }
     }
     Ok(())
