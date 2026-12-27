@@ -21,25 +21,57 @@ fn error(e: impl std::fmt::Debug) -> String {
     format!("{e:?}")
 }
 
-fn command(stream: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
-    let size = packet_size(stream)?;
-    let mut bytes = vec![0; size.min(4096)];
-    stream.read_exact(&mut bytes).map_err(error)?;
-    if bytes.len() < size {
-        let mut prefix = Reader {
-            bytes: &bytes,
-            nodes: Vec::new(),
-        };
-        if prefix.parse(0).and_then(|_| prefix.parse(0)).is_ok() {
-            stream
-                .seek_relative((size - bytes.len()) as i64)
-                .map_err(error)?;
-        } else {
-            let read = bytes.len();
-            bytes.resize(size, 0);
-            stream.read_exact(&mut bytes[read..]).map_err(error)?;
+fn command_values(stream: &mut (impl Read + Seek), size: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut pos = 0usize;
+    let mut pending = 2u64;
+    loop {
+        if pos > size || (pos == size && pending > 0) {
+            return Err("short command".into());
+        }
+        let needed = if pending == 0 { pos } else { size.min(pos + 5) };
+        if bytes.len() < needed {
+            let start = bytes.len();
+            let chunk = if start == 0 { 4096 } else { 65536 };
+            if start > 0 {
+                bytes.reserve_exact(size - start);
+            }
+            bytes.resize(size.min(pos + chunk), 0);
+            stream.read_exact(&mut bytes[start..]).map_err(error)?;
+        }
+        if pending == 0 {
+            break;
+        }
+        let tag = bytes[pos];
+        pos += 1;
+        pending -= 1;
+        match tag {
+            0..=2 => {}
+            3 | 4 => pos += 8,
+            5..=7 => {
+                let count = bytes.get(pos..pos + 4).ok_or("short count")?;
+                let n = u32::from_le_bytes(count.try_into().unwrap());
+                pos += 4;
+                match tag {
+                    5 => pos = pos.saturating_add(n as usize),
+                    6 => pending += u64::from(n),
+                    _ => pending += 2 * u64::from(n),
+                }
+            }
+            8 => pending += 1,
+            _ => return Err("unknown value tag".into()),
         }
     }
+    stream
+        .seek_relative((size - bytes.len()) as i64)
+        .map_err(error)?;
+    bytes.truncate(pos);
+    Ok(bytes)
+}
+
+fn command(stream: &mut (impl Read + Seek)) -> Result<Vec<u8>> {
+    let size = packet_size(stream)?;
+    let bytes = command_values(stream, size)?;
     let projection = packet_size(stream)?;
     stream.seek_relative(projection as i64).map_err(error)?;
     Ok(bytes)
@@ -188,9 +220,29 @@ fn command_skips_expected_state_but_reads_a_large_argument_in_full() {
     }
     let mut stream = io::Cursor::new(script);
     let small = command(&mut stream).unwrap();
-    assert!(small.len() < 16384);
+    assert_eq!(small.len(), 12);
     assert_eq!(&small[10..12], b"aa");
     let large = command(&mut stream).unwrap();
+    assert_eq!(large.len(), 8202);
     assert_eq!(&large[10..8202], &[b'a'; 8192]);
     assert_eq!(stream.position(), stream.get_ref().len() as u64);
+}
+
+#[test]
+fn command_reads_nested_arguments_across_chunks_and_rejects_short_values() {
+    let mut args = vec![0, 6, 2, 0, 0, 0, 5];
+    args.extend(4082u32.to_le_bytes());
+    args.extend([b'x'; 4082]);
+    args.extend([7, 1, 0, 0, 0, 5, 1, 0, 0, 0, b'k', 8, 4]);
+    args.extend(1.25f64.to_le_bytes());
+    let packet = |data: &[u8]| {
+        let mut bytes = (data.len() as u32).to_le_bytes().to_vec();
+        bytes.extend(data);
+        bytes.extend(0u32.to_le_bytes());
+        io::Cursor::new(bytes)
+    };
+    assert_eq!(command(&mut packet(&args)).unwrap(), args);
+    for len in [0, 1, 4093, 4096, args.len() - 1] {
+        assert!(command(&mut packet(&args[..len])).is_err());
+    }
 }
