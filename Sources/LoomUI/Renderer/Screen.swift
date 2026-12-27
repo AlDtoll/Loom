@@ -1003,12 +1003,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let heldCursor, painter.textDrag?.isActive != true { return heldCursor }
         if painter.bar.shown != nil { return 0 }
         if let drag = painter.textDrag, drag.isActive { return drag.cursor }
-        var isOverText = false
+        var (isOverText, hasMarkup, isSelectable) = (false, false, false)
         var shaped: (Element, CGPoint)?
         var name = ""
         let field = uncoveredHit(p) { e, local in
             if Field.takes(e), Field.opens(e), e.kind != .codeField { return true }
-            isOverText = isOverText || Self.enabledText(e)
+            if Self.enabledText(e) { (isOverText, hasMarkup, isSelectable) = (true, hasMarkup || e.style.hasMarkup, isSelectable || e.style.selectable) }
             if name.isEmpty, shaped == nil, LoomPointerShape.belongs(to: e, pointsAtButtons: LoomView.buttonPointer, isInteractive: Self.interactive) { shaped = (e, local) }
             if name.isEmpty, shaped == nil, e.kind == .chartPreview, !e.style.disabled {
                 if isBusy(e) { shaped = (e, local) } else { name = ChartPreview.of(e).state.cursor(at: local, in: ChartPreview.area(e.frame.size)) ?? "" }
@@ -1016,10 +1016,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return false
         }
         if let (e, local) = field { return isBusy(e) || clears(e, at: local) || token(e, at: local) != nil ? 0 : 2 }
-        let marked = isOverText ? markedText(at: p) : nil, isConcealed = marked.flatMap(spoiler).map(isBusy) == false
+        let marked = hasMarkup ? markedText(at: p) : nil, isConcealed = marked.flatMap(spoiler).map(isBusy) == false
         if let pointerCursor, !isConcealed { return (LoomPointerShape.textAction(textActionHit(at: p)?.cursor) ?? pointerCursor(p)).map(CursorName.kind) }
         if isOverText, let shape = LoomPointerShape.overText(isConcealed: isConcealed, action: textActionHit(at: p)?.cursor, isLink: marked.flatMap(link).map { isBusy($0.0) } == false,
-                                                             isSelectable: hitTextInteraction(at: p, matching: Self.selectable).map { !isBusy($0) && type.selectable($0).covers($1) } == true) { return CursorName.kind(shape) }
+                                                             isSelectable: isSelectable && hitTextInteraction(at: p, matching: Self.selectable).map { !isBusy($0) && type.selectable($0).covers($1) } == true) { return CursorName.kind(shape) }
         if let (e, local) = shaped, !isBusy(e) {
             name = LoomPointerShape.name(of: e, isOverStep: painter.track(e).stepRects.contains { $0.contains(local) }) ?? ""
         }
