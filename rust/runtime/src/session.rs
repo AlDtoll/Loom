@@ -440,7 +440,8 @@ impl Turn<'_, '_> {
                 .ok_or(Error::InvalidReference)?,
             None => locals,
         };
-        Machine {
+        let mark = self.state.arena.mark();
+        let value = Machine {
             hosts: self.hosts,
             document: self.doc,
             arena: &mut self.state.arena,
@@ -450,7 +451,10 @@ impl Turn<'_, '_> {
             reads: &mut self.state.reads,
             stack: &mut self.state.stack,
         }
-        .eval(expr, locals)
+        .eval(expr, locals)?;
+        self.state
+            .arena
+            .reclaim_since(&self.doc.constants, mark, value)
     }
 
     fn eval_prefix(
@@ -1912,5 +1916,94 @@ impl<'a> Session<'a> {
         next.orders.retain(|_, order| order.seen);
         next.keep_seen(&self.frame.lists, prior, &self.document.constants)?;
         Ok(Rebuilt::Tree(identity))
+    }
+}
+
+#[cfg(test)]
+mod reclaim_tests {
+    use super::*;
+    use crate::binary::{Constants, StateSlot};
+    use crate::document::{Instruction, Program};
+
+    #[test]
+    fn temporary_expression_allocations_do_not_accumulate_in_the_arena() {
+        let range = |start, count| TableRange { start, count };
+        let build_list = |out: &mut Vec<Instruction>| {
+            for _ in 0..2 {
+                for i in 0..200 {
+                    out.push(Instruction::Push(Value::Int(i)));
+                }
+                out.push(Instruction::List(200));
+            }
+            out.push(Instruction::Binary(0));
+        };
+        let mut scalar_expr = Vec::new();
+        build_list(&mut scalar_expr);
+        scalar_expr.push(Instruction::Slot(SlotId(0)));
+        scalar_expr.push(Instruction::Index);
+
+        let mut text_expr = Vec::new();
+        build_list(&mut text_expr);
+        text_expr.push(Instruction::Push(Value::Int(0)));
+        text_expr.push(Instruction::Index);
+        text_expr.push(Instruction::Slot(SlotId(0)));
+        text_expr.push(Instruction::Concat(2));
+
+        let expr0_len = scalar_expr.len() as u32;
+        let expr1_len = text_expr.len() as u32;
+        let mut instructions = scalar_expr;
+        instructions.extend(text_expr);
+
+        let mut properties = Vec::new();
+        for i in 0..20 {
+            properties.push(Property {
+                key: 200 + i,
+                value: PropertyValue::Expression(ExprId(if i == 0 { 1 } else { 0 })),
+            });
+        }
+        let doc = Document {
+            title: StringId(0),
+            slots: vec![StateSlot {
+                name: StringId(0),
+                initial: Value::Int(1),
+            }],
+            functions: Vec::new(),
+            constants: Constants::from_strings(vec!["n"]),
+            program: Program {
+                expressions: vec![range(0, expr0_len), range(expr0_len, expr1_len)],
+                instructions,
+                ..Default::default()
+            },
+            tree: NodeTable {
+                nodes: vec![Node {
+                    kind: 1,
+                    locals: 0,
+                    properties: range(0, properties.len() as u32),
+                    children: range(0, 0),
+                }],
+                children: Vec::new(),
+                properties,
+            },
+            sources: Vec::new(),
+            handlers: Vec::new(),
+            root: NodeId(0),
+            meta: Default::default(),
+        };
+        let mut session = Session::open(doc, Trust::App).unwrap();
+        for step in 1..=20 {
+            session
+                .step(&[Event::Set(SlotId(0), Input::Int(step))])
+                .unwrap();
+        }
+        assert!(
+            session.frame.arena.used_bytes() < 4096,
+            "arena bloated to {} bytes",
+            session.frame.arena.used_bytes()
+        );
+        assert_eq!(session.properties()[1].value, Value::Int(20));
+        assert_eq!(
+            session.values().text(session.properties()[0].value).unwrap(),
+            "020"
+        );
     }
 }

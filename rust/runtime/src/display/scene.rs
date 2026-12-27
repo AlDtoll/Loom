@@ -235,6 +235,14 @@ impl Scene {
         }
     }
 
+    pub fn flat_turn(&self, effect: Effect) -> Option<Affine> {
+        match effect {
+            Effect::Transform(t) => Some(t),
+            Effect::Project { matrix, anchor } => Some(flat_around(self.matrices.get(matrix as usize)?, anchor)),
+            _ => None,
+        }
+    }
+
     pub fn turn_origin(&self, command: usize) -> [f64; 2] {
         self.turn_origins.binary_search_by_key(&command, |&(at, _)| at)
             .map_or([0.; 2], |index| self.turn_origins[index].1)
@@ -626,6 +634,7 @@ impl PageLayout {
             self.begin_motion([viewport.width, viewport.height]);
         }
         self.begin_naps(stage);
+        self.tilts.begin();
         into.shown = shown;
         into.begin_wallpapers();
         into.swaps.begin();
@@ -1066,7 +1075,7 @@ impl Traversal<'_> {
 
     fn compose(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
         let node = self.layout.tree.n(e);
-        let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
+        let (kind, own, leaf, name) = (node.kind, node.frame, node.kids.count == 0, node.name);
         if self.layout.tree.style(e).has(flag::HIDDEN) {
             return;
         }
@@ -1095,6 +1104,10 @@ impl Traversal<'_> {
                 self.move_culled(e, scope, &mut into.wake, into.depth);
             }
             return;
+        }
+        if let Self::Layout(page) = self && page.tilts.aims() && name != NIL {
+            let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
+            page.tilts.aim(name, frame, scope.t);
         }
         let paint = &self.paints[e as usize];
         if matches!(self, Self::Layout(_))
@@ -1291,6 +1304,24 @@ impl Traversal<'_> {
                 height: (content.height + dh).max(0.),
             };
         }
+        let mut leaning = None;
+        if !transparent && let Some(tilt) = effects.as_ref().and_then(|fx| fx.tilt.clone()) {
+            if let Self::Layout(page) = self && page.tilts.follow(e, &tilt, scope.stage, around(own), scope.t) {
+                into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+            }
+            let look = self.tilts.look(e, &tilt, [layer.width, layer.height], grid.backing.max(1.));
+            if !look.is_visible {
+                return;
+            }
+            if let Some((slot, value)) = look.argument
+                && let Some(effects) = &mut effects
+                && effects.shader.as_ref().is_some_and(|shader| shader.argument(slot) != value)
+                && let Some(shader) = &mut std::sync::Arc::make_mut(effects).shader
+            {
+                shader.set_argument(slot, value);
+            }
+            leaning = look.matrix;
+        }
         let effects = effects.as_deref();
         if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
             if !unseen && entrance.is_some() && self.movers.lending {
@@ -1379,6 +1410,14 @@ impl Traversal<'_> {
             _ => pose,
         };
         let pose = self.row_flight(e).map(|r| Affine::moved(r.offset(),0.)).map_or(pose,|shift|Some(pose.map_or(shift,|t|t.then(shift))));
+        let mirrored = self.layout.tree.n(e).has(bit::RTL);
+        let unit = effects.and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(mirrored));
+        let anchor = [frame.x + unit[0] * frame.width, frame.y + unit[1] * frame.height];
+        let own_matrix = effects.and_then(|fx| fx.matrix.as_deref());
+        let pose = leaning.iter().filter(|m| is_flat_matrix(m)).fold(pose, |pose, matrix| {
+            let flat = flat_around(matrix, anchor);
+            Some(pose.map_or(flat, |pose| flat.then(pose)))
+        });
         let mut t = scope.t;
         let scale = grid.backing.max(1.);
         let is_fractional = !transparent && self.is_fractional(e);
@@ -1407,13 +1446,13 @@ impl Traversal<'_> {
             let between = off_grid(t.bounds(frame), scale);
             shifted = between && off_grid(t.bounds(Frame { x: frame.x, y: frame.y, width: 0., height: 0. }), scale);
         }
-        if let Some(matrix) = effects.and_then(|fx| fx.matrix.as_deref()) {
-            let mirrored = self.layout.tree.n(e).has(bit::RTL);
-            let unit = effects.and_then(|fx| fx.anchor).map_or([0.5; 2], |a| a.unit(mirrored));
-            let anchor = [frame.x + unit[0] * frame.width, frame.y + unit[1] * frame.height];
+        for matrix in own_matrix.into_iter().chain(leaning.iter().filter(|m| !is_flat_matrix(m))) {
             let index = pen.into.matrices.len() as u32;
             pen.into.matrices.push(*matrix);
+            pen.into.turn_origins.push((pen.into.commands.len(), [frame.x, frame.y]));
             pen.open(Effect::Project { matrix: index, anchor });
+            t = flat_around(matrix, anchor).then(t);
+            shifted &= is_even_affine(t);
             clip = all_source();
         }
         let arriving = arrival.and_then(|_| {
@@ -1986,7 +2025,7 @@ impl PageLayout {
         pen: &mut Pen<'_>,
     ) {
         let theme = &self.theme;
-        if let Some(ink) = effects.and_then(|e| e.pointer_color) { pen.put(Step::Fill { shell, color: theme.rgba(ink) }); }
+        if let Some(ink) = effects.and_then(|e| e.tilt.as_deref()).and_then(|tilt| self.tilts.color(pen.element, tilt)) { pen.put(Step::Fill { shell, color: theme.rgba(ink) }); }
         if let Some(shadow) = effects.and_then(|effects| effects.shadow)
             && !shadow.follows_content
         {
@@ -2285,9 +2324,20 @@ impl PageLayout {
             return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
         }
         if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider.as_ref()) {
-            let motion = self.movers.loops().filter(|_| slider.is_linear()).map(|time| {
-                let curve = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
-                super::linear_bar::Animation { id: self.identity(e), time, curve, target: self.layout.tree.n(e).frame }
+            let motion = self.movers.time.filter(|_| slider.is_linear()).map(|time| {
+                let curve = self.movers.loops().and_then(|_| {
+                    self.effects
+                        .get(&e)
+                        .and_then(|fx| fx.motions.as_ref())
+                        .and_then(|m| m.moves())
+                });
+                super::linear_bar::Animation {
+                    id: self.identity(e),
+                    time,
+                    media: time + self.movers.media_offset,
+                    curve,
+                    target: self.layout.tree.n(e).frame,
+                }
             });
             return slider.draw(frame, self.insets(e), grid, paint, &self.theme, motion, pen);
         }
@@ -2309,6 +2359,16 @@ impl PageLayout {
             None => pen.put(Step::Control { kind, frame }),
         }
     }
+}
+
+fn flat_around(matrix: &loom_motion::transforms::Matrix, [x, y]: [f64; 2]) -> Affine {
+    let [a, b, c, d, tx, ty] = matrix.flattened(Default::default()).0;
+    Affine::moved(-x, -y).then(Affine { a, b, c, d, tx, ty }).then(Affine::moved(x, y))
+}
+
+fn is_flat_matrix(matrix: &loom_motion::transforms::Matrix) -> bool {
+    let m = matrix.0;
+    m[3] == 0. && m[7] == 0. && m[15] == 1.
 }
 
 fn stored(dashes: &mut Vec<f64>, dash: &[f64]) -> TableRange {
