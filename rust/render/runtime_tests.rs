@@ -842,3 +842,64 @@ fn masked_text_handles_are_retained_for_presenters_and_exits() {
     assert_eq!(text_handle(&masked), Some(42));
     assert_eq!(text_handle(&Shape::Specks(Box::new([]))), None);
 }
+
+#[test]
+fn fractional_path_keeps_own_offset_after_transform() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, Scene, Step};
+    use loom_render::runtime::PageLayout;
+    struct FractionalLayout(PageLayout);
+    impl loom_render::runtime::Bindings for FractionalLayout {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(&self.0)
+        }
+    }
+    let mut layout = PageLayout::default();
+    let element = layout.layout.tree.create_default(loom_render::Kind::Rect);
+    let mut style = layout.layout.tree.style(element).clone();
+    style.set_flag(1 << 2, true);
+    layout.layout.tree.set_style(element, style);
+    let resources = FractionalLayout(layout);
+    let mut scene = Scene::default();
+    scene.paths.push("M0 0L4 0L4 4L0 4Z".into());
+    scene.commands.push(SceneCommand {
+        element,
+        instance: 0,
+        step: Step::Group {
+            effect: Effect::Transform(loom_render::drawing::Affine::moved(23., 23.5)),
+            end: 2,
+        },
+    });
+    scene.commands.push(SceneCommand {
+        element,
+        instance: 0,
+        step: Step::Path {
+            path: 0,
+            frame: Frame { x: 0., y: 0., width: 4., height: 4. },
+            fits: true,
+            fill: Some([0., 0., 0., 1.]),
+            even_odd: false,
+            stroke: None,
+        },
+    });
+    let display = Display::default();
+    let mut local = Stage::default();
+    host::swap(&mut local);
+    host::begin(rect(0., 0., 60., 60.), 1.);
+    let mut batch = Batch::new(DisplayList::default(), false);
+    scene_batch::page(
+        &mut batch,
+        RuntimeFrame { display: &display, resources: &resources },
+        &scene,
+        Affine::IDENTITY,
+        1.,
+    )
+    .unwrap();
+    let built = host::end();
+    host::swap(&mut local);
+    let top = built.items().iter().find_map(|item| match &item.shape {
+        Shape::Path(outline, _) => Some(f32::from(outline.bounds.origin.y)),
+        _ => None,
+    });
+    assert_eq!(top, Some(23.5));
+}

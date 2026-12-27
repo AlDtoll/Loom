@@ -80,6 +80,7 @@ struct Canvas {
     flat: bool,
     mixing: bool,
     shifted: bool,
+    transformed: Option<u32>,
 }
 
 #[derive(Default)]
@@ -140,6 +141,7 @@ pub(super) fn page(
         flat: false,
         mixing: false,
         shifted: false,
+        transformed: None,
     };
     super::exit_groups::walk(batch, scene, 0..scene.commands.len(), |batch, range| painter.walk(batch, range, canvas))?;
     if batch.hosted_depth == 0 {
@@ -610,6 +612,7 @@ impl Painter<'_> {
                         canvas = self.anchored(own, look.origin, canvas);
                     }
                     canvas.t = placed(t).then(canvas.t);
+                    canvas.transformed = Some(own);
                 }
                 Effect::Mix(mix) => look.mix = Some(mix),
                 Effect::Opacity(by) => canvas.alpha *= by,
@@ -845,7 +848,8 @@ impl Painter<'_> {
     }
 
     fn anchored(&self, element: u32, origin: [f64; 2], mut canvas: Canvas) -> Canvas {
-        if even(canvas.t)
+        if canvas.transformed != Some(element)
+            && even(canvas.t)
             && let Some([x, y]) = self.layout.and_then(|p| p.fractional_origin(element, origin))
         {
             let scale = super::stage(|s| f64::from(s.scale));
@@ -1585,7 +1589,11 @@ impl Painter<'_> {
             } => {
                 let data = scene.outline(path).ok_or(Error::Index)?;
                 let mut frame = self.anchors.frame(at, frame);
-                let canvas = self.anchored(command.element, [frame.x, frame.y], canvas);
+                let canvas = if !canvas.shifted {
+                    self.anchored(command.element, [frame.x, frame.y], canvas)
+                } else {
+                    canvas
+                };
                 let kind = self.layout.and_then(|layout| layout.layout.tree.nodes.get(command.element as usize))
                     .map(|node| node.kind);
                 let offset = loom_render::scene_strokes::path_offset(kind, data, fits, &mut frame);
