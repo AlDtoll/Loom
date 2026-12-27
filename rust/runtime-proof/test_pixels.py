@@ -70,6 +70,52 @@ class PixelComparison(unittest.TestCase):
                 self.assertIn("MissingReply(3)", result[scale]["projectionError"])
                 self.assertIn("MissingReply(9)", result[scale]["error"])
 
+    def test_stale_move_requires_new_events_and_full_comparison(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "steps").write_text("2")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[{}]}]}')
+            row = dict(recorded=True, page="fixture", bundle=folder, projection=folder)
+            stale = bundle / "steps.gz"
+            stale.write_bytes(gzip.compress(b"old"))
+            attempts = []
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[1] == "project":
+                    attempts.append(command[2])
+                    command[3].write_bytes(b"new hosts")
+                    yield io.BytesIO(b"new events")
+                    return
+                if source == stale:
+                    raise ValueError(failure)
+                scale = int(command[-1])
+                if source:
+                    self.assertEqual(gzip.decompress(source.read_bytes()), b"new events")
+                    self.assertEqual(command[2].read_bytes(), b"new hosts")
+                pixels = bytes(range(8)) * scale ** 2
+                last = pixels[::-1] if source and scale == 2 else pixels
+                data = frame(0, scale, 2 * scale, scale, pixels) + frame(1, scale, 2 * scale, scale, last)
+                yield io.BufferedReader(io.BytesIO(data))
+
+            with patch("pixels.capture", replay):
+                failure = "unsupported event move with coordinates"
+                result = page(row, "swift", "rust", 5, bundle)
+                self.assertEqual(attempts, [bundle, bundle])
+                self.assertEqual(result["1"]["nonuniformFrames"], 2)
+                self.assertEqual(result["2"]["status"], "different")
+                self.assertEqual(result["2"]["step"], 1)
+                self.assertEqual(result["2"]["projectionError"], failure)
+                self.assertEqual(gzip.decompress(stale.read_bytes()), b"old")
+                attempts.clear()
+                failure = "hosted slot mismatch"
+                self.assertEqual(page(row, "swift", "rust", 5, bundle)["status"], "unavailable")
+                self.assertFalse(attempts)
+
     def test_every_pixel_at_both_scales(self):
         sizes = []
         for scale in (1, 2):
