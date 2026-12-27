@@ -933,9 +933,18 @@ impl Effects {
                 key::BACKDROP => {
                     found.glass = None;
                     found.backdrop = None;
-                    if fields.input("material")?.text() == Some("glass") || value.text() == Some("glass")
-                        || (fields.find("material")?.is_none() && fields.find("tint")?.is_some()) {
-                        found.glass = Some(glass(&fields, theme)?);
+                    if kind == Kind::Segments && prop.value != Value::Null
+                        || fields.input("material")?.text() == Some("glass")
+                        || value.text() == Some("glass")
+                        || (fields.find("material")?.is_none() && fields.find("tint")?.is_some())
+                    {
+                        let mut panel = glass(&fields, theme)?;
+                        if kind == Kind::Segments {
+                            panel.baked = fields.input("look")?.text() == Some("baked");
+                            panel.lens = !panel.baked && !panel.force_blur;
+                            panel.radius.get_or_insert(999.);
+                        }
+                        found.glass = Some(panel);
                     } else if prop.value != Value::Null {
                         found.backdrop = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
                         if found.backdrop.is_none() {
@@ -1069,7 +1078,7 @@ impl Effects {
         }
         if kind == Kind::Segments {
             found.segments = Some(Box::new(super::SegmentTitles::read(values, props)?));
-            if found.glass.is_none() && found.backdrop.is_none() {
+            if found.glass.is_none() && found.backdrop.is_none() && found.path.is_none() {
                 let mut panel = glass(&Fields { values, record: Value::Null }, theme)?;
                 panel.radius = Some(999.);
                 panel.lens = true;

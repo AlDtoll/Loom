@@ -1804,3 +1804,29 @@ fn a_spinner_wakes_the_page_only_when_the_display_does_not_turn_it() {
     let revision = page.snapshot().unwrap().revision;
     assert_eq!(page.step(&[], &[], surface(9.), &mut Room).unwrap().revision, revision);
 }
+
+#[test]
+fn segments_with_glass_keeps_pill_radius_unless_specified() {
+    use loom_runtime::display::{Scene, Step};
+    let bytes = drawing_document(r#"
+VStack {
+    Segments(titles: ["One", "Two"], selected: 0).glass(appearance: "").frame(width: 180, height: 40)
+    Segments(titles: ["One", "Two"], selected: 0).glass(radius: 10).frame(width: 180, height: 40)
+}
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 200., height: 100. };
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut scene = Scene::default();
+    page.scene(size, Grid::default(), &mut scene);
+    let radii: Vec<_> = scene.glass.iter().filter_map(|(range, _)| {
+        scene.commands[range.start as usize..(range.start + range.count) as usize].iter().find_map(|c| {
+            match c.step {
+                Step::Fill { shell, .. } => Some(shell.radii[0]),
+                _ => None,
+            }
+        })
+    }).collect();
+    assert_eq!(radii, [20., 10.]);
+}
