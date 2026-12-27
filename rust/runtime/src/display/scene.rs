@@ -1591,7 +1591,7 @@ impl Traversal<'_> {
                 pen.into.focused_field_seen = true;
             }
             if !bare {
-                self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), &mut pen);
+                self.surface(kind, &paint, effects, shell, shown.map(|shown| shown.fill.color), shown.map(|shown| shown.edge.color), &mut pen);
             }
             if let Some(effects) = effects {
                 pen.into.guarded |= effects.guarded;
@@ -2198,6 +2198,7 @@ impl PageLayout {
         Some((group, kind))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn surface(
         &self,
         kind: Kind,
@@ -2205,6 +2206,7 @@ impl PageLayout {
         effects: Option<&Effects>,
         shell: Shell,
         moved: Option<Option<Rgba>>,
+        edge: Option<Option<Rgba>>,
         pen: &mut Pen<'_>,
     ) {
         let theme = &self.theme;
@@ -2219,7 +2221,7 @@ impl PageLayout {
             }
         }
         if let Some(effects) = effects && let Some(path) = &effects.path {
-            let color = self.color(paint.border_ink, Named::Separator);
+            let color = edge.flatten().unwrap_or_else(|| self.color(paint.border_ink, Named::Separator));
             let stroke = (paint.border > 0.0).then(|| {
                 let dash = stored(&mut pen.into.dashes, &effects.line.dash);
                 stroke(effects, paint.border, color, dash)
