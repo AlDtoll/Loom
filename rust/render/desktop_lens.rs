@@ -9,12 +9,18 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         style: GlassStyle,
     ) -> bool {
+        let zoom = if (canvas.t.a - 1.).abs() < 1e-6 {
+            1.
+        } else {
+            canvas.t.a
+        };
         if !style.lens
             || !batch.effects
             || !self.scene.allows_lenses()
             || canvas.flat
             || !canvas.t.straight()
-            || canvas.t.a != canvas.t.d
+            || (canvas.t.a - canvas.t.d).abs() >= 1e-6
+            || zoom <= 1e-3
             || !glass::loom_glass_supported()
             || std::env::var_os("LOOM_GLASS").is_some_and(|value| value == "flat")
         {
@@ -38,7 +44,13 @@ impl Painter<'_> {
         else {
             return false;
         };
-        let frame = canvas.t.bounds(bounds);
+        let screen = canvas.t.bounds(bounds);
+        let unzoomed = if zoom == 1. {
+            canvas.t
+        } else {
+            canvas.t.then(super::scaled(1. / zoom))
+        };
+        let frame = unzoomed.bounds(bounds);
         let viewport = Frame {
             width: size.width,
             height: size.height,
@@ -54,9 +66,10 @@ impl Painter<'_> {
             style,
             tint,
             frame,
-            radius: radius * canvas.t.magnitude(),
+            radius,
             viewport,
             scale,
+            zoom,
             active: window::loom_host_active(),
             alpha: canvas.alpha,
             path: path.cloned(),
@@ -66,10 +79,10 @@ impl Painter<'_> {
         };
         if style.clip && path.is_none() {
             super::host::loom_clip_push(
-                frame.x as f32,
-                frame.y as f32,
-                frame.width as f32,
-                frame.height as f32,
+                screen.x as f32,
+                screen.y as f32,
+                screen.width as f32,
+                screen.height as f32,
             );
         }
         let capture = batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty();

@@ -17,10 +17,11 @@ pub fn program(
     opacity: f64,
 ) -> Option<Vec<u8>> {
     program_with_path(
-        style, tint, frame, radius, viewport, scale, active, opacity, None,
+        style, tint, frame, radius, viewport, scale, 1., active, opacity, None,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn program_with_path(
     style: GlassStyle,
     tint: Option<Rgba>,
@@ -28,14 +29,19 @@ pub fn program_with_path(
     radius: f64,
     viewport: Frame,
     scale: f64,
+    zoom: f64,
     active: bool,
     opacity: f64,
     path: Option<&str>,
 ) -> Option<Vec<u8>> {
+    let canvas = Size::new(viewport.width / zoom, viewport.height / zoom);
     if !(0.0..=1.0).contains(&opacity)
         || !style.lens
+        || !zoom.is_finite()
+        || zoom <= 1e-3
         || frame.width < 1.
         || frame.height < 1.
+        || frame.width.min(frame.height) * zoom < 1.
         || !loom_glass::sdf::usable(&[
             frame.x,
             frame.y,
@@ -48,6 +54,9 @@ pub fn program_with_path(
         || ![viewport.width, viewport.height]
             .into_iter()
             .all(|n| n.is_finite() && n >= 1. && n * scale <= 32768.)
+        || ![canvas.width, canvas.height]
+            .into_iter()
+            .all(|n| n.is_finite() && n >= 1.)
     {
         return None;
     }
@@ -74,11 +83,12 @@ pub fn program_with_path(
     };
     let mut scene = recipe.scene(
         "panel",
-        Size::new(viewport.width, viewport.height),
+        canvas,
         scale,
         &[(rect, radius)],
         1.,
     );
+    scene.scale *= zoom;
     scene.render_options.target_gamma = 2.2;
     if style.clip && path.is_some() {
         use loom_glass::Number;
@@ -92,7 +102,7 @@ pub fn program_with_path(
     let mut builder = Builder::new(ProgramFrame::window(plan.root_pixels));
     let mut glass = Glass::new(plan);
     if let Some(path) = path {
-        glass.shape = crate::path_lens::shape(path, &glass.plan, style.dark, scale)?;
+        glass.shape = crate::path_lens::shape(path, &glass.plan, style.dark, scene.scale)?;
     }
     glass.opacity = (opacity < 1.).then_some(opacity);
     if !builder.glass(&glass, None) {

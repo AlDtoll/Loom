@@ -12,6 +12,7 @@ pub(super) struct Lens {
     pub radius: f64,
     pub viewport: Frame,
     pub scale: f64,
+    pub zoom: f64,
     pub active: bool,
     pub alpha: f64,
     pub path: Option<std::sync::Arc<str>>,
@@ -23,19 +24,25 @@ impl Lens {
     }
 
     fn program_at(&self, factor: f64, scale: f64, by: [f64; 2]) -> Option<Vec<u8>> {
+        let zoom = self.zoom * scale;
+        let zoom = if (zoom - 1.).abs() < 1e-6 { 1. } else { zoom };
+        if !zoom.is_finite() || zoom <= 1e-3 {
+            return None;
+        }
         let frame = Frame {
-            x: self.frame.x * scale + by[0],
-            y: self.frame.y * scale + by[1],
-            width: self.frame.width * scale,
-            height: self.frame.height * scale,
+            x: (self.frame.x * self.zoom * scale + by[0]) / zoom,
+            y: (self.frame.y * self.zoom * scale + by[1]) / zoom,
+            width: self.frame.width,
+            height: self.frame.height,
         };
         loom_render::scene_lens::program_with_path(
             self.style,
             self.tint,
             frame,
-            self.radius * scale,
+            self.radius,
             self.viewport,
             self.scale,
+            zoom,
             self.active,
             self.alpha * factor,
             self.path.as_deref(),
@@ -219,18 +226,25 @@ impl Groups {
                             while fades.peek().is_some_and(|(span, _)| span.end <= index) {
                                 fades.next();
                             }
-                            if let Some((span, track)) = fades.peek()
-                                && span.contains(&index)
-                            {
-                                adjust_opacity(&mut shape, track.factor(sample.time));
-                            }
-                            if opacity != 1. || scales {
-                                if let Shape::Glass(ref mut glass) = shape {
+                            let fade = fades
+                                .peek()
+                                .filter(|(span, _)| span.contains(&index))
+                                .map_or(1., |(_, track)| f64::from(track.factor(sample.time)));
+                            if let Shape::Glass(ref mut glass) = shape {
+                                let factor = opacity * fade;
+                                if factor != 1. || scales {
                                     let (scale, by) = if scales { (pose.scale, [x, y]) } else { (1., [0.; 2]) };
-                                    let bytes = lens(index).and_then(|lens| lens.program_at(opacity, scale, by)).ok_or(Error::Effect)?;
+                                    let bytes = lens(index)
+                                        .and_then(|lens| lens.program_at(factor, scale, by))
+                                        .ok_or(Error::Effect)?;
                                     *glass = crate::desktop::glass::Glass::with_content(&bytes)
                                         .ok_or(Error::Effect)?;
-                                } else {
+                                }
+                            } else {
+                                if fade != 1. {
+                                    adjust_opacity(&mut shape, fade as f32);
+                                }
+                                if opacity != 1. {
                                     adjust_opacity(&mut shape, opacity as f32);
                                 }
                             }

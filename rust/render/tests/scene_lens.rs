@@ -1,7 +1,51 @@
 #![forbid(unsafe_code)]
 
-use loom_render::{Frame, scene_lens::program};
+use loom_render::{
+    Frame,
+    scene_lens::{program, program_with_path},
+};
 use loom_runtime::display::GlassStyle;
+
+#[test]
+fn zoomed_glass_scales_the_plan_instead_of_shrinking_the_unzoomed_frame() {
+    let viewport = Frame {
+        width: 380.,
+        height: 440.,
+        ..Frame::default()
+    };
+    let frame = Frame {
+        x: 100.,
+        y: 120.,
+        width: 140.,
+        height: 140.,
+    };
+    let style = GlassStyle {
+        lens: true,
+        baked: false,
+        dark: true,
+        follows_system: true,
+        radius: Some(24.),
+        tint: None,
+        strength: 0.3,
+        border: true,
+        shadow: true,
+        force_blur: false,
+        custom_tint: false,
+        clip: true,
+        clear: false,
+    };
+    let zoom = 0.5;
+    let zoomed = program_with_path(style, None, frame, 24., viewport, 2., zoom, true, 1., None).unwrap();
+    let shrunk = Frame {
+        x: frame.x * zoom,
+        y: frame.y * zoom,
+        width: frame.width * zoom,
+        height: frame.height * zoom,
+    };
+    let unzoomed = program_with_path(style, None, shrunk, 12., viewport, 2., 1., true, 1., None).unwrap();
+    assert_ne!(zoomed, unzoomed);
+    assert!(program_with_path(style, None, frame, 24., viewport, 2., 0., true, 1., None).is_none());
+}
 
 #[test]
 fn window_glass_uses_the_device_scale_and_rejects_invalid_panels() {
