@@ -74,13 +74,46 @@ pub fn pairs(old: &str, a: &[Range<usize>], new: &str, b: &[Range<usize>]) -> Ve
     let left: Vec<_> = a.iter().map(|r| &old[r.clone()]).collect();
     let right: Vec<_> = b.iter().map(|r| &new[r.clone()]).collect();
     let mut hits = vec![None; a.len()];
-    let head = left.iter().zip(&right).take_while(|(x, y)| x == y).count();
-    let tail = left[head..]
+    let mut head = left.iter().zip(&right).take_while(|(x, y)| x == y).count();
+    let mut tail = left[head..]
         .iter()
         .rev()
         .zip(right[head..].iter().rev())
         .take_while(|(x, y)| x == y)
         .count();
+    let is_word = |s: &str| s.chars().next().is_some_and(char::is_alphanumeric);
+    if head > 0 && is_word(left[head - 1]) {
+        let touch_a = head < left.len() && a[head - 1].end == a[head].start && is_word(left[head]);
+        let touch_b = head < right.len() && b[head - 1].end == b[head].start && is_word(right[head]);
+        if touch_a || touch_b {
+            let mut steps = 0;
+            while head > 0 && steps < 16 && is_word(left[head - 1]) {
+                if steps > 0 && (a[head - 1].end != a[head].start || b[head - 1].end != b[head].start) {
+                    break;
+                }
+                head -= 1;
+                steps += 1;
+            }
+        }
+    }
+    let mut end_a = a.len() - tail;
+    let mut end_b = b.len() - tail;
+    if tail > 0 && is_word(left[end_a]) {
+        let touch_a = end_a > head && a[end_a - 1].end == a[end_a].start && is_word(left[end_a - 1]);
+        let touch_b = end_b > head && b[end_b - 1].end == b[end_b].start && is_word(right[end_b - 1]);
+        if touch_a || touch_b {
+            let mut steps = 0;
+            while tail > 0 && steps < 16 && is_word(left[end_a]) {
+                if steps > 0 && (a[end_a - 1].end != a[end_a].start || b[end_b - 1].end != b[end_b].start) {
+                    break;
+                }
+                end_a += 1;
+                end_b += 1;
+                tail -= 1;
+                steps += 1;
+            }
+        }
+    }
     for i in 0..head {
         hits[i] = Some(i);
     }
@@ -135,5 +168,8 @@ mod tests {
         assert_eq!(links("125", "125 +30"), [Some(0), Some(1), Some(2)]);
         assert_eq!(links("a12b", "c12d"), [None, Some(1), Some(2), None]);
         assert_eq!(links("a ✦ b", "xyz ✦ uv"), [None, Some(3), None]);
+        assert_eq!(links("Chats", "Connecting…"), [None, None, None, None, None]);
+        assert_eq!(links("dogs", "penguins"), [None, None, None, None]);
+        assert_eq!(links("Chats now", "Connecting now"), [None, None, None, None, None, Some(10), Some(11), Some(12)]);
     }
 }

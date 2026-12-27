@@ -31,8 +31,35 @@ const SHADER_SIDE_LIMIT: usize = 2048;
 const MOSAIC_VALUE_LIMIT: usize = 65_536;
 const MAX_SCATTER_BLOCKS: usize = 65_536;
 const MAX_APP_SCATTER_BLOCKS: usize = 1_048_576;
+const MAX_INSTANCES: usize = 512;
+const MAX_APP_INSTANCES: usize = 16_384;
+const INSTANCE_LIMIT: f64 = 1_000_000.0;
+const INSTANCE_ARG_LIMIT: f64 = 16_777_216.0;
+const TRAIL_MAX_COPIES: usize = 18;
+const TRAIL_FALLOFF: f64 = 0.55;
+const TRAIL_CUTOFF: f64 = 0.008;
+const MAX_ATLAS_GLYPHS: usize = 256;
 
 pub type ShaderArguments = [[f32; 4]; SLOTS];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShaderInstance {
+    pub values: [f32; 11],
+    pub cell: u16,
+    pub glyph: Option<Arc<str>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShaderGlyphAtlas {
+    pub glyphs: Arc<[Arc<str>]>,
+    pub size: Option<f32>,
+    pub weight: Option<Arc<str>>,
+    pub style: Option<Arc<str>>,
+    pub design: Option<Arc<str>>,
+    pub features: Arc<[Arc<str>]>,
+    pub digits: bool,
+    pub outline: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureWrap {
@@ -218,6 +245,8 @@ pub struct Shader {
     clock: Option<ClockSpec>,
     mosaic: Option<(Arc<[f32]>, u32)>,
     textures: [Option<ShaderTexture>; 2],
+    instances: Option<Arc<[ShaderInstance]>>,
+    glyph_atlas: Option<ShaderGlyphAtlas>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,6 +259,8 @@ pub struct SceneShader {
     pub starts: Vec<f32>,
     pub columns: u32,
     pub textures: [Option<ShaderTexture>; 2],
+    pub instances: Option<Arc<[ShaderInstance]>>,
+    pub glyph_atlas: Option<ShaderGlyphAtlas>,
 }
 
 #[derive(Clone, Copy)]
@@ -488,24 +519,429 @@ fn parse_texture(values: Values<'_>, item: Value) -> Result<Option<(ShaderTextur
     Ok(None)
 }
 
-fn read_textures(values: Values<'_>, value: Value) -> Result<([Option<ShaderTexture>; 2], bool)> {
+fn parse_glyph_atlas(values: Values<'_>, item: Value) -> Result<Option<ShaderGlyphAtlas>> {
+    let Value::Record(id) = item else {
+        return Ok(None);
+    };
+    let (keys, vals) = values.record(id)?;
+    for &key in keys {
+        if !matches!(
+            values.string(key)?,
+            "glyphs"
+                | "size"
+                | "weight"
+                | "design"
+                | "features"
+                | "font"
+                | "digits"
+                | "outline"
+                | "wrap"
+                | "filter"
+        ) {
+            return Ok(None);
+        }
+    }
+    let fields = Fields { values, record: item };
+    if let Some(wrap) = fields.find("wrap")? {
+        let Value::String(id) = wrap else {
+            return Ok(None);
+        };
+        if values.string(id)? != "clamp" {
+            return Ok(None);
+        }
+    }
+    if let Some(filter) = fields.find("filter")? {
+        let Value::String(id) = filter else {
+            return Ok(None);
+        };
+        if values.string(id)? != "linear" {
+            return Ok(None);
+        }
+    }
+    let Some(Value::String(text_id)) = fields.find("glyphs")? else {
+        return Ok(None);
+    };
+    let text = values.string(text_id)?;
+    if text.is_empty() || text.len() > 4096 {
+        return Ok(None);
+    }
+    let mut glyphs: Vec<Arc<str>> = Vec::new();
+    let mut buf = [0_u8; 4];
+    for ch in text.chars() {
+        let piece: &str = ch.encode_utf8(&mut buf);
+        if !glyphs.iter().any(|seen| &**seen == piece) {
+            if glyphs.len() >= MAX_ATLAS_GLYPHS {
+                return Ok(None);
+            }
+            glyphs.push(Arc::from(piece));
+        }
+    }
+    let size = match fields.find("size")? {
+        None => None,
+        Some(v) => match values.double(v) {
+            Some(d) if d.is_finite() && (1.0..=200.0).contains(&d) => Some(d as f32),
+            _ => return Ok(None),
+        },
+    };
+    let weight = match fields.find("weight")? {
+        None => None,
+        Some(Value::String(id)) => Some(Arc::from(values.string(id)?)),
+        _ => return Ok(None),
+    };
+    let style = match fields.find("font")? {
+        None => None,
+        Some(Value::String(id)) => Some(Arc::from(values.string(id)?)),
+        _ => return Ok(None),
+    };
+    let design = match fields.find("design")? {
+        Some(Value::String(id)) => match values.string(id)? {
+            "mono" => Some(Arc::from("monospaced")),
+            name @ ("default" | "rounded" | "serif" | "monospaced" | "app") => {
+                Some(Arc::from(name))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut features: Vec<Arc<str>> = Vec::new();
+    let valid_tag = |tag: &str| tag.len() == 4 && tag.bytes().all(|b| b.is_ascii_alphanumeric());
+    if let Some(feat) = fields.find("features")? {
+        match feat {
+            Value::String(id) => {
+                for tag in values.string(id)?.split(',').map(str::trim) {
+                    if valid_tag(tag)
+                        && features.len() < 64
+                        && !features.iter().any(|seen| &**seen == tag)
+                    {
+                        features.push(Arc::from(tag));
+                    }
+                }
+            }
+            Value::List(range) => {
+                for &entry in values.list(range)? {
+                    if let Value::String(id) = entry {
+                        let tag = values.string(id)?;
+                        if valid_tag(tag)
+                            && features.len() < 64
+                            && !features.iter().any(|seen| &**seen == tag)
+                        {
+                            features.push(Arc::from(tag));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let digits = fields.input("digits")?.truthy();
+    let outline = fields.input("outline")?.truthy();
+    let _ = vals;
+    Ok(Some(ShaderGlyphAtlas {
+        glyphs: Arc::from(glyphs),
+        size,
+        weight,
+        style,
+        design,
+        features: Arc::from(features),
+        digits,
+        outline,
+    }))
+}
+
+fn read_instance(values: Values<'_>, item: Value) -> Result<Option<ShaderInstance>> {
+    let Value::Record(_) = item else {
+        return Ok(None);
+    };
+    let fields = Fields { values, record: item };
+    let mut out = [0.0_f32, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+    const NUMERIC: [&str; 7] = ["x", "y", "width", "height", "scale", "rotation", "opacity"];
+    for (i, &name) in NUMERIC.iter().enumerate() {
+        let Some(field) = fields.find(name)? else {
+            continue;
+        };
+        let Some(d) = values.double(field).filter(|d| d.is_finite()) else {
+            return Ok(None);
+        };
+        out[i] = d.clamp(-INSTANCE_LIMIT, INSTANCE_LIMIT) as f32;
+    }
+    out[6] = out[6].clamp(0.0, 1.0);
+    if let Some(args) = fields.find("args")? {
+        let Value::List(range) = args else {
+            return Ok(None);
+        };
+        let list = values.list(range)?;
+        if list.len() > 4 {
+            return Ok(None);
+        }
+        for (j, &entry) in list.iter().enumerate() {
+            let Some(d) = values.double(entry).filter(|d| d.is_finite()) else {
+                return Ok(None);
+            };
+            out[7 + j] = d.clamp(-INSTANCE_ARG_LIMIT, INSTANCE_ARG_LIMIT) as f32;
+        }
+    }
+    let cell = match fields.find("cell")? {
+        None => 0,
+        Some(v) => match values.double(v) {
+            Some(d) if d.is_finite() => d.clamp(0.0, 65535.0) as u16,
+            _ => return Ok(None),
+        },
+    };
+    let glyph = match fields.find("glyph")? {
+        None => None,
+        Some(Value::String(id)) => {
+            let text = values.string(id)?;
+            if text.len() > 32 {
+                return Ok(None);
+            }
+            Some(Arc::from(text))
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(ShaderInstance {
+        values: out,
+        cell,
+        glyph,
+    }))
+}
+
+fn append_trail(
+    values: Values<'_>,
+    record: Value,
+    trail_value: Value,
+    out: &mut Vec<ShaderInstance>,
+) -> Result<bool> {
+    let Value::Record(_) = trail_value else {
+        return Ok(false);
+    };
+    let trail = Fields {
+        values,
+        record: trail_value,
+    };
+    let number = |field: Option<Value>| -> Option<Option<f64>> {
+        let Some(field) = field else {
+            return Some(None);
+        };
+        if field == Value::Null {
+            return Some(None);
+        }
+        let d = values.double(field)?;
+        if !d.is_finite() {
+            return None;
+        }
+        Some(Some(d.clamp(-INSTANCE_LIMIT, INSTANCE_LIMIT)))
+    };
+    let pair = |field: Option<Value>| -> Result<Option<(Option<f64>, Option<f64>)>> {
+        let Some(field) = field else {
+            return Ok(Some((None, None)));
+        };
+        if field == Value::Null {
+            return Ok(Some((None, None)));
+        }
+        let Value::List(range) = field else {
+            return Ok(None);
+        };
+        let list = values.list(range)?;
+        if list.len() > 2 {
+            return Ok(None);
+        }
+        let Some(first) = number(list.first().copied()) else {
+            return Ok(None);
+        };
+        let Some(second) = number(list.get(1).copied()) else {
+            return Ok(None);
+        };
+        Ok(Some((first, second)))
+    };
+    let (
+        Some(moved),
+        Some(spreads),
+        Some(grow),
+        Some(soft),
+        Some(limit),
+        Some(frame),
+        Some(width),
+    ) = (
+        pair(trail.find("move")?)?,
+        pair(trail.find("spread")?)?,
+        number(trail.find("grow")?),
+        number(trail.find("soft")?),
+        number(trail.find("limit")?),
+        number(trail.find("frame")?),
+        number(trail.find("width")?),
+    )
+    else {
+        return Ok(false);
+    };
+    let Some(base) = read_instance(values, record)? else {
+        return Ok(false);
+    };
+    let fields = Fields { values, record };
+    let Some(args) = fields.list("args")? else {
+        return Ok(false);
+    };
+    if args.len() < 3 {
+        return Ok(false);
+    }
+    let (Some(x), Some(y), Some(scale)) = (
+        values.double(args[0]),
+        values.double(args[1]),
+        values.double(args[2]),
+    ) else {
+        return Ok(false);
+    };
+    let centre_x = fields.find("x")?.and_then(|v| values.double(v)).unwrap_or(0.0);
+    let centre_y = fields.find("y")?.and_then(|v| values.double(v)).unwrap_or(0.0);
+    let opacity = fields
+        .find("opacity")?
+        .and_then(|v| values.double(v))
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.0);
+    let move_x = moved.0.unwrap_or(0.0);
+    let move_y = moved.1.unwrap_or(0.0);
+    let spread = spreads.0.unwrap_or(0.0);
+    let spread_change = spreads.1.unwrap_or(0.0);
+    let grow = grow.unwrap_or(0.0);
+    let soft = soft.unwrap_or(0.0);
+    let limit = limit.map_or(f64::INFINITY, |v| v.max(0.0));
+    let frame = frame.map_or(1.0 / 120.0, |v| v.max(0.0));
+    let width = width.unwrap_or(1.0);
+    let vertical = move_y.abs().min(limit);
+    let travel = vertical.max(move_x.abs());
+    let haze = spread.max(spread - spread_change);
+    let moving = travel > 0.01;
+    let span = travel.max(haze).max(if moving { soft } else { 0.0 });
+    let density = ((1.0 / 90.0) / frame.max(1.0 / 120.0)).min(1.0);
+    let copies = if span.is_finite() {
+        (2 + span.floor().clamp(0.0, TRAIL_MAX_COPIES as f64) as usize).min(TRAIL_MAX_COPIES)
+    } else {
+        TRAIL_MAX_COPIES
+    };
+    let count = if span > 1.0 {
+        ((copies as f64 * density).floor() as usize).max(3)
+    } else {
+        1
+    };
+    let mut weights = [0.0_f64; TRAIL_MAX_COPIES];
+    let mut total = 0.0;
+    for (i, w) in weights.iter_mut().take(count).enumerate() {
+        let k = if count > 1 {
+            i as f64 / (count - 1) as f64 * 2.0 - 1.0
+        } else {
+            0.0
+        };
+        *w = 1.0 - TRAIL_FALLOFF * k * k;
+        total += *w;
+    }
+    let stretch = if moving {
+        (span.min(limit) / travel).max(1.0)
+    } else {
+        1.0
+    };
+    let zoom = if moving { 0.0 } else { span / width.max(1.0) };
+    for (i, &w) in weights.iter().take(count).enumerate() {
+        let alpha = opacity * w / total;
+        if alpha <= TRAIL_CUTOFF {
+            continue;
+        }
+        let f = if count > 1 {
+            i as f64 / (count - 1) as f64
+        } else {
+            1.0
+        };
+        let copy_x = x + move_x * (f - 1.0) * stretch + (f - 0.5) * (spread + (f - 1.0) * spread_change);
+        let copy_y = y + move_y * (f - 1.0) * stretch;
+        let copy_scale = scale + (f - 1.0) * grow + (f - 0.5) * zoom;
+        let mut vals = base.values;
+        vals[0] = (centre_x + (copy_x - x)).clamp(-INSTANCE_LIMIT, INSTANCE_LIMIT) as f32;
+        vals[1] = (centre_y + (copy_y - y)).clamp(-INSTANCE_LIMIT, INSTANCE_LIMIT) as f32;
+        vals[6] = alpha as f32;
+        vals[7] = copy_x.clamp(-INSTANCE_ARG_LIMIT, INSTANCE_ARG_LIMIT) as f32;
+        vals[8] = copy_y.clamp(-INSTANCE_ARG_LIMIT, INSTANCE_ARG_LIMIT) as f32;
+        vals[9] = copy_scale.clamp(-INSTANCE_ARG_LIMIT, INSTANCE_ARG_LIMIT) as f32;
+        out.push(ShaderInstance {
+            values: vals,
+            cell: base.cell,
+            glyph: base.glyph.clone(),
+        });
+    }
+    Ok(true)
+}
+
+fn read_instances(
+    values: Values<'_>,
+    value: Value,
+    limit: usize,
+) -> Result<Option<Arc<[ShaderInstance]>>> {
     let Value::List(range) = value else {
-        return Ok(([None, None], true));
+        return Ok(None);
+    };
+    let items = values.list(range)?;
+    if items.len() > limit {
+        return Ok(None);
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for &item in items {
+        if let Value::Record(_) = item {
+            let fields = Fields { values, record: item };
+            if let Some(trail) = fields.find("trail")?
+                && trail != Value::Null
+            {
+                if !append_trail(values, item, trail, &mut out)? {
+                    return Ok(None);
+                }
+            } else {
+                let Some(instance) = read_instance(values, item)? else {
+                    return Ok(None);
+                };
+                out.push(instance);
+            }
+        } else {
+            return Ok(None);
+        }
+        if out.len() > limit {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Arc::from(out)))
+}
+
+fn read_textures(
+    values: Values<'_>,
+    value: Value,
+    trusted: bool,
+) -> Result<([Option<ShaderTexture>; 2], Option<ShaderGlyphAtlas>, bool)> {
+    let Value::List(range) = value else {
+        return Ok(([None, None], None, true));
     };
     let items = values.list(range)?;
     if items.len() > 2 {
-        return Ok(([None, None], true));
+        return Ok(([None, None], None, true));
     }
     let mut out = [None, None];
+    let mut atlas = None;
     let mut partial = false;
-    for (slot, &item) in out.iter_mut().zip(items) {
+    for (index, &item) in items.iter().enumerate() {
+        if index == 0
+            && let Value::Record(_) = item
+            && (Fields { values, record: item }).find("glyphs")?.is_some()
+        {
+            if trusted
+                && let Some(parsed) = parse_glyph_atlas(values, item)?
+            {
+                atlas = Some(parsed);
+            } else {
+                partial = true;
+            }
+            continue;
+        }
         if let Some((tex, _)) = parse_texture(values, item)? {
-            *slot = Some(tex);
+            out[index] = Some(tex);
         } else {
             partial = true;
         }
     }
-    Ok((out, partial))
+    Ok((out, atlas, partial))
 }
 
 fn mosaic_values(values: Values<'_>, value: Value, trusted: bool) -> Result<Option<(Arc<[f32]>, u32)>> {
@@ -648,17 +1084,24 @@ impl Shader {
         } else {
             None
         };
-        let (textures, partial_textures) = if fills {
+        let (textures, glyph_atlas, partial_textures) = if fills {
             match fields.find("textures")? {
-                Some(v) if v != Value::Null => read_textures(fields.values, v)?,
-                _ => ([None, None], false),
+                Some(v) if v != Value::Null => read_textures(fields.values, v, trusted)?,
+                _ => ([None, None], None, false),
             }
         } else {
-            ([None, None], false)
+            ([None, None], None, false)
+        };
+        let instances = if fills && has_instances {
+            let raw = fields.find("instances")?.unwrap_or(Value::Null);
+            let max_items = if trusted { MAX_APP_INSTANCES } else { MAX_INSTANCES };
+            read_instances(fields.values, raw, max_items)?
+        } else {
+            None
         };
         let mut is_partial = truthy("animatesArgs")? || given("place")?;
         if fills {
-            is_partial |= has_instances || given("passes")? || partial_textures;
+            is_partial |= (has_instances && instances.is_none()) || given("passes")? || partial_textures;
         } else if name != "mosaic" {
             is_partial |= given("textures")?;
         }
@@ -680,6 +1123,8 @@ impl Shader {
             clock,
             mosaic,
             textures,
+            instances,
+            glyph_atlas,
             is_partial,
         }))
     }
@@ -714,6 +1159,8 @@ impl Shader {
             starts: Vec::new(),
             columns: 0,
             textures: self.textures.clone(),
+            instances: self.instances.clone(),
+            glyph_atlas: self.glyph_atlas.clone(),
         });
         pen.put(Step::Shader { shell, shader });
     }
@@ -789,6 +1236,8 @@ impl Shader {
             starts,
             columns,
             textures: [None, None],
+            instances: None,
+            glyph_atlas: None,
         });
         pen.open(Effect::Shader { shell, shader });
     }
@@ -846,5 +1295,59 @@ mod tests {
         let (starts, cols) = mosaic_values(values, list, true).unwrap().unwrap();
         assert_eq!(cols, 2);
         assert_eq!(&*starts, &[0.1_f32, 0.2, 0.3, 0.4]);
+    }
+
+    #[test]
+    fn instances_expand_trails_and_glyph_atlas_deduplicates_glyphs() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let list = Input::List(&[Input::Record(&[
+            ("glyph", Input::Text("A")),
+            ("x", Input::Double(10.0)),
+            ("y", Input::Double(20.0)),
+            ("width", Input::Double(12.0)),
+            ("height", Input::Double(14.0)),
+            ("opacity", Input::Double(1.0)),
+            ("args", Input::List(&[Input::Double(4.0), Input::Double(5.0), Input::Double(1.0), Input::Double(255.0)])),
+            (
+                "trail",
+                Input::Record(&[
+                    ("move", Input::List(&[Input::Double(0.0), Input::Double(4.0)])),
+                    ("grow", Input::Double(0.0)),
+                    ("spread", Input::List(&[Input::Double(0.0), Input::Double(0.0)])),
+                    ("soft", Input::Double(0.0)),
+                    ("limit", Input::Double(10.0)),
+                    ("frame", Input::Double(1.0 / 60.0)),
+                    ("width", Input::Double(8.0)),
+                ]),
+            ),
+        ])])
+        .value(&constants, &mut arena)
+        .unwrap();
+        let textures = Input::List(&[Input::Record(&[
+            ("glyphs", Input::Text("ABA1")),
+            ("size", Input::Double(13.0)),
+            ("weight", Input::Text("medium")),
+            ("outline", Input::Bool(true)),
+        ])])
+        .value(&constants, &mut arena)
+        .unwrap();
+        let values = Values { constants: &constants, arena: &arena };
+        let expanded = read_instances(values, list, 64).unwrap().unwrap();
+        assert_eq!(expanded.len(), 4);
+        assert_eq!(expanded[0].glyph.as_deref(), Some("A"));
+        assert!((expanded[0].values[1] - 16.0).abs() < 1e-4);
+        assert!((expanded[3].values[1] - 20.0).abs() < 1e-4);
+        let (_, atlas, partial) = read_textures(values, textures, true).unwrap();
+        assert!(!partial);
+        let atlas = atlas.unwrap();
+        let got: Vec<&str> = atlas.glyphs.iter().map(|s| &**s).collect();
+        assert_eq!(got, ["A", "B", "1"]);
+        assert_eq!(atlas.size, Some(13.0));
+        assert_eq!(atlas.weight.as_deref(), Some("medium"));
+        assert!(atlas.outline);
+        let (_, untrusted_atlas, untrusted_partial) = read_textures(values, textures, false).unwrap();
+        assert!(untrusted_atlas.is_none());
+        assert!(untrusted_partial);
     }
 }

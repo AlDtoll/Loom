@@ -99,11 +99,15 @@ impl BodyIslands {
         }
     }
 
-    fn reset(&mut self, bodies: &[i32], states: &[impl IslandState]) {
-        if self.parents.len() < states.len() {
-            self.parents.resize(states.len(), -1);
-            self.least.resize(states.len(), f32::INFINITY);
+    pub(crate) fn make_room(&mut self, bodies: usize) {
+        if self.parents.len() < bodies {
+            self.parents.resize(bodies, -1);
+            self.least.resize(bodies, f32::INFINITY);
         }
+    }
+
+    fn reset(&mut self, bodies: &[i32], states: &[impl IslandState]) {
+        self.make_room(states.len());
         for &id in bodies {
             let i = id as usize;
             let Some(state) = states.get(i) else { continue };

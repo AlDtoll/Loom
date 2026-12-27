@@ -414,3 +414,28 @@ fn a_removed_row_fades_out_and_a_row_out_of_sight_does_not() {
         assert!(scene.exits.samples.is_empty());
     }
 }
+
+#[test]
+fn a_child_inside_an_offscreen_scroll_within_the_cull_margin_keeps_its_opacity_animation() {
+    let data = bytes(include_str!("fixtures/culled-clipped-fade.txt").trim_end());
+    let mut session = Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut page, mut scene) = (PageLayout::default(), Scene::default());
+    let mut draw = |session: &mut Session<'_>, scene: &mut Scene, time: f64| {
+        page.show(session, &mut Cells, VIEWPORT).unwrap();
+        page.scene_at(Stage::at(time), VIEWPORT, Grid::default(), scene);
+    };
+    draw(&mut session, &mut scene, 0.0);
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    draw(&mut session, &mut scene, 0.0);
+    session.step(&[Event::Handler("deselect", &[])]).unwrap();
+    draw(&mut session, &mut scene, 0.0);
+    draw(&mut session, &mut scene, 0.02);
+    let fade = scene.commands.iter().find_map(|command| match command.step {
+        Step::Group { effect: Effect::Opacity(value), .. } => Some(value),
+        _ => None,
+    });
+    assert!(fade.is_some_and(|value| value > 0.5 && value < 0.99), "unexpected fade {:?}, commands {:?}", fade, scene.commands);
+    assert!(scene.commands.iter().any(|command| matches!(command.step, Step::Fill { .. })));
+    draw(&mut session, &mut scene, 0.25);
+    assert!(!scene.commands.iter().any(|command| matches!(command.step, Step::Fill { .. })));
+}

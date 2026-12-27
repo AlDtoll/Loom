@@ -1,10 +1,59 @@
 use super::{Kind, Machine, Programs};
 use loom_runtime::{
-    display::{SceneShader, ShaderTexture, TextureWrap},
+    display::{SceneShader, ShaderInstance, ShaderTexture, TextureWrap},
     session::Session,
 };
-use loom_shader_program::{Binary, Expr, Image, Input, Intrinsic, PathStep, Program, Scalar, Stmt, Type};
-use std::sync::Arc;
+use loom_shader_program::{
+    Binary, Expr, Image, Input, Intrinsic, PathStep, Placement, Program, Quad, Scalar, Stmt, Type,
+};
+use std::{collections::HashMap, sync::Arc};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AtlasCell {
+    pub uv: [f32; 4],
+    pub size: [f32; 2],
+    pub offset: [f32; 2],
+}
+
+#[derive(Clone)]
+pub struct GlyphAtlas {
+    pub width: usize,
+    pub height: usize,
+    pub alpha: Arc<[u8]>,
+    pub by_glyph: HashMap<Arc<str>, AtlasCell>,
+    pub ordered: Vec<AtlasCell>,
+}
+
+impl GlyphAtlas {
+    fn cell(&self, index: usize, glyph: Option<&str>) -> Option<&AtlasCell> {
+        if let Some(glyph) = glyph {
+            self.by_glyph.get(glyph)
+        } else {
+            self.ordered.get(index)
+        }
+    }
+
+    fn sample(&self, uv: [f32; 2]) -> [f32; 4] {
+        if !uv[0].is_finite() || !uv[1].is_finite() || self.width == 0 || self.height == 0 {
+            return [0.; 4];
+        }
+        let x = uv[0].clamp(0., 1.) * self.width as f32;
+        let y = uv[1].clamp(0., 1.) * self.height as f32;
+        let i = if x < 0.5 { -1_i32 } else { (x - 0.5) as i32 };
+        let j = if y < 0.5 { -1_i32 } else { (y - 0.5) as i32 };
+        let fx = x - 0.5 - i as f32;
+        let fy = y - 0.5 - j as f32;
+        let left = i.max(0) as usize;
+        let right = (i + 1).min(self.width as i32 - 1) as usize;
+        let top = j.max(0) as usize * self.width;
+        let bottom = (j + 1).min(self.height as i32 - 1) as usize * self.width;
+        let texel = |idx: usize| self.alpha[idx] as f32 / 255.;
+        let a = texel(top + left) * (1. - fx) + texel(top + right) * fx;
+        let b = texel(bottom + left) * (1. - fx) + texel(bottom + right) * fx;
+        let v = a * (1. - fy) + b * fy;
+        [v; 4]
+    }
+}
 
 struct Coster<'a> {
     program: &'a Program,
@@ -362,6 +411,7 @@ pub struct DocumentFills {
     programs: Programs,
     remaining: usize,
     spent: f64,
+    recorded: f64,
 }
 
 pub struct FillImage {
@@ -382,11 +432,98 @@ fn dimensions(size: [f64; 2], scale: f64, cost: f64, work: f64) -> Option<[usize
     ((sides[0].div_ceil(8) * sides[1].div_ceil(2)) as f64 * cost * 16. <= 4e7).then_some(sides)
 }
 
+fn pack_instances(instances: &[ShaderInstance], atlas: Option<&GlyphAtlas>) -> (Vec<f32>, Vec<Quad>) {
+    let mut packed = Vec::with_capacity(instances.len() * 20);
+    let mut quads = Vec::with_capacity(instances.len());
+    for (index, instance) in instances.iter().enumerate() {
+        let v = instance.values;
+        let (mut x, mut y, mut w, mut h) = (v[0], v[1], v[2], v[3]);
+        let mut rect = [0.0_f32, 0.0, 1.0, 1.0];
+        let mut box_rect = [0.0_f32; 4];
+        let mut scale = v[4];
+        let mut missing = false;
+        if let Some(atlas) = atlas {
+            if let Some(cell) = atlas.cell(instance.cell as usize, instance.glyph.as_deref()) {
+                rect = cell.uv;
+                box_rect = [
+                    cell.offset[0] - cell.size[0] / 2.,
+                    cell.offset[1] - cell.size[1] / 2.,
+                    cell.size[0],
+                    cell.size[1],
+                ];
+                if w == 0. && h == 0. {
+                    w = cell.size[0];
+                    h = cell.size[1];
+                    x += cell.offset[0];
+                    y += cell.offset[1];
+                }
+            } else {
+                scale = 0.;
+                missing = true;
+            }
+        }
+        packed.extend_from_slice(&[
+            x,
+            y,
+            w,
+            h,
+            scale,
+            v[5] * std::f32::consts::PI / 180.,
+            v[6].clamp(0., 1.),
+            f32::from(instance.cell),
+            rect[0],
+            rect[1],
+            rect[2],
+            rect[3],
+            v[7],
+            v[8],
+            v[9],
+            v[10],
+            box_rect[0],
+            box_rect[1],
+            box_rect[2],
+            box_rect[3],
+        ]);
+        if !missing && let Some(quad) = Quad::unpack(&packed, index) {
+            quads.push(quad);
+        }
+    }
+    (packed, quads)
+}
+
+fn instance_pixels(quads: &[Quad], width: usize, height: usize, size: [f64; 2]) -> (f64, f64) {
+    let scale = [width as f32 / size[0] as f32, height as f32 / size[1] as f32];
+    let (mut boxes, mut covered) = (0., 0.);
+    for quad in quads {
+        let Some([xs, ys]) = quad.bounds(width, height, scale) else {
+            continue;
+        };
+        let pixels = (xs.len() * ys.len()) as f64;
+        let w = f64::from((quad.size[0] * scale[0]).abs());
+        let h = f64::from((quad.size[1] * scale[1]).abs());
+        boxes += pixels;
+        covered += pixels.min(w * h + w + h + 1.);
+    }
+    (boxes, covered)
+}
+
+fn blend_premultiplied(src: [f32; 4], dst: &mut [f32; 4]) {
+    if !src.iter().all(|v| v.is_finite()) {
+        return;
+    }
+    let s = src.map(|v| v.clamp(0., 1.));
+    let keep = 1. - s[3];
+    for i in 0..4 {
+        dst[i] = (s[i] + dst[i] * keep).clamp(0., 1.);
+    }
+}
+
 impl DocumentFills {
     pub fn begin(&mut self, session: &Session<'_>) {
         self.programs
             .begin(session.values(), session.document().meta);
         self.spent = 0.;
+        self.recorded = 0.;
         self.remaining = 4 * 1024 * 1024;
     }
 
@@ -397,12 +534,183 @@ impl DocumentFills {
         size: [f64; 2],
         scale: f64,
     ) -> Option<FillImage> {
+        self.render_with_atlas(session, shader, size, scale, None)
+    }
+
+    pub fn render_with_atlas(
+        &mut self,
+        session: &Session<'_>,
+        shader: &SceneShader,
+        size: [f64; 2],
+        scale: f64,
+        atlas: Option<&GlyphAtlas>,
+    ) -> Option<FillImage> {
+        if let Some(instances) = shader.instances.as_deref() {
+            return self.render_instances(session, shader, instances, size, scale, atlas);
+        }
         let program = self
             .programs
             .lookup(session.values(), &shader.name, Kind::Fill)?;
         let cost = Coster::cost(&program);
         let machine = Machine::<16>::new(&program).ok()?;
         self.draw(machine, cost, shader, size, scale)
+    }
+
+    fn render_instances(
+        &mut self,
+        session: &Session<'_>,
+        shader: &SceneShader,
+        instances: &[ShaderInstance],
+        size: [f64; 2],
+        scale: f64,
+        atlas: Option<&GlyphAtlas>,
+    ) -> Option<FillImage> {
+        if instances.is_empty()
+            || !size.iter().all(|v| v.is_finite() && *v > 0.)
+            || !scale.is_finite()
+            || scale <= 0.
+        {
+            return None;
+        }
+        let program = self
+            .programs
+            .lookup(session.values(), &shader.name, Kind::Instance);
+        let machine = match &program {
+            Some(p) => {
+                let m = Machine::<16>::new(p).ok()?;
+                if !m.cost().is_finite() {
+                    return None;
+                }
+                Some(m)
+            }
+            None => None,
+        };
+        if machine.is_none() && (shader.name.as_ref() != "atlas" || atlas.is_none()) {
+            return None;
+        }
+        const RECORD_SIDE: f64 = 512.;
+        const GLYPH_SIDE: f64 = 1024.;
+        const LEAST_SIDE: f64 = 96.;
+        const RECORD_BUDGET: f64 = 4e6;
+        const MOVING_BUDGET: f64 = 3e6;
+        const BOX_WORK: f64 = 4.;
+        const RECORD_WORK: f64 = 8.;
+        const PIXEL_WORK: f64 = 12.;
+
+        let max_side = size[0].max(size[1]);
+        let whole = scale.min((if atlas.is_some() { GLYPH_SIDE } else { RECORD_SIDE }) / max_side);
+        let least = LEAST_SIDE / max_side;
+        let side = |length: f64, fit: f64| (length * fit).round().max(1.) as usize;
+        let limit = if !shader.moving {
+            RECORD_BUDGET
+        } else {
+            MOVING_BUDGET.min((MOVING_BUDGET - self.recorded).max(MOVING_BUDGET / 16.))
+        };
+        let weight = PIXEL_WORK
+            + match (&program, &machine) {
+                (Some(p), Some(m)) => m.cost().max(p.work().unwrap_or(1.)),
+                _ => 0.,
+            };
+        let (packed, quads) = pack_instances(instances, atlas);
+        let mut fit = whole;
+        let (mut width, mut height) = (side(size[0], fit), side(size[1], fit));
+        let cost = |w: usize, h: usize| -> f64 {
+            let (boxes, covered) = instance_pixels(&quads, w, h, size);
+            (w * h) as f64 + quads.len() as f64 * RECORD_WORK + boxes * BOX_WORK + covered * weight
+        };
+        let mut spending = cost(width, height);
+        while spending > (if fit > least { limit } else { RECORD_BUDGET }) && (width > 1 || height > 1)
+        {
+            let next = fit * (limit / spending).sqrt().min(0.85);
+            fit = if fit > least { next.max(least) } else { next };
+            (width, height) = (side(size[0], fit), side(size[1], fit));
+            spending = cost(width, height);
+        }
+        if spending > RECORD_BUDGET {
+            return None;
+        }
+        self.remaining = self.remaining.checked_sub(width * height)?;
+        if shader.moving {
+            self.recorded += spending;
+        }
+        let mut color = vec![[0_f32; 4]; width * height];
+        let size32 = [size[0] as f32, size[1] as f32];
+        if let Some(mut machine) = machine {
+            if !quads.is_empty() {
+                let mut sampler = |image: Image, uv: [f32; 2], _: Option<f32>| match image {
+                    Image::Input0 => atlas
+                        .map(|a| a.sample(uv))
+                        .or_else(|| shader.textures[0].as_ref().map(|t| sample_texture(t, uv)))
+                        .unwrap_or([0.; 4]),
+                    Image::Input1 => shader.textures[1]
+                        .as_ref()
+                        .map_or([0.; 4], |t| sample_texture(t, uv)),
+                    _ => [0.; 4],
+                };
+                let placement = Placement {
+                    width,
+                    height,
+                    size: size32,
+                    time: shader.seconds,
+                    arguments: &shader.arguments,
+                    count: instances.len(),
+                };
+                if !placement.records(&mut machine, &packed, &mut color, &mut sampler) {
+                    return None;
+                }
+            }
+        } else if let Some(atlas) = atlas {
+            let ink = shader.arguments[0];
+            let tint = [ink[0] * ink[3], ink[1] * ink[3], ink[2] * ink[3], ink[3]];
+            let density = [width as f32 / size32[0], height as f32 / size32[1]];
+            for quad in &quads {
+                let Some([xs, ys]) = quad.bounds(width, height, density) else {
+                    continue;
+                };
+                let (c, s) = (quad.angle.cos(), quad.angle.sin());
+                for y in ys {
+                    let py = (y as f32 + 0.5) / density[1];
+                    let dy = py - quad.center[1];
+                    for x in xs.clone() {
+                        let px = (x as f32 + 0.5) / density[0];
+                        let dx = px - quad.center[0];
+                        let u = (dx * c + dy * s) / quad.size[0] + 0.5;
+                        let v = (dy * c - dx * s) / quad.size[1] + 0.5;
+                        if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) {
+                            let uv = [
+                                quad.cell_rect[0] + u * quad.cell_rect[2],
+                                quad.cell_rect[1] + v * quad.cell_rect[3],
+                            ];
+                            let texel = atlas.sample(uv);
+                            let base = if tint[3] > 0. {
+                                tint.map(|ch| ch * texel[3])
+                            } else {
+                                texel
+                            };
+                            blend_premultiplied(
+                                base.map(|ch| ch * quad.opacity),
+                                &mut color[y * width + x],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let byte = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u8;
+        let mut pixels = Vec::with_capacity(width * height * 4);
+        for &[r, g, b, a] in &color {
+            if r == 0. && g == 0. && b == 0. && a == 0. {
+                pixels.extend([0, 0, 0, 0]);
+            } else {
+                let a = a.min(1.);
+                pixels.extend([byte(r.min(a)), byte(g.min(a)), byte(b.min(a)), byte(a)]);
+            }
+        }
+        Some(FillImage {
+            width,
+            height,
+            pixels: pixels.into(),
+        })
     }
     fn draw(
         &mut self,
@@ -508,6 +816,8 @@ mod tests {
             starts: Vec::new(),
             columns: 0,
             textures: [None, None],
+            instances: None,
+            glyph_atlas: None,
         };
         let image = fills
             .draw(Machine::new(&program).unwrap(), Coster::cost(&program), &shader, [17., 1.], 1.)
@@ -559,6 +869,8 @@ mod tests {
                 }),
                 None,
             ],
+            instances: None,
+            glyph_atlas: None,
         };
         let image = fills
             .draw(Machine::new(&program).unwrap(), Coster::cost(&program), &shader, [2., 1.], 1.)
@@ -573,5 +885,42 @@ mod tests {
         assert_eq!(dimensions([1., 1.], 1., 2e7 + 1., 2e7), None);
         assert_eq!(dimensions([f64::INFINITY, 50.], 2., 1., 2e7), None);
         assert_eq!(dimensions([30., 0.], 2., 1., 2e7), None);
+    }
+
+    #[test]
+    fn pack_instances_resolves_glyph_cells_and_atlas_samples_alpha() {
+        let mut by_glyph = HashMap::new();
+        let cell = AtlasCell {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            size: [4.0, 4.0],
+            offset: [2.0, 2.0],
+        };
+        by_glyph.insert(Arc::from("S"), cell.clone());
+        let atlas = GlyphAtlas {
+            width: 2,
+            height: 2,
+            alpha: Arc::from([255_u8, 255, 255, 255]),
+            by_glyph,
+            ordered: vec![cell],
+        };
+        let instances = [
+            ShaderInstance {
+                values: [10.0, 12.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 2.0, 3.0, 4.0],
+                cell: 0,
+                glyph: Some(Arc::from("S")),
+            },
+            ShaderInstance {
+                values: [10.0, 12.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+                cell: 0,
+                glyph: Some(Arc::from("Z")),
+            },
+        ];
+        let (packed, quads) = pack_instances(&instances, Some(&atlas));
+        assert_eq!(packed.len(), 40);
+        assert_eq!(quads.len(), 1);
+        assert_eq!(&packed[0..4], &[12.0, 14.0, 4.0, 4.0]);
+        assert_eq!(&packed[16..20], &[0.0, 0.0, 4.0, 4.0]);
+        assert_eq!(packed[24], 0.0);
+        assert_eq!(atlas.sample([0.5, 0.5]), [1.0; 4]);
     }
 }

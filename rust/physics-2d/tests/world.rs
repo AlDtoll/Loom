@@ -49,6 +49,18 @@ fn box_comes_to_rest_and_sleeps_until_it_is_pushed() {
 }
 
 #[test]
+fn falling_asleep_takes_no_new_memory() {
+    let mut world = world_with_floor();
+    let boxes: Vec<i32> =
+        (0..10).map(|i| add(&mut world, BodyType::Dynamic, at(0.0, 0.5 + i as f32), 1.0, 1.0)).collect();
+    run(&mut world, 5);
+    let bytes = world.memory_bytes();
+    run(&mut world, 240);
+    assert!(boxes.iter().all(|&body| !world.is_awake(body)));
+    assert_eq!(world.memory_bytes(), bytes);
+}
+
+#[test]
 fn stack_stands_and_keeps_its_buffers() {
     let mut world = world_with_floor();
     let boxes: Vec<i32> =

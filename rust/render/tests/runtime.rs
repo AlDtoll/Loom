@@ -1904,6 +1904,22 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn only_an_element_with_a_layer_keeps_a_place_between_pixels() {
+    use loom_runtime::page::{Page, Surface};
+    for (paint, expected) in [("", false), (".background(\"#00ff00\")", true), (".opacity(0.5)", true)] {
+        let source = format!(
+            "ZStack(alignment: .topLeading) {{\n    ZStack {{ Circle().frame(width: 3, height: 3) }}.margin(leading: 5.3){paint}.pixelSnap(false)\n}}.frame(width: 40, height: 40)\n"
+        );
+        let bytes = compiled(&source);
+        let surface = Surface { viewport: Size { width: 40., height: 40. }, ..Surface::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let layout = page.snapshot().unwrap().layout;
+        let found = (0..layout.layout.tree.nodes.len() as u32).any(|e| loom_render::clip::is_fractional(layout, e));
+        assert_eq!(found, expected, "{paint}");
+    }
+}
+
+#[test]
 fn shadow_opacity_uses_single_precision_like_swift() {
     use loom_render::runtime::packed;
     use loom_runtime::{
@@ -2086,4 +2102,82 @@ ZStack(alignment: .bottom) {
     }).expect("arriving matched fill");
     assert!((frame.height - 105.).abs() < 1e-6, "got {frame:?}");
     assert!((frame.y - 95.).abs() < 1e-6, "got {frame:?}");
+}
+
+#[test]
+fn last_transitioning_element_keeps_its_follower_order_while_exiting() {
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let source = r##"
+meta structuralAnimation = 0
+state shown = true
+ZStack(alignment: .topLeading) {
+    if shown {
+        Rect().fill("#111111").frame(width: 40, height: 40).transition("fade|fade")
+    }
+    Rect().fill("#cccccc").frame(width: 80, height: 2).margin(top: 20)
+}.frame(width: 80, height: 80)
+"##;
+    let bytes = compiled(source);
+    let mut surface = Surface { viewport: Size { width: 80., height: 80. }, now: 0., ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    surface.now = 0.05;
+    let snap = page.step(&[Event::Set(SlotId(0), Input::Bool(false))], &[], surface, &mut Room).unwrap();
+    let scene = snap.display.drawing().unwrap();
+    assert_eq!(scene.exits.samples.len(), 1);
+    assert_eq!(scene.exits.samples[0].before, Some(0));
+    assert_eq!(scene.exits.samples[0].scope, Some(0));
+}
+
+#[test]
+fn instanced_metal_view_renders_with_glyph_atlas() {
+    use loom_render::scene_pictures::{AtlasCell, GlyphAtlas, ScenePictures, ShaderGlyphAtlas};
+    use loom_runtime::page::{Page, Surface};
+    use std::{collections::HashMap, sync::Arc};
+    let source = r##"
+ZStack {
+    let atlas = ["glyphs": "A", "size": 14, "weight": "medium", "outline": true]
+    let items = [["glyph": "A", "x": 16, "y": 16, "width": 16, "height": 16, "opacity": 1, "args": [16, 16, 1, 0]]]
+    MetalView("glyphFill", [1], instances: items, textures: [atlas]).frame(width: 32, height: 32)
+}.frame(width: 32, height: 32)
+
+shader glyphFill """
+LOOM_INSTANCE(glyphFill) {
+    float alpha = float(inputs.sample0(instance.cellRect.xy + instance.uv * instance.cellRect.zw).a) * instance.opacity;
+    return half4(half(alpha * u.args[0].x), 0, 0, half(alpha));
+}
+"""
+"##;
+    fn build_atlas(spec: &ShaderGlyphAtlas, _: f64) -> Option<GlyphAtlas> {
+        let cell = AtlasCell {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            size: [8.0, 8.0],
+            offset: [0.0, 0.0],
+        };
+        let mut by_glyph = HashMap::new();
+        for g in spec.glyphs.iter() {
+            by_glyph.insert(g.clone(), cell.clone());
+        }
+        Some(GlyphAtlas {
+            width: 2,
+            height: 2,
+            alpha: Arc::from([255_u8, 255, 255, 255]),
+            by_glyph,
+            ordered: vec![cell],
+        })
+    }
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 32., height: 32. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let mut pictures = ScenePictures::default();
+    pictures.glyph_atlas = Some(build_atlas);
+    pictures.prepare_frame(&snap, 1., true).unwrap();
+    let image = pictures.images().first().expect("instanced shader image");
+    let center = (image.height / 2 * image.width + image.width / 2) * 4;
+    assert_eq!(&image.pixels[center..center + 4], &[255, 0, 0, 255]);
+    assert_eq!(&image.pixels[0..4], &[0, 0, 0, 0]);
 }

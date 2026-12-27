@@ -5,18 +5,22 @@ use crate::{
 };
 use loom_raster_3d::Renderer;
 pub use loom_raster_3d::Texture as PanelTexture;
+pub use loom_runtime::display::ShaderGlyphAtlas;
 use loom_runtime::{
     display::{Effect, Step},
     layout::tree::Kind,
     model::Value,
     values::Values,
 };
+pub use loom_scene_3d::{AtlasCell, GlyphAtlas};
 use loom_scene_3d::{DocumentScene, Driver, NoPhysics, Rest, Trust};
 use std::sync::{Arc, Mutex};
 mod world;
 mod ascii;
 pub use ascii::GlyphMask;
 use world::{Live, World};
+
+pub type GlyphAtlasBuilder = fn(&ShaderGlyphAtlas, f64) -> Option<GlyphAtlas>;
 
 pub struct SceneImage {
     pub instance: u32,
@@ -166,11 +170,13 @@ struct Retained {
 #[derive(Default)]
 pub struct ScenePictures {
     pub glyph_mask: Option<GlyphMask>,
+    pub glyph_atlas: Option<GlyphAtlasBuilder>,
     revision: Option<(Revision, u64)>,
     session: Option<u64>,
     retained: Vec<Retained>,
     scratch: SceneInputs,
     fills: loom_scene_3d::DocumentFills,
+    atlases: Vec<(ShaderGlyphAtlas, u64, Option<GlyphAtlas>)>,
     images: Vec<SceneImage>,
 }
 
@@ -209,6 +215,24 @@ impl ScenePictures {
         panel: impl FnMut(usize, f64) -> Result<Option<PanelTexture>, Error>,
     ) -> Result<bool, Error> {
         self.prepare_with_sprites(snapshot, scale, capture, panel, |_| None)
+    }
+
+    fn atlas(&mut self, spec: &ShaderGlyphAtlas, scale: f64) -> Option<GlyphAtlas> {
+        let builder = self.glyph_atlas?;
+        let key_scale = scale.to_bits();
+        if let Some(pos) = self
+            .atlases
+            .iter()
+            .position(|(cached, s, _)| *s == key_scale && cached == spec)
+        {
+            return self.atlases[pos].2.clone();
+        }
+        let built = builder(spec, scale);
+        if self.atlases.len() >= 64 {
+            self.atlases.remove(0);
+        }
+        self.atlases.push((spec.clone(), key_scale, built.clone()));
+        built
     }
 
     pub fn prepare_with_sprites(
@@ -251,8 +275,23 @@ impl ScenePictures {
                 if let Step::Shader { shell, shader } = cmd.step {
                     let program = scene.shaders.get(shader as usize).ok_or(Error::Index)?;
                     let size = [shell.frame.width, shell.frame.height];
-                    if let Some(image) = self.fills.render(snapshot.session, program, size, magnitude) {
-                        self.images.push(SceneImage { instance:cmd.instance, width:image.width, height:image.height, pixels:image.pixels });
+                    let atlas = program
+                        .glyph_atlas
+                        .as_ref()
+                        .and_then(|spec| self.atlas(spec, scale));
+                    if let Some(image) = self.fills.render_with_atlas(
+                        snapshot.session,
+                        program,
+                        size,
+                        magnitude,
+                        atlas.as_ref(),
+                    ) {
+                        self.images.push(SceneImage {
+                            instance: cmd.instance,
+                            width: image.width,
+                            height: image.height,
+                            pixels: image.pixels,
+                        });
                     }
                     continue;
                 }

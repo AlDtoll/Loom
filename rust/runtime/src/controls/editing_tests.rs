@@ -113,6 +113,55 @@ fn line_breaks_require_tall_nonsecure_plain_fields() {
 }
 
 #[test]
+fn word_deletion_stops_at_the_line_break() {
+    for windows in [false, true] {
+        let mut state = Editing {
+            windows,
+            ..Default::default()
+        };
+        for (text, at, command, expected) in [
+            ("one\ntwo", 4, "deleteWordBackward:", "onetwo"),
+            ("one\r\ntwo", 3, "deleteWordForward:", "onetwo"),
+            ("one\r\ntwo", 5, "deleteWordBackward:", "onetwo"),
+            ("one\n\ntwo", 5, "deleteWordBackward:", "one\ntwo"),
+            ("one\n  two", 6, "deleteWordBackward:", "one\ntwo"),
+            ("one  \ntwo", 3, "deleteWordForward:", "one\ntwo"),
+        ] {
+            let mut edit = TextEdit::new(text, 0, false);
+            edit.select(at, at);
+            state.perform(&mut edit, &ctx(), command).unwrap();
+            assert_eq!(edit.text(), expected, "{command} at {at} in {text:?}");
+        }
+    }
+}
+
+#[test]
+fn word_deletion_goes_past_the_line_break_on_a_mac() {
+    for (text, at, command, expected) in [
+        ("one\ntwo", 4, "deleteWordBackward:", "two"),
+        ("one two\nthree", 8, "deleteWordBackward:", "one three"),
+        ("one\r\ntwo", 5, "deleteWordBackward:", "two"),
+        ("one\n\ntwo", 5, "deleteWordBackward:", "two"),
+        (
+            "one two\nthree four",
+            7,
+            "deleteWordForward:",
+            "one two four",
+        ),
+        ("one\r\ntwo", 3, "deleteWordForward:", "one"),
+    ] {
+        let mut state = Editing {
+            mac: true,
+            ..Default::default()
+        };
+        let mut edit = TextEdit::new(text, 0, false);
+        edit.select(at, at);
+        state.perform(&mut edit, &ctx(), command).unwrap();
+        assert_eq!(edit.text(), expected, "{command} at {at} in {text:?}");
+    }
+}
+
+#[test]
 fn word_forward_includes_trailing_space_only_on_windows() {
     for windows in [false, true] {
         let mut state = Editing {
