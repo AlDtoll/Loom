@@ -191,8 +191,8 @@ def main():
             elif result["status"] == "equal" and any(result[s]["nonuniformFrames"] for s in ("1", "2")):
                 nonuniform += 1
     total = sum(counts.values()) - unrecorded
-    print(f'{counts["equal"]}/{total} recorded pages equal in pixels at 1x and 2x '
-          f'({nonuniform} with nonuniform frames), {counts["different"]} different, '
+    print(f'{nonuniform}/{total} recorded pages equal at both scales with nonuniform drawing, '
+          f'{counts["equal"] - nonuniform} equal with only uniform frames, {counts["different"]} different, '
           f'{counts["unavailable"] - unrecorded} unavailable, {unrecorded} inputs not recorded')
     return 0 if counts["equal"] and not (counts["different"] or counts["unavailable"]) else 1
 

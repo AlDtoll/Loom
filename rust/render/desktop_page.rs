@@ -66,12 +66,27 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
 }
 
 impl NativePage {
+    fn report_slot(&mut self, name: &str) {
+        let message = format!("hosted slot {name}");
+        if self.reported.insert(message.clone()) {
+            eprintln!("missing {message}");
+        }
+    }
+
     fn prepare(&mut self, snapshot: &Snapshot<'_, '_>) -> Result<(), Error> {
         self.prepare_resources(snapshot, false).map_err(|(_, error)| error)
     }
 
     pub fn proof_scene<'a>(&'a mut self, snapshot: &Snapshot<'a, '_>) -> Result<PageScene<'a>, String> {
         self.prepare_resources(snapshot, true).map_err(|(kind, error)| format!("{kind}: {error:?}"))?;
+        let paint = PagePaint::new(snapshot.session);
+        for layer in snapshot.display.layers.iter().filter(|layer| layer.opacity > 0.) {
+            if let Some(slot) = paint.media_slot(layer).map_err(|e| format!("hosted slot: {e:?}"))?
+                && !slot.source.is_empty()
+            {
+                return Err(format!("hosted slot {}", slot.source));
+            }
+        }
         Ok(self.resources.scene(snapshot, Prepared::default()))
     }
 
@@ -247,7 +262,7 @@ impl DesktopPage {
                         && !slot.source.is_empty()
                         && !self.empty.iter().any(|s| s == slot.source.as_ref())
                     {
-                        return Err(Error::Resource);
+                        self.root.report_slot(&slot.source);
                     }
                 }
             }
@@ -394,7 +409,7 @@ fn borrow_children(
                 && !slot.source.is_empty()
                 && !empty.iter().any(|s| s == slot.source.as_ref())
             {
-                return Err(Error::Resource);
+                page.report_slot(&slot.source);
             }
         }
         page.prepare(&snapshot)?;

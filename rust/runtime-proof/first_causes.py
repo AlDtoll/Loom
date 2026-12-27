@@ -15,6 +15,8 @@ def cause(outcome):
         kind = match[2].rstrip('"')
         if kind.startswith("picture "):
             kind = "named picture" if not kind.startswith("picture placement:") else "picture placement"
+        if kind.startswith("hosted slot "):
+            kind = "hosted slot"
         return int(match[1]), kind
     diagnostic = message.split("Error: ")[-1].strip('"')
     if diagnostic.startswith("Rust emitted no frame") or diagnostic.startswith("incomplete Rust pixel stream"):
