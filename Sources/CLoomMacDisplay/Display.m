@@ -129,7 +129,13 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             NSMutableArray *order = [NSMutableArray arrayWithCapacity:count];
             for (size_t i=0;i<count;i++) [order addObject:display->_layers[@(children[i])]];
             CALayer *parent = identifier ? display->_layers[key] : display->_root;
-            parent.sublayers = order;
+            if (s->kind == 19) {
+                NSUInteger split = (NSUInteger)s->args[0];
+                parent.sublayers = [order subarrayWithRange:NSMakeRange(0,split)];
+                parent.mask.sublayers = [order subarrayWithRange:NSMakeRange(split,count-split)];
+            } else {
+                parent.sublayers = order;
+            }
             return true;
         }
         case 4: [display->_layers[key] removeFromSuperlayer]; [display->_layers removeObjectForKey:key]; return true;
@@ -146,7 +152,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         layer.anchorPoint = CGPointZero;
         display->_layers[key] = layer;
     }
-    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18;
+    BOOL group = (s->kind >= 4 && s->kind <= 8) || s->kind == 14 || s->kind == 18 || s->kind == 19;
     CGRect bounds = (CGRect){group ? frame.origin : CGPointZero,frame.size};
     layer.bounds = bounds;
     layer.position = frame.origin;
@@ -218,6 +224,14 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 gradient.cornerRadius = 0;
                 gradient.mask = mask;
             }
+            break;
+        }
+        case 19: {
+            CALayer *mask = layer.mask ?: CALayer.layer;
+            mask.anchorPoint = CGPointZero;
+            mask.bounds = bounds;
+            mask.position = bounds.origin;
+            layer.mask = mask;
             break;
         }
         case 18: {

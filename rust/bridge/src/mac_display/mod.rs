@@ -110,6 +110,7 @@ impl Presenter {
         tree.nodes.push((0, Node::default()));
         let mut groups = vec![(self.scene.commands.len(), 0usize)];
         let mut occurrences = HashMap::new();
+        let mut stencil_starts = HashMap::new();
         let page = PagePaint::new(s.session);
         for (i, cmd) in self.scene.commands.iter().enumerate() {
             while groups.last().is_some_and(|p| p.0 == i) {
@@ -211,9 +212,13 @@ impl Presenter {
                             kind,
                             bounds,
                             operand,
-                            ..
+                            stencil,
                         } => {
-                            if let Some(shell) = kind.shell(bounds) {
+                            if kind == loom_runtime::display::MaskKind::Content {
+                                style.kind = 19;
+                                style.rect(bounds);
+                                stencil_starts.insert(tree.nodes.len(), stencil as usize);
+                            } else if let Some(shell) = kind.shell(bounds) {
                                 style.kind = 14;
                                 style.shell(shell);
                             } else if let Some(loom_runtime::display::MaskOperand::Image {
@@ -433,7 +438,11 @@ impl Presenter {
                 self.next = self.next.checked_add(1)?;
                 self.next
             };
-            tree.nodes.get_mut(parent)?.1.children.push(id);
+            let owner = &mut tree.nodes.get_mut(parent)?.1;
+            if stencil_starts.get(&parent).is_some_and(|&start| i < start) {
+                owner.style.args[0] += 1.;
+            }
+            owner.children.push(id);
             if let Some(end) = end {
                 groups.push((end, tree.nodes.len()));
             }
@@ -490,7 +499,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         {
             changes.push((*id, n));
         }
-        if before.map_or(&[][..], |o| o.children.as_slice()) != n.children {
+        if before.map_or(&[][..], |o| o.children.as_slice()) != n.children
+            || n.style.kind == 19 && before.is_none_or(|o| o.style.args[0] != n.style.args[0])
+        {
             orders.push((*id, n));
         }
     }
