@@ -1,3 +1,4 @@
+@_exported import CLoomMacDisplay
 import AppKit
 import LoomCore
 import class LoomCoreAnimationCA.LoomRowMotion
