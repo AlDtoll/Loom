@@ -606,6 +606,17 @@ impl Presenter {
                     }
                 }
                 Step::Fill { shell, color } => {
+                    if item.kind == Kind::CodeField as u8
+                        && color == s.layout.theme.token("surface")
+                        && shell.radii == [10.; 4]
+                        && shell.smooth
+                        && scene.commands[i + 1..groups.last()?.0]
+                            .iter()
+                            .take_while(|next| next.instance == cmd.instance)
+                            .any(|next| matches!(next.step, Step::Control { kind: Kind::CodeField, .. }))
+                    {
+                        continue;
+                    }
                     if item.kind == Kind::TextField as u8
                         && color == s.layout.theme.token("surface")
                         && shell.radii == [6.; 4]
