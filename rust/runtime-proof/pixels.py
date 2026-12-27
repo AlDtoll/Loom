@@ -301,7 +301,10 @@ def main():
     corpus = args.manifest.resolve().parent
 
     def run(row):
-        return page(row, swift, rust, args.timeout, corpus)
+        result = page(row, swift, rust, args.timeout, corpus)
+        if row["recorded"] and (label := first_cause(result, Path(row["bundle"]))):
+            result["firstCause"] = label
+        return result
 
     with args.manifest.open() as source:
         rows = list(map(json.loads, source))
