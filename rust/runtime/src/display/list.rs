@@ -228,7 +228,7 @@ impl Display {
     }
 }
 
-pub(super) fn crossing(a: Frame, b: Frame) -> Frame {
+pub(crate) fn crossing(a: Frame, b: Frame) -> Frame {
     let (x, width) = crossing_axis(a.x, a.width, b.x, b.width);
     let (y, height) = crossing_axis(a.y, a.height, b.y, b.height);
     Frame { x, y, width, height }
@@ -331,7 +331,7 @@ pub(super) fn inset(frame: Frame, by: Insets) -> Frame {
     }
 }
 
-const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+pub(super) const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
 pub(super) const EVERYWHERE: [f32; 4] = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
 
 fn is_dyadic(value: f64) -> bool {
@@ -356,7 +356,7 @@ pub(super) fn joined(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
-fn moved(reach: [f32; 4], by: [f64; 2]) -> [f32; 4] {
+pub(super) fn moved(reach: [f32; 4], by: [f64; 2]) -> [f32; 4] {
     if reach == NOWHERE || by == [0.0; 2] {
         return reach;
     }
@@ -825,7 +825,7 @@ impl PageLayout {
             into.clips += 1;
             into.breaks += usize::from(scrolls || transparent);
         }
-        let next = if clips { crossing(clip, frame) } else { clip };
+        let next = if clips { self.seen_through(e, clip, frame) } else { clip };
         if empty(next) {
             return;
         }
@@ -1033,7 +1033,11 @@ impl PageLayout {
         let mut still = if hidden || transparent { NOWHERE } else { joined(sides, around(frame)) };
         let mut far = false;
         let layered = count > MANY && self.is_layered(e);
-        if !hidden && !scrolls && !(self.paints[e as usize].clips && self.clips_children(e, kind)) {
+        if !hidden
+            && !scrolls
+            && kind != Kind::Scene3D
+            && !(self.paints[e as usize].clips && self.clips_children(e, kind))
+        {
             let by = if transparent { [0.0; 2] } else { [frame.x, frame.y] };
             for at in 0..count {
                 let child = self.layout.tree.children(e)[at];

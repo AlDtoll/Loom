@@ -169,6 +169,7 @@ pub struct Scene {
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
+    guarded_before: bool,
     pub(crate) focused_field_seen: bool,
     reduced_transparency: bool,
     glass_tints: super::GlassTints,
@@ -194,6 +195,25 @@ impl Scene {
 
     pub fn swaps(&self) -> &[super::Swap] {
         &self.swaps.table
+    }
+
+    fn is_layered(&self, element: u32, first: usize) -> bool {
+        let is_layer = |step: &Step| match step {
+            Step::Group { effect: Effect::Clip(shell), .. } => shell.radii != [0.; 4],
+            Step::Group { effect: Effect::Transform(t), .. } => t.b != 0. || t.c != 0. || t.a != t.d || t.a <= 0.,
+            Step::Group { .. } => true,
+            _ => false,
+        };
+        self.open.iter().filter_map(|&at| self.commands.get(at as usize)).any(|command| is_layer(&command.step))
+            || self.commands[first..].iter().any(|command| command.element == element && is_layer(&command.step))
+    }
+
+    pub fn swap_parts(&self) -> &[super::SwapPart] {
+        &self.swaps.parts
+    }
+
+    pub fn swap_parts_of(&self, swap: usize) -> impl Iterator<Item = &super::SwapPart> + Clone {
+        self.swaps.parts.iter().filter(move |part| part.swap as usize == swap)
     }
 
     pub fn frame_time(&self) -> Option<f64> { self.drawn.is_finite().then_some(self.drawn) }
@@ -278,6 +298,7 @@ impl Scene {
         self.missing.clear();
         self.order.clear();
         self.open.clear();
+        self.guarded_before = self.guarded;
         (self.guarded, self.focused_field_seen, self.overflow, self.depth) = (false, false, false, 0);
         (self.wake, self.due) = (None, f64::INFINITY);
     }
@@ -1386,6 +1407,7 @@ impl Traversal<'_> {
             leaning = look.matrix;
         }
         let effects = effects.as_deref();
+        let leaf = leaf || effects.is_some_and(|fx| fx.bends_below);
         if !transparent && (paint.opacity <= UNSEEN || effects.is_some_and(|fx| fx.one_sided)) {
             if !unseen && entrance.is_some() && self.movers.lending {
                 let inner = Scope { origin: [frame.x, frame.y], ..*scope };
@@ -1616,7 +1638,7 @@ impl Traversal<'_> {
         if shows && !clips_itself(kind) {
             self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
-        let mut next = if clips { crossing(clip, frame) } else { clip };
+        let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
             && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN)
@@ -1788,6 +1810,12 @@ impl Traversal<'_> {
                 _ => None,
             };
             pen.into.swaps.close(swap, pen.into.commands.len(), snapshot);
+            let is_live = pen.into.guarded || pen.into.is_layered(e, first);
+            pen.into.swaps.table[swap].live = is_live;
+            if is_live || pen.into.guarded_before {
+                let Scene { swaps, commands, .. } = &mut *pen.into;
+                self.part_swap(e, swap, first, commands, swaps);
+            }
         }
         if pen.into.commands.len() == first { pen.into.turn_origins.truncate(first_turn); }
         if is_flat {

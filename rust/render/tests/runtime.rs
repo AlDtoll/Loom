@@ -1450,6 +1450,47 @@ fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
 }
 
 #[test]
+fn particles_of_a_scene_are_drawn_with_the_masks_of_their_glyphs() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+
+    fn mask(c: char, size: [usize; 2], bold: bool) -> Option<Vec<u8>> {
+        assert_eq!((c, size, bold), ('●', [40, 64], false));
+        Some(vec![255; 40 * 64])
+    }
+
+    let bytes = loom_compiler::compile(
+        r##"Scene3D(camera: .perspective(fov: 50, position: [0, 0, 4], target: [0, 0, 0]), background: "#000000") {
+            Particles3D(count: 40, area: [1, 1, 0.1], life: [1, 2], size: [0.2, 0.1], color: ["#ffffff", "#ffffff"], glyphs: "●", lit: false, seed: 7)
+        }.frame(width: 96, height: 80)"##,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface { viewport: Size { width: 96., height: 80. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let bright = |glyphs| {
+        let mut scenes = ScenePictures::default();
+        scenes.glyph_mask = glyphs;
+        scenes.prepare_frame(&page.snapshot().unwrap(), 1., true).unwrap();
+        scenes.images()[0].pixels.chunks_exact(4).filter(|p| p[0] > 200).count()
+    };
+    assert_eq!(bright(None), 0);
+    assert!(bright(Some(mask)) > 50);
+}
+
+#[test]
 fn expired_timer_keeps_its_final_disc_in_the_display() {
     use loom_runtime::display::{Scene, Step};
     let bytes = drawing_document(r##"
@@ -1605,6 +1646,60 @@ ZStack {{
             (50., 60., 100., 80.)
         );
         assert_eq!(painted, background);
+    }
+}
+
+#[test]
+fn a_swap_inside_a_rounded_clip_keeps_the_parts_of_its_old_side() {
+    use loom_runtime::page::{Page, Surface};
+    let surface = Surface {
+        viewport: Size {
+            width: 200.,
+            height: 200.,
+        },
+        ..Surface::default()
+    };
+    for (own, outer, live) in [
+        ("", "", false),
+        (".clip()", ".clip()", false),
+        (".cornerRadius(12).clip()", "", true),
+        ("", ".cornerRadius(12).clip()", true),
+        ("", ".opacity(0.5)", true),
+    ] {
+        let bytes = drawing_document(&format!(
+            r##"
+ZStack {{
+    ZStack {{
+        ZStack {{
+            Rect().fill("#4488cc").frame(width: 20, height: 25)
+            Rect().fill("#cc8844").frame(width: 10, height: 15).preventsCapture()
+        }}.frame(width: 100, height: 80){own}.contentTransition("flipOrFade")
+    }}.frame(width: 120, height: 100){outer}
+}}.fillWidth().fillHeight()
+"##
+        ));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert!(scene.guarded);
+        assert_eq!(scene.swaps().len(), 1);
+        let parts: Vec<_> = scene.swap_parts_of(0).map(|part| (part.guarded, part.range.count > 0)).collect();
+        assert_eq!(parts, [(false, true), (false, true), (true, true)]);
+        let bytes = drawing_document(&format!(
+            r##"
+ZStack {{
+    ZStack {{
+        ZStack {{
+            Rect().fill("#4488cc").frame(width: 20, height: 25)
+        }}.frame(width: 100, height: 80){own}.contentTransition("flipOrFade")
+    }}.frame(width: 120, height: 100){outer}
+}}.fillWidth().fillHeight()
+"##
+        ));
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert_eq!((scene.swaps()[0].live, scene.swap_parts().len()), (live, usize::from(live)), "{own} {outer}");
     }
 }
 

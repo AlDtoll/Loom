@@ -686,6 +686,10 @@ extern "C" fn loom_spelling_finished(text: *const u16, length: usize) -> LoomBri
     guard(FAILED_ANSWER, || lend(text, length, spelling::finished))
 }
 
+crate::border! {
+    fill loom_dictionary_flags = spelling::flags;
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_open(
     affixes: *const u8,
@@ -1760,6 +1764,21 @@ extern "C" fn loom_page_element(id: u64, instance: u32) -> LoomBridgeAnswer {
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_motion(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::page::motion(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_ca_slide(
+    handle: u64,
+    page: u64,
+    scroll: u32,
+    distance: f64,
+    scale: f64,
+    context: usize,
+    sink: Option<crate::mac_display::Sink>,
+) -> bool {
+    guard(false, || {
+        sink.and_then(|sink| crate::mac_display::slide(handle, page, scroll, distance, scale, context, sink)) == Some(true)
+    })
 }
 
 #[unsafe(no_mangle)]

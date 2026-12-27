@@ -3,6 +3,7 @@ use crate::model::{StringId, TableRange, Value};
 use crate::number;
 use std::borrow::Cow;
 
+use crate::session::{Amounts, same_bytes};
 mod sweep;
 pub(crate) use sweep::Sweep;
 
@@ -37,9 +38,22 @@ struct KnownOrder {
     dest: Box<[u16]>,
     shape: Option<TableRange>,
     used: u64,
+    made: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Known {
+    at: usize,
+    made: u64,
 }
 
 impl KnownOrder {
+    #[inline]
+    fn name(&self, i: usize) -> Option<&[u8]> {
+        let start = if i == 0 { 0 } else { *self.ends.get(i - 1)? };
+        self.packed.as_bytes().get(start as usize..*self.ends.get(i)? as usize)
+    }
+
     #[inline]
     fn matches<'s>(&self, names: impl ExactSizeIterator<Item = &'s str>) -> bool {
         if self.ends.len() != names.len() {
@@ -49,7 +63,7 @@ impl KnownOrder {
         let mut start = 0usize;
         for (&end, name) in self.ends.iter().zip(names) {
             let end = end as usize;
-            if &packed[start..end] != name.as_bytes() {
+            if !same_bytes(&packed[start..end], name.as_bytes()) {
                 return false;
             }
             start = end;
@@ -65,6 +79,7 @@ struct KnownOrders {
     next: usize,
     last: usize,
     clock: u64,
+    made: u64,
     keys: Vec<StringId>,
     items: Vec<Value>,
 }
@@ -101,6 +116,38 @@ const FIELD_CACHE_WAYS: usize = 4;
 fn room<T>(table: &mut Vec<T>, more: usize) {
     if table.capacity() - table.len() < more {
         table.reserve_exact(more.max(table.len() / 8).max(64));
+    }
+}
+
+const SAMPLED_ROWS: usize = 64;
+
+impl Amounts {
+    fn add(&mut self, value: crate::session::Input<'_>, depth: usize) {
+        use crate::session::Input;
+        if depth > VALUE_DEPTH {
+            return;
+        }
+        match value {
+            Input::List(items) => {
+                self.values += items.len();
+                for &item in items {
+                    self.add(item, depth + 1);
+                }
+            }
+            Input::Record(fields) => {
+                self.values += fields.len();
+                self.records += 1;
+                for &(_, item) in fields {
+                    self.add(item, depth + 1);
+                }
+            }
+            Input::Text(text) if !text.is_empty() => {
+                self.texts += 1;
+                self.bytes += text.len();
+            }
+            Input::Rows(rows) => self.values += rows.count(),
+            _ => {}
+        }
     }
 }
 
@@ -188,67 +235,102 @@ impl Arena {
         Ok(Value::String(id))
     }
 
-    pub(crate) fn reserve_rows(
+    pub(crate) fn reserve_rows(&mut self, rows: &[crate::session::Input<'_>]) {
+        if !self.items.is_empty() {
+            return;
+        }
+        let mut all = Amounts::default();
+        let step = rows.len().div_ceil(SAMPLED_ROWS);
+        for &row in rows.iter().step_by(step) {
+            all.add(row, 0);
+        }
+        let sampled = rows.len().div_ceil(step);
+        for count in [&mut all.values, &mut all.records, &mut all.texts, &mut all.bytes] {
+            *count = (*count as u64 * rows.len() as u64 / sampled as u64) as usize;
+        }
+        self.reserve(&all, rows.len());
+    }
+
+    pub(crate) fn reserve(&mut self, all: &Amounts, rows: usize) {
+        if !self.items.is_empty() {
+            return;
+        }
+        let grown = |count: usize| count.saturating_add(count / 8);
+        let room = self.limit() - self.bytes;
+        let slots = room / size_of::<Value>();
+        let records = grown(all.records).min(slots / 2);
+        let items = grown(all.values.saturating_add(rows));
+        self.items.reserve_exact(items.min(slots - records));
+        self.records.reserve_exact(records);
+        if self.text.is_empty() {
+            self.text.reserve_exact(grown(all.bytes).min(room));
+        }
+        if self.ends.is_empty() {
+            self.ends.reserve_exact(grown(all.texts).min(room / size_of::<u32>()));
+        }
+    }
+
+    pub(crate) fn import_plain(
         &mut self,
-        rows: &[crate::session::Input<'_>],
-        left: usize,
-        depth: usize,
-    ) -> Result<()> {
-        use crate::session::Input;
-
-        fn count(
-            value: Input<'_>,
-            remaining: &mut usize,
-            records: &mut usize,
-            text: &mut (usize, usize),
-            depth: usize,
-        ) -> Result<()> {
-            if depth > VALUE_DEPTH || *remaining == 0 {
-                return Err(Error::Limit("input value"));
-            }
-            *remaining -= 1;
-            match value {
-                Input::List(items) => {
-                    for &item in items {
-                        count(item, remaining, records, text, depth + 1)?;
-                    }
-                }
-                Input::Record(fields) => {
-                    *records += 1;
-                    for &(_, item) in fields {
-                        count(item, remaining, records, text, depth + 1)?;
-                    }
-                }
-                Input::Text(name) => {
-                    text.0 = text.0.saturating_add(name.len());
-                    text.1 += 1;
-                }
-                _ => {}
-            }
-            Ok(())
+        count: usize,
+        next: impl FnMut() -> Option<Value>,
+    ) -> Result<Option<Value>> {
+        let size = count * size_of::<Value>();
+        self.charge(size)?;
+        let start = self.items.len();
+        room(&mut self.items, count);
+        self.items.extend(std::iter::from_fn(next).take(count));
+        if self.items.len() - start < count {
+            self.items.truncate(start);
+            self.bytes -= size;
+            return Ok(None);
         }
+        Ok(Some(Value::List(TableRange {
+            start: DYNAMIC | start as u32,
+            count: count as u32,
+        })))
+    }
 
-        if self.items.is_empty() {
-            let limit = left / 16;
-            let mut remaining = limit;
-            let (mut records, mut text) = (0, (0, 0));
-            for &row in rows {
-                count(row, &mut remaining, &mut records, &mut text, depth + 1)?;
-            }
-            let items = limit - remaining;
-            let room = (self.limit() - self.bytes) / size_of::<Value>();
-            let records = (records + records / 8).min(room / 2);
-            self.items.reserve_exact((items + items / 8).min(room - records));
-            self.records.reserve_exact(records);
-            let room = self.limit() - self.bytes;
-            if self.text.is_empty() {
-                self.text.reserve_exact(text.0.saturating_add(text.0 / 8).min(room));
-            }
-            if self.ends.is_empty() {
-                self.ends.reserve_exact((text.1 + text.1 / 8).min(room / size_of::<u32>()));
-            }
-        }
-        Ok(())
+    pub(crate) fn known_record(&self, count: usize, first: &[u8]) -> Option<Known> {
+        let fits = |known: &KnownOrder| {
+            count <= 32
+                && known.dest.len() == count
+                && known.shape.is_some()
+                && known.name(0).is_some_and(|name| same_bytes(name, first))
+        };
+        let orders = &self.orders;
+        let at = if orders.known.get(orders.last).is_some_and(fits) {
+            orders.last
+        } else {
+            orders.known.iter().position(fits)?
+        };
+        Some(Known {
+            at,
+            made: orders.known[at].made,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn known_place(&self, known: Known, i: usize, name: &[u8]) -> Option<usize> {
+        let order = self.orders.known.get(known.at)?;
+        (order.made == known.made && same_bytes(order.name(i)?, name))
+            .then(|| order.dest[i].into())
+    }
+
+    pub(crate) fn known_made(&mut self, known: Known, fields: &[Value]) -> Result<Option<Value>> {
+        let orders = &mut self.orders;
+        let order = orders.known.get_mut(known.at);
+        let Some(order) = order.filter(|order| order.made == known.made) else {
+            return Ok(None);
+        };
+        let Some(shape) = order.shape else {
+            return Ok(None);
+        };
+        orders.clock += 1;
+        order.used = orders.clock;
+        orders.last = known.at;
+        self.charge(size_of::<(TableRange, TableRange)>() + size_of_val(fields))?;
+        Ok(Some(self.push_record_slice(shape, fields)))
     }
 
     #[inline]
@@ -483,6 +565,22 @@ impl Arena {
         Ok(Some(Value::Record(id)))
     }
 
+    pub(crate) fn learn_kept<'s>(
+        &mut self,
+        shape: TableRange,
+        names: impl ExactSizeIterator<Item = &'s str> + Clone,
+    ) {
+        if self.orders.position(names.clone()).is_none() {
+            self.learn_order(names.clone());
+        }
+        if let Some(found) = self.orders.position(names) {
+            let known = &mut self.orders.known[found];
+            if !known.order.is_empty() {
+                known.shape = Some(shape);
+            }
+        }
+    }
+
     fn learn_order<'s>(&mut self, names: impl ExactSizeIterator<Item = &'s str> + Clone) {
         let mut mark = 0xcbf2_9ce4_8422_2325u64;
         for name in names.clone() {
@@ -496,6 +594,7 @@ impl Arena {
             orders.next = (orders.next + 1) % KNOWN_ORDERS;
             return;
         }
+        orders.made += 1;
         let names: Vec<&str> = names.collect();
         let mut order: Vec<usize> = (0..names.len()).collect();
         order.sort_by(|&a, &b| names[a].cmp(names[b]));
@@ -527,6 +626,7 @@ impl Arena {
             dest: dest.into_boxed_slice(),
             shape: None,
             used: orders.clock,
+            made: orders.made,
         };
         if orders.known.len() < KNOWN_ORDERS {
             orders.last = orders.known.len();
