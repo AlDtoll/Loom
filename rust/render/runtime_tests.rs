@@ -1142,3 +1142,74 @@ fn fractional_picture_content_draws_through_a_turned_layer() {
     assert!(!uses_turn(false));
     assert!(uses_turn(true));
 }
+
+#[test]
+fn fractional_scene3d_control_draws_through_a_turned_layer() {
+    use super::super::super as host;
+    use loom_render::drawing::{Command as SceneCommand, Effect, Scene, Step};
+    use loom_render::list::BoxShape;
+    use loom_render::runtime::PageLayout;
+    struct SceneRef {
+        layout: PageLayout,
+        handle: u32,
+    }
+    impl loom_render::runtime::Bindings for SceneRef {
+        fn layout(&self) -> Option<&PageLayout> {
+            Some(&self.layout)
+        }
+        fn scene_picture(&self, _instance: u32) -> Option<u32> {
+            Some(self.handle)
+        }
+        fn scene_shape(&self, _instance: u32, _element: u32, frame: Frame) -> Result<BoxShape, Error> {
+            Ok(BoxShape { frame, ..Default::default() })
+        }
+    }
+    let _guard = media::tests::exclusive();
+    let pixels = [255u8; 16];
+    let decoded = resources::DecodedPicture::rgba(2, 2, &pixels).unwrap();
+    let handle = decoded.handle().unwrap();
+    let uses_turn = |fractional: bool| {
+        let mut layout = PageLayout::default();
+        let element = layout.layout.tree.create_default(loom_render::Kind::Scene3D);
+        let frame = Frame { x: 4., y: 4., width: 20., height: 20. };
+        layout.layout.tree.nodes[element as usize].frame = frame;
+        if fractional {
+            let mut style = layout.layout.tree.style(element).clone();
+            style.set_flag(1 << 2, true);
+            layout.layout.tree.set_style(element, style);
+        }
+        let resources = SceneRef { layout, handle };
+        let mut scene = Scene::default();
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Group {
+                effect: Effect::Transform(loom_render::drawing::Affine::moved(0., 0.39)),
+                end: 2,
+            },
+        });
+        scene.commands.push(SceneCommand {
+            element,
+            instance: 0,
+            step: Step::Control { kind: loom_render::Kind::Scene3D, frame },
+        });
+        let display = Display::default();
+        let mut local = Stage::default();
+        host::swap(&mut local);
+        host::begin(rect(0., 0., 40., 40.), 1.);
+        let mut batch = Batch::new(DisplayList::default(), false);
+        scene_batch::page(
+            &mut batch,
+            RuntimeFrame { display: &display, resources: &resources },
+            &scene,
+            Affine::IDENTITY,
+            1.,
+        )
+        .unwrap();
+        let built = host::end();
+        host::swap(&mut local);
+        built.items().iter().any(|item| matches!(item.shape, Shape::Turned(..)))
+    };
+    assert!(!uses_turn(false));
+    assert!(uses_turn(true));
+}
