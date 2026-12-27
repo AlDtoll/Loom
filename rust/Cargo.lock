@@ -129,6 +129,7 @@ dependencies = [
 name = "loom-runtime"
 version = "0.1.0"
 dependencies = [
+ "loom-charts",
  "loom-motion",
  "loom-regex",
  "loom-strings",
