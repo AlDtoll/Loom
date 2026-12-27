@@ -187,6 +187,7 @@ pub struct Effects {
     pub(super) camera: Option<Box<super::scene::camera_view::View>>,
     pub(super) physics: Option<Box<physics::Config>>,
     pub(super) body: Option<Box<physics::Body>>,
+    pub(super) body_id: Option<Arc<str>>,
     pub(super) soft: Option<Arc<physics::soft::Spec>>,
     pub(super) links: Option<Arc<Vec<physics::links::Link>>>,
     pub(super) segments: Option<Box<super::SegmentTitles>>,
@@ -998,6 +999,7 @@ impl Effects {
                     found.soft = physics::soft::Spec::read(&fields, id.text().unwrap_or(""))?.map(Arc::new);
                     if found.soft.is_none() {
                         found.body = Some(Box::new(physics::Body::read(&fields)?));
+                        found.body_id = id.text().filter(|s| !s.is_empty()).map(Arc::from);
                     }
                 }
                 key::JOINT => found.links = physics::links::Link::read_all(&fields, theme)?.map(Arc::new),

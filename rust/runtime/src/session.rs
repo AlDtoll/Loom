@@ -1569,10 +1569,15 @@ impl<'a> Session<'a> {
                 if let Effect::Action { function, args } = effect
                     && let Some(id) = self.document.functions.get(*function as usize)
                     && let Some(name) = self.document.constants.string(*id)
-                    && name.starts_with("g3d.")
-                    && let Some(scene) = self.hosts.scene()?
                 {
-                    scene.action(name, args, self.values());
+                    if name.starts_with("g3d.") && let Some(scene) = self.hosts.scene()? {
+                        scene.action(name, args, self.values());
+                    } else if name.starts_with("p2d.")
+                        && let Some(link) = &self.hosts.game_queries
+                        && let Ok(game) = link.lock()
+                    {
+                        game.perform(name, args, self.values());
+                    }
                 }
             }
             return Ok(());

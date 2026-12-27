@@ -95,6 +95,7 @@ pub(crate) struct GameQueries {
     world: Option<(super::InstanceId, [f64; 2])>,
     maps: Vec<(Layout, Arc<GameArt>)>,
     heroes: Vec<(u32, loom_scene_2d::ControllerRecord)>,
+    simulations: std::sync::Weak<std::sync::Mutex<super::physics::Simulations>>,
 }
 
 impl GameQueries {
@@ -102,6 +103,13 @@ impl GameQueries {
         self.world = None;
         self.heroes.clear();
         self.maps.clear();
+    }
+
+    pub(super) fn attach_physics(
+        &mut self,
+        simulations: &std::sync::Arc<std::sync::Mutex<super::physics::Simulations>>,
+    ) {
+        self.simulations = std::sync::Arc::downgrade(simulations);
     }
 
     pub(super) fn begin(&mut self, id: super::InstanceId, frame: Frame) {
@@ -131,6 +139,18 @@ impl GameQueries {
     pub(crate) fn query(&self, name: &str, args: &[Value], call: &mut crate::host::LibraryCall<'_, '_>) -> crate::values::Result<()> {
         use crate::session::Input;
         let values = call.values();
+        if matches!(
+            name,
+            "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
+        ) {
+            if let Some(sims) = self.simulations.upgrade()
+                && let Ok(mut sims) = sims.lock()
+                && sims.has_worlds()
+            {
+                return sims.query(name, args, call);
+            }
+            return Ok(());
+        }
         if self.world.is_none() {
             return Ok(());
         }
@@ -158,6 +178,14 @@ impl GameQueries {
             _ => None,
         };
         call.answer(Input::Int(self.tile([coord(0), coord(1)], layer).unwrap_or(0).into()))
+    }
+
+    pub(crate) fn perform(&self, name: &str, args: &[Value], values: crate::values::Values<'_>) {
+        if let Some(sims) = self.simulations.upgrade()
+            && let Ok(mut sims) = sims.lock()
+        {
+            sims.perform(name, args, values);
+        }
     }
 
     fn tile(&self, point: [f64; 2], layer: Option<&str>) -> Option<u32> {

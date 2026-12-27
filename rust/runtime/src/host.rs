@@ -127,6 +127,17 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
         ("scroll.by", Kind::Action, 2, 3),
         ("scroll.toOffset", Kind::Action, 2, 3),
         ("scroll.reveal", Kind::Action, 1, 3),
+        ("p2d.push", Kind::Action, 3, 3),
+        ("p2d.velocity", Kind::Action, 3, 3),
+        ("p2d.spin", Kind::Action, 2, 2),
+        ("p2d.place", Kind::Action, 3, 4),
+        ("p2d.gravity", Kind::Action, 2, 2),
+        ("p2d.wake", Kind::Action, 0, 0),
+        ("p2d.reset", Kind::Action, 0, 0),
+        ("p2d.motor", Kind::Action, 2, 2),
+        ("p2d.force", Kind::Action, 3, 5),
+        ("p2d.torque", Kind::Action, 2, 2),
+        ("p2d.input", Kind::Action, 2, 4),
         ("format.bytes", Kind::Pure, 1, 1),
         ("format.duration", Kind::Pure, 1, 1),
         ("format.number", Kind::Pure, 1, 1),
@@ -165,6 +176,9 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
 }
 
 pub(crate) fn scroll_arity(name: &str) -> Option<(u8, u8)> {
+    if !name.starts_with("scroll.") {
+        return None;
+    }
     let binding = standard(name)?;
     (binding.kind == Kind::Action).then_some((binding.min_arguments, binding.max_arguments))
 }
@@ -213,7 +227,7 @@ impl<'a> Hosts<'a> {
                 .constants
                 .string(id)
                 .ok_or(Error::InvalidReference)?;
-            if matches!(name, "p2d.tile" | "p2d.controller") {
+            if name.starts_with("p2d.") {
                 game_queries.get_or_insert_with(GameLink::default);
             }
             if let Some(group) = names.get(name) {
@@ -305,7 +319,10 @@ impl<'a> Hosts<'a> {
             .get(function as usize)
             .and_then(|id| doc.constants.string(*id))
             .ok_or(Error::InvalidReference)?;
-        if matches!(name, "p2d.tile" | "p2d.controller") && let Some(link) = &self.game_queries {
+        if matches!(
+            name,
+            "p2d.tile" | "p2d.controller" | "p2d.body" | "p2d.raycast" | "p2d.pointQuery" | "p2d.regionQuery" | "p2d.shapeCast" | "p2d.boxCast"
+        ) && let Some(link) = &self.game_queries {
             let mut call = LibraryCall::new(&doc.constants, arena);
             link.lock().map_err(|_| Error::PageFault)?.query(name, args, &mut call)?;
             if let Some(answer) = call.taken() {
@@ -552,5 +569,12 @@ mod tests {
             Hosts::resolve(&doc, &[action, action]),
             Err(Error::InvalidReference)
         ));
+    }
+
+    #[test]
+    fn scroll_arity_excludes_physics_actions() {
+        assert_eq!(scroll_arity("scroll.to"), Some((1, 4)));
+        assert_eq!(scroll_arity("p2d.velocity"), None);
+        assert!(standard("p2d.velocity").is_some());
     }
 }

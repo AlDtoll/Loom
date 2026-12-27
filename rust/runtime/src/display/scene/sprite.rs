@@ -146,7 +146,7 @@ impl Sprite {
         now: Option<f64>,
         pen: &mut Pen<'_>,
     ) {
-        let motion = pen.into.simulations.sprite_motion(id);
+        let motion = pen.into.simulations.lock().ok().and_then(|s| s.sprite_motion(id));
         let now = motion.map(|(time, _, _)| time).or(now);
         let flip = self
             .flip

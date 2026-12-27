@@ -252,7 +252,7 @@ impl Simulation {
         } else {
             vec![None]
         };
-        let gravity = self.config.gravity / self.config.scale * self.config.scale;
+        let gravity = self.world.def().gravity * self.config.scale;
         let gravity = V3::new(gravity.x, gravity.y, 0.);
         let [width, height] = self.size.map(|side| side as f32);
         for at in 0..self.softs.len() {
@@ -329,4 +329,108 @@ impl Simulation {
             }
         }
     }
+
+    pub(super) fn soft_named(&self, name: &str) -> Option<usize> {
+        self.softs.iter().position(|soft| soft.spec.name.as_ref() == name)
+    }
+
+    pub(super) fn soft_body_record(&self, name: &str) -> Option<(f64, f64, f64, f64, bool)> {
+        let soft = self.softs.get(self.soft_named(name)?)?;
+        let p = soft.body.center();
+        Some((
+            f64::from(p.x),
+            f64::from(p.y),
+            f64::from(soft.body.measure()),
+            f64::from(soft.body.rest_measure),
+            soft.body.sleeping,
+        ))
+    }
+
+    pub(super) fn hit_soft(&self, x: f32, y: f32) -> Option<&str> {
+        let point = V3::new(x, y, 0.);
+        self.softs.iter().rev().find_map(|soft| {
+            let hit = if soft.body.kind == ParticleKind::Soft && contains(&soft.shown, f64::from(x), f64::from(y)) {
+                true
+            } else {
+                let reach = soft.body.radius + 7.;
+                soft.body.positions.iter().any(|&p| (p - point).len_sq() <= reach * reach)
+            };
+            hit.then_some(soft.spec.name.as_ref())
+        })
+    }
+
+    pub(super) fn nearest_soft(&self, a: V2, b: V2, mask: u32, within: f32) -> Option<(f32, V2, String)> {
+        let mut best: Option<(f32, V2, String)> = None;
+        let from = V3::new(a.x, a.y, 0.);
+        let to = V3::new(b.x, b.y, 0.);
+        for soft in &self.softs {
+            if soft.body.category & mask == 0 {
+                continue;
+            }
+            if let Some((fraction, normal)) = soft.body.raycast(from, to)
+                && fraction < best.as_ref().map_or(within, |found| found.0)
+            {
+                best = Some((fraction, V2::new(normal.x, normal.y), soft.spec.name.to_string()));
+            }
+        }
+        best
+    }
+
+    pub(super) fn append_soft_ids(&self, lo: V2, hi: V2, into: &mut Vec<String>) {
+        for soft in &self.softs {
+            if soft.spec.name.is_empty() || soft.shown.is_empty() {
+                continue;
+            }
+            let reach = if matches!(soft.body.kind, ParticleKind::Fluid | ParticleKind::Particles) {
+                f64::from(soft.body.radius * if soft.body.kind == ParticleKind::Fluid { 1.45 } else { 1. })
+            } else {
+                0.
+            };
+            let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
+            let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &[px, py] in &soft.shown {
+                min_x = min_x.min(px);
+                min_y = min_y.min(py);
+                max_x = max_x.max(px);
+                max_y = max_y.max(py);
+            }
+            if max_x + reach >= f64::from(lo.x)
+                && min_x - reach <= f64::from(hi.x)
+                && max_y + reach >= f64::from(lo.y)
+                && min_y - reach <= f64::from(hi.y)
+            {
+                into.push(soft.spec.name.to_string());
+            }
+        }
+    }
+
+    pub(super) fn perform_soft(&mut self, name: &str, action: &str, value: V3) {
+        let Some(index) = self.soft_named(name) else { return };
+        let soft = &mut self.softs[index];
+        if action == "p2d.place" {
+            let delta = value - soft.body.center();
+            soft.body.move_by(delta);
+        } else {
+            soft.body.kick(value, action == "p2d.velocity");
+        }
+        soft.settle(1.);
+    }
+}
+
+fn contains(polygon: &[[f64; 2]], x: f64, y: f64) -> bool {
+    let Some(&mut mut a) = polygon.last().copied().as_mut() else {
+        return false;
+    };
+    let mut winding = 0i32;
+    for &b in polygon {
+        let side = (b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1]);
+        if a[1] <= y && b[1] > y && side > 0. {
+            winding += 1;
+        }
+        if a[1] > y && b[1] <= y && side < 0. {
+            winding -= 1;
+        }
+        a = b;
+    }
+    winding != 0
 }

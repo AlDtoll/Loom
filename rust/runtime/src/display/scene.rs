@@ -110,7 +110,7 @@ pub struct Scene {
     pub matrices: Vec<loom_motion::transforms::Matrix>,
     sprite_notes: Vec<sprite::Note>,
     sprites: Map<InstanceId,sprite::Track>,
-    simulations: physics::Simulations,
+    simulations: Arc<std::sync::Mutex<physics::Simulations>>,
     game: game_art::GameQueries,
     turn_origins: Vec<(usize, [f64; 2])>,
     pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
@@ -625,11 +625,12 @@ impl PageLayout {
         if !into.sprite_notes.is_empty() && self.sprite_notes.is_empty() {
             std::mem::swap(&mut self.sprite_notes, &mut into.sprite_notes);
         }
+        if into.simulations.lock().is_ok_and(|mut s| s.finish()) {
+            into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+        }
         if let Some(queries) = &self.game_queries && let Ok(mut target) = queries.lock() {
             target.clone_from(&into.game);
-        }
-        if into.simulations.finish() {
-            into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
+            target.attach_physics(&into.simulations);
         }
         into.exits.update(self, stage, viewport, grid, &into.commands, &mut into.wake);
         self.movers.updates.end();
@@ -1075,7 +1076,9 @@ impl Traversal<'_> {
         {
             let (id, offset) = (self.identity(e), self.turn(e).offset);
             let size = [frame.width, frame.height];
-            into.simulations.place_soft(world, id, spec, size, container.center(frame), offset)
+            into.simulations.lock().ok().and_then(|mut s| {
+                s.place_soft(world, id, spec, size, container.center(frame), offset)
+            })
         } else {
             None
         };
@@ -1120,13 +1123,15 @@ impl Traversal<'_> {
                     body: *body,
                     links: effects.and_then(|fx| fx.links.clone()),
                     name: self.layout.tree.n(e).name,
+                    label: effects.and_then(|fx| fx.body_id.clone()),
                     circle: kind == Kind::Circle,
                     corner: self.paints[e as usize].radius,
                     size: [frame.width, frame.height],
                     layout: container.center(frame),
                 };
-                let pose = pen.into.simulations.place(world, id, item, position, angle)?;
-                if self.game_queries.is_some() && let Some(record) = pen.into.simulations.controller(world, id) {
+                let mut sims = pen.into.simulations.lock().ok()?;
+                let pose = sims.place(world, id, item, position, angle)?;
+                if self.game_queries.is_some() && let Some(record) = sims.controller(world, id) {
                     pen.into.game.controller(world, self.layout.tree.n(e).name, record);
                 }
                 Some(pose)
@@ -1291,7 +1296,9 @@ impl Traversal<'_> {
                     let id = self.identity(e);
                     if let Some(stage) = scope.stage {
                         pen.into.game.begin(id, content);
-                        pen.into.simulations.begin(id,content,*cfg,self.physics_trust,stage.time);
+                        if let Ok(mut sims) = pen.into.simulations.lock() {
+                            sims.begin(id, content, *cfg, self.physics_trust, stage.time);
+                        }
                     }
                     (id,body::Container::new(content,cfg.scale))
                 }).or(scope.physics),
@@ -1397,7 +1404,9 @@ impl Traversal<'_> {
 
     fn close_ties(&self, e: u32, content: Frame, (first, softs): (usize, Vec<u32>), into: &mut Scene) {
         let world = self.identity(e);
-        into.simulations.connect(world, |name| self.anchor(e, name, [0.; 2]));
+        let Scene { simulations, commands, traces, paths, .. } = into;
+        let Ok(mut simulations) = simulations.lock() else { return };
+        simulations.connect(world, |name| self.anchor(e, name, [0.; 2]));
         let line = |width, color, join| Some(Stroke {
             width,
             color,
@@ -1408,7 +1417,6 @@ impl Traversal<'_> {
             join,
         });
         let mut at = first;
-        let Scene { simulations, commands, traces, paths, .. } = into;
         let mut put = |element: Option<u32>, path, fill, stroke| {
             if let Some(command) = commands.get_mut(at) {
                 if let Some(element) = element {

@@ -132,8 +132,8 @@ impl Simulation {
 
     pub(super) fn step_controllers(&mut self) {
         let mut space = Space {
+            gravity: self.world.def().gravity.y,
             world: RefCell::new(&mut self.world),
-            gravity: self.config.gravity.y / self.config.scale,
         };
         for controller in self.controllers.iter_mut() {
             controller.step(self.clock.dt() as f32, Default::default(), &mut space);
@@ -225,6 +225,7 @@ mod tests {
                 body,
                 links: None,
                 name: crate::layout::tree::NIL,
+                label: None,
                 circle: false,
                 corner: 0.,
                 size: [frame.width, frame.height],

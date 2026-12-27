@@ -1,3 +1,4 @@
+mod commands;
 pub(in crate::display) mod links;
 mod platformer;
 pub(in crate::display) mod soft;
@@ -203,6 +204,7 @@ pub(super) struct Item {
     pub body: Body,
     pub links: Option<Arc<Vec<links::Link>>>,
     pub name: u32,
+    pub label: Option<Arc<str>>,
     pub circle: bool,
     pub corner: f64,
     pub size: [f64; 2],
@@ -212,6 +214,7 @@ pub(super) struct Item {
 #[derive(Default)]
 pub(super) struct Simulations {
     worlds: Map<InstanceId, Box<Simulation>>,
+    order: Vec<InstanceId>,
     first: Option<InstanceId>,
     primary: Option<InstanceId>,
 }
@@ -225,7 +228,8 @@ pub struct PhysicsTicks {
 
 impl super::Scene {
     pub fn physics_ticks(&self, now: f64) -> Option<PhysicsTicks> {
-        let sim = self.simulations.worlds.get(&self.simulations.primary?)?;
+        let sims = self.simulations.lock().ok()?;
+        let sim = sims.worlds.get(&sims.primary?)?;
         Some(sim.ticks(now))
     }
 }
@@ -240,6 +244,7 @@ struct Simulation {
     time: f64,
     members: Map<InstanceId, Member>,
     drawn: bool,
+    reset_pending: bool,
     joints: usize,
     joint_limit: usize,
     limit: usize,
@@ -262,6 +267,7 @@ struct Member {
     geometry: Geometry,
     sides: (u32, u32),
     name: Option<u32>,
+    label: Option<Arc<str>>,
     circle: bool,
     links: Option<Arc<Vec<links::Link>>>,
     tied: bool,
@@ -284,11 +290,14 @@ impl Simulations {
         }
         let size = [frame.width, frame.height];
         self.first.get_or_insert(id);
+        if !self.order.contains(&id) {
+            self.order.push(id);
+        }
         let sim = self
             .worlds
             .entry(id)
             .or_insert_with(|| Box::new(Simulation::new(config, size, trust, time)));
-        if sim.config != config || sim.size != size || time < sim.time {
+        if sim.reset_pending || sim.config != config || sim.size != size || time < sim.time {
             **sim = Simulation::new(config, size, trust, time);
         }
         sim.drawn = true;
@@ -326,6 +335,7 @@ impl Simulations {
         let index = member.id;
         member.drawn = true;
         member.name = name(item.name);
+        member.label = item.label;
         let relinked = member.links != item.links;
         let shifted = member.layout != item.layout && item.links.is_some();
         let moved = member.start != start;
@@ -400,6 +410,7 @@ impl Simulations {
                 && (sim.world.awake_body_count() > 0 || sim.softs_move());
             true
         });
+        self.order.retain(|id| self.worlds.contains_key(id));
         moving
     }
 }
@@ -481,6 +492,7 @@ impl Simulation {
             time,
             members: Map::default(),
             drawn: true,
+            reset_pending: false,
             joints: 0,
             joint_limit,
             limit: limit as usize,
@@ -512,7 +524,7 @@ impl Simulation {
     }
 
     fn add(&mut self, key: InstanceId, item: Item, position: V2, angle: f32) -> Option<i32> {
-        let Item { body, links, circle, corner, size, layout, .. } = item;
+        let Item { body, links, label, circle, corner, size, layout, .. } = item;
         if self.members.len() >= self.config.limit.min(self.limit) || !(size[0] > 0. && size[1] > 0.) {
             return None;
         }
@@ -563,6 +575,7 @@ impl Simulation {
             geometry,
             sides,
             name: name(item.name),
+            label,
             circle: body.shape.map_or(circle, |shape| shape == Shape::Circle),
             tied: links.is_none(),
             links,
@@ -635,6 +648,7 @@ mod tests {
             body: moving(),
             links: links.map(Arc::new),
             name: crate::layout::tree::NIL,
+            label: None,
             circle: false,
             corner: 0.,
             size: [FRAME.width, FRAME.height],

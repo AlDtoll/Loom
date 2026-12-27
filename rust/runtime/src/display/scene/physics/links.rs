@@ -576,6 +576,22 @@ impl Simulation {
         }
     }
 
+    pub(super) fn set_motor(&mut self, owner: i32, speed: f32) {
+        let s = self.config.scale;
+        for tie in &self.ties {
+            if tie.owner != owner || !tie.links.is_empty() {
+                continue;
+            }
+            for &joint in &tie.joints {
+                let prismatic = self.world.joint_type(joint) == Some(JointType::Prismatic);
+                self.world.set_motor_speed(
+                    joint,
+                    if prismatic { speed / s } else { speed * PI / 180. },
+                );
+            }
+        }
+    }
+
     pub(super) fn couple(&mut self, step: f32) {
         let push = |error: f32| (error * 0.16 / step).clamp(-20., 20.);
         let inverse = |value: f32| if value > 0. { 1. / value } else { 0. };
