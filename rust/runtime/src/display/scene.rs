@@ -948,6 +948,9 @@ impl PageLayout {
             let id = self.identity(pen.element);
             return wallpaper.draw(theme, &self.wallpaper, id, shell, self.movers.time.filter(|_| !self.movers.is_calm), pen);
         }
+        if let Some(spaced) = effects.and_then(|effects| effects.spaced.as_ref()) {
+            return spaced.draw(&self.spaces, shell, pen);
+        }
         if let Some(shades) = effects.and_then(|effects| effects.gradient.as_ref()) {
             let gradient = pen.into.gradients.len() as u32;
             let found = self.gradient(shades, shell.frame, &mut pen.into.stops);

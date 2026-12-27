@@ -3,6 +3,7 @@ use super::keyframes::Keyframes;
 use super::motion::{Motions, Shown};
 use super::mask::MaskOperand;
 use super::shimmer::Shimmer;
+use super::space::Spaced;
 use super::theme::{Ink, Theme};
 use super::timing::{self, MotionLimits};
 use super::wallpaper::Wallpaper;
@@ -168,6 +169,7 @@ pub struct Effects {
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
     pub wallpaper: Option<Wallpaper>,
+    pub spaced: Option<Spaced>,
     pub shimmer: Option<super::shimmer::Shimmer>,
     pub corners: Option<Corners>,
     pub blur: f64,
@@ -765,10 +767,8 @@ impl Effects {
                         found.wallpaper = Wallpaper::read(&fields, theme, limits.duration)?;
                         continue;
                     }
-                    let spaced = fields.input("space")?.text().is_some_and(|space| !space.is_empty());
-                    if spaced {
-                        found.missing = key::GRADIENT;
-                    } else {
+                    found.spaced = Spaced::read(&fields)?;
+                    if found.spaced.is_none() {
                         found.gradient = gradient(&fields, theme)?;
                     }
                 }

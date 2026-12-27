@@ -6,4 +6,6 @@ VStack {
     Rectangle().frame(width: 100, height: 50).gradient(colors: nil, type: "wallpaper")
     Rectangle().frame(width: 100, height: 50).backdrop(material: frost, edgeSize: 12, fade: "top", radius: 5, tint: "#ff000080")
     Rectangle().frame(width: 100, height: 50).cornerRadius(5).gradient(colors: ["#202020", "#ffffff40"], type: "shimmer", duration: 1, band: 40)
+    Rectangle().frame(width: 100, height: 50).gradient(space: "card", samples: 3)
+    Rectangle().frame(width: 100, height: 50).gradient(space: "card", sampleAt: 10)
 }

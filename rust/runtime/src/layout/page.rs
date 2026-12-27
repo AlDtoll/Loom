@@ -9,7 +9,7 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{EffectTable, Effects, HostWallpaper, MotionLimits, Movers, Paint, Pose, Theme};
+use crate::display::{EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, MotionLimits, Movers, Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
@@ -131,6 +131,7 @@ pub struct PageLayout {
     pub row_keep: Option<f64>,
     pub theme: Theme,
     pub(crate) wallpaper: (HostWallpaper, i64),
+    pub(crate) spaces: GradientSpaces,
     worn: u64,
     pub(super) passes: u64,
     pub(super) rested: Option<Rest>,
@@ -179,6 +180,7 @@ impl Default for PageLayout {
             row_keep: None,
             theme: Theme::standard(false),
             wallpaper: Default::default(),
+            spaces: Default::default(),
             worn: 0,
             passes: 0,
             rested: None,
@@ -554,6 +556,26 @@ impl PageLayout {
     pub fn set_wallpaper(&mut self, wallpaper: HostWallpaper, phase: i64) {
         if self.wallpaper != (wallpaper.clone(), phase) {
             self.wallpaper = (wallpaper, phase);
+            self.worn += 1;
+        }
+    }
+
+    pub fn set_gradient_space(&mut self, name: &str, space: Option<GradientSpace>) {
+        let known = self.spaces.get(name);
+        if known != space.as_ref() {
+            match space {
+                Some(space) => self.spaces.insert(name.into(), space),
+                None => self.spaces.remove(name),
+            };
+            self.worn += 1;
+        }
+    }
+
+    pub fn move_gradient_space(&mut self, name: &str, offset: f64) {
+        if let Some(space) = self.spaces.get_mut(name)
+            && space.offset != offset
+        {
+            space.offset = offset;
             self.worn += 1;
         }
     }
