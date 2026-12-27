@@ -307,3 +307,36 @@ fn an_exit_stays_with_its_surviving_clip() {
     page.scene_at(Stage::at(2.), size, Grid::default(), &mut scene);
     assert!(scene.exits.samples.is_empty());
 }
+
+#[test]
+fn a_removed_container_does_not_leave_its_badge_in_a_surviving_ancestor() {
+    use loom_runtime::layout::tree::Kind;
+    use loom_runtime::model::{Node, NodeId, TableRange};
+    let bytes = conditional_page();
+    let mut doc = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let tree = &mut doc.tree;
+    let badge = tree.nodes.iter().position(|n| {
+        n.properties.slice(&tree.properties).unwrap().iter().any(|p| p.key == 51)
+    }).unwrap();
+    let child = NodeId(tree.nodes.len() as u32);
+    tree.nodes.push(tree.nodes[badge]);
+    tree.nodes[badge] = Node {
+        kind: Kind::ZStack as u8,
+        locals: 0,
+        properties: TableRange { start: 0, count: 0 },
+        children: TableRange { start: tree.children.len() as u32, count: 1 },
+    };
+    tree.children.push(child);
+    let mut session = Session::open(doc, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let mut scene = Scene::default();
+    let size = Size { width: 100., height: 100. };
+    session.step(&[Event::Handler("show", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    assert_eq!(scene.exits.sources.len(), 1);
+    session.step(&[Event::Handler("hide", &[])]).unwrap();
+    page.show(&mut session, &mut Host, size).unwrap();
+    page.scene_at(Stage::at(1.), size, Grid::default(), &mut scene);
+    assert!(scene.exits.samples.is_empty());
+}

@@ -15,6 +15,7 @@ type Host = Option<(u32, u64)>;
 pub struct Source {
     pub scope: usize,
     host: Host,
+    parent: Host,
     pub fades: Vec<(Range<usize>, ExitOpacity)>,
     pub id: u64,
     pub start: usize,
@@ -38,7 +39,7 @@ pub struct Sample {
 pub struct ExitGroups {
     pub sources: Vec<Source>,
     pub samples: Vec<Sample>,
-    active: Vec<HostedExit<(u32, Frame, bool, Host)>>,
+    active: Vec<HostedExit<(u32, Frame, bool, Host, Host)>>,
     screen: Option<(InstanceId, Size, Grid)>,
     time: f64,
 }
@@ -131,6 +132,7 @@ impl ExitGroups {
                 source.frame,
                 source.departure.sinks,
                 source.host,
+                source.parent,
             );
             if let Some(exit) = HostedExit::start(source.departure, data, now) {
                 self.active.push(exit);
@@ -139,8 +141,9 @@ impl ExitGroups {
         self.active.retain_mut(|exit| {
             let id = exit.id();
             let mut gone = true;
-            exit.sample(now, |&(element, frame, sinks, host), pose| {
+            exit.sample(now, |&(element, frame, sinks, host, owner), pose| {
                 gone = !page.present(element, id)
+                    && owner.is_none_or(|(parent, key)| page.present(parent, key))
                     && host.is_none_or(|(parent, key)| page.present(parent, key));
                 if gone && pose.opacity > 0. && pose.scale > 0. {
                     self.samples.push(Sample {
@@ -215,6 +218,7 @@ impl ExitGroups {
                     self.sources.push(Source {
                         scope: first,
                         host,
+                        parent: page.layout.tree.host(element).map(|e| (e, page.identity(e).0)),
                         fades: fade.into_iter().collect(),
                         id: departure.element.0,
                         start,
