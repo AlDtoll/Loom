@@ -251,6 +251,7 @@ impl ScenePictures {
         self.images.clear();
         if self.session != Some(snapshot.session_id) {
             self.retained.clear();
+            self.fills = Default::default();
             self.session = Some(snapshot.session_id);
         }
         if let Some(scene) = snapshot.display.drawing() {
@@ -277,8 +278,10 @@ impl ScenePictures {
                         .glyph_atlas
                         .as_ref()
                         .and_then(|spec| self.atlas(spec, scale));
+                    let element = snapshot.session.instances().get(cmd.instance as usize).map(|v| v.identity);
                     if let Some(image) = self.fills.render_with_atlas(
                         snapshot.session,
+                        element,
                         program,
                         size,
                         magnitude,

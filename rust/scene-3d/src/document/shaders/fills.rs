@@ -1,6 +1,7 @@
 use super::{Kind, Machine, Programs};
 use loom_runtime::{
     display::{SceneShader, ShaderInstance, ShaderTexture, TextureWrap},
+    identity::InstanceId,
     session::Session,
 };
 use loom_shader_program::{
@@ -409,14 +410,23 @@ fn sample_texture(tex: &ShaderTexture, uv: [f32; 2]) -> [f32; 4] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * below)
 }
 
+struct Kept {
+    shader: SceneShader,
+    size: [f64; 2],
+    image: FillImage,
+    shown: bool,
+}
+
 #[derive(Default)]
 pub struct DocumentFills {
     programs: Programs,
+    kept: HashMap<InstanceId, Kept>,
     remaining: usize,
     spent: f64,
     recorded: f64,
 }
 
+#[derive(Clone)]
 pub struct FillImage {
     pub width: usize,
     pub height: usize,
@@ -525,6 +535,7 @@ impl DocumentFills {
     pub fn begin(&mut self, session: &Session<'_>) {
         self.programs
             .begin(session.values(), session.document().meta);
+        self.kept.retain(|_, kept| std::mem::take(&mut kept.shown));
         self.spent = 0.;
         self.recorded = 0.;
         self.remaining = 4 * 1024 * 1024;
@@ -537,12 +548,13 @@ impl DocumentFills {
         size: [f64; 2],
         scale: f64,
     ) -> Option<FillImage> {
-        self.render_with_atlas(session, shader, size, scale, None)
+        self.render_with_atlas(session, None, shader, size, scale, None)
     }
 
     pub fn render_with_atlas(
         &mut self,
         session: &Session<'_>,
+        element: Option<InstanceId>,
         shader: &SceneShader,
         size: [f64; 2],
         scale: f64,
@@ -555,8 +567,32 @@ impl DocumentFills {
             .programs
             .lookup(session.values(), &shader.name, Kind::Fill)?;
         let cost = Coster::cost(&program);
-        let machine = Machine::<16>::with_slopes(&program).ok()?;
-        self.draw(machine, cost, shader, size, scale)
+        self.keep(element, cost, shader, size, scale, || Machine::with_slopes(&program).ok())
+    }
+
+    fn keep(
+        &mut self,
+        element: Option<InstanceId>,
+        cost: u64,
+        shader: &SceneShader,
+        size: [f64; 2],
+        scale: f64,
+        machine: impl FnOnce() -> Option<Machine<16>>,
+    ) -> Option<FillImage> {
+        let sides = self.sides(cost, shader, size, scale)?;
+        if let Some(kept) = element.and_then(|element| self.kept.get_mut(&element))
+            && kept.size == size
+            && [kept.image.width, kept.image.height] == sides
+            && kept.shader == *shader
+        {
+            kept.shown = true;
+            return Some(kept.image.clone());
+        }
+        let image = self.draw(machine()?, cost, shader, size, scale)?;
+        if let Some(element) = element {
+            self.kept.insert(element, Kept { shader: shader.clone(), size, image: image.clone(), shown: true });
+        }
+        Some(image)
     }
 
     fn render_instances(
@@ -715,6 +751,15 @@ impl DocumentFills {
             pixels: pixels.into(),
         })
     }
+    fn sides(&self, cost: u64, shader: &SceneShader, size: [f64; 2], scale: f64) -> Option<[usize; 2]> {
+        let work = if shader.moving {
+            (2e6 - self.spent).max(2e6 / 32.)
+        } else {
+            2e7
+        };
+        dimensions(size, scale, f64::from(cost as f32 / 16.), work)
+    }
+
     fn draw(
         &mut self,
         mut machine: Machine<16>,
@@ -723,15 +768,9 @@ impl DocumentFills {
         size: [f64; 2],
         scale: f64,
     ) -> Option<FillImage> {
-        let cost = f64::from(raw_cost as f32 / 16.);
-        let work = if shader.moving {
-            (2e6 - self.spent).max(2e6 / 32.)
-        } else {
-            2e7
-        };
-        let [width, height] = dimensions(size, scale, cost, work)?;
+        let [width, height] = self.sides(raw_cost, shader, size, scale)?;
         if shader.moving {
-            self.spent += cost * (width * height) as f64;
+            self.spent += f64::from(raw_cost as f32 / 16.) * (width * height) as f64;
         }
         self.remaining = self.remaining.checked_sub(width * height)?;
         let size = size.map(|x| x as f32);
@@ -832,6 +871,45 @@ mod tests {
         assert_eq!(image.pixels.len(), 17 * 4);
         assert_eq!(&image.pixels[..4], &[128, 64, 191, 191]);
         assert_eq!(&image.pixels[64..], &[191, 64, 191, 191]);
+    }
+    #[test]
+    fn an_unchanged_moving_fill_leaves_the_work_of_the_frame_to_the_next_one() {
+        use loom_shader_program::{Function, Program, Stmt, Type};
+        let program = Program {
+            kind: Kind::Fill,
+            globals: vec![],
+            global_values: vec![],
+            functions: vec![Function {
+                parameters: 0,
+                locals: vec![],
+                returns: Type::FLOAT4,
+                body: vec![Stmt::Result(Some(Expr::Construct(Type::FLOAT4, vec![Expr::Float(1.)])))],
+            }],
+        };
+        let shader = |seconds| SceneShader {
+            name: "test".into(),
+            arguments: Default::default(),
+            seconds,
+            moving: true,
+            blurs: Vec::new(),
+            starts: Vec::new(),
+            columns: 0,
+            textures: [None, None],
+            instances: None,
+            glyph_atlas: None,
+        };
+        let mut fills = DocumentFills::default();
+        let mut frame = |times: [f32; 2]| {
+            fills.kept.retain(|_, kept| std::mem::take(&mut kept.shown));
+            (fills.spent, fills.remaining) = (0., 4 * 1024 * 1024);
+            [0, 1].map(|at| {
+                let machine = || Machine::with_slopes(&program).ok();
+                fills.keep(Some(InstanceId(at as u64)), 16 * 1000, &shader(times[at]), [100., 100.], 1., machine).unwrap().width
+            })
+        };
+        assert_eq!(frame([0., 0.]), [45, 8]);
+        assert_eq!(frame([0., 0.]), [45, 45]);
+        assert_eq!(frame([1., 0.]), [45, 8]);
     }
     #[test]
     fn a_fill_reads_the_slopes_between_neighbour_pixels() {
