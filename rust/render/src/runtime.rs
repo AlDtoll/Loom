@@ -21,6 +21,11 @@ pub struct HostedPage<'a> {
 
 pub trait Bindings {
     fn scene_picture(&self, _instance: u32) -> Option<u32> { None }
+
+    fn hosted_pictures(&self) -> &[(u32, Picture)] {
+        &[]
+    }
+
     fn hosted_pages(&self) -> &[HostedPage<'_>] {
         &[]
     }
@@ -144,6 +149,16 @@ pub struct RuntimeFrame<'a> {
 }
 
 impl<'a> RuntimeFrame<'a> {
+    pub fn has_hosted_content(&self, instance: u32) -> bool {
+        self.hosted(instance).is_some() || self.hosted_picture(instance).is_some()
+    }
+
+    pub fn hosted_picture(&self, instance: u32) -> Option<Picture> {
+        let pictures = self.resources.hosted_pictures();
+        let index = pictures.binary_search_by_key(&instance, |p| p.0).ok()?;
+        Some(pictures[index].1)
+    }
+
     pub fn hosted(&self, instance: u32) -> Option<RuntimeFrame<'a>> {
         let hosts = self.resources.hosted_pages();
         hosts
@@ -220,6 +235,13 @@ impl Input<'_> {
         {
             return Err(Error::Index);
         }
+        let pictures = frame.resources.hosted_pictures();
+        if pictures.len() > MAX_COMMANDS
+            || pictures.windows(2).any(|p| p[0].0 >= p[1].0)
+            || pictures.iter().any(|(_, p)| !p.valid())
+        {
+            return Err(Error::Resource);
+        }
         let hosts = frame.resources.hosted_pages();
         if hosts.len() > MAX_COMMANDS || hosts.windows(2).any(|p| p[0].instance >= p[1].instance) {
             return Err(Error::Index);
@@ -228,7 +250,11 @@ impl Input<'_> {
             .layers
             .first()
             .filter(|_| {
-                hosts.is_empty() && display.flight_groups().is_empty() && display.ops.len() >= 32 && matches!(self, Self::Runtime(_))
+                pictures.is_empty()
+                    && hosts.is_empty()
+                    && display.flight_groups().is_empty()
+                    && display.ops.len() >= 32
+                    && matches!(self, Self::Runtime(_))
             })
             .map(|l| l.clip);
         let layout = frame.resources.layout();

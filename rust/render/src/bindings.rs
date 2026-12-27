@@ -31,6 +31,7 @@ pub struct Prepared<'a> {
     pub vector_trust: Option<crate::list::Trust>,
     pub image_rows: Option<(&'a crate::page_images::PageImages, crate::list::Revision)>,
     pub text_rows: Option<(&'a crate::page_text::PageText, crate::list::Revision)>,
+    pub hosted_pictures: &'a [(u32, Picture)],
     pub hosted: &'a [crate::runtime::HostedPage<'a>],
     pub layout: Option<&'a PageLayout>,
     pub page: Option<crate::page_paint::PagePaint<'a>>,
@@ -54,6 +55,11 @@ impl Bindings for Prepared<'_> {
     fn scene_picture(&self, instance: u32) -> Option<u32> {
         self.scene_pictures.iter().find(|p|p.0 == instance).map(|p|p.1)
     }
+
+    fn hosted_pictures(&self) -> &[(u32, Picture)] {
+        self.hosted_pictures
+    }
+
     fn hosted_pages(&self) -> &[crate::runtime::HostedPage<'_>] {
         self.hosted
     }

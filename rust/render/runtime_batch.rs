@@ -87,7 +87,7 @@ fn plain_layers(
                 let i = range.start as usize + cursor;
                 let ops = display.ops(i);
                 let alpha = layer.opacity.clamp(0., 1.) * parent_alpha;
-                if alpha > 0. && frame.hosted(layer.instance).is_some() {
+                if alpha > 0. && frame.has_hosted_content(layer.instance) {
                     break;
                 }
                 if !ops.is_empty() && alpha > 0. {
@@ -156,7 +156,7 @@ fn plain_layers(
             Ok(())
         };
         let group = alpha < 1.
-            && (ops.len() > 1 || frame.hosted(layer.instance).is_some())
+            && (ops.len() > 1 || frame.has_hosted_content(layer.instance))
             && layer::loom_fade_begin();
         if group {
             render(1.)?;
@@ -282,6 +282,17 @@ fn draw(
             }
             Op::Fill { .. } | Op::Stroke { .. } => unreachable!(),
         }
+    }
+    if input.hosted(layer.instance).is_none()
+        && let Some(mut picture) = input.hosted_picture(layer.instance)
+    {
+        if let Some(transform) = exact {
+            if !transform.straight() {
+                return Err(Error::Effect);
+            }
+            picture = picture.transformed(transform);
+        }
+        batch.picture(picture, opacity)?;
     }
     if let Some(page) = input.hosted(layer.instance) {
         if batch.hosted_depth >= super::MAX_GROUP_DEPTH {
