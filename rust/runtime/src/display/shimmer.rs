@@ -24,7 +24,7 @@ pub struct Shimmer {
 }
 
 enum Moment {
-    Moving(f64),
+    Moving { way: f64, until_next: f64 },
     Resting(f64),
 }
 
@@ -82,7 +82,10 @@ impl Shimmer {
             return Moment::Resting(period - local);
         }
         let travel = self.area.unwrap_or(size)[usize::from(self.vertical)] + self.band;
-        Moment::Moving(travel * TimingCurve::new(Preset::EaseOut.control_points()).value(local / self.duration))
+        Moment::Moving {
+            way: travel * TimingCurve::new(Preset::EaseOut.control_points()).value(local / self.duration),
+            until_next: (period - local).max(FRAME),
+        }
     }
 
     pub(super) fn draw(&self, theme: &Theme, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {
@@ -101,6 +104,25 @@ impl Shimmer {
         }
     }
 
+    fn reaches_band(&self, size: [f64; 2]) -> bool {
+        if !(size[0] > 0.0 && size[1] > 0.0) {
+            return false;
+        }
+        let area = self.area.unwrap_or(size);
+        let [ox, oy] = self.origin.map(|at| -at);
+        if self.vertical {
+            ox + area[0] > 0.0
+                && ox < size[0]
+                && oy + area[1] + self.band > 0.0
+                && oy - self.band < size[1]
+        } else {
+            oy + area[1] > 0.0
+                && oy < size[1]
+                && ox + area[0] + self.band > 0.0
+                && ox - self.band < size[0]
+        }
+    }
+
     fn band(&self, theme: &Theme, shell: Shell, time: Option<f64>, pen: &mut Pen<'_>) {
         let shell = if self.outside.is_some() { Shell { radii: [0.0; 4], ..shell } } else { shell };
         let [base, shine, fill] = [self.base, self.shine, self.fill].map(|ink| theme.color(ink, "clear"));
@@ -109,12 +131,15 @@ impl Shimmer {
         }
         let bounds = shell.frame;
         let size = [bounds.width, bounds.height];
+        let visible_sweep = shine[3] > 0.0 || (fill[3] > 0.0 && (fill != base || base[3] < 1.0));
+        if !visible_sweep || !self.reaches_band(size) {
+            return;
+        }
         let Some(moment) = time.map(|time| self.moment(size, time)) else { return };
-        let way = match moment {
+        let (way, until_next) = match moment {
             Moment::Resting(seconds) => return pen.again(seconds),
-            Moment::Moving(way) => way,
+            Moment::Moving { way, until_next } => (way, until_next),
         };
-        pen.again(FRAME);
         let area = self.area.unwrap_or(size);
         let [mut x, mut y] = self.origin.map(|at| -at);
         let (width, height) = if self.vertical {
@@ -125,8 +150,11 @@ impl Shimmer {
             (self.band, area[1])
         };
         if !(x + width > 0.0 && x < size[0] && y + height > 0.0 && y < size[1]) {
+            let passed = if self.vertical { y >= size[1] } else { x >= size[0] };
+            pen.again(if passed { until_next } else { FRAME });
             return;
         }
+        pen.again(FRAME);
         let lit = if self.vertical { [x, 0.0, x + width, size[1]] } else { [0.0, y, size[0], y + height] };
         let above = pen.level();
         if lit[0] > 0.0 || lit[1] > 0.0 || lit[2] < size[0] || lit[3] < size[1] {
@@ -186,4 +214,92 @@ fn surround_leaves_the_rounded_interior_open_and_uses_local_coordinates() {
     assert!(data.starts_with("M 0 0L 72 0L 72 40L 0 40L 0 0ZM 8 0L 72 0"));
     assert_eq!(data.matches('C').count(), 2);
     assert_eq!(data.matches('Z').count(), 2);
+}
+
+#[test]
+fn unreachable_or_transparent_shimmer_band_requests_no_frames() {
+    use super::scene::Scene;
+
+    let mut theme = Theme::standard(false);
+    let base = theme.ink("grayIcon", false);
+    let shine = theme.ink("white", false);
+    let clear_ink = theme.ink("clear", true);
+    let shell = Shell {
+        frame: Frame { x: 10., y: -79., width: 50., height: 50. },
+        radii: [0.; 4],
+        smooth: false,
+    };
+    let off_cross = Shimmer {
+        base,
+        shine,
+        fill: base,
+        outside: None,
+        area: Some([1.0, 1.0]),
+        origin: [10.0, -79.0],
+        band: 320.0,
+        duration: 1.5,
+        is_static: false,
+        vertical: false,
+    };
+    let mut scene = Scene::default();
+    let mut pen = scene.pen(0, 0);
+    off_cross.draw(&theme, shell, Some(1.2), &mut pen);
+    assert_eq!(scene.wake, None);
+
+    let off_sweep = Shimmer {
+        origin: [500.0, 0.0],
+        area: Some([100.0, 50.0]),
+        band: 40.0,
+        ..off_cross
+    };
+    let mut scene = Scene::default();
+    let mut pen = scene.pen(0, 0);
+    off_sweep.draw(&theme, shell, Some(1.2), &mut pen);
+    assert_eq!(scene.wake, None);
+
+    let off_sweep_right = Shimmer {
+        origin: [-200.0, 0.0],
+        area: Some([100.0, 50.0]),
+        band: 40.0,
+        ..off_cross
+    };
+    let mut scene = Scene::default();
+    let mut pen = scene.pen(0, 0);
+    off_sweep_right.draw(&theme, shell, Some(1.2), &mut pen);
+    assert_eq!(scene.wake, None);
+
+    let clear_shine = Shimmer {
+        base: clear_ink,
+        shine: clear_ink,
+        fill: clear_ink,
+        area: None,
+        origin: [0.0, 0.0],
+        ..off_cross
+    };
+    let mut scene = Scene::default();
+    let mut pen = scene.pen(0, 0);
+    clear_shine.draw(&theme, shell, Some(1.2), &mut pen);
+    assert_eq!(scene.wake, None);
+
+    let visible = Shimmer {
+        area: Some([100.0, 50.0]),
+        origin: [0.0, 0.0],
+        ..off_cross
+    };
+    let mut scene = Scene::default();
+    let mut pen = scene.pen(0, 0);
+    visible.draw(&theme, shell, Some(1.2), &mut pen);
+    assert_eq!(scene.wake, Some(FRAME));
+
+    let wide = Shimmer {
+        area: Some([660.0, 80.0]),
+        origin: [10.0, 0.0],
+        band: 180.0,
+        duration: 2.0,
+        ..off_cross
+    };
+    let mut scene = Scene::default();
+    let mut pen = scene.pen(0, 0);
+    wide.draw(&theme, shell, Some(2.0), &mut pen);
+    assert!(scene.wake.is_some_and(|w| (w - 1.0).abs() < 1e-6));
 }

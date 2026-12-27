@@ -5,12 +5,12 @@ use crate::admission::WorldDef;
 use crate::body_steps::{BodyStage, Speeds};
 use crate::contact_coloring::{ContactColoring, OVERFLOW};
 use crate::crew::{Shift, Work};
-use crate::lanes::LANES;
+use crate::lanes::{F4, LANES};
 use crate::math::{PI, V2};
 use crate::physics_buffer::PhysicsBuffer;
 use crate::polygons::Polygons;
-use crate::shared_state::SharedState;
-use crate::solver::{Kernels, Part, Restitution, Solve, Stage};
+use crate::shared_state::{LocalState, SharedState};
+use crate::solver::{Kernels, Part, Restitution, Solve, Stage, run_local};
 use crate::step::End;
 use crate::touches::Contacts;
 use crate::types::{BodySim, Shape};
@@ -64,6 +64,7 @@ pub(crate) struct Solving {
     colors: [Range<usize>; OVERFLOW + 1],
     parts: Vec<Mutex<Part>>,
     used: usize,
+    local: Vec<LocalState>,
 }
 
 impl Solving {
@@ -125,6 +126,110 @@ impl Solving {
     pub fn store(&mut self, contacts: &mut Contacts) {
         for part in &mut self.parts[..self.used] {
             part.get_mut().unwrap_or_else(PoisonError::into_inner).store(contacts, self.coloring.slots());
+        }
+    }
+
+    pub fn solve_alone(&mut self, substeps: i32) {
+        let count = self.states.len();
+        if self.local.len() < count {
+            self.local.resize(count, LocalState::default());
+        }
+        let local = &mut self.local[..count];
+        for (dst, src) in local.iter_mut().zip(&self.states) {
+            let [vx, vy, w] = src.velocity_row();
+            dst.motion = F4([vx, vy, w, 0.0]);
+            dst.place = F4([0.0, 0.0, 1.0, 0.0]);
+        }
+        let groups = self.awake.len().div_ceil(BODIES);
+        let Settings { def, h, ref push, ref relax, ref restitution, .. } = self.settings;
+        for g in 0..groups {
+            let awake = &self.awake.as_slice()[g * BODIES..];
+            let awake = &awake[..awake.len().min(BODIES)];
+            let speeds = &mut self.groups[g].get_mut().unwrap_or_else(PoisonError::into_inner).speeds;
+            speeds.clear();
+            speeds.resize(awake.len().div_ceil(LANES), Speeds::default());
+            for (bodies, speeds) in awake.chunks(LANES).zip(speeds) {
+                for (lane, &i) in bodies.iter().enumerate() {
+                    speeds.set(lane, &self.sims[i as usize], def.gravity, h);
+                }
+            }
+        }
+        let slots = self.coloring.slots();
+        let mut active_colors = [0usize; OVERFLOW + 1];
+        let mut color_count = 0;
+        for c in [OVERFLOW].into_iter().chain(0..OVERFLOW) {
+            if !self.colors[c].is_empty() {
+                active_colors[color_count] = c;
+                color_count += 1;
+            }
+        }
+        let active_colors = &active_colors[..color_count];
+        for &color in active_colors {
+            for part in &mut self.parts[self.colors[color].clone()] {
+                part.get_mut()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .prepare(&self.states, &self.sims, &self.contacts, slots);
+            }
+        }
+        let (most_linear, most_angular) = (def.max_linear_speed, 0.25 * PI * (1.0 / h));
+        for _ in 0..substeps {
+            for g in 0..groups {
+                let awake = &self.awake.as_slice()[g * BODIES..];
+                let awake = &awake[..awake.len().min(BODIES)];
+                let speeds = &self.groups[g].get_mut().unwrap_or_else(PoisonError::into_inner).speeds;
+                crate::body_steps::run_local(
+                    BodyStage::Velocities { most_linear, most_angular },
+                    awake,
+                    speeds,
+                    &self.states,
+                    local,
+                );
+            }
+            for &color in active_colors {
+                for part in &mut self.parts[self.colors[color].clone()] {
+                    run_local(Stage::WarmStart, part.get_mut().unwrap_or_else(PoisonError::into_inner), local);
+                }
+            }
+            for &color in active_colors {
+                for part in &mut self.parts[self.colors[color].clone()] {
+                    run_local(Stage::Solve(push), part.get_mut().unwrap_or_else(PoisonError::into_inner), local);
+                }
+            }
+            for g in 0..groups {
+                let awake = &self.awake.as_slice()[g * BODIES..];
+                let awake = &awake[..awake.len().min(BODIES)];
+                let speeds = &self.groups[g].get_mut().unwrap_or_else(PoisonError::into_inner).speeds;
+                crate::body_steps::run_local(BodyStage::Places { h }, awake, speeds, &self.states, local);
+            }
+            for &color in active_colors {
+                for part in &mut self.parts[self.colors[color].clone()] {
+                    run_local(Stage::Solve(relax), part.get_mut().unwrap_or_else(PoisonError::into_inner), local);
+                }
+            }
+        }
+        for &color in active_colors {
+            for part in &mut self.parts[self.colors[color].clone()] {
+                run_local(Stage::Restitution(restitution), part.get_mut().unwrap_or_else(PoisonError::into_inner), local);
+            }
+        }
+        for &i in self.awake.as_slice() {
+            let s = local[i as usize];
+            let dst = &self.states[i as usize];
+            dst.set_velocity_row(s.motion.0[0], s.motion.0[1], s.motion.0[2]);
+            dst.set_place_row(s.place);
+        }
+        for g in 0..groups {
+            let awake = &self.awake.as_slice()[g * BODIES..];
+            let awake = &awake[..awake.len().min(BODIES)];
+            let bodies = Bodies {
+                states: &self.states,
+                sims: &self.sims,
+                shapes: &self.shapes,
+                polygons: &self.polygons,
+            };
+            let ends = &mut self.groups[g].get_mut().unwrap_or_else(PoisonError::into_inner).ends;
+            ends.clear();
+            ends.extend(awake.iter().map(|&i| bodies.end(i as usize, &self.settings)));
         }
     }
 
