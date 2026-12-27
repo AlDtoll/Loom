@@ -517,11 +517,31 @@ impl Painter<'_> {
         range: std::ops::Range<usize>,
         canvas: Canvas,
     ) -> Result<(), Error> {
+        if batch.hosted_depth > 0 || self.scene.swap_parts().is_empty() {
+            return self.walk_steps(batch, range, canvas);
+        }
+        batch.marks.depth += 1;
+        let end = range.end;
+        let result = self.walk_steps(batch, range, canvas);
+        batch.marks.note(end);
+        batch.marks.depth -= 1;
+        result
+    }
+
+    fn walk_steps(
+        &mut self,
+        batch: &mut Batch<'_>,
+        range: std::ops::Range<usize>,
+        canvas: Canvas,
+    ) -> Result<(), Error> {
         let mut at = range.start;
         let range_end = range.end;
         while at < range.end {
             batch.spend(1)?;
             let scene = self.scene;
+            if batch.marks.depth > 0 {
+                batch.marks.note(at);
+            }
             let command = scene.commands.get(at).ok_or(Error::Index)?;
             if batch.hosted_depth == 0 && !self.departing.is_empty() {
                 for (drawn, &(before, picture)) in self
@@ -635,6 +655,7 @@ impl Painter<'_> {
         let result = super::swap_groups::draw(
             batch,
             swap,
+            self.scene.swap_parts_of(index),
             [place.tx, place.ty],
             swap.snapshot.map(|(frame, _)| canvas.t.bounds(frame)).unwrap_or_default(),
             turn,
@@ -1041,12 +1062,6 @@ impl Painter<'_> {
         self.layout.is_some_and(|layout| loom_render::clip::is_fractional(layout, element))
     }
 
-    fn fractional(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
-        even(canvas.t) && self.layout.is_some_and(|layout| {
-            loom_render::clip::fractional_layer(layout, element, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)))
-        })
-    }
-
     fn between(&self, element: u32, frame: Frame, canvas: Canvas) -> bool {
         even(canvas.t) && self.layout.is_some_and(|layout| {
             let scale = stage(|s| f64::from(s.scale));
@@ -1091,7 +1106,7 @@ impl Painter<'_> {
                     canvas
                 };
                 let mixes = canvas.mixing || self.layout.is_some_and(|layout| layout.contains_blend(command.element));
-                if !mixes && self.fractional(command.element, frame, canvas)
+                if !mixes && self.between(command.element, frame, canvas)
                     && !self.layout.is_some_and(|layout| matches!(layout.layout.tree.n(command.element).kind, Kind::Scroll | Kind::HScroll))
                 {
                     let mut draw = |batch: &mut Batch<'_>, inner: Canvas| self.walk(batch, body.clone(), inner);
@@ -1131,6 +1146,14 @@ impl Painter<'_> {
             }
             Effect::Replicate { copies, frame } => {
                 self.repeated(batch, body, canvas, copies, frame)?;
+            }
+            Effect::Replica { transform, opacity } => {
+                let inner = Canvas {
+                    t: placed(transform).then(canvas.t),
+                    alpha: canvas.alpha * opacity,
+                    ..canvas
+                };
+                self.walk(batch, body, inner)?;
             }
             Effect::Mask {
                 kind,

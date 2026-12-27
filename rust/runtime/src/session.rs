@@ -22,6 +22,8 @@ mod settle;
 use crate::identity::{Identities, InstanceId};
 use std::collections::HashMap;
 use std::ops::Range;
+mod packed;
+pub(crate) use packed::{Amounts, same_bytes};
 pub mod packet;
 mod pending;
 mod restricted;
@@ -46,6 +48,7 @@ pub enum Input<'a> {
     Text(&'a str),
     List(&'a [Input<'a>]),
     Record(&'a [(&'a str, Input<'a>)]),
+    Rows(&'a packed::Rows<'a>),
 }
 
 impl Input<'_> {
@@ -89,13 +92,25 @@ impl Input<'_> {
                 if items.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
                 }
+                let mut plain = items.iter();
+                if let Some(list) = arena.import_plain(items.len(), || match *plain.next()? {
+                    Input::Null => Some(Value::Null),
+                    Input::Bool(value) => Some(Value::Bool(value)),
+                    Input::Int(value) => Some(Value::Int(value)),
+                    Input::Double(value) => Some(Value::Double(value)),
+                    _ => None,
+                })? {
+                    *left = left.checked_sub(16 * items.len()).ok_or(limit)?;
+                    return Ok(list);
+                }
                 if items.len() >= 256 && matches!(items[0], Input::Record(_)) {
-                    arena.reserve_rows(items, *left, depth)?;
+                    arena.reserve_rows(items);
                 }
                 arena.import_items(None, items.len(), |a, i| {
                     items[i].import(constants, a, left, depth + 1)
                 })?
             }
+            Self::Rows(rows) => rows.import(constants, arena, left, depth)?,
             Self::Record(fields) => {
                 if fields.len() > crate::values::COLLECTION_LIMIT {
                     return Err(limit);
@@ -160,7 +175,9 @@ impl Input<'_> {
                 if let Some(shape) =
                     arena.shared_shape(constants, fields.iter().map(|&(name, _)| Ok(name)))?
                 {
-                    return arena.import_items(Some(shape), fields.len(), field);
+                    let made = arena.import_items(Some(shape), fields.len(), field)?;
+                    arena.learn_kept(shape, fields.iter().map(|&(name, _)| name));
+                    return Ok(made);
                 }
                 let from = arena.pending.len();
                 for i in 0..fields.len() {
