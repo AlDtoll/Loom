@@ -432,7 +432,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         }
         case 22: {
-            CGImageRef image = bgraImage([NSData dataWithBytes:bytes length:length],(size_t)s->args[0],(size_t)s->args[1]);
+            if (!(s->args[0] >= 1 && s->args[0] <= UINT32_MAX && s->args[1] >= 1 && s->args[1] <= UINT32_MAX)) return false;
+            size_t width = (size_t)s->args[0], height = (size_t)s->args[1];
+            if (width != s->args[0] || height != s->args[1] || width > SIZE_MAX / 4 / height || length != width * height * 4) return false;
+            CGImageRef image = bgraImage([NSData dataWithBytes:bytes length:length],width,height);
             if (!image) return false;
             CALayer *picture = layer.sublayers.firstObject ?: CALayer.layer;
             picture.frame = CGRectMake(s->args[2],s->args[3],s->args[4],s->args[5]);
