@@ -102,7 +102,6 @@ pub fn loom_panel_end(id: u32, resolution: f32) -> LoomPanel {
     })
 }
 
-#[cfg(feature = "runtime-render")]
 pub(in crate::desktop::stage) fn finish_texture(resolution: f32) -> Option<(usize, usize, Vec<u8>)> {
     let result = loom_panel_end(0, resolution);
     let panel = stage(|s| s.layers.panels.0.remove(&0))?;
