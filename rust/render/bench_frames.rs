@@ -5,7 +5,7 @@ pub(super) fn sticker(name: &str, seconds: f64) -> Option<(u32, u32, Vec<u8>)> {
     }
     let number = number.parse::<u32>().ok()?;
     let set = number % 12;
-    let frame = (number % 60 + (seconds.fract() * 60.) as u32) % 60;
+    let frame = (number % 60 + ((seconds * 60.) % 60.) as u32) % 60;
     Some((152, 152, bitmap(set, frame)))
 }
 
@@ -41,4 +41,28 @@ fn bitmap(set: u32, frame: u32) -> Vec<u8> {
     part(-23., 13., 14., 18., [0.1; 3]);
     part(23., 13., 14., 18., [0.1; 3]);
     rgba
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_sticker_clock_and_palette() {
+        for (name, time, opaque, center) in [
+            ("sticker:0", 0., 9480, [242, 72, 72, 255]),
+            ("emoji:0", 1. / 60., 9481, [242, 72, 72, 255]),
+            ("sticker:0", 1.4, 9471, [242, 72, 72, 255]),
+            ("emoji:59", 0., 9481, [242, 72, 157, 255]),
+        ] {
+            let (width, height, bytes) = sticker(name, time).unwrap();
+            assert_eq!((width, height), (152, 152));
+            assert_eq!(bytes.chunks_exact(4).filter(|p| p[3] == 255).count(), opaque);
+            let offset = (76 * 152 + 76) * 4;
+            assert_eq!(bytes[offset..offset + 4], center);
+        }
+        assert!(sticker("emoji:-1", 0.).is_none());
+        assert!(sticker("photo:1", 0.).is_none());
+        assert!(sticker("sticker:1:x", 0.).is_none());
+    }
 }

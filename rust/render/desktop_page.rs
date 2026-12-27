@@ -97,6 +97,7 @@ impl NativePage {
     ) -> Result<(), String> {
         use loom_render::{geometry::Affine, placement::Placement, runtime::Size};
         slots.clear();
+        pictures.begin_slots();
         let paint = PagePaint::new(snapshot.session);
         let scale = snapshot.layout.layout.scale;
         for layer in snapshot.display.layers.iter().filter(|l| l.opacity > 0.) {
@@ -119,6 +120,8 @@ impl NativePage {
             } else {
                 &slot.mode
             };
+            let style = snapshot.layout.paint(layer.element);
+            let current = packed(snapshot.layout.theme.color(style.foreground, "text"), 1.);
             let image = super::media::named_pictures::slot_picture(
                 &slot.source,
                 mode,
@@ -126,6 +129,7 @@ impl NativePage {
                 frame.height,
                 scale,
                 snapshot.seconds,
+                current,
             );
             if image.id == 0 {
                 missing(&slot.source)?;
@@ -138,13 +142,12 @@ impl NativePage {
             let mut shape = paint
                 .corners(snapshot.layout, layer)
                 .map_err(|e| format!("hosted corners: {e:?}"))?;
-            let style = snapshot.layout.paint(layer.element);
+            let tinted = slot.source.split(':').skip(2).any(|flag| flag == "tint");
             let tint = style.tint.shown()
-                .or_else(|| {
-                    slot.source.split(':').skip(2).any(|flag| flag == "tint")
-                        .then(|| style.foreground.shown()).flatten()
-                })
-                .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.));
+                .or_else(|| style.foreground.shown().filter(|_| tinted))
+                .map(|ink| packed(snapshot.layout.theme.rgba(ink), 1.))
+                .or_else(|| image.template.then_some(current))
+                .or_else(|| image.has_tint.then_some(image.fallback_tint));
             placement
                 .parts(
                     Size {

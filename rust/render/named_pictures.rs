@@ -52,8 +52,9 @@ pub fn slot_picture(
     height: f64,
     scale: f64,
     seconds: f64,
+    current: u32,
 ) -> HostPicture {
-    if let Some(resolve) = MEDIA.get()
+    if let Some(resolve) = MEDIA.get().or_else(|| RESOLVE.get())
         && let (Ok(n), Ok(m)) = (
             char_p::Box::try_from(name.to_owned()),
             char_p::Box::try_from(mode.to_owned()),
@@ -65,7 +66,7 @@ pub fn slot_picture(
             width,
             height,
             scale,
-            0,
+            current,
         );
     }
     #[cfg(feature = "capture")]
@@ -83,6 +84,7 @@ pub struct NamedPictures {
     catalog: std::collections::HashMap<(bool, String), HostPicture>,
     symbols: Vec<u32>,
     owned: Vec<still::DerivedImage>,
+    slot_images: Vec<still::DerivedImage>,
     samples: Samples,
     reported: HashSet<String>,
     pub missing: std::collections::BTreeSet<String>,
@@ -90,9 +92,15 @@ pub struct NamedPictures {
 }
 
 impl NamedPictures {
+    pub fn begin_slots(&mut self) {
+        for image in self.slot_images.drain(..) {
+            still::loom_image_close_derived(image);
+        }
+    }
+
     pub fn retain_host_image(&mut self, image: HostPicture) {
         if image.ticket != 0 {
-            self.owned.push(still::DerivedImage {
+            self.slot_images.push(still::DerivedImage {
                 id: image.id,
                 ticket: image.ticket,
             });
@@ -104,6 +112,7 @@ impl NamedPictures {
             .try_with(|s| s.borrow().generation == self.session)
             .unwrap_or(false)
         {
+            self.begin_slots();
             for id in self.symbols.drain(..) {
                 symbol::loom_image_symbol_close(id);
             }
@@ -113,6 +122,7 @@ impl NamedPictures {
         } else {
             self.symbols.clear();
             self.owned.clear();
+            self.slot_images.clear();
         }
     }
 
