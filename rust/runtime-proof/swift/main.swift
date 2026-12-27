@@ -127,7 +127,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     let scenarios = try proofScenarios(file)
     let tests = dir.appendingPathComponent("page.test.loom")
     let blocks = FileManager.default.fileExists(atPath: tests.path) ? try LoomFixtureBlock.parse(String(contentsOf: tests, encoding: .utf8), keyword: "test") : []
-    let registry = try tools.fixtureRegistry(for: file)
+    let baseRegistry = try tools.fixtureRegistry(for: file)
     let project = CommandLine.arguments[1] == "project"
     let pixels = CommandLine.arguments[1] == "pixels"
     let core = project || CommandLine.arguments[1] == "core"
@@ -135,6 +135,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     defer { try? hosts?.close() }
     var step = 0
     for script in plan.scripts {
+        let registry = LoomLibraries().merged(with: baseRegistry)
         var scenario = try scenarios.resolve(script.scenario)
         if registry.function("theme.key") != nil, scenario.libraries["theme.key"] == nil {
             scenario.libraries["theme.key"] = .int(scenario.theme == "dark" ? 2 : 1)
@@ -159,8 +160,23 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         document.symbols = symbols
         let queries = LoomStandardLibrary.environmentQueries
         var extraCalls: [Value] = []
+        var overlayReplies: [String: [[Value]]] = [:]
         if project {
             for name in document.functions {
+                if ["effects.fly", "effects.play"].contains(name), scenario.libraries[name] == nil {
+                    registry.implementAction(name) { args, call in
+                        let i = overlayReplies[name, default: []].count
+                        overlayReplies[name, default: []].append([])
+                        let start = now()
+                        let forwarded = LoomCall(id: call.id, origin: call.renderer, current: call.current,
+                                                 previous: call.previous, trust: call.trust) { handler, values in
+                            overlayReplies[name]?[i].append(.record(["handler": .string(handler), "args": .list(values),
+                                                                      "delayMs": .double((now() - start) * 1000)]))
+                            call.send(handler, values)
+                        }
+                        baseRegistry.callAction(name, args, forwarded)
+                    }
+                }
                 if let query = queries[name] {
                     LoomStandardLibrary.environmentQueries[name] = { args, environment in
                         let reply = query(args, environment)
@@ -292,6 +308,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         if let hosts {
             let size = screen.test.size(for: document)
+            var positions: [String: Int] = [:]
             let calls = screen.test.recorded(since: 0, event: 0).calls.map { name, args, answer -> Value in
                 let kind = registry.functions(named: name).first?.kind.name ?? ""
                 var reply = answer
@@ -300,7 +317,11 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                     reply = fields["value"]
                 }
                 let response: Value
-                if kind != "pure" { response = answer ?? .null }
+                if let overlays = overlayReplies[name], kind == "action" {
+                    let i = positions[name, default: 0]
+                    positions[name] = i + 1
+                    response = .record(["replies": .list(overlays[i])])
+                } else if kind != "pure" { response = answer ?? .null }
                 else if case let .record(spec)? = scenario.libraries[name], spec["sequence"] != nil { response = .string("sequence") }
                 else if name == "time.media" { response = .string(scenario.libraries[name] == nil ? "clock" : "fixed") }
                 else { response = .null }
