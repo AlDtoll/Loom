@@ -487,6 +487,7 @@ impl PageLayout {
             matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
                 || (node.kind == Kind::Text && self.layout.tree.style(layer.element).has(flag::FRACTIONAL))
                 || (node.kids.count != 0 && (paint.opacity != 1.
+                    || paint.border > 0.
                     || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))
         }) {
             return flat || drawing.is_some();
@@ -1122,6 +1123,9 @@ impl PageLayout {
                 }
             }
         }
+        if kind != Kind::Divider {
+            ops.extend(self.content_op(e, kind, paint, frame, foreground, grid));
+        }
         if paint.border > 0.0 {
             ops.push(Op::Stroke {
                 frame: r,
@@ -1129,9 +1133,6 @@ impl PageLayout {
                 width: grid.stroke(paint.border),
                 radius: if kind == Kind::Circle { half } else { radius },
             });
-        }
-        if kind != Kind::Divider {
-            ops.extend(self.content_op(e, kind, paint, frame, foreground, grid));
         }
     }
 

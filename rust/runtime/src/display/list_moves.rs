@@ -51,3 +51,15 @@ fn every_kind_is_moved_to_where_it_would_be_drawn() {
     }
     assert_eq!(seen, [true; 6], "an operation that no kind draws here");
 }
+
+#[test]
+fn leaf_borders_draw_over_content_like_swift() {
+    let mut page = PageLayout::default();
+    let e = page.layout.tree.create(Kind::Image, LayoutStyle::default());
+    let ink = page.theme.ink("accent", false);
+    let paint = crate::display::Paint { radius: 14.0, border: 2.0, border_ink: ink, ..Default::default() };
+    page.paints.push(paint);
+    let mut ops = Vec::new();
+    page.draw(e, Kind::Image, &paint, Frame { x: 0.0, y: 0.0, width: 28.0, height: 28.0 }, Ink::NONE, Grid::default(), &mut ops);
+    assert!(matches!(ops.as_slice(), [Op::Picture { .. }, Op::Stroke { .. }]), "{ops:?}");
+}
