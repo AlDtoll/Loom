@@ -306,3 +306,36 @@ fn reducing_transparency_invalidates_the_glass_panel_once() {
     assert!(range.slice(&page.scene.commands).unwrap().iter().any(|c|matches!(c.step,Step::Fill{color,..} if color[3]==1.)));
     assert!(!page.draw(VIEWPORT));
 }
+
+#[test]
+fn ink_replay_culls_clips_and_moves_damage_into_the_source_space() {
+    use loom_runtime::{display::{Affine, InkPlan, InkStep, Shell}, model::Frame};
+    let rect = |x: f64| Frame {x, y:0., width:10., height:10.};
+    let shell = |x| Shell {frame:rect(x), radii:[0.;4], smooth:false};
+    let paint = |x| Step::Fill {shell:shell(x),color:[1.;4]};
+    let mut scene=Scene::default();
+    scene.commands=[paint(80.), Step::Group{effect:Effect::Transform(Affine::moved(80.,0.)),end:5},
+        Step::Group{effect:Effect::Clip(shell(0.)),end:5},paint(0.),paint(30.),paint(80.)].map(|step| Command{element:0,instance:0,step}).to_vec();
+    use InkStep::*;
+    let mut plan=InkPlan::default();
+    assert_eq!(plan.replay(&scene,rect(80.)).unwrap(), &[Paint(0),Begin(1),Begin(2),Paint(3),End(2),End(1),Paint(5)]);
+    assert_eq!(plan.replay(&scene,rect(30.)).unwrap(), &[]);
+}
+
+#[test]
+fn ink_replay_keeps_the_whole_stencil_and_rejects_crossing_groups() {
+    use loom_runtime::{display::{InkPlan, InkStep, MaskOperand, Shell}, model::Frame};
+    let bounds=Frame{x:0.,y:0.,width:100.,height:10.};
+    let paint=|x| Step::Fill {shell:Shell{frame:Frame{x,width:10.,..bounds},radii:[0.;4],smooth:false},color:[1.;4]};
+    let mut scene=Scene::default();
+    scene.masks.push(MaskOperand::Shape(MaskKind::Content));
+    scene.commands=[Step::Group{effect:Effect::Mask{kind:MaskKind::Content,bounds,stencil:3,operand:0},end:5},
+        paint(0.),paint(80.),paint(0.),paint(80.)].map(|step| Command{element:0,instance:0,step}).to_vec();
+    use InkStep::*;
+    let mut plan=InkPlan::default();
+    assert_eq!(plan.replay(&scene,Frame{width:10.,..bounds}).unwrap(), &[Begin(0),Paint(1),Stencil(0),Paint(3),Paint(4),End(0)]);
+    scene.commands[1].step=Step::Group{effect:Effect::Opacity(0.5),end:4};
+    assert!(plan.replay(&scene,bounds).is_err());
+    scene.commands.clear();
+    assert!(plan.replay(&scene,bounds).unwrap().is_empty());
+}
