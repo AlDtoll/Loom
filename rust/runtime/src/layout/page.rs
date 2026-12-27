@@ -128,6 +128,7 @@ pub(super) mod side {
     pub(super) const IMAGE_FADE: u16 = 1 << 7;
     pub(super) const STEP_SCALE: u16 = 1 << 8;
     pub(super) const LEGEND: u16 = 1 << 9;
+    pub(super) const REFRESHED: u16 = 1 << 10;
 }
 
 #[derive(Clone, Copy)]
@@ -1120,6 +1121,14 @@ impl PageLayout {
     }
 
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
+        self.sync_with_bounds(session, true)
+    }
+
+    pub(super) fn sync_rows(&mut self, session: &Session<'_>) -> Result<()> {
+        self.sync_with_bounds(session, false)
+    }
+
+    fn sync_with_bounds(&mut self, session: &Session<'_>, bounds: bool) -> Result<()> {
         self.game_queries = session.game_queries();
         self.physics_trust = session.trust();
         self.physics_heard = session.heard();
@@ -1164,7 +1173,11 @@ impl PageLayout {
         if moved && news.is_none() && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
-        self.layout.tree.begin_marks();
+        if bounds {
+            self.layout.tree.begin_marks();
+        } else {
+            self.layout.tree.begin_unbounded_marks();
+        }
         let joined = match news {
             Some(news) => {
                 self.follow(session, news)?;
@@ -1592,7 +1605,21 @@ impl PageLayout {
         self.raised += usize::from(next.paint.depth != 0.0);
         self.raised -= usize::from(paint.depth != 0.0);
         *paint = next.paint;
-        let old = if next.pose_still {
+        let mut next_pose = next.pose;
+        let mut pose_still = next.pose_still;
+        if side & side::REFRESHED != 0 {
+            let prior = if side & side::POSE != 0 {
+                self.poses.get(&e).copied().unwrap_or_default()
+            } else {
+                Pose::default()
+            };
+            if next_pose.keep_equal_signs(prior) {
+                pose_still = next_pose.is_still();
+            }
+        } else {
+            side |= side::REFRESHED;
+        }
+        let old = if pose_still {
             if side & side::POSE != 0 {
                 side &= !side::POSE;
                 self.poses.remove(&e)
@@ -1601,10 +1628,10 @@ impl PageLayout {
             }
         } else {
             side |= side::POSE;
-            self.poses.insert(e, next.pose)
+            self.poses.insert(e, next_pose)
         };
         self.bound[e as usize].side = side;
-        let mut spreads = old != (!next.pose_still).then_some(next.pose);
+        let mut spreads = old != (!pose_still).then_some(next_pose);
         spreads |= match next.effects {
             Some(effects)
                 if self

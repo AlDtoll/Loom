@@ -5,7 +5,7 @@ use loom_game::FixedClock;
 use loom_physics::{
     deformables::ParticleCollider,
     limits::Limits as BodyLimits,
-    math::{Quat, Transform, V3},
+    math::{M3, Quat, Transform, V3, inv_rotate, rotate},
     shapes::Geometry,
     world::World,
     world_types::{BodyDef, BodyType, ShapeDef, WorldDef},
@@ -29,6 +29,7 @@ pub(crate) struct Spec {
     pub body: BodyDef,
     pub shape: ShapeDef,
     pub form: Form,
+    pub explicit_form: Option<Form>,
     pub pose: Pose,
     pub size: V,
 }
@@ -45,6 +46,7 @@ struct Live {
 #[derive(Default)]
 pub(crate) struct Bodies {
     pub specs: HashMap<u64, Spec>,
+    pub forms: HashMap<u64, Form>,
     pub constraints: constraints::Constraints,
     pub wheels: HashMap<u64, WheelSpec>,
     vehicles: std::collections::BTreeMap<i32, Vehicle>,
@@ -375,34 +377,178 @@ impl Bodies {
             .collect()
     }
 
-    fn insert(world: &mut World, spec: Spec, node: Node, placed: Placed) -> Option<i32> {
-        let bounds = node.shape?;
-        let axes: [f32; 3] =
-            std::array::from_fn(|i| length(xyz(placed.world[i])) * node.size[i].abs());
-        if !axes.iter().all(|s| s.is_finite() && *s > 1e-6) {
-            return None;
-        }
+    fn insert(
+        world: &mut World,
+        spec: Spec,
+        t: &Tables,
+        specs: &HashMap<u64, Spec>,
+        forms: &HashMap<u64, Form>,
+        index: usize,
+        placed: Placed,
+    ) -> Option<i32> {
+        let node = t.nodes[index];
         let mut def = spec.body;
         def.position = V3::from_array(xyz(placed.world[3]));
         def.rotation = rotation(placed.world);
-        let mut shape = spec.shape;
-        let mut center = mul(scale(add(bounds.lo, bounds.hi), 0.5), axes);
-        let mut half = mul(scale(sub(bounds.hi, bounds.lo), 0.5), axes);
-        for i in 0..3 {
-            if half[i] < 0.05 {
-                center[i] -= 0.05 - half[i];
-                half[i] = 0.05;
+        if let Some(bounds) = node.shape {
+            let axes: [f32; 3] =
+                std::array::from_fn(|i| length(xyz(placed.world[i])) * node.size[i].abs());
+            if !axes.iter().all(|s| s.is_finite() && *s > 1e-6) {
+                return None;
+            }
+            let mut shape = spec.shape;
+            let mut center = mul(scale(add(bounds.lo, bounds.hi), 0.5), axes);
+            let mut half = mul(scale(sub(bounds.hi, bounds.lo), 0.5), axes);
+            for i in 0..3 {
+                if half[i] < 0.05 {
+                    center[i] -= 0.05 - half[i];
+                    half[i] = 0.05;
+                }
+            }
+            shape.position = V3::from_array(center);
+            let geometry = spec.form.geometry(half, world.def.limits);
+            let handle = world.create_body(def);
+            if handle < 0 {
+                return None;
+            }
+            if world.add_shape(handle, &geometry, shape) < 0 {
+                world.destroy_body(handle);
+                return None;
+            }
+            if spec.mass.is_some() || spec.inertia.is_some() {
+                world.set_mass(handle, spec.mass, spec.inertia);
+            }
+            return Some(handle);
+        }
+        let pose = Transform::new(def.position, def.rotation);
+        let mut parts: Vec<(V3, [f32; 3], Quat, Form)> = Vec::new();
+        let mut stack = Vec::new();
+        let mut child = t.links[index].first;
+        while child != NONE {
+            stack.push((child, placed.world));
+            child = t.links[child].next;
+        }
+        while let Some((d, parent_world)) = stack.pop() {
+            if !t.links[d].alive {
+                continue;
+            }
+            let d_node = t.nodes[d];
+            let d_world = if t.links[d].queued {
+                multiply(parent_world, d_node.pose.matrix())
+            } else {
+                t.placed[d].world
+            };
+            let mut next = t.links[d].first;
+            while next != NONE {
+                stack.push((next, d_world));
+                next = t.links[next].next;
+            }
+            if t.keys[d].is_some_and(|k| specs.contains_key(&k)) {
+                continue;
+            }
+            let Some(bounds) = d_node.shape else {
+                continue;
+            };
+            let cols = [0, 1, 2].map(|a| {
+                inv_rotate(
+                    pose.q,
+                    V3::from_array(scale(xyz(d_world[a]), d_node.size[a])),
+                )
+            });
+            let lens = cols.map(V3::len);
+            if !lens.iter().all(|s| s.is_finite() && *s > 1e-6) {
+                continue;
+            }
+            let mut rel = IDENTITY;
+            for a in 0..3 {
+                rel[a][..3].copy_from_slice(&(cols[a] / lens[a]).to_array());
+            }
+            let rot = rotation(rel);
+            let mid = scale(add(bounds.lo, bounds.hi), 0.5);
+            let mut center = pose.inv_apply(V3::from_array(xyz(d_world[3])))
+                + cols[0] * mid[0]
+                + cols[1] * mid[1]
+                + cols[2] * mid[2];
+            let mut half = [0, 1, 2].map(|a| (bounds.hi[a] - bounds.lo[a]) * 0.5 * lens[a]);
+            for a in 0..3 {
+                if half[a] < 0.05 {
+                    let axis = rotate(
+                        rot,
+                        V3::new(
+                            f32::from(u8::from(a == 0)),
+                            f32::from(u8::from(a == 1)),
+                            f32::from(u8::from(a == 2)),
+                        ),
+                    );
+                    center = center - axis * (0.05 - half[a]);
+                    half[a] = 0.05;
+                }
+            }
+            let form = t.keys[d]
+                .and_then(|k| forms.get(&k).copied())
+                .unwrap_or(Form::Box);
+            parts.push((center, half, rot, form));
+        }
+        if let Some(explicit) = spec.explicit_form
+            && !parts.is_empty()
+        {
+            if parts.len() == 1 {
+                parts[0].3 = explicit;
+            } else {
+                let mut lo = V3::new(f32::MAX, f32::MAX, f32::MAX);
+                let mut hi = V3::new(-f32::MAX, -f32::MAX, -f32::MAX);
+                for &(center, half, rot, _) in &parts {
+                    let r = M3::from_quat(rot).cols;
+                    let extent = V3::new(
+                        r[0].x.abs() * half[0] + r[1].x.abs() * half[1] + r[2].x.abs() * half[2],
+                        r[0].y.abs() * half[0] + r[1].y.abs() * half[1] + r[2].y.abs() * half[2],
+                        r[0].z.abs() * half[0] + r[1].z.abs() * half[1] + r[2].z.abs() * half[2],
+                    );
+                    lo = lo.min(center - extent);
+                    hi = hi.max(center + extent);
+                }
+                parts.clear();
+                parts.push(((lo + hi) * 0.5, ((hi - lo) * 0.5).to_array(), Quat::IDENTITY, explicit));
             }
         }
-        shape.position = V3::from_array(center);
-        let geometry = spec.form.geometry(half, world.def.limits);
         let handle = world.create_body(def);
         if handle < 0 {
             return None;
         }
-        if world.add_shape(handle, &geometry, shape) < 0 {
-            world.destroy_body(handle);
-            return None;
+        let added = if parts.len() > 1 {
+            let shapes: Vec<_> = parts
+                .iter()
+                .map(|&(center, half, rot, form)| {
+                    let mut shape = spec.shape;
+                    shape.position = center;
+                    shape.rotation = rot;
+                    (form.geometry(half, world.def.limits), shape)
+                })
+                .collect();
+            world
+                .add_shapes(handle, &shapes)
+                .into_iter()
+                .filter(|&id| id >= 0)
+                .count()
+        } else if let Some(&(center, half, rot, form)) = parts.first() {
+            let mut shape = spec.shape;
+            shape.position = center;
+            shape.rotation = rot;
+            usize::from(world.add_shape(handle, &form.geometry(half, world.def.limits), shape) >= 0)
+        } else {
+            0
+        };
+        if added == 0 {
+            let mut shape = spec.shape;
+            shape.position = V3::ZERO;
+            shape.rotation = Quat::IDENTITY;
+            let fallback = Geometry::Box {
+                half_extents: V3::new(0.05, 0.05, 0.05),
+            };
+            if world.add_shape(handle, &fallback, shape) < 0 {
+                world.destroy_body(handle);
+                return None;
+            }
         }
         if spec.mass.is_some() || spec.inertia.is_some() {
             world.set_mass(handle, spec.mass, spec.inertia);
@@ -473,7 +619,9 @@ impl Bodies {
                         multiply(t.placed[parent].world, local)
                     };
                 }
-                let Some(handle) = Self::insert(world, spec, t.nodes[i], placed) else {
+                let Some(handle) =
+                    Self::insert(world, spec, t, &self.specs, &self.forms, i, placed)
+                else {
                     continue;
                 };
                 let driven = match spec.body.body_type {

@@ -414,7 +414,9 @@ fn clipped(
     let [x, y, w, h] = placement(points.frame);
     if canvas.mixing && grouped(batch, shape.frame, false).is_some() {
         host::loom_clip_push(x, y, w, h);
+        let before = batch.sources.len();
         let result = body(batch);
+        super::exit_groups::preserve(&mut batch.sources[before..]);
         host::loom_clip_pop();
         host::loom_group_next();
         let quad = Quad {
@@ -447,7 +449,9 @@ fn clipped(
     };
     host::loom_clip_push(x, y, w, h);
     layer::loom_round_begin();
+    let before = batch.sources.len();
     let result = body(batch);
+    super::exit_groups::preserve(&mut batch.sources[before..]);
     layer::loom_round_end(x, y, w, h, a, b, c, d, shape.smooth);
     host::loom_clip_pop();
     if let Some(clips) = saved {
@@ -1958,13 +1962,7 @@ impl Painter<'_> {
     ) -> Result<(), Error> {
         let frame = ops[0].frame();
         let layer = self.layer(element, instance, frame);
-        if let [Op::Text { .. }] = ops
-            && let Some(layout) = self.layout
-            && even(canvas.t)
-            && loom_render::page_text::between_pixels(
-                layout, &layer, canvas.t.bounds(frame), stage(|s| f64::from(s.scale)),
-            )
-        {
+        if self.between(element, frame, canvas) {
             let mut draw = |batch: &mut Batch<'_>, inner: Canvas| {
                 self.draw(batch, &layer, ops, inner)
             };
