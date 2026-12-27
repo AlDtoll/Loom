@@ -16,6 +16,7 @@ use loom_motion::{
 #[derive(Default)]
 pub(crate) struct Entrances {
     realized: std::collections::HashSet<u32>,
+    paths: std::collections::HashSet<u32>,
     edits: Map<InstanceId, std::ops::Range<usize>>,
     screen: Option<(InstanceId, Size, Grid)>,
     pending: Map<u32, Box<str>>,
@@ -65,14 +66,15 @@ impl Entrances {
         self.active.get(&e).map(|moving| moving.pose(self.time))
     }
 
-    pub(crate) fn active(&self) -> bool {
-        !self.active.is_empty()
+    pub(crate) fn affects_reach(&self, e: u32) -> bool {
+        self.paths.contains(&e)
     }
 }
 
 impl PageLayout {
     pub(crate) fn begin_entrances(&mut self, stage: Option<Stage>, size: Size, grid: Grid, wake: &mut Option<f64>) {
         self.entrances.edits.clear();
+        self.entrances.paths.clear();
         let root = self.root();
         let screen = stage.filter(|_| root != NIL).map(|_| (self.identity(root), size, grid));
         if screen != self.entrances.screen || stage.is_none_or(|s| s.reduces_motion) {
@@ -125,7 +127,13 @@ impl PageLayout {
             }
         }
         self.entrances.realized.clear();
-        if self.entrances.active() {
+        for &e in self.entrances.active.keys() {
+            let mut at = e;
+            while at != NIL && self.entrances.paths.insert(at) {
+                at = self.layout.tree.n(at).parent;
+            }
+        }
+        if !self.entrances.active.is_empty() {
             *wake = Some(FRAME);
         }
     }

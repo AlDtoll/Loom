@@ -497,7 +497,7 @@ impl Traversal<'_> {
             return;
         }
         let mut clip = scope.clip;
-        if !self.entrances.active() && !self.reaches_into(e, clip, scope.origin) {
+        if !self.entrances.affects_reach(e) && !self.reaches_into(e, clip, scope.origin) {
             return;
         }
         let transparent = kind.transparent();
