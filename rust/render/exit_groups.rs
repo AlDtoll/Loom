@@ -179,7 +179,7 @@ impl Groups {
                     stage(|s| {
                         let mut fades = source.fades.iter().peekable();
                         for (index, item) in source.items.clone().zip(items) {
-                            let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0)?;
+                            let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0, Default::default())?;
                             while fades.peek().is_some_and(|(span, _)| span.end <= index) {
                                 fades.next();
                             }
@@ -261,15 +261,17 @@ fn adjust_opacity(shape: &mut Shape, factor: f32) {
     }
 }
 
-fn copy_shape(
+pub(super) fn copy_shape(
     shape: &Shape,
     old: &Recorded,
     next: &mut Recorded,
     depth: usize,
+    by: gpui::Point<gpui::Pixels>,
 ) -> Result<Shape, Error> {
     if depth > super::MAX_GROUP_DEPTH {
         return Err(Error::Limit);
     }
+    let still = by == Default::default();
     let mut valid = true;
     let mut copy_stops = |start: u32, len: u16| {
         let at = next.stops.len();
@@ -284,15 +286,15 @@ fn copy_shape(
         at as u32
     };
     let copied = match shape {
-        Shape::Glass(glass) => Shape::Glass(glass.clone()),
-        Shape::Turned(v) => Shape::Turned(v.clone()),
-        Shape::Backdrop(v) => Shape::Backdrop(v.clone()),
-        Shape::Specks(v) => Shape::Specks(v.clone()),
-        Shape::Masked(value, clips) => Shape::Masked(
-            Box::new(copy_shape(value, old, next, depth + 1)?),
+        Shape::Glass(glass) if still => Shape::Glass(glass.clone()),
+        Shape::Turned(v) if still => Shape::Turned(v.clone()),
+        Shape::Backdrop(v) if still => Shape::Backdrop(v.clone()),
+        Shape::Specks(v) if still => Shape::Specks(v.clone()),
+        Shape::Masked(value, clips) if still => Shape::Masked(
+            Box::new(copy_shape(value, old, next, depth + 1, by)?),
             clips.clone(),
         ),
-        Shape::Blend(blend, bounds, radii, fill) => {
+        Shape::Blend(blend, bounds, radii, fill) if still => {
             use super::Fill;
             let fill = match *fill {
                 Fill::Gradient { angle, start, len } => Fill::Gradient {
@@ -304,7 +306,7 @@ fn copy_shape(
             };
             Shape::Blend(*blend, *bounds, *radii, fill)
         }
-        Shape::Pattern(p) => Shape::Pattern(Box::new(super::super::Pattern {
+        Shape::Pattern(p) if still => Shape::Pattern(Box::new(super::super::Pattern {
             blend: p.blend,
             bounds: p.bounds,
             radii: p.radii,
@@ -314,7 +316,7 @@ fn copy_shape(
             id: p.id,
             picture: p.picture.clone(),
         })),
-        other => replay::moved(other, Default::default(), copy_stops).ok_or(Error::Effect)?,
+        other => replay::moved(other, by, copy_stops).ok_or(Error::Effect)?,
     };
     valid.then_some(copied).ok_or(Error::Index)
 }

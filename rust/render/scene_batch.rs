@@ -99,6 +99,7 @@ struct Painter<'a> {
     border: BorderDrawing,
     outlines: StrokeOutlines,
     anchors: loom_render::scene_strokes::AnchoredPaths,
+    swap: usize,
 }
 
 struct Trace {
@@ -126,6 +127,7 @@ pub(super) fn page(
         border: BorderDrawing::default(),
         outlines: StrokeOutlines::default(),
         anchors: loom_render::scene_strokes::AnchoredPaths::new(scene, frame),
+        swap: 0,
     };
     let canvas = Canvas {
         t,
@@ -414,6 +416,10 @@ impl Painter<'_> {
             batch.spend(1)?;
             let scene = self.scene;
             let step = scene.commands.get(at).ok_or(Error::Index)?.step;
+            if let Some(end) = self.swapped(batch, canvas, at, range_end)? {
+                at = end;
+                continue;
+            }
             self.group_glass(batch, canvas, at, range_end);
             if let Ok(found) = scene
                 .glass
@@ -449,6 +455,48 @@ impl Painter<'_> {
             };
         }
         Ok(())
+    }
+
+    fn swapped(
+        &mut self,
+        batch: &mut Batch<'_>,
+        canvas: Canvas,
+        at: usize,
+        limit: usize,
+    ) -> Result<Option<usize>, Error> {
+        let swaps = self.scene.swaps();
+        if swaps.is_empty() || batch.hosted_depth > 0 {
+            return Ok(None);
+        }
+        let first = swaps.partition_point(|swap| (swap.range.start as usize) < at);
+        let index = first.max(self.swap);
+        let Some(swap) = swaps
+            .get(index)
+            .filter(|swap| swap.range.start as usize == at && swap.range.count > 0)
+        else {
+            return Ok(None);
+        };
+        let end = at + swap.range.count as usize;
+        if end > limit {
+            return Ok(None);
+        }
+        let outer = std::mem::replace(&mut self.swap, index + 1);
+        let place = moved(swap.origin[0], swap.origin[1]).then(canvas.t);
+        let turn = |[x, y]: [f64; 2]| {
+            let t = canvas.t;
+            [x * t.a + y * t.c, x * t.b + y * t.d]
+        };
+        let result = super::swap_groups::draw(batch, swap, [place.tx, place.ty], turn, |batch, offset, alpha| {
+            self.swap = index + 1;
+            let canvas = Canvas {
+                t: moved(offset[0], offset[1]).then(canvas.t),
+                alpha: canvas.alpha * alpha,
+                ..canvas
+            };
+            self.walk(batch, at..end, canvas)
+        });
+        self.swap = outer;
+        result.map(|()| Some(end))
     }
 
     fn element(

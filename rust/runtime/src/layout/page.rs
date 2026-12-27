@@ -192,6 +192,7 @@ pub struct PageLayout {
     pub(crate) matching: crate::display::Matches,
     pub(crate) image_fades: crate::display::ImageFades,
     pub(crate) text_morphs: crate::display::TextMorphs,
+    pub(crate) watched: Map<u32, crate::display::Watched>,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
@@ -253,6 +254,7 @@ impl Default for PageLayout {
             matching: Default::default(),
             image_fades: Default::default(),
             text_morphs: Default::default(),
+            watched: Default::default(),
             entrances: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
@@ -596,6 +598,39 @@ pub(crate) fn is_field(kind: Kind) -> bool {
 
 fn writes_text(kind: Kind) -> bool {
     matches!(kind, Kind::Text | Kind::TextField)
+}
+
+fn watched(
+    kind: Kind,
+    props: &[EvaluatedProperty],
+    values: Values<'_>,
+    next: &Described,
+) -> Result<Option<crate::display::Watched>> {
+    use crate::display::Watched;
+    let style = match last(props, &[149]) {
+        Some(value) if value != Value::Null => values.text(value)?,
+        _ => return Ok(None),
+    };
+    if style.is_empty() {
+        return Ok(None);
+    }
+    Ok(match kind {
+        Kind::Text if style == "textMorph" || last(props, &[131]).is_some_and(|v| v != Value::Null) => None,
+        Kind::Text => Some(Watched::Text {
+            style: style.into(),
+            text: content(values, kind, props)?.0.into(),
+        }),
+        Kind::Image | Kind::Scroll | Kind::HScroll | Kind::List | Kind::HList => None,
+        _ if kind.transparent() => None,
+        _ => Some(Watched::Children {
+            style: style.into(),
+            animation: next
+                .effects
+                .as_ref()
+                .and_then(|effects| effects.motions.as_ref())
+                .map_or(0., |motions| motions.duration),
+        }),
+    })
 }
 
 fn content(values: Values<'_>, kind: Kind, props: &[EvaluatedProperty]) -> Result<(String, Value)> {
@@ -1048,6 +1083,9 @@ impl PageLayout {
             self.matching.forget(e);
             self.image_fades.forget(e);
             self.text_morphs.forget(e);
+            if !self.watched.is_empty() {
+                self.watched.remove(&e);
+            }
             self.entrances.forget(e);
             if !self.layout.legends.is_empty() {
                 self.layout.legends.remove(&e);
@@ -1114,6 +1152,8 @@ impl PageLayout {
                 self.text_morphs.forget(e);
             }
         }
+        let watched = watched(kind, props, session.values(), &next)?;
+        self.watch(e, watched);
         if std::mem::take(&mut self.bound[e as usize].new_for_drawing) {
             if let (Some(index), Some(parent)) = (instance.row_index, instance.parent)
                 && let Some(list) = session.instances().get(parent as usize)

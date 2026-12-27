@@ -1,5 +1,8 @@
 mod image_fade;
 pub(crate) use image_fade::ImageFades;
+mod swaps;
+pub use swaps::{Edge, Motion as SwapMotion, Swap, SwapMove, SwapPose};
+pub(crate) use swaps::{Swaps, Watched};
 mod text_morph;
 pub use text_morph::{TextMorph, GlyphPose};
 pub(crate) use text_morph::TextMorphs;

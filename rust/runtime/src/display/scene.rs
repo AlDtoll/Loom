@@ -99,6 +99,7 @@ pub struct Command {
 #[derive(Default)]
 pub struct Scene {
     pub exits: super::ExitGroups,
+    pub(super) swaps: super::Swaps,
     pub commands: Vec<Command>,
     pub masks: Vec<MaskOperand>,
     pub mask_bands: Vec<(u32, super::MaskBand)>,
@@ -150,6 +151,10 @@ impl Scene {
         self.checkmarks.get(&id).filter(|p| p.drawn).map(|p| p.pose)
     }
 
+    pub fn swaps(&self) -> &[super::Swap] {
+        &self.swaps.table
+    }
+
     pub fn frame_time(&self) -> Option<f64> { self.drawn.is_finite().then_some(self.drawn) }
 
     pub fn is_complete(&self) -> bool {
@@ -196,6 +201,7 @@ impl Scene {
     }
 
     fn clear(&mut self) {
+        self.swaps.clear();
         self.sprite_notes.clear();
         self.turn_origins.clear();
         self.commands.clear();
@@ -501,6 +507,7 @@ impl PageLayout {
         self.begin_naps(stage);
         into.shown = shown;
         into.begin_wallpapers();
+        into.swaps.begin();
         into.sprites.retain(|_, item| std::mem::take(&mut item.drawn));
         into.spinners.retain(|_, spinner| std::mem::take(&mut spinner.drawn));
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
@@ -824,7 +831,9 @@ impl Traversal<'_> {
             into.overflow = true;
             return;
         }
-        if !self.entrances.affects_reach(e) && !self.reaches_into(e, scope.clip, scope.origin) {
+        if !self.entrances.affects_reach(e) && !self.reaches_into(e, scope.clip, scope.origin)
+            && !(empty(own) && self.watched.contains_key(&e))
+        {
             return;
         }
         let paint = &self.paints[e as usize];
@@ -835,6 +844,7 @@ impl Traversal<'_> {
             && paint.background.is_none() && self.effects.get(&e).is_none()
             && (leaf || !self.effects.has_cuts())
             && !self.movers.covers(e) && !self.poses.contains_key(&e)
+            && !self.watched.contains_key(&e)
             && self.entrances.pose(e).is_none() && self.matching.transform(e).is_none()
             && self.row_flight(e).is_none()
         {
@@ -908,6 +918,7 @@ impl Traversal<'_> {
         }
         let above = into.open.len();
         let mut pen = Pen { element: e, instance: self.instance_of(e), into };
+        let swap = self.open_swap(e, scope, frame, &mut pen);
         if let Some(row) = self.row_flight(e) {
             row.buttons(frame, |clip,shell,color| {
                 let level = pen.into.open.len();
@@ -1094,6 +1105,13 @@ impl Traversal<'_> {
             self.show_stencil(group, e, mask_scope, grid, pen.into);
         }
         pen.close(above);
+        if let Some(swap) = swap {
+            if pen.into.commands.len() == first {
+                let effect = Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false });
+                pen.put(Step::Group { effect, end: first as u32 + 1 });
+            }
+            pen.into.swaps.close(swap, pen.into.commands.len());
+        }
         if pen.into.commands.len() == first { pen.into.turn_origins.truncate(first_turn); }
         if is_flat {
             pen.into.commands.truncate(first);
@@ -1114,6 +1132,15 @@ impl Traversal<'_> {
             matches!(mixing, Some(Mixing::Copy | Mixing::SourceOut | Mixing::DestinationOut))
                 || self.layout.tree.n(child).kind.transparent() && self.holds_cut(child, depth + 1)
         })
+    }
+
+    fn open_swap(&self, e: u32, scope: Scope, frame: Frame, pen: &mut Pen<'_>) -> Option<usize> {
+        if self.watched.is_empty() || !matches!(self, Self::Layout(_)) { return None }
+        let start = pen.into.commands.len();
+        let (index, moves) =
+            pen.into.swaps.open(self, e, scope.stage?, start, scope.origin, [frame.width, frame.height])?;
+        if moves { pen.again(FRAME); }
+        Some(index)
     }
 
     fn show_children(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
