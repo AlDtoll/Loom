@@ -61,6 +61,8 @@ impl Values<'_> {
         }
         *left -= 1;
         let (xs, ys) = match (a, b) {
+            (List(x), List(y)) if x == y => return Ok(true),
+            (Record(x), Record(y)) if x == y => return Ok(true),
             (String(x), String(y)) => {
                 if x == y {
                     return Ok(true);

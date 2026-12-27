@@ -7,7 +7,9 @@ extension LoomView {
 
     public func pulseFocus(id: String, since: TimeInterval) {
         if hasPendingUpdate { updateNow() }
-        guard let layer = element(id: id)?.renderObject as? LoomLayer else { return }
+        guard let row = element(id: id) else { return }
+        drawForItself(row)
+        guard let layer = row.renderObject as? LoomLayer else { return }
         LoomRevealMotion.pulse(layer, since: since)
     }
 

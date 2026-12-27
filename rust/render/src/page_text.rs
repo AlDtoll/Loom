@@ -319,13 +319,7 @@ impl PageText {
                     .map_err(|_| Error::Resource)?;
             let node = s.layout.layout.tree.n(layer.element);
             let frame = if node.kind == loom_runtime::layout::tree::Kind::Text {
-                let target = node.frame;
-                Frame {
-                    x: frame.x + block_shift(frame.width - target.width, s.layout.paint(layer.element).align, true),
-                    y: frame.y + (frame.height - target.height) / 2.,
-                    width: target.width,
-                    height: target.height,
-                }
+                Frame { width: node.frame.width, height: node.frame.height, ..frame }
             } else {
                 frame
             };

@@ -96,7 +96,14 @@ const EMPTY_FIELD_SLOT: FieldSlot = FieldSlot {
 const FIELD_CACHE_WAYS: usize = 4;
 
 #[derive(Default)]
+struct Copies {
+    source: usize,
+    records: Vec<u32>,
+}
+
+#[derive(Default)]
 pub(crate) struct Arena {
+    copies: Copies,
     orders: KnownOrders,
     field_cache: Vec<[FieldSlot; FIELD_CACHE_WAYS]>,
     pub(crate) pending: Vec<Value>,
@@ -492,6 +499,22 @@ impl Arena {
 
     pub(crate) fn forget_moves(&mut self) {
         self.moved = Default::default();
+        self.copies = Default::default();
+    }
+
+    pub(crate) fn share_copies_of(&mut self, source: &Self) {
+        self.copies = Copies {
+            source: std::ptr::from_ref(source).addr(),
+            records: vec![u32::MAX; source.records.len()],
+        };
+    }
+
+    fn copy_of(&self, source: &Self, record: u32) -> Option<u32> {
+        (self.copies.source == std::ptr::from_ref(source).addr())
+            .then(|| self.copies.records.get((record - DYNAMIC) as usize))
+            .flatten()
+            .copied()
+            .filter(|&copy| copy != u32::MAX)
     }
 
     fn has_names<'s>(
@@ -544,6 +567,14 @@ impl Arena {
         };
         self.keys.extend_from_slice(keys);
         self.shaped(shape, items)
+    }
+
+    pub(crate) fn with_field(&mut self, id: u32, at: usize, value: Value) -> Result<Value> {
+        let known = id.checked_sub(DYNAMIC).and_then(|id| self.records.get(id as usize));
+        let &(shape, fields) = known.ok_or(Error::InvalidReference)?;
+        let mut fields = fields.slice(&self.items).ok_or(Error::InvalidReference)?.to_vec();
+        *fields.get_mut(at).ok_or(Error::InvalidReference)? = value;
+        self.shaped(shape, &fields)
     }
 
     pub(crate) fn shaped(&mut self, shape: TableRange, items: &[Value]) -> Result<Value> {
@@ -833,54 +864,68 @@ impl Values<'_> {
                 into.list(&items)
             }
             Value::Record(id) if id >= DYNAMIC => {
-                let (keys, items) = self.record(id)?;
-                let items = items
-                    .iter()
-                    .map(|&v| self.transfer(v, into, depth + 1))
-                    .collect::<Result<Vec<_>>>()?;
-                let names = keys.iter().map(|&key| self.string(key));
-                let &(from, _) = self
-                    .arena
-                    .records
-                    .get((id - DYNAMIC) as usize)
-                    .ok_or(Error::InvalidReference)?;
-                let at = from.start as usize;
-                if let Some(shape) = into.shared_shape(self.constants, names.clone())? {
-                    return into.shaped(shape, &items);
+                if let Some(copy) = into.copy_of(self.arena, id) {
+                    return Ok(Value::Record(copy));
                 }
-                if let Some(&start) = into.moved.get(at) {
-                    let shape = TableRange {
-                        start,
-                        count: from.count,
-                    };
-                    if into.has_names(self.constants, shape, names)? {
-                        return into.shaped(shape, &items);
-                    }
-                }
-                let keys = keys
-                    .iter()
-                    .map(|&key| {
-                        let Value::String(key) =
-                            self.transfer(Value::String(key), into, depth + 1)?
-                        else {
-                            return Err(Error::InvalidReference);
-                        };
-                        Ok(key)
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let made = into.record_ordered(self.constants, &keys, &items)?;
-                if let Some(&(shape, _)) = into.records.last() {
-                    if into.moved.len() <= at {
-                        into.moved
-                            .resize(self.arena.keys.len().max(at + 1), u32::MAX);
-                    }
-                    into.moved[at] = shape.start;
+                let made = self.transfer_record(id, into, depth)?;
+                if let Value::Record(copy) = made
+                    && into.copies.source == std::ptr::from_ref(self.arena).addr()
+                    && let Some(known) = into.copies.records.get_mut((id - DYNAMIC) as usize)
+                {
+                    *known = copy;
                 }
                 Ok(made)
             }
             Value::Spans(id) => self.transfer_spans(id, into, depth),
             v => Ok(v),
         }
+    }
+
+    fn transfer_record(self, id: u32, into: &mut Arena, depth: usize) -> Result<Value> {
+        let (keys, items) = self.record(id)?;
+        let items = items
+            .iter()
+            .map(|&v| self.transfer(v, into, depth + 1))
+            .collect::<Result<Vec<_>>>()?;
+        let names = keys.iter().map(|&key| self.string(key));
+        let &(from, _) = self
+            .arena
+            .records
+            .get((id - DYNAMIC) as usize)
+            .ok_or(Error::InvalidReference)?;
+        let at = from.start as usize;
+        if let Some(shape) = into.shared_shape(self.constants, names.clone())? {
+            return into.shaped(shape, &items);
+        }
+        if let Some(&start) = into.moved.get(at) {
+            let shape = TableRange {
+                start,
+                count: from.count,
+            };
+            if into.has_names(self.constants, shape, names)? {
+                return into.shaped(shape, &items);
+            }
+        }
+        let keys = keys
+            .iter()
+            .map(|&key| {
+                let Value::String(key) =
+                    self.transfer(Value::String(key), into, depth + 1)?
+                else {
+                    return Err(Error::InvalidReference);
+                };
+                Ok(key)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let made = into.record_ordered(self.constants, &keys, &items)?;
+        if let Some(&(shape, _)) = into.records.last() {
+            if into.moved.len() <= at {
+                into.moved
+                    .resize(self.arena.keys.len().max(at + 1), u32::MAX);
+            }
+            into.moved[at] = shape.start;
+        }
+        Ok(made)
     }
 }
 
@@ -1099,6 +1144,14 @@ impl Arena {
 
     pub(crate) fn rewind(&mut self, m: ArenaMark) {
         self.string_field = None;
+        let kept = DYNAMIC | m.records as u32;
+        if self.records.len() > m.records {
+            for copy in &mut self.copies.records {
+                if *copy >= kept {
+                    *copy = u32::MAX;
+                }
+            }
+        }
         if self.empty_string.is_some_and(|id| id as usize >= m.ends) {
             self.empty_string = None;
         }
