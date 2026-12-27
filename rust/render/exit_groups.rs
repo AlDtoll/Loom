@@ -136,6 +136,14 @@ pub(super) fn clipped(
 }
 
 impl Groups {
+    pub(super) fn texts(&self) -> impl Iterator<Item = u32> {
+        self.previous
+            .iter()
+            .filter_map(|(source, record)| record.items.get(source.items.clone()))
+            .flatten()
+            .filter_map(|item| super::text_handle(&item.shape))
+    }
+
     pub(super) fn commit(&mut self, input: Input<'_>, next: &Scene, sources: Vec<Source>) {
         if let Input::Runtime(frame) = input
             && let Some(scene) = frame.display.drawing()

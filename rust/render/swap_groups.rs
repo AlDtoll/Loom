@@ -124,10 +124,7 @@ impl Groups {
             .flatten()
             .filter_map(|picture| picture.record.items.get(picture.items.clone()))
             .flatten()
-            .filter_map(|item| match item.shape {
-                Shape::Text(handle, ..) => Some(handle),
-                _ => None,
-            })
+            .filter_map(|item| super::text_handle(&item.shape))
     }
 }
 

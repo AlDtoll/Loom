@@ -178,11 +178,8 @@ impl Presenter {
                 self.blocks = Default::default();
             }
             let blocks = std::rc::Rc::get_mut(&mut self.blocks).unwrap();
-            let shown = next.items().iter().filter_map(|item| match item.shape {
-                Shape::Text(handle, ..) => Some(handle),
-                _ => None,
-            });
-            blocks.replace(shown.chain(self.swaps.texts()));
+            let shown = next.items().iter().filter_map(|item| text_handle(&item.shape));
+            blocks.replace(shown.chain(self.swaps.texts()).chain(self.exits.texts()));
             self.scene = Some(next);
             self.last = Some((surface, revision));
             changed
@@ -212,6 +209,14 @@ impl Drop for Presenter {
             drop(self.scene.take());
             super::swap(&mut self.stage);
         });
+    }
+}
+
+fn text_handle(shape: &Shape) -> Option<u32> {
+    match shape {
+        Shape::Text(handle, ..) => Some(*handle),
+        Shape::Masked(inner, _) => text_handle(inner),
+        _ => None,
     }
 }
 

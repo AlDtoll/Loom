@@ -832,3 +832,12 @@ fn path_mask_keeps_child_fills_grouped_like_swift() {
     assert!(!build(0));
     assert!(build(1));
 }
+
+#[test]
+fn masked_text_handles_are_retained_for_presenters_and_exits() {
+    let text = Shape::Text(42, 0, 0., 0., 1., false, 1., None);
+    assert_eq!(text_handle(&text), Some(42));
+    let masked = Shape::Masked(Box::new(text), std::sync::Arc::from([]));
+    assert_eq!(text_handle(&masked), Some(42));
+    assert_eq!(text_handle(&Shape::Specks(Box::new([]))), None);
+}
