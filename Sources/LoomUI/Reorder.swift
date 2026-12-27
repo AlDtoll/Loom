@@ -123,6 +123,7 @@ extension LoomView {
 
     private func beginReorder(_ r: LoomReorder) -> Bool {
         guard let rect = slotRect(r.row), r.lift(at: rect.origin) else { return false }
+        drawForItself(r.row)
         let lift = LoomLift(host: raisedLayerHost(forLift: true))
         lift.plateFrame = rect
         r.lift = lift

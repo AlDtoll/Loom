@@ -625,6 +625,7 @@ extension LoomView {
             session.begin(at: revealSampleClock(), perform: performSwipeDrag)
             return true
         }
+        drawForItself(e)
         let now = CACurrentMediaTime()
         let row = e.renderObject as? CALayer
         if let s = revealSession, s.element !== e || s.row !== row {

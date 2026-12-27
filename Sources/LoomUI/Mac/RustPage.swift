@@ -203,6 +203,7 @@ final class LoomRustPage {
     private var waiting: (reason: LoomRustTimes.Reason, swift: Double)?
     private var scrollBranches: [Bool] = []
     private(set) var isLive = false
+    private(set) var hasFailed = false
     private var comparison: DispatchWorkItem?
     private weak var adopted: CALayer?
     private var isTicking = false
@@ -472,7 +473,9 @@ final class LoomRustPage {
 
     private func fail(_ stage: String, _ detail: String?) {
         LoomRustFallbacks.note(view.runtime.document.rustSignature, stage: stage, reason: detail ?? "unknown")
+        hasFailed = true
         stop()
+        view.restRows(false)
     }
 
     private func stop() {
@@ -564,6 +567,8 @@ final class LoomRustPage {
         root.backgroundColor = view.content.backgroundColor
         if !isLive { LoomRustFallbacks.noteLive(runtime.document.rustSignature) }
         isLive = true
+        hasFailed = false
+        view.restRows(true)
         schedule()
         compareLater()
     }
@@ -583,7 +588,11 @@ final class LoomRustPage {
         guard isLive, view.window != nil else { return }
         let name = view.runtime.document.rustSignature, shared = adopted?.isHidden == false ? adopted : nil
         shared?.isHidden = true
-        defer { shared?.isHidden = false }
+        view.restRows(false)
+        defer {
+            shared?.isHidden = false
+            view.restRows(true)
+        }
         guard let difference = LoomRustCompare.difference([view.belowView?.content, view.content, view.raisedView?.content].compactMap { $0 }, root, scale: view.renderer.scale, page: name) else { return }
         LoomRustFallbacks.noteCompared(name, difference)
     }

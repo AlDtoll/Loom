@@ -232,7 +232,8 @@ final class Renderer {
     var pinOffsets: [ObjectIdentifier: CGFloat] = [:]
     private var pendingShift: CGFloat = 0
     private var contentMoving = false
-    private var walkingPin = false
+    var walkingPin = false
+    var restingRows = LoomRestingRows()
     private var pinning = false
     private var scrollMoving = false
     private var visibleLift: CGFloat = 0
@@ -986,6 +987,7 @@ final class Renderer {
 
     private func detachNode(_ e: Element) {
         detaches &+= 1
+        restingRows.forget(e)
         if e.kind == .scroll { setScroll(ObjectIdentifier(e), nil) }
         if let l = e.renderObject as? LoomLayer {
             if let group = l.surface?.glassGroup, group.blends {
@@ -1444,6 +1446,7 @@ final class Renderer {
                 liveLayers -= 1
                 x.renderObject = nil
             }
+            restingRows.forget(x)
             unbindControl(x)
             if x.kind == .particles { setSprite(ObjectIdentifier(x), nil) }
             x.touched = true
@@ -1550,7 +1553,7 @@ final class Renderer {
         return (host, scoped.offset(placing: { placedFrame($0, $1) }))
     }
 
-    private func isHostedElsewhere(_ e: Element) -> Bool {
+    func isHostedElsewhere(_ e: Element) -> Bool {
         let id = ObjectIdentifier(e)
         return presentations[id] != nil || lowered[id] != nil || raised[id] != nil || scrollRaised[id] != nil || overMedia[id] != nil
     }
@@ -2199,6 +2202,7 @@ final class Renderer {
     }
 
     func walk(_ e: Element, host: CALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool = false, shallow: Bool = false, cull: Bool = false) {
+        if restingRows.isOn, LoomRestingRows.isRow(e), leavesUndrawn(e) { return }
         if !e.dirty.isSubset(of: .moved) { observeBlendingGlassChange(e) }
         if let activePresentation {
             if e.style.aboveNatives || (overMedia[ObjectIdentifier(e)]?.element === e && LoomOverMediaMarks.staysOverMedia(e)),
