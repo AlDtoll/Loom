@@ -506,7 +506,7 @@ impl<'doc> Page<'doc> {
                 .element(scroll.instance as usize)
                 .ok_or(Error::InvalidReference)?;
             self.layout.cancel_scroll(e);
-            changed |= self.layout.scroll_by(e, scroll.distance);
+            changed |= self.layout.follow_scroll(e, scroll.distance);
         }
         if changed {
             self.present(surface, host, false)?;

@@ -1470,6 +1470,15 @@ impl PageLayout {
     }
 
     pub fn scroll_by(&mut self, e: u32, distance: f64) -> bool {
+        let moved = self.follow_scroll(e, distance);
+        if moved && self.layout.tree.is_pager(e) {
+            self.layout.tree.invalidate(e);
+            self.laid = None;
+        }
+        moved
+    }
+
+    pub fn follow_scroll(&mut self, e: u32, distance: f64) -> bool {
         let tree = &mut self.layout.tree;
         let node = tree.n(e);
         let (kind, width) = (node.kind, node.frame.width);
@@ -1481,10 +1490,6 @@ impl PageLayout {
             let furthest = (tree.content(e).width - width).max(0.0);
             let x = (offset.x + distance).max(0.0).min(furthest);
             tree.own_scroll(e).offset.x = x;
-            if x != offset.x && tree.is_pager(e) {
-                tree.invalidate(e);
-                self.laid = None;
-            }
             return x != offset.x;
         }
         let furthest = tree.max_offset(e);

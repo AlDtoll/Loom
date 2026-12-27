@@ -1561,3 +1561,49 @@ ZStack(alignment: .topLeading) {
     .unwrap();
     assert_eq!(width, Some(120.));
 }
+
+#[test]
+fn pager_follows_the_finger_of_a_host_that_scrolls_by_itself() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::{layout::tree::Kind, page::{Page, Scroll, Surface}};
+    struct Host;
+    impl loom_runtime::access::AccessHost for Host {}
+    impl TextHost for Host {
+        fn text(&mut self, _: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer { size: Size { width: 10., height: 16. }, reusable: true }
+        }
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+    let source = r#"
+state page = 0
+Pager(selection: $page) {
+    Text("A").frame(width: 320, height: 80)
+    Text("B").frame(width: 320, height: 80)
+}.frame(width: 320, height: 80)
+"#;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    ).unwrap().document.encoded().unwrap();
+    let surface = |now| Surface { viewport: Size { width: 320., height: 80. }, now, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(0.), &mut Host).unwrap();
+    for at in 1..=6 {
+        let view = page.step(&[], &[], surface(at as f64 * 0.016), &mut Host).unwrap();
+        let tree = &view.layout.layout.tree;
+        let pager = tree.nodes.iter().position(|n| n.kind == Kind::HScroll).unwrap() as u32;
+        assert_eq!(tree.offset(pager).x, (at - 1) as f64 * 40.);
+        let instance = view.layout.instance(pager).unwrap();
+        let moved = page.step(&[], &[Scroll { instance, distance: 40. }], surface(at as f64 * 0.016), &mut Host).unwrap();
+        assert_eq!(moved.layout.layout.tree.offset(pager).x, at as f64 * 40.);
+    }
+}
