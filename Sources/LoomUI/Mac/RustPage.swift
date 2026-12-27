@@ -182,7 +182,12 @@ final class LoomRustPage {
 
     private unowned let view: LoomView
     private let host: UInt64
-    private let root = CALayer()
+    private final class Root: CALayer {
+        var show: (() -> Void)?
+        override func layoutSublayers() { show?() }
+    }
+
+    private let root = Root()
     private let display: LoomMacDisplay
     private var page: LoomRustHandle?
     private var opening: Opening?
@@ -195,6 +200,7 @@ final class LoomRustPage {
     private var stopFrames: (() -> Void)?
     private var drawn: [UInt64: Drawn] = [:]
     private var isWorking = false
+    private var waiting: (reason: LoomRustTimes.Reason, swift: Double)?
     private var scrollBranches: [Bool] = []
     private(set) var isLive = false
     private var comparison: DispatchWorkItem?
@@ -217,6 +223,10 @@ final class LoomRustPage {
         display.shaderSource = { ($0.sublayers?.first as? LoomLayer)?.shader?.source }
         display.resourceLayer = { [weak self] kind, identity, instance, _, frame in self?.resource(kind, identity, instance, frame) }
         LoomRustPage.pages[host] = Unowned(page: self)
+        root.show = { [weak self] in
+            guard let self, let waiting = self.waiting else { return }
+            self.show(waiting.reason, swift: waiting.swift)
+        }
     }
 
     deinit {
@@ -490,7 +500,18 @@ final class LoomRustPage {
     }
 
     func sync(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
-        guard !isWorking, Thread.isMainThread, !view.bounds.isEmpty else { return }
+        guard !isWorking, Thread.isMainThread else { return }
+        if isLive, reason != .open, reason != .theme, root.superlayer != nil, view.window != nil {
+            waiting = (reason, swift + (waiting?.swift ?? 0))
+            root.setNeedsLayout()
+        } else {
+            show(reason, swift: swift)
+        }
+    }
+
+    private func show(_ reason: LoomRustTimes.Reason, swift: Double) {
+        guard !isWorking, !view.bounds.isEmpty else { return }
+        waiting = nil
         isWorking = true
         defer { isWorking = false }
         let opened = page != nil, start = CACurrentMediaTime()
