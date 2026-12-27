@@ -217,7 +217,7 @@ impl Picture {
                 else {
                     return false;
                 };
-                if alpha < 1. && !adjust_opacity(&mut shape, alpha as f32) {
+                if alpha < 1. && !adjust_opacity(&mut shape, &mut s.frame.stops, alpha as f32) {
                     return false;
                 }
                 let clip = (item.clip + by).intersect(&outer);
