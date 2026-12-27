@@ -2044,6 +2044,40 @@ ZStack {{ Text("2") }}.frame(width: 40, height: 40).background("#3388cc").glass(
 }
 
 #[test]
+fn a_physics_page_hears_ticks_sensors_collisions_and_rest() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = drawing_document(r#"
+state ticks = 0
+state entered = ""
+state hits = 0
+state settled = 0
+state left = 0
+on fixedTick(dt) { ticks += dt }
+on sensor(zone, other) { entered = entered + zone + ":" + other + " " }
+on physicsSensorExit(zone, other) { left += 1 }
+on collide(a, b, speed) { if speed > 0 && (a == "ball" || b == "ball") { hits += 1 } }
+on settle() { settled += 1 }
+Physics(gravity: [0, 900]) {
+    Rect().frame(width: 100, height: 10).offset(x: 0, y: 90).body(.static).id("floor")
+    Rect().frame(width: 100, height: 20).offset(x: 0, y: 30).body(.sensor).id("gate")
+    Rect().frame(width: 10, height: 10).offset(x: 40, y: 0).body(.dynamic).id("ball")
+}.frame(width: 100, height: 100)
+"#);
+    let surface = Surface { viewport: Size { width: 100., height: 100. }, ..Surface::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    for frame in 1..=240 {
+        page.step(&[], &[], Surface { now: f64::from(frame) / 60., ..surface }, &mut Lines).unwrap();
+    }
+    let shown = page.snapshot().unwrap();
+    let (state, values) = (shown.session.state(), shown.session.values());
+    assert!((values.double(state[0]).unwrap() - 4.).abs() < 0.02);
+    assert_eq!(values.text(state[1]).as_deref(), Ok("gate:ball "));
+    assert!(values.double(state[2]).unwrap() >= 1.);
+    assert_eq!(values.double(state[3]), Some(1.));
+    assert_eq!(values.double(state[4]), Some(1.));
+}
+
+#[test]
 fn progressive_3d_refinement_survives_root_offset_and_sibling_shifts() {
     use loom_render::{
         bindings::{PageScene, Prepared},

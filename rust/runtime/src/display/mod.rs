@@ -55,6 +55,7 @@ pub use mask::{MaskBand, MaskOperand};
 mod paint;
 mod scene;
 pub(crate) use scene::sprite::Note as SpriteNote;
+pub(crate) use scene::physics::events::{Heard as PhysicsHeard, advance as advance_physics};
 mod linear_bar;
 mod slider;
 mod segments;

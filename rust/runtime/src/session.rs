@@ -359,6 +359,7 @@ impl Tables {
 pub struct Session<'a> {
     published_size: Option<crate::layout::box_model::Size>,
     has_appearance: bool,
+    heard: crate::display::PhysicsHeard,
     loads_more: bool,
     appeared: Option<(u64, u64, usize, usize)>,
     compact_at: usize,
@@ -1188,6 +1189,7 @@ impl<'a> Session<'a> {
         let next_identity = turn.ids.next();
         frame.written.clear();
         Ok(Self {
+            heard: crate::display::PhysicsHeard::of(&document),
             has_appearance: document
                 .tree
                 .properties
@@ -1283,6 +1285,17 @@ impl<'a> Session<'a> {
             }
             Ok(())
         })
+    }
+
+    pub fn advance_physics(&mut self, drawing: Option<&crate::display::Scene>, now: f64) -> Result<()> {
+        match drawing.and_then(|scene| scene.physics_worlds()) {
+            Some(worlds) => self.project(|session| crate::display::advance_physics(&worlds, session, now)),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn heard(&self) -> crate::display::PhysicsHeard {
+        self.heard
     }
 
     pub fn trust(&self) -> Trust {

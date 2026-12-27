@@ -892,16 +892,10 @@ impl Report {
                                     let prior = s.effects().len();
                                     if let Some(ticks) = display.drawing().and_then(|scene| scene.physics_ticks(end)) {
                                         pure.physics.store(ticks.time.to_bits(), std::sync::atomic::Ordering::Relaxed);
-                                        let doc = s.document();
-                                        if doc.handlers.iter().any(|h| doc.constants.string(h.name) == Some("fixedTick")) {
-                                            for _ in 0..ticks.count {
-                                                s.step(&[Event::Handler("fixedTick", &[Input::Double(ticks.interval)])])
-                                                    .map_err(|e| format!("physics tick: {e:?}"))?;
-                                            }
-                                        }
                                     }
                                     s.advance_scene(end).map_err(|e| format!("scene clock: {e:?}"))?;
                                     host.collect_from(s, &reader, prior)?;
+                                    s.advance_physics(display.drawing(), end).map_err(|e| format!("physics: {e:?}"))?;
                                 }
                             }
                             "scroll" | "scrollIfPresent" => scroll(&command, &mut page, s, size)?,

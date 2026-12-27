@@ -211,6 +211,7 @@ pub struct PageLayout {
     pub(crate) load_more: super::load_more::LoadMore,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
     pub(crate) game_queries: Option<crate::host::GameLink>,
+    pub(crate) physics_heard: crate::display::PhysicsHeard,
     pub(crate) physics_trust: crate::model::Trust,
     pub(crate) limits: MotionLimits,
     pub(crate) poses: Map<u32, Pose>,
@@ -289,6 +290,7 @@ impl Default for PageLayout {
             load_more: Default::default(),
             sprite_notes: Vec::new(),
             game_queries: None,
+            physics_heard: Default::default(),
             physics_trust: crate::model::Trust::Untrusted,
             limits: MotionLimits::TRUSTED,
             turn: 0,
@@ -1047,6 +1049,7 @@ impl PageLayout {
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
         self.game_queries = session.game_queries();
         self.physics_trust = session.trust();
+        self.physics_heard = session.heard();
         self.limits = MotionLimits::of(session.trust());
         self.note(session);
         if self.revision == session.revision() {
