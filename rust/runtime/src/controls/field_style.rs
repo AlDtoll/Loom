@@ -47,12 +47,12 @@ impl FieldStyle {
         } else {
             10.0
         };
-        let leading = self.leading_padding.max(if hosted { 0.0 } else { edge });
+        let leading = super::swift_max(if hosted { 0.0 } else { edge }, self.leading_padding);
         let trailing = if hosted { 8.0 } else { edge };
         Frame {
             x: if self.rtl { trailing } else { leading },
             y: 0.0,
-            width: (size.width - leading - trailing).max(0.0),
+            width: super::swift_max(0.0, size.width - leading - trailing),
             height: size.height,
         }
     }
