@@ -236,6 +236,48 @@ pub fn slerp(from: Quat, to: Quat, t: f32) -> Quat {
     }))
 }
 
+#[inline]
+pub fn slerp_from_identity(to: Quat, t: f32) -> Quat {
+    let x2 = to[0] * to[0];
+    let y2 = to[1] * to[1];
+    let z2 = to[2] * to[2];
+    if !(x2 + y2 + z2).is_finite() {
+        return slerp(IDENTITY, to, t);
+    }
+    let to = if to[3] >= 0.0 {
+        to
+    } else {
+        [-to[0], -to[1], -to[2], -to[3]]
+    };
+    let dw = 1.0 - to[3];
+    let sw = 1.0 + to[3];
+    let (diff_sq, sum_sq) = if APPLE_SIMD {
+        let xz = x2 + z2;
+        (xz + (y2 + dw * dw), xz + (y2 + sw * sw))
+    } else {
+        let xyz = (x2 + y2) + z2;
+        (xyz + dw * dw, xyz + sw * sw)
+    };
+    let angle = 2.0 * diff_sq.sqrt().atan2(sum_sq.sqrt());
+    let one_minus_t = 1.0 - t;
+    let (from_weight, to_weight) = if angle == 0.0 {
+        (one_minus_t, t)
+    } else {
+        let k = reciprocal(angle.sin() / angle);
+        let a1 = one_minus_t * angle;
+        let a2 = t * angle;
+        let s1 = if a1 == 0.0 { 1.0 } else { a1.sin() / a1 };
+        let s2 = if a2 == 0.0 { 1.0 } else { a2.sin() / a2 };
+        (s1 * k * one_minus_t, s2 * k * t)
+    };
+    unit_quat([
+        fused(from_weight, 0.0, to_weight * to[0]),
+        fused(from_weight, 0.0, to_weight * to[1]),
+        fused(from_weight, 0.0, to_weight * to[2]),
+        fused(from_weight, 1.0, to_weight * to[3]),
+    ])
+}
+
 pub fn limited(q: Quat, max_angle: f32) -> Quat {
     let angle = 2.0 * length(xyz(q)).atan2(q[3]);
     if angle > max_angle && angle > 1e-6 {
@@ -475,5 +517,36 @@ mod tests {
         let singular = compose([1.0; 3], IDENTITY, [1.0, 0.0, 1.0]);
         assert_eq!(rotation(singular), IDENTITY);
         assert_eq!(inverse(singular), None);
+    }
+
+    #[test]
+    fn slerp_from_identity_matches_general_slerp_bit_exact() {
+        let quats = [
+            IDENTITY,
+            [0.0, 0.0, 0.0, -1.0],
+            [-0.0, 0.0, -0.0, -0.0],
+            [0.0, 0.6, 0.0, 0.8],
+            [0.0, -0.6, 0.0, -0.8],
+            [0.5, -0.5, 0.5, 0.5],
+            [-0.5, 0.5, -0.5, -0.5],
+            [0.123, -0.456, 0.789, 0.391],
+            [-0.123, 0.456, -0.789, -0.391],
+            [1e-5, -2e-5, 3e-5, 1.0],
+            [f32::NAN, 0.0, 0.0, 1.0],
+            [f32::INFINITY, 0.0, 0.0, 1.0],
+        ];
+        for q in quats {
+            for t in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let a = slerp(IDENTITY, q, t);
+                let b = slerp_from_identity(q, t);
+                for i in 0..4 {
+                    if a[i].is_nan() {
+                        assert!(b[i].is_nan());
+                    } else {
+                        assert_eq!(a[i].to_bits(), b[i].to_bits(), "q={q:?} t={t} i={i}");
+                    }
+                }
+            }
+        }
     }
 }

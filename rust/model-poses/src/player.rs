@@ -430,12 +430,9 @@ impl Player {
     }
 
     fn base_pose(&self, model: &Model, scratch: &mut Scratch) {
-        let sample = |moment: &Moment, pose: &mut Vec<LocalPose>| {
-            pose.copy_from_slice(model.bind());
-            model.clips()[moment.clip].sample(moment.time, pose);
-        };
+        let bind = model.bind();
         scratch.sample(
-            model.bind(),
+            bind,
             self.clip.map(|i| &model.clips()[i]),
             self.time,
         );
@@ -444,7 +441,11 @@ impl Player {
         };
         let from = match origin {
             Origin::Clip(moment) => {
-                sample(moment, &mut scratch.other);
+                let clip = &model.clips()[moment.clip];
+                if !clip.covers_all(bind.len()) {
+                    scratch.other.copy_from_slice(bind);
+                }
+                clip.sample(moment.time, &mut scratch.other);
                 &scratch.other
             }
             Origin::Snapshot(pose, _) => pose,
@@ -489,19 +490,27 @@ impl Player {
 
 impl Blend<'_> {
     fn apply(&self, model: &Model, scratch: &mut Scratch) {
-        let within = self.joint.map(|joint| model.subtree(joint));
-        scratch.mix(
-            model.bind(),
-            self.clip,
-            self.time,
-            self.weight,
-            self.mode,
-            |joint| {
-                within
-                    .as_ref()
-                    .is_none_or(|ranks| ranks.contains(&model.rank(joint)))
-            },
-        );
+        match self.joint {
+            None => scratch.mix(
+                model.bind(),
+                self.clip,
+                self.time,
+                self.weight,
+                self.mode,
+                |_| true,
+            ),
+            Some(joint) => {
+                let ranks = model.subtree(joint);
+                scratch.mix(
+                    model.bind(),
+                    self.clip,
+                    self.time,
+                    self.weight,
+                    self.mode,
+                    |joint| ranks.contains(&model.rank(joint)),
+                );
+            }
+        }
     }
 
     fn apply_to_weights(&self, model: &Model, weights: &mut [f32]) {
@@ -543,6 +552,15 @@ fn mix_from(local: &mut [LocalPose], from: &[LocalPose], share: f32) {
 
 impl Scratch {
     pub fn sample(&mut self, bind: &[LocalPose], clip: Option<&Clip>, time: f32) {
+        if let Some(clip) = clip {
+            if clip.covers_all(bind.len()) {
+                if self.local.len() != bind.len() {
+                    self.local.resize(bind.len(), LocalPose::default());
+                }
+                clip.sample(time, &mut self.local);
+                return;
+            }
+        }
         self.sample_masked(bind, clip, time, |_| true);
     }
 
@@ -598,6 +616,9 @@ impl Scratch {
         includes: impl Fn(usize) -> bool,
     ) {
         if mode == Mode::Add {
+            if clip.apply_additive(time, weight, &mut self.local, &includes) {
+                return;
+            }
             self.prepare_additive(bind, clip, time, weight);
             self.add(clip, includes);
             return;
@@ -611,6 +632,15 @@ impl Scratch {
             }
             clip.sample_masked(time, &mut self.other, &includes);
             mix_from(&mut self.local, &self.other, weight);
+            return;
+        }
+        if clip.apply_mix(
+            time,
+            weight,
+            mode == Mode::Replace,
+            &mut self.local,
+            &includes,
+        ) {
             return;
         }
         if self.other.len() != bind.len() {
@@ -632,6 +662,12 @@ impl Scratch {
     }
 
     pub fn prepare_additive(&mut self, bind: &[LocalPose], clip: &Clip, time: f32, weight: f32) {
+        if self.offsets.len() != bind.len() {
+            self.offsets.resize(bind.len(), LocalPose::default());
+        }
+        if clip.prepare_additive(time, weight, &mut self.offsets) {
+            return;
+        }
         if self.other.len() == bind.len() {
             self.other.copy_from_slice(bind);
         } else {
@@ -639,12 +675,7 @@ impl Scratch {
             self.other.extend_from_slice(bind);
         }
         clip.sample(time, &mut self.other);
-        if self.offsets.len() == bind.len() {
-            self.offsets.copy_from_slice(bind);
-        } else {
-            self.offsets.clear();
-            self.offsets.extend_from_slice(bind);
-        }
+        self.offsets.copy_from_slice(bind);
         clip.first(&mut self.offsets);
         for i in clip.joints() {
             self.offsets[i] = blend::offset(&self.other[i], &self.offsets[i], weight);
