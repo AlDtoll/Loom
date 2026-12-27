@@ -610,17 +610,18 @@ impl Machine<'_, '_> {
                     self.stack.truncate(start);
                     value
                 }
-                Record(keys) => {
-                    let keys = keys
+                Record(source) => {
+                    let keys = source
                         .slice(&program.literal_keys)
                         .ok_or(Error::InvalidReference)?;
                     let start = base.max(self.stack.len().saturating_sub(keys.len()));
                     let args = &self.stack[start..];
-                    let value = self.arena.record(
-                        &doc.constants,
-                        &keys[keys.len() - args.len()..],
-                        args,
-                    )?;
+                    let value = if args.len() == keys.len() {
+                        self.arena.literal_record(&doc.constants, source, keys, args)?
+                    } else {
+                        let keys = &keys[keys.len() - args.len()..];
+                        self.arena.record(&doc.constants, keys, args)?
+                    };
                     self.stack.truncate(start);
                     let nodes = self.values().consumed(value)?;
                     let extra = nodes >> 4;
