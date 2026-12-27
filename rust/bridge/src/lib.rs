@@ -18,6 +18,7 @@ mod text_tools;
 mod wire_bytes;
 mod svg;
 mod vectors;
+mod tile_gids;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into};
