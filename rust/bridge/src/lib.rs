@@ -7,6 +7,7 @@ mod grid_path;
 mod mac_display;
 mod nav_grid;
 mod markdown;
+mod mixer;
 mod page;
 pub use page::with_page_snapshot;
 mod pixels;
