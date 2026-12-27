@@ -76,7 +76,7 @@ let package = Package(
         .plugin(name: "LoomPlans", capability: .buildTool(), dependencies: ["loom-plans"]),
         .target(name: "LoomLayoutPlans", dependencies: ["LoomCore"], exclude: ["Plans"], plugins: [.plugin(name: "LoomPlans")]),
         .target(name: "LoomGlassHosting", dependencies: ["LoomGeometry"]),
-        .target(name: "CLoomMacDisplay", cSettings: [.define("DEBUG", .when(configuration: .debug))], linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreImage")]),
+        .target(name: "CLoomMacDisplay", cSettings: [.define("DEBUG", .when(configuration: .debug))], linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreImage"), .unsafeFlags(["_loom_ca_open", "_loom_ca_present", "_loom_bridge_free"].flatMap { ["-Xlinker", "-U", "-Xlinker", $0] })]),
         .target(name: "LoomUI", dependencies: [.target(name: "CLoomMacDisplay", condition: .when(platforms: [.macOS])), "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomGlassHosting", "LoomSIMD", "LoomCore", "LoomAtomic", "LoomNavigation", "LoomGeometry", "LoomLayoutPlans", "LoomWireBytes"], exclude: ["Renderer"], resources: [.process("Shaders")], swiftSettings: benchSettings),
         .target(name: "CLoomHost", path: "Devkit/desktop/Sources/CLoomHost", cSettings: demoOnAndroid ? [.define("LOOM_ANDROID_DEMO")] : []),
         .target(name: "LoomRenderer", dependencies: rendererDependencies, path: "Sources/LoomUI/Renderer", swiftSettings: rendererSettings),
