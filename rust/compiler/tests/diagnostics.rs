@@ -746,3 +746,22 @@ async func fresh() { return 1 }
 Button("Go") { n = (item ?? make(await fresh())).missing }"#;
     assert_eq!(compiled(fallback).err().unwrap().to_string(), "6:50: unknown field missing on Item");
 }
+
+#[test]
+fn absent_and_explicit_nil_field_indexes_have_distinct_bytecode() {
+    use loom_compiler::{ActionOp, Instr, Value};
+    let doc = compiled(r#"state rec = ["": ["on": false]]
+on go() { rec.on = true; rec[nil].on = true }
+Text("x")"#).unwrap().document;
+    let indexes: Vec<_> = doc.actions.iter().flat_map(|a| &a.ops).filter_map(|op| match op {
+        ActionOp::SetField { index, .. } => Some(doc.exprs[*index as usize].code.as_slice()),
+        _ => None,
+    }).collect();
+    assert_eq!(indexes, [&[Instr::Push(Value::Null)][..], &[Instr::Push(Value::string(""))][..]]);
+}
+
+#[test]
+fn a_let_shadowing_a_state_stays_immutable_in_a_handler() {
+    let source = "state progress = 0\nRect().onSwipeDrag { let progress = 1\n progress = 2 }";
+    assert_eq!(compiled(source).err().unwrap().to_string(), "3:2: progress is a let; declare it with var to change it");
+}

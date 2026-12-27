@@ -52,6 +52,12 @@ const MAX_LOCALS: i32 = crate::limits::ACTION_LOCALS as i32;
 const LITERAL_CHUNK: usize = 64;
 const CODE_LIMIT: usize = 4096;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalBinding {
+    Let,
+    Var,
+}
+
 #[derive(Clone)]
 pub(crate) struct Scope(Rc<ScopeData>);
 
@@ -67,7 +73,7 @@ pub(crate) struct ScopeData {
     caller: RefCell<Option<Scope>>,
     local_count: Cell<i32>,
     lifted: Cell<Option<(i32, i32)>>,
-    mutables: RefCell<HashSet<String>>,
+    local_bindings: RefCell<HashMap<String, LocalBinding>>,
     depth: usize,
     module: i32,
     call: Option<(Rc<Component>, Location)>,
@@ -87,7 +93,7 @@ impl Scope {
             caller: RefCell::default(),
             local_count: Cell::new(parent.map_or(0, Scope::local_count)),
             lifted: Cell::new(None),
-            mutables: RefCell::default(),
+            local_bindings: RefCell::default(),
             depth: parent.map_or(0, |p| p.0.depth) + 1,
             module: parent.map_or(module, |p| p.0.module),
             call,
@@ -253,9 +259,19 @@ impl Scope {
         self.0.parent.as_ref()?.slots_in_scope()
     }
 
+    fn mark_let(&self, name: &str) {
+        self.0.local_bindings.borrow_mut().insert(name.to_owned(), LocalBinding::Let);
+    }
+
+    fn declares_let(&self, name: &str) -> bool {
+        if let Some(kind) = self.0.local_bindings.borrow().get(name) { return *kind == LocalBinding::Let; }
+        if self.0.locals.borrow().contains_key(name) || self.0.params.borrow().contains_key(name) { return false; }
+        self.0.parent.as_ref().is_some_and(|parent| parent.declares_let(name))
+    }
+
     pub(crate) fn lookup_mutable(&self, name: &str) -> Option<i32> {
         if let Some(&l) = self.0.locals.borrow().get(name) {
-            return self.0.mutables.borrow().contains(name).then_some(l);
+            return (self.0.local_bindings.borrow().get(name) == Some(&LocalBinding::Var)).then_some(l);
         }
         if self.0.params.borrow().contains_key(name) {
             return None;
@@ -269,15 +285,15 @@ impl Scope {
         self.0.locals.borrow_mut().insert(name.to_owned(), index);
         self.set_local_count(index + 1);
         if mutable {
-            self.0.mutables.borrow_mut().insert(name.to_owned());
+            self.0.local_bindings.borrow_mut().insert(name.to_owned(), LocalBinding::Var);
         } else {
-            self.0.mutables.borrow_mut().remove(name);
+            self.0.local_bindings.borrow_mut().remove(name);
         }
     }
 
     pub(crate) fn bind_constant(&self, name: &str, value: Value, constants: &Scope) {
         self.0.locals.borrow_mut().remove(name);
-        self.0.mutables.borrow_mut().remove(name);
+        self.0.local_bindings.borrow_mut().remove(name);
         self.set_param(name, Ast::Literal(value), constants.clone());
     }
 }

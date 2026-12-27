@@ -28,7 +28,8 @@ fn stmt_needs_cps(s: &Stmt) -> bool {
         | Stmt::Compound(_, _, e, _)
         | Stmt::Append(_, e, _)
         | Stmt::Remove(_, e, _) => contains_await(e),
-        Stmt::SetIndex(_, i, e, _) | Stmt::SetField(_, i, _, e, _) => contains_await(i) || contains_await(e),
+        Stmt::SetIndex(_, i, e, _) => contains_await(i) || contains_await(e),
+        Stmt::SetField(_, i, _, e, _) => i.as_ref().is_some_and(contains_await) || contains_await(e),
         Stmt::Emit(_, args, _) | Stmt::Host(_, args, _) => args.iter().any(contains_await),
         Stmt::Animate(_, inner) => needs_cps(inner),
         Stmt::IfElse(c, t, o) => contains_await(c) || needs_cps(t) || needs_cps(o),
@@ -364,6 +365,7 @@ impl Codegen<'_> {
         }
         let after = scope.child();
         after.bind_local(name, mutable);
+        if !mutable { after.mark_let(name); }
         if let Some(ty) = declared { after.set_type(name, Some(ty.clone())); }
         let mut inner = ctx;
         inner.next_action = self.compile_tail(tail, &after, ctx)?;
@@ -420,6 +422,7 @@ impl Codegen<'_> {
                     let inner = scope.child();
                     let result = inner.local_count();
                     inner.bind_local(name, *mutable);
+                    if !mutable { inner.mark_let(name); }
                     if let Some(declared) = declared {
                         inner.set_type(name, Some(declared.clone()));
                     }
@@ -518,6 +521,7 @@ impl Codegen<'_> {
                         }
                         let inner = scope.child();
                         inner.set_param(name, expression, closure_scope);
+                        inner.mark_let(name);
                         scope = inner;
                         continue;
                     }
@@ -532,6 +536,7 @@ impl Codegen<'_> {
                     ops.push(ActionOp::SetLocal { index: scope.local_count(), expr: self.expr_ref(value, &scope)? });
                     let inner = scope.child();
                     inner.bind_local(name, *mutable);
+                    if !mutable && loc.line > 0 { inner.mark_let(name); }
                     let ty = match declared {
                         Some(t) => Some(t.clone()),
                         None if self.checks_types() => {
@@ -642,16 +647,16 @@ impl Codegen<'_> {
                     ops.push(ActionOp::SetIndex { slot, index, expr: self.expr_ref(e, &scope)? });
                 }
                 Stmt::SetField(name, i, f, e, loc) => {
-                    if contains_await(i) || contains_await(e) {
-                        let (pre, mut v) = self.lower_operands(&[i.clone(), e.clone()])?;
-                        let e = v.pop().unwrap_or(Ast::Literal(Value::Null));
-                        let i = v.pop().unwrap_or(Ast::Literal(Value::Null));
-                        let set = Stmt::SetField(name.clone(), i, f.clone(), e, *loc);
+                    if i.as_ref().is_some_and(contains_await) || contains_await(e) {
+                        let operands: Vec<_> = i.iter().chain(std::iter::once(e)).cloned().collect();
+                        let (pre, mut values) = self.lower_operands(&operands)?;
+                        let e = values.pop().expect("field value");
+                        let set = Stmt::SetField(name.clone(), values.pop(), f.clone(), e, *loc);
                         ops.extend(self.compile_lowered(stmts(pre, set), &scope, tail, ctx)?);
                         return Ok(ops);
                     }
                     let slot = self.slot(name, *loc, &scope)?;
-                    let index = self.expr_ref(i, &scope)?;
+                    let index = self.field_index_ref(i.as_ref(), &scope)?;
                     ops.push(ActionOp::SetField {
                         slot,
                         index,
@@ -739,6 +744,7 @@ impl Codegen<'_> {
                         }
                         catch_local = catch_scope.local_count();
                         catch_scope.bind_local(name, false);
+            catch_scope.mark_let(name);
                     }
                     let mut catch_ctx = ctx;
                     catch_ctx.next_action = after;
@@ -843,10 +849,12 @@ impl Codegen<'_> {
         loop_scope.bind_local(&idx_name, true);
         let item_slot = loop_scope.local_count();
         loop_scope.bind_local(item, false);
+            loop_scope.mark_let(item);
         let mut index_slot = -1;
         if let Some(index) = index {
             index_slot = loop_scope.local_count();
             loop_scope.bind_local(index, false);
+            loop_scope.mark_let(index);
         }
         let header = self.reserve_action()?;
         let ident = |name: &str| Box::new(Ast::Ident(name.to_owned(), loc));
@@ -935,6 +943,7 @@ impl Codegen<'_> {
         for (param, arg) in af.params.iter().zip(args) {
             ops.push(ActionOp::SetLocal { index: callee.local_count(), expr: self.expr_ref(arg, caller)? });
             callee.bind_local(param, false);
+            callee.mark_let(param);
         }
         let mut callee_ctx = ctx;
         callee_ctx.next_action = after;

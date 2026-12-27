@@ -1985,7 +1985,6 @@ fn store(name: String, index: Option<Expr>, field: Option<String>, value: Expr, 
     match (index, field) {
         (None, None) => Stmt::Assign(name, value, l),
         (Some(i), None) => Stmt::SetIndex(name, i, value, l),
-        (Some(i), Some(f)) => Stmt::SetField(name, i, f, value, l),
-        (None, Some(f)) => Stmt::SetField(name, Expr::Literal(Value::Null), f, value, l),
+        (index, Some(f)) => Stmt::SetField(name, index, f, value, l),
     }
 }
