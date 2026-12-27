@@ -275,6 +275,7 @@ pub(super) struct Laid<'a> {
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
     height: f64,
+    descent: f64,
 }
 
 impl Laid<'_> {
@@ -443,6 +444,7 @@ pub(super) fn lay<'a>(
         highlights,
         spoilers,
         height,
+        descent,
     })
 }
 
@@ -469,6 +471,7 @@ pub(super) fn shape(
         highlights,
         spoilers,
         height,
+        descent,
         ..
     } = &laid;
     if !marks.is_empty() || !highlights.is_empty() || !spoilers.is_empty() {
@@ -511,7 +514,7 @@ pub(super) fn shape(
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
     } else if let Some(field) = field_lines {
         let mut origin = measured.origin(request);
-        origin[1] = field.top(request.inner, measured.answer(true).size.height, descent);
+        origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
         measured.paint_at(origin, request.alignment, request.natural, output)?;
     } else {
         measured.paint(request, output)?;
