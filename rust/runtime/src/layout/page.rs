@@ -188,6 +188,7 @@ pub struct PageLayout {
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
+    pub(crate) text_morphs: crate::display::TextMorphs,
     pub(crate) entrances: crate::display::Entrances,
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
@@ -247,6 +248,7 @@ impl Default for PageLayout {
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
+            text_morphs: Default::default(),
             entrances: Default::default(),
             pinned: Vec::new(),
             structural_animation: 0.0,
@@ -1023,6 +1025,7 @@ impl PageLayout {
                 self.row_flights.retain(|row| row.element() != e);
             }
             self.matching.forget(e);
+            self.text_morphs.forget(e);
             self.entrances.forget(e);
             if !self.layout.legends.is_empty() {
                 self.layout.legends.remove(&e);
@@ -1070,6 +1073,15 @@ impl PageLayout {
         let id = next.matched_id.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
         self.matching.name(e, id);
         self.entrances.style(e, transition);
+        if kind == Kind::Text {
+            if matches!(last(props, &[149]), Some(Value::String(key)) if session.values().string(key)? == "textMorph") {
+                let (text, _) = content(session.values(), kind, props)?;
+                let curve = next.effects.as_ref().and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                self.text_morphs.update(e, text, curve);
+            } else {
+                self.text_morphs.forget(e);
+            }
+        }
         if std::mem::take(&mut self.bound[e as usize].new_for_drawing) {
             if let (Some(index), Some(parent)) = (instance.row_index, instance.parent)
                 && let Some(list) = session.instances().get(parent as usize)

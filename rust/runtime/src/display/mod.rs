@@ -1,3 +1,6 @@
+mod text_morph;
+pub use text_morph::{TextMorph, GlyphPose};
+pub(crate) use text_morph::TextMorphs;
 mod radial;
 mod checkmark;
 mod morphology;
