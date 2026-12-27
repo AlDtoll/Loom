@@ -58,7 +58,14 @@ pub(crate) fn answer(request: u64, bytes: Option<&[u8]>) -> bool {
 }
 
 pub(crate) fn element(page: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
-    let mut w = Writer(Vec::new());
+    let mut bytes = Vec::with_capacity(512);
+    element_into(page, instance, &mut bytes)?;
+    Some(bytes)
+}
+
+pub(crate) fn element_into(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+    bytes.clear();
+    let mut w = Writer(std::mem::take(bytes));
     let mut next = Some(instance);
     let mut depth = 0;
     while let Some(at) = next {
@@ -85,7 +92,8 @@ pub(crate) fn element(page: &Session<'_>, instance: u32) -> Option<Vec<u8>> {
             w.value(page.values(), p.value, 0)?;
         }
     }
-    Some(w.0)
+    *bytes = w.0;
+    Some(())
 }
 
 #[cfg(test)]

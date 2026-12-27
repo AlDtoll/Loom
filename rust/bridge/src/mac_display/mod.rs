@@ -453,10 +453,15 @@ impl Presenter {
             width: size.width,
             height: size.height,
         };
-        let mut tree = Tree::default();
+        let mut look = Vec::with_capacity(4096);
+        let mut tree = Tree {
+            keys: HashMap::with_capacity(self.previous.keys.len()),
+            underlays: Default::default(),
+            nodes: Vec::with_capacity(self.previous.nodes.len()),
+        };
         tree.nodes.push((0, Node::default()));
         let mut groups = vec![(scene.commands.len(), 0usize)];
-        let mut occurrences = HashMap::new();
+        let mut occurrences = HashMap::with_capacity(self.previous.keys.len());
         let mut reserve = |identity: u64, kind: u32| -> Option<(Key, u64)> {
             let ordinal = occurrences.entry((identity, kind)).or_insert(0);
             let key = (identity, kind, *ordinal);
@@ -1382,7 +1387,9 @@ impl Presenter {
                 style.args[5] = scale;
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let mut hasher = DefaultHasher::new();
-                crate::page::host::element(s.session, cmd.instance).hash(&mut hasher);
+                crate::page::host::element_into(s.session, cmd.instance, &mut look)
+                    .map(|()| look.as_slice())
+                    .hash(&mut hasher);
                 node.look = hasher.finish();
             }
             if let Some(panel) = gradient_clip {
