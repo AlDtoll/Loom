@@ -2067,7 +2067,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     public func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        tree.tabView(tabView, didSelect: tabViewItem)
+        tree.setVisible((tabViewItem?.identifier as? String) == "tree")
         if tabViewItem?.identifier as? String == "state" { reloadStateIfChanged(force: true) }
         if tabViewItem?.identifier as? String == "journal" { renderJournal() }
     }

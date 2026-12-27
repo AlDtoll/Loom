@@ -4,7 +4,7 @@ import LoomCore
 
 extension LoomEditorView: LoomConsentSubject {}
 
-final class EditorTree: NSObject, NSTabViewDelegate {
+final class EditorTree {
     let host = LoomChromeHostView(source: EditorChromeDocuments.elementTree)
     weak var preview: LoomView? {
         didSet { if preview !== oldValue { state = EditorTreeState(); reload() } }
@@ -16,8 +16,7 @@ final class EditorTree: NSObject, NSTabViewDelegate {
     var selected: Element? { state.selected }
     var rows: [String] { state.labels }
 
-    override init() {
-        super.init()
+    init() {
         host.loomView.routesKeys = true
         host.onEmit = { [weak self] name, args in self?.receive(name, args) }
         host.onType = { [weak self] text in self?.receive("type", [.string(text)]) }
@@ -26,10 +25,6 @@ final class EditorTree: NSObject, NSTabViewDelegate {
     func setVisible(_ isVisible: Bool) {
         visible = isVisible
         reload()
-    }
-
-    func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        setVisible((tabViewItem?.identifier as? String) == "tree")
     }
 
     func setNeedsReload() {
