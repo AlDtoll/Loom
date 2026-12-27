@@ -181,6 +181,7 @@ pub struct Effects {
     pub(super) radial: Option<super::radial::Meter>,
     pub(super) picker: Option<Option<u32>>,
     pub(super) emitter: Option<Arc<super::sparks::Emitter>>,
+    pub(super) dust: Option<super::media_dust::MediaDust>,
     pub(super) checkmark: Option<bool>,
     pub(super) sprite: Option<Arc<super::scene::sprite::Sprite>>,
     pub(super) game_art: Option<Arc<super::scene::game_art::GameArt>>,
@@ -1025,7 +1026,10 @@ impl Effects {
                     let image = props.iter().rev().find(|p| kind == Kind::Particles && p.key == 29 && p.action.is_none());
                     let image = image.map(|p| input(values, p.value)).transpose()?;
                     found.emitter = super::sparks::Emitter::read(&fields, image.as_ref().and_then(|image| image.text()), seed, theme, limits)?.map(Arc::new);
-                    if found.emitter.is_none() { found.missing = prop.key; }
+                    if found.emitter.is_none() {
+                        found.missing = prop.key;
+                        found.dust = super::media_dust::MediaDust::read(&fields, (*limits == MotionLimits::UNTRUSTED).then_some(300.))?;
+                    }
                 }
                 key::TRANSFORM
                 | key::SPEED

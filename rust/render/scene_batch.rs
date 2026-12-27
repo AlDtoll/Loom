@@ -770,6 +770,7 @@ impl Painter<'_> {
                     | Op::Picture { frame, .. }
                     | Op::Vector { frame, .. },
                 ) => frame,
+                Step::Dust { frame, .. } => frame,
                 Step::Spark { spot: [x, y], scale, side, .. } => {
                     let size = scale * side;
                     Frame { x: x - size / 2., y: y - size / 2., width: size, height: size }
@@ -1695,6 +1696,10 @@ impl Painter<'_> {
             }
             Step::Shader { shell, shader } => self.document_fill(batch, canvas, command.instance, shell, shader),
             Step::Pattern { .. } => Ok(()),
+            Step::Dust { specks, opacity, .. } => {
+                let specks = specks.slice(&self.scene.specks).ok_or(Error::Index)?;
+                super::desktop_dust::media(batch, specks, canvas.t, canvas.alpha * opacity)
+            }
             Step::Spark { art, spot, scale, side, tint, color } => self.spark(batch, canvas, art, spot, scale, side, tint, color),
         }
     }

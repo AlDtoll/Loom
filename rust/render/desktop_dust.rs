@@ -1,7 +1,7 @@
 use super::{Batch, BoxShape, Error, Frame, Quad, solids};
 use loom_render::{
     geometry::Affine,
-    runtime::{Display, Rgba, packed},
+    runtime::{Display, Rgba, Speck, packed},
 };
 
 const SIDE: f64 = 10. / 9.;
@@ -149,4 +149,33 @@ pub(super) fn paint(
         solids(None, dots.into_iter());
     }
     Ok(())
+}
+
+pub(super) fn media(
+    batch: &mut Batch<'_>,
+    specks: &[Speck],
+    transform: Affine,
+    opacity: f64,
+) -> Result<(), Error> {
+    let upright = transform.b == 0.
+        && transform.c == 0.
+        && transform.a > 0.
+        && transform.d > 0.
+        && batch.depth == 0;
+    batch.spend(specks.len())?;
+    let parts = specks.iter().map(|speck| {
+        let frame = Frame { x: speck.x, y: speck.y, width: speck.side, height: speck.side };
+        (frame, packed([1.; 4], speck.alpha * opacity))
+    });
+    if upright {
+        let mut dots = parts.map(|(frame, ink)| (transform.bounds(frame), ink)).peekable();
+        if dots.peek().is_some() {
+            solids(None, dots);
+        }
+        return Ok(());
+    }
+    parts.into_iter().try_for_each(|(frame, color)| {
+        let quad = Quad { shape: BoxShape { frame, ..Default::default() }, color, ..Default::default() };
+        batch.exact_quad(quad, transform, 1.)
+    })
 }

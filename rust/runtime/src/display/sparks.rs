@@ -99,9 +99,13 @@ impl Cell {
     }
 }
 
-struct Random(u64);
+pub(super) struct Random(u64);
 impl Random {
-    fn unit(&mut self) -> f64 {
+    pub fn new(stream: u64, number: i64) -> Self {
+        Self(stream.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (number as u64).wrapping_mul(0xd1b5_4a32_d192_ed03))
+    }
+
+    pub fn unit(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -109,7 +113,7 @@ impl Random {
         ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn spread(&mut self) -> f64 {
+    pub fn spread(&mut self) -> f64 {
         self.unit() * 2. - 1.
     }
 

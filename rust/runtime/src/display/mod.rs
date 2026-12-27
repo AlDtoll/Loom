@@ -65,6 +65,8 @@ mod spinner;
 mod outline;
 pub use outline::{Outline, PathSource};
 mod sparks;
+mod media_dust;
+pub use media_dust::Speck;
 mod shader;
 mod shimmer;
 mod space;

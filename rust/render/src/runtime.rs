@@ -5,7 +5,7 @@ use crate::{
 pub use loom_runtime::controls::field_capture::empty_host_slot;
 pub use loom_runtime::{
     access::AccessHost,
-    display::{Display, DisplayLayer, FlightGroup, Grid, Op, Pose, Rgba, Theme},
+    display::{Display, DisplayLayer, FlightGroup, Grid, Op, Pose, Rgba, Speck, Theme},
     layout::page::PageLayout,
     layout::style::Align,
     model::SlotId,

@@ -86,6 +86,7 @@ pub enum Step {
     Pixels { shell: Shell, picture: u32, frame: Frame },
     Pattern { shell: Shell, pattern: u32, frame: Frame },
     Content(Op),
+    Dust { specks: TableRange, frame: Frame, opacity: f64 },
     Spark { art: Option<u32>, spot: [f64; 2], scale: f64, side: f64, tint: Option<Rgba>, color: Rgba },
     Control { kind: Kind, frame: Frame },
     Group { effect: Effect, end: u32 },
@@ -143,6 +144,9 @@ pub struct Scene {
     clocks: Map<InstanceId, ShaderClock>,
     named_clocks: Map<Arc<str>, ShaderClock>,
     emissions: Map<InstanceId, super::sparks::Emission>,
+    pub specks: Vec<super::Speck>,
+    dusts: Map<InstanceId, super::media_dust::Fade>,
+    dust_clock: super::media_dust::Clock,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
@@ -226,6 +230,7 @@ impl Scene {
         self.commands.clear();
         self.scrubbers.clear();
         self.icons.clear();
+        self.specks.clear();
         self.paths.clear();
         self.traces.clear();
         self.glass_groups.clear();
@@ -619,6 +624,10 @@ impl PageLayout {
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
         into.emissions.retain(|_, state| std::mem::take(&mut state.drawn));
+        into.dusts.retain(|_, fade| std::mem::take(&mut fade.drawn));
+        if let Some(stage) = stage {
+            into.dust_clock.advance(stage.time, stage.active);
+        }
         into.clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         into.named_clocks.retain(|_, clock| std::mem::take(&mut clock.drawn));
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
@@ -1369,6 +1378,9 @@ impl Traversal<'_> {
                     pen.into.emissions.insert(id, emission);
                     if let Some(wake) = wake && runs && self.movers.loops().is_some() { pen.again(wake); }
                 }
+                if let Some(dust) = effects.dust && !pen.into.native_loops {
+                    self.put_dust(e, dust, frame, clip, scope.stage, &mut pen);
+                }
                 let bends = shown.is_some_and(|shown| [shown.line_width, shown.phase].iter().any(Option::is_some));
                 if bends && kind == Kind::Svg {
                     pen.into.missing.push((e, key::KEYFRAMES));
@@ -1677,6 +1689,57 @@ impl PageLayout {
         let clips = self.paints[e as usize].clips
             || matches!(kind, Kind::Scroll | Kind::HScroll | Kind::InfiniteProgress);
         clips && self.effects.get(&e).is_none_or(|effects| effects.path.is_none() && effects.plain_shadow == 0.0)
+    }
+
+    fn put_dust(&self, e: u32, dust: super::media_dust::MediaDust, frame: Frame, clip: Frame, stage: Option<Stage>, pen: &mut Pen<'_>) {
+        let id = self.identity(e);
+        let mut fade = pen.into.dusts.remove(&id).unwrap_or_else(|| super::media_dust::Fade::new(dust));
+        let opacity = fade.follow(dust, stage.map_or(0., |stage| stage.time));
+        if fade.moves {
+            pen.again(FRAME);
+        }
+        pen.into.dusts.insert(id, fade);
+        if opacity <= 0. {
+            return;
+        }
+        let mut holes = Vec::new();
+        if !dust.stationary {
+            self.cover(e, &mut holes);
+        }
+        let start = pen.into.specks.len() as u32;
+        let Scene { specks, dust_clock, .. } = &mut *pen.into;
+        dust.specks(frame, dust_clock.now, &holes, clip, |speck| specks.push(speck));
+        let specks = TableRange { start, count: pen.into.specks.len() as u32 - start };
+        pen.put(Step::Dust { specks, frame, opacity });
+        if stage.is_some_and(|stage| stage.active) {
+            pen.again(super::media_dust::WAKE);
+        }
+    }
+
+    fn cover(&self, parent: u32, holes: &mut Vec<Shell>) {
+        for &child in self.layout.tree.children(parent) {
+            let node = self.layout.tree.n(child);
+            if self.layout.tree.style(child).has(flag::HIDDEN) {
+                continue;
+            }
+            if node.kind.transparent() {
+                self.cover(child, holes);
+                continue;
+            }
+            let shown = self.movers.shown(child);
+            let effects = self.effects.get(&child).map(|effects| &**effects);
+            let paint = &self.paints[child as usize];
+            if shown.map_or(paint.opacity, |shown| shown.opacity) <= UNSEEN || effects.is_some_and(|fx| fx.one_sided) {
+                continue;
+            }
+            let frame = shown.map_or_else(|| self.layer(child, node.frame), |shown| shown.frame);
+            let pose = match shown.map(|shown| shown.turn) {
+                Some(turn) => (turn != Turn::STILL).then(|| self.turned(child, turn, frame)),
+                None => self.posed(child, frame),
+            };
+            let shell = self.shell(child, node.kind, paint, effects, shown.map(|shown| shown.radii), frame);
+            holes.push(Shell { frame: pose.map_or(frame, |pose| pose.bounds(frame)), ..shell });
+        }
     }
 
     fn shell(&self, e: u32, kind: Kind, paint: &Paint, effects: Option<&Effects>, moved: Option<[f64; 4]>, frame: Frame) -> Shell {

@@ -686,7 +686,7 @@ impl Presenter {
             let mut shape_fill = None;
             let mut end = None;
             match cmd.step {
-                Step::Spark { .. } => continue,
+                Step::Spark { .. } | Step::Dust { .. } => continue,
                 _ if panel.is_some() => {
                     style.kind = 40;
                     style.rect(snap_frame(panel?.frame));
