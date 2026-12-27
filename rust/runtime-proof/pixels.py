@@ -235,6 +235,26 @@ def page(row, swift, rust, timeout, corpus, store=None):
         if catalog := environment.get("LOOM_PROOF_PICTURE_CATALOG"):
             folder = catalog_for(Path(catalog), bundle, scale)
             environment = dict(environment, LOOM_PROOF_PICTURE_CATALOG=str(folder))
+        start = len(sizes)
+        original = compare_hosts(scale, sizes, environment, directory / "hosts")
+        if original["status"] != "unavailable" or "MissingReply(" not in original["error"]:
+            return original
+        del sizes[start:]
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                hosts = Path(folder) / "hosts"
+                hosts.touch()
+                with capture([swift, "drawing-hosts", bundle, hosts], timeout, environment) as stream:
+                    while stream.read(256 * 1024):
+                        pass
+                if not hosts.stat().st_size:
+                    raise ValueError("empty drawing host recording")
+                result = compare_hosts(scale, sizes, environment, hosts)
+                return dict(result, projectionError=original["error"])
+        except (OSError, EOFError, ValueError) as exc:
+            return dict(status="unavailable", error=f"{original['error']}, drawing hosts: {exc}")
+
+    def compare_hosts(scale, sizes, environment, hosts):
         try:
             command = [swift, "pixels", bundle, str(scale)]
             signature = b"LPXW" if "LOOM_PROOF_WHITE_HOST" in environment else b"LPX1"
@@ -247,7 +267,7 @@ def page(row, swift, rust, timeout, corpus, store=None):
                 cached = cache_path(store, command, environment)
                 populate(cached, record)
             with ExitStack() as stack:
-                right = stack.enter_context(capture([rust, bundle, directory / "hosts", str(scale)], timeout, environment, source))
+                right = stack.enter_context(capture([rust, bundle, hosts, str(scale)], timeout, environment, source))
                 if not right.peek(1):
                     raise ValueError("Rust emitted no frame")
                 left = stack.enter_context(gzip.open(cached, "rb") if store else capture(command, timeout, environment))
