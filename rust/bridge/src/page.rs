@@ -13,6 +13,7 @@ use loom_runtime::{
     display::Grid,
     hashing::Map,
     host::{Kind, NamedBinding},
+    identity::InstanceId,
     layout::{
         box_model::Size,
         engine::TextAnswer,
@@ -118,10 +119,11 @@ struct Hosted {
     asker: host::Asker,
     resources: u64,
     bytes: usize,
-    texts: Map<Box<[u8]>, TextAnswer>,
+    texts: Map<Box<[u8]>, (TextAnswer, Option<bool>)>,
     pictures: Map<Box<[u8]>, Size>,
     controls: Map<Box<[u8]>, Option<Size>>,
     scratch: Vec<u8>,
+    last_broke: Option<(InstanceId, Option<bool>)>,
 }
 
 impl Hosted {
@@ -133,6 +135,10 @@ impl Hosted {
 
     fn sizes(&self, kind: u32, request: Vec<u8>) -> Option<[f64; 2]> {
         input::size(&self.asker.ask(kind, request)?)
+    }
+
+    fn text_sizes(&self, request: Vec<u8>) -> Option<([f64; 2], Option<bool>)> {
+        input::text_size(&self.asker.ask(host::TEXT, request)?)
     }
 
     fn charge(&mut self, size: usize) {
@@ -158,17 +164,20 @@ impl Hosted {
         self.scratch.extend_from_slice(&width.to_le_bytes());
         self.scratch.extend_from_slice(&item.line_limit.to_le_bytes());
         host::append_element(session, item.instance, &mut self.scratch)?;
-        if let Some(&known) = self.texts.get(self.scratch.as_slice()) {
-            return Some(known);
+        let id = session.instances().get(item.instance as usize).map(|i| i.identity);
+        if let Some(&(answer, broke)) = self.texts.get(self.scratch.as_slice()) {
+            self.last_broke = id.map(|id| (id, broke));
+            return Some(answer);
         }
-        let [width, height] = self.sizes(host::TEXT, self.scratch.clone())?;
+        let ([width, height], broke) = self.text_sizes(self.scratch.clone())?;
         let answer = TextAnswer {
             size: Size { width, height },
             reusable: true,
         };
         let key: Box<[u8]> = self.scratch.as_slice().into();
         self.charge(key.len());
-        self.texts.insert(key, answer);
+        self.texts.insert(key, (answer, broke));
+        self.last_broke = id.map(|id| (id, broke));
         Some(answer)
     }
 
@@ -177,13 +186,22 @@ impl Hosted {
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
         self.scratch.extend_from_slice(&1i64.to_le_bytes());
         host::append_title(title, size, weight, &mut self.scratch)?;
-        if let Some(&known) = self.texts.get(self.scratch.as_slice()) {
+        if let Some(&(known, _)) = self.texts.get(self.scratch.as_slice()) {
             return Some(known.size.width);
         }
-        let [width, height] = self.sizes(host::TEXT, self.scratch.clone())?;
+        let ([width, height], broke) = self.text_sizes(self.scratch.clone())?;
         let key: Box<[u8]> = self.scratch.as_slice().into();
         self.charge(key.len());
-        self.texts.insert(key, TextAnswer { size: Size { width, height }, reusable: true });
+        self.texts.insert(
+            key,
+            (
+                TextAnswer {
+                    size: Size { width, height },
+                    reusable: true,
+                },
+                broke,
+            ),
+        );
         Some(width)
     }
 
@@ -376,6 +394,22 @@ impl TextHost for Measurements {
 
     fn text_size_only(&self) -> bool {
         self.hosted.is_some()
+    }
+
+    fn page_text_uses_session(&self) -> bool {
+        self.hosted.is_some()
+    }
+
+    fn page_image_uses_session(&self) -> bool {
+        self.hosted.is_some()
+    }
+
+    fn text_broke(&mut self, id: InstanceId) -> Option<bool> {
+        self.hosted
+            .as_ref()?
+            .last_broke
+            .filter(|&(known, _)| known == id)
+            .and_then(|(_, broke)| broke)
     }
 
     fn page_text(&mut self, item: TextItem<'_>, width: f64, session: &Session<'_>, props: &[EvaluatedProperty], _: loom_runtime::model::Value) -> TextAnswer {
@@ -652,6 +686,7 @@ pub(crate) fn open_hosted(
                         pictures: Map::default(),
                         controls: Map::default(),
                         scratch: Vec::with_capacity(512),
+                        last_broke: None,
                     }),
                     ..Default::default()
                 };
@@ -1110,6 +1145,7 @@ fn perform(
             hosted.texts.clear();
             hosted.pictures.clear();
             hosted.controls.clear();
+            hosted.last_broke = None;
         }
         hosted.asker
     });
