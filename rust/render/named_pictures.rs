@@ -80,7 +80,7 @@ pub fn slot_picture(
 pub struct NamedPictures {
     session: u64,
     pub proof_appearance: Option<bool>,
-    catalog: std::collections::HashMap<String, HostPicture>,
+    catalog: std::collections::HashMap<(bool, String), HostPicture>,
     symbols: Vec<u32>,
     owned: Vec<still::DerivedImage>,
     samples: Samples,
@@ -204,7 +204,7 @@ impl NamedPictures {
     }
 
     fn proof(&mut self, name: &str, dark: bool) -> HostPicture {
-        *self.catalog.entry(name.to_owned()).or_insert_with(|| {
+        *self.catalog.entry((dark, name.to_owned())).or_insert_with(|| {
             let picture = proof_pictures::picture(name, dark).unwrap_or_default();
             if picture.ticket != 0 {
                 self.owned.push(still::DerivedImage { id: picture.id, ticket: picture.ticket });
@@ -257,7 +257,7 @@ impl NamedPictures {
         if image.id == 0 {
             let name = request.name.as_ref();
             self.missing.insert(name.to_owned());
-            if self.reported.insert(name.to_owned()) {
+            if self.proof_appearance.is_none() && self.reported.insert(name.to_owned()) {
                 eprintln!("missing picture {name:?}");
             }
             return Ok(None);
@@ -300,6 +300,21 @@ mod tests {
     use loom_render::{Frame, list::BoxShape, text::Value};
 
     #[test]
+    fn appearance_changes_do_not_reuse_another_catalog_entry() {
+        let mut pictures = NamedPictures::default();
+        pictures.catalog.insert((false, "icon.test".into()), HostPicture {
+            width: 12.,
+            ..HostPicture::default()
+        });
+        pictures.catalog.insert((true, "icon.test".into()), HostPicture {
+            width: 18.,
+            ..HostPicture::default()
+        });
+        assert_eq!(pictures.proof("icon.test", false).width, 12.);
+        assert_eq!(pictures.proof("icon.test", true).width, 18.);
+    }
+
+    #[test]
     fn missing_images_leave_other_named_images_drawable() {
         let _guard = super::super::tests::exclusive();
         let mut images = NamedPictures::default();
@@ -330,6 +345,12 @@ mod tests {
         assert!(images.resolve(&mut request, 1., None).unwrap().is_none());
         assert!(images.resolve(&mut request, 1., None).unwrap().is_none());
         assert_eq!(images.missing.len(), 1);
+        assert_eq!(images.reported.len(), 1);
+        let mut proof = NamedPictures::default();
+        proof.proof_appearance = Some(false);
+        assert!(proof.resolve(&request, 1.).unwrap().is_none());
+        assert!(proof.reported.is_empty());
+        assert_eq!(proof.missing.first().unwrap(), "not/a/known-picture");
         request.name = "lock.fill".into();
         let asset = images.resolve(&mut request, 2., None).unwrap().unwrap();
         assert_eq!(asset.tint, Some(0x224466ff));
