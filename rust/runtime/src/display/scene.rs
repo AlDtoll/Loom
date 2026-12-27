@@ -127,6 +127,7 @@ pub struct Scene {
     voices: Map<InstanceId, Box<super::voice_blob::Motion>>,
     voice_serial: u64,
     meters: Map<InstanceId, super::radial::Motion>,
+    bars: Map<InstanceId, super::linear_bar::Motion>,
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
     toggle_positions: Map<InstanceId, super::toggle::Position>,
     clocks: Map<InstanceId, ShaderClock>,
@@ -247,6 +248,10 @@ pub(super) struct Pen<'a> {
 }
 
 impl Pen<'_> {
+    pub(super) fn bar(&mut self, id: InstanceId) -> &mut super::linear_bar::Motion {
+        self.into.bars.entry(id).or_default()
+    }
+
     pub(super) fn scrubber(&mut self, part: super::linear_bar::Scrubber, frame: Frame) {
         self.into.scrubbers.insert(self.element, part);
         self.put(Step::Content(Op::Picture { frame, radius: 0. }));
@@ -514,6 +519,7 @@ impl PageLayout {
         into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
         into.pies.retain(|_, p| std::mem::take(&mut p.drawn));
         into.voices.retain(|_, voice| std::mem::take(&mut voice.drawn));
+        into.bars.retain(|_, bar| std::mem::take(&mut bar.drawn));
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
@@ -1559,7 +1565,11 @@ impl PageLayout {
             return toggle.draw(super::list::inset(frame, self.insets(e)), place, paint, &self.theme, pen);
         }
         if let Some(slider) = self.effects.get(&e).and_then(|fx| fx.slider.as_ref()) {
-            return slider.draw(frame, self.insets(e), grid, paint, &self.theme, pen);
+            let motion = self.movers.loops().filter(|_| slider.is_linear()).map(|time| {
+                let curve = self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).and_then(|m| m.moves());
+                super::linear_bar::Animation { id: self.identity(e), time, curve, target: self.layout.tree.n(e).frame }
+            });
+            return slider.draw(frame, self.insets(e), grid, paint, &self.theme, motion, pen);
         }
         if kind == Kind::CodeField {
             let count = self.layout.tree.style(e).columns.max(1);
