@@ -1035,6 +1035,14 @@ impl Painter<'_> {
             Effect::Replicate { copies, frame } => {
                 self.repeated(batch, body, canvas, copies, frame)?;
             }
+            Effect::Replica { transform, opacity } => {
+                let inner = Canvas {
+                    t: placed(transform).then(canvas.t),
+                    alpha: canvas.alpha * opacity,
+                    ..canvas
+                };
+                self.walk(batch, body, inner)?;
+            }
             Effect::Mask {
                 kind,
                 bounds,

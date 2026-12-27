@@ -1516,7 +1516,7 @@ impl Presenter {
                                 node.operands.extend(stage);
                             }
                         }
-                        Effect::Shader { .. } => return None,
+                        Effect::Replica { .. } | Effect::Shader { .. } => return None,
                         Effect::Mix(mode) => {
                             style.kind = 27;
                             node.name = match mode {
