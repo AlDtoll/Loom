@@ -744,7 +744,7 @@ impl Presenter {
                     node.resource = s.resources;
                 }
                 Step::Path { frame, fill: None, stroke: Some(_), .. }
-                    if item.kind == Kind::Spinner as u8 =>
+                    if item.kind == Kind::Spinner as u8 || item.kind == Kind::InfiniteProgress as u8 =>
                 {
                     if i > 0 && scene.commands.get(i - 1).is_some_and(|prior| {
                         prior.instance == cmd.instance
@@ -754,7 +754,7 @@ impl Presenter {
                     }
                     style.kind = 13;
                     style.rect(frame);
-                    style.flags = Kind::Spinner as u32;
+                    style.flags = u32::from(item.kind);
                     node.resource = s.resources;
                 }
                 Step::Path {
