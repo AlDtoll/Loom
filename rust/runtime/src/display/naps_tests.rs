@@ -226,6 +226,39 @@ fn repeats_below_the_window_request_no_frames_in_ten_seconds() {
     }
 }
 
+#[test]
+fn constant_repeating_keyframes_apply_their_value_and_request_no_frames() {
+    let mut page = repeaters(1);
+    let dot = page.layout.tree.children(page.root())[0];
+    let size = Size { width: 420., height: 300. };
+    let repeat = ("repeat", Input::Bool(true));
+    let auto = ("autoreverse", Input::Bool(true));
+    let half = Input::List(&[Input::Double(0.5), Input::Double(0.5)]);
+    animate(&mut page, dot, &[("opacity", half), ("duration", Input::Double(0.7)), repeat, auto]);
+    let mut scene = Scene::default();
+    page.scene_at(Stage::at(0.), size, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+    assert!(scene.commands.iter().any(|c| matches!(c.step, Step::Group { effect: Effect::Opacity(v), .. } if (v - 0.5).abs() < 1e-6)));
+    let zeros = Input::List(&[Input::Int(0), Input::Int(0)]);
+    animate(&mut page, dot, &[("x", zeros), ("duration", Input::Double(1.0)), repeat]);
+    scene = Scene::default();
+    page.scene_at(Stage::at(0.1), size, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+    let pulse = Input::List(&[Input::Double(1.0), Input::Double(0.45)]);
+    animate(&mut page, dot, &[("opacity", pulse), ("duration", Input::Double(0.7)), repeat, auto]);
+    scene = Scene::default();
+    page.scene_at(Stage::at(0.2), size, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, Some(FRAME));
+    let finite_half = Input::List(&[Input::Double(0.5), Input::Double(0.5)]);
+    animate(&mut page, dot, &[("opacity", finite_half), ("duration", Input::Double(1.0))]);
+    scene = Scene::default();
+    page.scene_at(Stage::at(1.0), size, Grid::default(), &mut scene);
+    assert!(scene.wake.is_some_and(|w| w >= 0.99));
+    page.scene_at(Stage::at(2.1), size, Grid::default(), &mut scene);
+    assert_eq!(scene.wake, None);
+    assert!(!scene.commands.iter().any(|c| matches!(c.step, Step::Group { effect: Effect::Opacity(v), .. } if (v - 0.5).abs() < 1e-6)));
+}
+
 fn animate(page: &mut PageLayout, e: u32, fields: &[(&str, Input<'_>)]) {
     use crate::display::{Effects, keyframes::Keyframes, motion::Motions};
     use crate::values::{Arena, Values};

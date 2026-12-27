@@ -770,6 +770,7 @@ impl PageLayout {
         }
         motion.keyed_path = None;
         let mut is_scrubbed = false;
+        let mut keeps_shown = false;
         if let Some(playing) = &motion.playing {
             let progress = motions.scrub.or_else(|| playing.progress(now));
             shown.rect_mask = playing.rect_mask(progress);
@@ -781,7 +782,9 @@ impl PageLayout {
                 && (play(playing, &traits, &mut shown, theme, blur_limit, progress) || motion.keyed_path.is_some())
             {
                 is_scrubbed = motions.scrub.is_some();
-                if !is_scrubbed && wake.is_none() {
+                if playing.is_still() {
+                    keeps_shown = true;
+                } else if !is_scrubbed && wake.is_none() {
                     let rest = playing.rest(now, |channel| traits.sees(channel, has_shadow));
                     wake = Some(rest.unwrap_or(0.0).max(FRAME));
                 } else if !is_scrubbed {
@@ -793,7 +796,7 @@ impl PageLayout {
             wake = Some(FRAME);
         }
         movers.naps.visit(e);
-        (wake.is_some() || is_scrubbed || shown.rect_mask.is_some()).then_some((shown, wake))
+        (wake.is_some() || is_scrubbed || keeps_shown || shown.rect_mask.is_some()).then_some((shown, wake))
     }
 
     pub(crate) fn begin_motion(&mut self, size: [f64; 2]) {

@@ -115,6 +115,22 @@ impl Keyframes {
         self.options.repeat_count > 1.0 && !self.is_partial
     }
 
+    pub(super) fn is_constant(&self) -> bool {
+        !self.is_partial
+            && self.path.is_none()
+            && self.rect_mask.is_none()
+            && self.numbers.iter().all(|n| {
+                n.values
+                    .first()
+                    .is_none_or(|first| n.values.iter().all(|v| v.to_bits() == first.to_bits()))
+            })
+            && self.colors.iter().all(|c| {
+                c.inks
+                    .first()
+                    .is_none_or(|first| c.inks.iter().all(|ink| ink == first))
+            })
+    }
+
     pub(super) fn peaks(&self) -> impl Iterator<Item = (Channel, f64)> {
         self.numbers.iter().map(|n| (n.channel, n.peak))
     }
@@ -303,7 +319,14 @@ impl Playing {
         self.source.colors.iter().any(|colors| !colors.is_foreground || is_shape)
     }
 
+    pub fn is_still(&self) -> bool {
+        self.source.is_constant() && self.clock.end().is_infinite()
+    }
+
     pub fn rest(&self, now: f64, seen: impl Fn(Channel) -> bool) -> Option<f64> {
+        if self.source.is_constant() && self.clock.end().is_finite() {
+            return Some((self.clock.end() - now).max(0.0));
+        }
         if !self.source.only_numbers || !self.source.numbers.iter().all(|numbers| seen(numbers.channel)) {
             return None;
         }
