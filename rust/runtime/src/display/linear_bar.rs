@@ -9,6 +9,7 @@ use loom_motion::{Align, LinearGeometry, LinearOptions, Range, Rect};
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Bar {
     options: LinearOptions,
+    scrubber: std::sync::Arc<str>,
     fetching: Ink,
     preview: Ink,
 }
@@ -48,6 +49,7 @@ impl Bar {
         }
         Ok(Self {
             options,
+            scrubber: fields.input("scrubber")?.text().unwrap_or_default().into(),
             fetching: color("fetchingColor", theme)?,
             preview: color("previewColor", theme)?,
         })
@@ -122,6 +124,58 @@ impl Bar {
             theme.color(paint.tint, "accent"),
         );
         pen.close(level);
+        if !self.scrubber.is_empty() {
+            pen.scrubber(
+                Scrubber {
+                    name: self.scrubber.clone(),
+                    frame,
+                    track,
+                    progress: parts.progress.width(),
+                    scale,
+                },
+                frame,
+            );
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Scrubber {
+    name: std::sync::Arc<str>,
+    frame: Frame,
+    track: Rect,
+    progress: f64,
+    scale: f64,
+}
+
+impl super::Scene {
+    pub fn scrubber_name(&self, element: u32) -> Option<&str> {
+        Some(&self.scrubbers.get(&element)?.name)
+    }
+
+    pub fn scrubber_frame(
+        &self,
+        element: u32,
+        size: crate::layout::box_model::Size,
+    ) -> Option<Frame> {
+        let part = self.scrubbers.get(&element)?;
+        let f = part.frame;
+        let placed = LinearGeometry::default().scrubber(
+            loom_motion::Size {
+                width: size.width,
+                height: size.height,
+            },
+            part.progress,
+            &part.track,
+            &Rect::new(0., 0., f.width, f.height),
+            part.scale,
+        );
+        Some(Frame {
+            x: f.x + placed.origin.x,
+            y: f.y + placed.origin.y,
+            width: size.width,
+            height: size.height,
+        })
     }
 }
 
@@ -129,6 +183,44 @@ impl Bar {
 mod tests {
     use super::*;
     use crate::{binary::Constants, session::Input, values::Arena};
+
+    #[test]
+    fn scrubber_stays_inside_the_track_and_snaps_the_vertical_center() {
+        use crate::{display::Scene, layout::box_model::Size};
+        let mut scene = Scene::default();
+        let size = Size {
+            width: 8.,
+            height: 8.,
+        };
+        for (progress, x) in [(0., 12.), (15.5, 25.5), (38., 44.)] {
+            scene.scrubbers.insert(
+                3,
+                Scrubber {
+                    name: "scrubber".into(),
+                    frame: Frame {
+                        x: 12.,
+                        y: 3.,
+                        width: 40.,
+                        height: 15.,
+                    },
+                    track: Rect::new(2., 5., 38., 5.),
+                    progress,
+                    scale: 2.,
+                },
+            );
+            assert_eq!(scene.scrubber_name(3), Some("scrubber"));
+            assert_eq!(
+                scene.scrubber_frame(3, size),
+                Some(Frame {
+                    x,
+                    y: 6.5,
+                    width: 8.,
+                    height: 8.
+                })
+            );
+        }
+        assert!(scene.scrubber_frame(5, size).is_none());
+    }
 
     #[test]
     fn linear_tracks_preserve_valid_buffered_intervals_and_preview_ink() {

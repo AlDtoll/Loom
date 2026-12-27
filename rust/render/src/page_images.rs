@@ -1,3 +1,5 @@
+#[path = "scrubber.rs"]
+mod scrubber;
 use crate::{
     geometry::Affine,
     list::{DisplayList, Error, MAX_COMMANDS, Picture, Revision},
@@ -174,7 +176,7 @@ impl PageImages {
             if !matches!(op, Op::Picture { .. }) {
                 return Ok(());
             }
-            let mut request = page.image(snapshot.layout, layer, op)?;
+            let mut request = scrubber::request(snapshot, layer).map_or_else(|| page.image(snapshot.layout, layer, op), Ok)?;
             let frame = request.shape.frame;
             if frame.width <= 0. || frame.height <= 0. {
                 self.instances.push((layer.instance, None));
@@ -186,6 +188,7 @@ impl PageImages {
                 if slot == self.drawings.len() {
                     self.drawings.push(ImageDrawing::default());
                 }
+                if let Some(rect) = snapshot.display.drawing().and_then(|s| s.scrubber_frame(layer.element, asset.size)) { request.shape.frame = rect; }
                 let place =
                     transform(layer.frame, layer_pose(snapshot.layout, layer))?.then(parent);
                 let drawing = &mut self.drawings[slot];

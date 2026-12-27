@@ -105,6 +105,7 @@ pub struct Scene {
     sprites: Map<InstanceId,sprite::Track>,
     simulations: physics::Simulations,
     turn_origins: Vec<(usize, [f64; 2])>,
+    pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
     pub paths: Vec<Arc<str>>,
     pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub gradients: Vec<SceneGradient>,
@@ -190,6 +191,7 @@ impl Scene {
         self.sprite_notes.clear();
         self.turn_origins.clear();
         self.commands.clear();
+        self.scrubbers.clear();
         self.paths.clear();
         self.glass.clear();
         self.masks.clear();
@@ -230,6 +232,11 @@ pub(super) struct Pen<'a> {
 }
 
 impl Pen<'_> {
+    pub(super) fn scrubber(&mut self, part: super::linear_bar::Scrubber, frame: Frame) {
+        self.into.scrubbers.insert(self.element, part);
+        self.put(Step::Content(Op::Picture { frame, radius: 0. }));
+    }
+
     pub(super) fn level(&self) -> usize {
         self.into.open.len()
     }
