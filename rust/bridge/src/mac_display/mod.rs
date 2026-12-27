@@ -461,9 +461,14 @@ impl Presenter {
                         _ => None,
                     })
             };
-            let path_corners = corner_curve() == Some("path");
+            let curve = corner_curve();
+            let path_corners = curve == Some("path");
+            let drawn_corners = curve == Some("drawn");
             let native_radius = |shell: Shell| {
-                uniform_radius(shell.radii).filter(|&r| !(path_corners && r > 0.))
+                (!drawn_corners)
+                    .then(|| uniform_radius(shell.radii))
+                    .flatten()
+                    .filter(|&r| !(path_corners && r > 0.))
             };
             let box_edges = || -> Option<(bool, bool)> {
                 let props = item.properties.slice(s.session.properties())?;
@@ -659,35 +664,51 @@ impl Presenter {
                     {
                         continue;
                     }
-                    let native = native_radius(shell);
-                    let (hard, clip) = if native.is_some_and(|r| r > 0.) {
-                        box_edges()?
-                    } else {
-                        (false, false)
-                    };
-                    if scene.commands.get(i + 1).is_some_and(|next| {
-                        next.instance == cmd.instance
-                            && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
-                    }) {
-                        clip_fill = Some((i + 1, color, hard));
-                        continue;
-                    }
-                    if clip && item.kind != Kind::SearchField as u8 {
-                        clipped_fill(style, shell, color, hard, i + 1);
-                    } else {
-                        style.kind = if native.is_some() { 28 } else { 1 };
-                        style.shell(shell);
-                        if native.is_some()
-                            && item.kind == Kind::SearchField as u8
-                            && scene.commands.get(i + 1).is_some_and(|next| {
-                                next.instance == cmd.instance
-                                    && matches!(next.step, Step::Control { kind: Kind::SearchField, frame } if frame == shell.frame)
-                            })
-                        {
-                            style.flags |= 4;
+                    if drawn_corners {
+                        let hard = box_edges()?.0;
+                        if scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
+                        }) {
+                            clip_fill = Some((i + 1, color, hard));
+                            continue;
                         }
-                        style.flags |= u32::from(hard) << 1;
+                        style.kind = 28;
+                        style.shell(shell);
+                        style.flags = 16 | u32::from(hard) << 1;
                         style.color = color;
+                        style.args[5] = scale;
+                    } else {
+                        let native = native_radius(shell);
+                        let (hard, clip) = if native.is_some_and(|r| r > 0.) {
+                            box_edges()?
+                        } else {
+                            (false, false)
+                        };
+                        if scene.commands.get(i + 1).is_some_and(|next| {
+                            next.instance == cmd.instance
+                                && matches!(next.step, Step::Group { effect: Effect::Clip(clip), .. } if clip == shell)
+                        }) {
+                            clip_fill = Some((i + 1, color, hard));
+                            continue;
+                        }
+                        if clip && item.kind != Kind::SearchField as u8 {
+                            clipped_fill(style, shell, color, hard, i + 1);
+                        } else {
+                            style.kind = if native.is_some() { 28 } else { 1 };
+                            style.shell(shell);
+                            if native.is_some()
+                                && item.kind == Kind::SearchField as u8
+                                && scene.commands.get(i + 1).is_some_and(|next| {
+                                    next.instance == cmd.instance
+                                        && matches!(next.step, Step::Control { kind: Kind::SearchField, frame } if frame == shell.frame)
+                                })
+                            {
+                                style.flags |= 4;
+                            }
+                            style.flags |= u32::from(hard) << 1;
+                            style.color = color;
+                        }
                     }
                 }
                 Step::Border { shell, stroke } => {
@@ -764,7 +785,11 @@ impl Presenter {
                             style.kind = 4;
                             style.shell(shell);
                             if let Some((_, color, hard)) = clip_fill.take().filter(|(index, ..)| *index == i) {
-                                if native_radius(shell).is_some() {
+                                if drawn_corners {
+                                    style.flags = 16 | u32::from(hard) << 2;
+                                    style.color = color;
+                                    style.args[5] = scale;
+                                } else if native_radius(shell).is_some() {
                                     clipped_fill(style, shell, color, hard, stop as usize);
                                 } else {
                                     let mut fill = Style::default();
@@ -773,6 +798,9 @@ impl Presenter {
                                     fill.color = color;
                                     shape_fill = Some(fill);
                                 }
+                            } else if drawn_corners {
+                                style.radii = [0.; 4];
+                                style.flags = 0;
                             }
                             if path_corners {
                                 style.flags |= 8;

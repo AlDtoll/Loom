@@ -95,6 +95,47 @@ static void applyCorners(CALayer *layer, double radius, CACornerMask mask, BOOL 
     }
 }
 
+static void paintDrawnBox(CALayer *layer, CGRect bounds, const double radii[4], CGColorRef color, CGFloat scale) {
+    CGFloat w = ceil(bounds.size.width * scale), h = ceil(bounds.size.height * scale);
+    layer.backgroundColor = NULL;
+    layer.mask = nil;
+    applyCorners(layer, 0, kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner, NO);
+    if (!isfinite(w) || !isfinite(h) || w < 1 || h < 1 || w > 8192 || h > 8192) {
+        layer.contents = nil;
+        return;
+    }
+    size_t pw = (size_t)w, ph = (size_t)h;
+    if (pw > 16777216 / ph) {
+        layer.contents = nil;
+        return;
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, pw + 2, ph + 2, 8, (pw + 2) * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(space);
+    if (!ctx) {
+        layer.contents = nil;
+        return;
+    }
+    CGContextTranslateCTM(ctx, 1, 1);
+    CGContextScaleCTM(ctx, scale, scale);
+    CGContextTranslateCTM(ctx, 0, bounds.size.height);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGPathRef path = shape((CGRect){CGPointZero, bounds.size}, radii, 0);
+    CGContextAddPath(ctx, path);
+    CGPathRelease(path);
+    CGContextClip(ctx);
+    CGContextSetFillColorWithColor(ctx, color);
+    CGContextFillRect(ctx, (CGRect){CGPointZero, bounds.size});
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    layer.contents = (__bridge id)image;
+    CGImageRelease(image);
+    layer.contentsScale = scale;
+    layer.contentsRect = CGRectMake(1.0 / (pw + 2), 1.0 / (ph + 2), (CGFloat)pw / (pw + 2), (CGFloat)ph / (ph + 2));
+    layer.contentsGravity = kCAGravityLeft;
+    layer.masksToBounds = YES;
+}
+
 static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
     double radius = 0;
     CACornerMask mask = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner | kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
@@ -284,6 +325,16 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     switch (s->kind) {
         case 28: case 31: {
             layer.edgeAntialiasingMask = s->flags & 2 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerBottomEdge | kCALayerTopEdge;
+            if (s->kind == 28 && (s->flags & 16)) {
+                paintDrawnBox(layer, bounds, s->radii, color, s->args[5]);
+                break;
+            }
+            if (s->kind == 28 && layer.contents) {
+                layer.contents = nil;
+                layer.contentsGravity = kCAGravityResize;
+                layer.contentsRect = CGRectMake(0, 0, 1, 1);
+                layer.masksToBounds = NO;
+            }
             if (s->kind == 31) {
                 BOOL hosted = (s->flags & 4) && display.providesSearchFields;
                 layer.borderColor = hosted ? NULL : color;
@@ -326,6 +377,17 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             break;
         case 4: {
             layer.edgeAntialiasingMask = s->flags & 4 ? 0 : kCALayerLeftEdge | kCALayerRightEdge | kCALayerTopEdge | kCALayerBottomEdge;
+            if (s->flags & 16) {
+                layer.borderWidth = 0;
+                layer.borderColor = NULL;
+                paintDrawnBox(layer, bounds, s->radii, color, s->args[5]);
+                break;
+            }
+            if (layer.contents) {
+                layer.contents = nil;
+                layer.contentsGravity = kCAGravityResize;
+                layer.contentsRect = CGRectMake(0, 0, 1, 1);
+            }
             layer.backgroundColor = s->flags & 2 ? color : NULL;
             layer.borderWidth = s->args[0];
             layer.borderColor = s->args[0] > 0 ? [NSColor colorWithSRGBRed:s->args[1] green:s->args[2] blue:s->args[3] alpha:s->args[4]].CGColor : NULL;
