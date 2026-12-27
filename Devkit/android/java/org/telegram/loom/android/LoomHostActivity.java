@@ -114,7 +114,7 @@ public class LoomHostActivity extends LoomActivity {
     @SuppressWarnings("deprecation")
     private void applyChrome(int color) {
         hasChrome = true;
-        int opaque = color | 0xFF000000;
+        int opaque = 0xFF000000 | (color >>> 8);
         frame.setBackgroundColor(opaque);
         boolean dark = Color.red(opaque) * 0.299f + Color.green(opaque) * 0.587f + Color.blue(opaque) * 0.114f <= 128;
         View decor = getWindow().getDecorView();

@@ -110,7 +110,7 @@ fn keep(env: &Env<'_>, state: &JIntArray<'_>) -> jni::errors::Result<()> {
 
 fn chrome_is_dark(color: u32) -> bool {
     let channel = |shift: u32| f32::from((color >> shift) & 0xff) / 255.;
-    let (r, g, b) = (channel(16), channel(8), channel(0));
+    let (r, g, b) = (channel(24), channel(16), channel(8));
     0.299 * r + 0.587 * g + 0.114 * b <= 0.5
 }
 
@@ -234,9 +234,9 @@ pub fn loom_android_chrome(color: u32) {
         let mut guard = SURROUNDINGS.lock().unwrap_or_else(PoisonError::into_inner);
         let changed = guard.chrome_dark != chrome_dark;
         guard.chrome_dark = chrome_dark;
+        CHROME_SET.store(true, Ordering::Release);
         changed
     };
-    CHROME_SET.store(true, Ordering::Release);
     set_chrome_color(color);
     if changed {
         wake();

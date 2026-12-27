@@ -69,17 +69,8 @@ pub fn begin(window: &Window) {
     ASKED.set(false);
 }
 
-#[cfg(target_os = "android")]
-unsafe extern "C" {
-    fn loom_android_chrome(color: u32);
-}
-
 #[ffi_export]
 pub fn loom_host_frame_inset(title: char_p::Ref<'_>, color: u32) -> f32 {
-    #[cfg(target_os = "android")]
-    unsafe {
-        loom_android_chrome(color);
-    }
     ASKED.set(true);
     TITLE_TEXT.with_borrow_mut(|shown| {
         if shown.as_ref() != title.to_str() {
