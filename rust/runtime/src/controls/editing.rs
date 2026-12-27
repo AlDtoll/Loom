@@ -82,6 +82,7 @@ pub trait TextGeometry {
 #[derive(Default)]
 pub struct Editing {
     pub windows: bool,
+    pub mac: bool,
     pub clipboard: Clipboard,
     words: WordMap,
     upstream: Option<usize>,
@@ -424,7 +425,7 @@ impl Editing {
                         let target = self
                             .target(edit, rules, ctx.geometry, &base[6..], false)?
                             .index;
-                        if selector.starts_with("deleteWord") {
+                        if selector.starts_with("deleteWord") && !self.mac {
                             self.words.deletion_edge(at, target)
                         } else {
                             target
