@@ -361,9 +361,10 @@ do {
     LoomStandardLibrary.reduceMotionOverride = false
     LoomView.makeSurface = { ProofSurface($0) }
     #if LOOM_PIXEL_PROOF
-    let borrowedFonts = args[0] == "pixels" && loom_ink_begin()
+    let borrowedFonts = (args[0] == "pixels" || args[0] == "drawing-hosts") && loom_ink_begin()
     defer { if borrowedFonts { loom_ink_end() } }
     if args[0] == "pixels" { try PixelCapture.install(args.dropFirst(2).first) }
+    if args[0] == "drawing-hosts" { try PixelCapture.installTextQueries() }
     #endif
     switch (args[0], args.count) {
     case ("strings",2):

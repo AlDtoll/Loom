@@ -18,6 +18,50 @@ def frame(step, scale, width, height, pixels):
 
 
 class PixelComparison(unittest.TestCase):
+    def test_desktop_ink_reuses_the_measured_replies_and_checks_every_pixel(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from pixels import page
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bundle = root / "bundle"
+            bundle.mkdir()
+            (bundle / "steps").write_text("1")
+            (bundle / "script.json").write_text('{"scripts":[{"steps":[]}]}')
+            (root / "hosts").write_bytes(b"text.ink\x05\x04\0\0\0pure")
+            row = dict(recorded=True, page="fixture", bundle=str(bundle), projection=str(root))
+            swift, rust = root / "swift", root / "rust"
+            swift.write_bytes(b"recorder")
+            recordings = []
+            mismatch = False
+
+            @contextmanager
+            def replay(command, timeout, env, source=None):
+                if command[0] == swift and command[1] == "drawing-hosts":
+                    recordings.append("hosts")
+                    command[-1].write_bytes(b"measured")
+                    yield io.BytesIO()
+                    return
+                scale = int(command[3])
+                if command[0] == rust:
+                    self.assertEqual(command[2].read_bytes(), b"measured")
+                else:
+                    recordings.append("pixels")
+                color = int(command[0] == rust and mismatch and scale == 2)
+                pixels = bytes([color, 2, 3, 4, 5, 6, 7, 8]) * scale ** 2
+                yield io.BufferedReader(io.BytesIO(frame(0, scale, 2 * scale, scale, pixels)))
+
+            with patch("pixels.capture", replay), patch("swift_frames.linked_libraries", return_value=()):
+                result = page(row, swift, rust, 5, root, root / "cache")
+                self.assertEqual(result["status"], "equal")
+                self.assertTrue(visible(result))
+                mismatch = True
+                result = page(row, swift, rust, 5, root, root / "cache")
+                self.assertEqual(result["status"], "different")
+                self.assertEqual(result["2"]["rustRGBA"], [1, 2, 3, 4])
+                self.assertEqual(recordings, ["hosts", "pixels"] * 2)
+
     def test_drawing_replies_restart_the_whole_comparison(self):
         from contextlib import contextmanager
         from unittest.mock import patch

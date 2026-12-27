@@ -45,6 +45,11 @@ public final class Environment: LoomEnvironment {
     var sizes: (String) -> CGSize? = { _ in nil }
     var symbols: (String) -> Bool = { _ in false }
 
+    @_spi(PixelProof) public convenience init(typesetter: Typesetter) throws {
+        try self.init(nil)
+        type = typesetter
+    }
+
     public init(_ file: URL?) throws {
         _ = TextQueries.install
         if let file { strings = try StringsFiles.strings(file) }
