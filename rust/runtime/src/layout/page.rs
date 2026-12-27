@@ -1150,17 +1150,15 @@ impl PageLayout {
             let edits = session.row_edits(id)?;
             let (edit, covering) = edits.unzip();
             let in_place = session.is_edited_in_place(id);
-            if let Some(edit) = edit
-                && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty() || session.animation_ms() > 0)
-                && self.entrances.observes()
-            {
-                self.entrances.edited(id, edit.start..edit.new_end);
-            }
             if let Some(known) = &mut known {
                 let steady = session.environment_revision() <= known.revision;
                 let changed = session.follow_facts(id, &mut known.facts, covering.filter(|_| steady))?;
                 known.revision = revision;
-                if changed || !edit.is_none_or(Edit::is_nothing) {
+                let keeps_rows = in_place
+                    && !changed
+                    && known.facts.heights.is_empty()
+                    && self.structural_animation == 0.0;
+                if (changed || !edit.is_none_or(Edit::is_nothing)) && !keeps_rows {
                     self.versions += 1;
                     self.relearned = true;
                     (known.in_place, known.version) = (in_place, self.versions);
@@ -1175,6 +1173,15 @@ impl PageLayout {
                     Learned { facts: session.row_facts(id)?, edit, in_place: false, revision, version: self.versions }
                 }
             };
+            if let Some(edit) = edit
+                && self.entrances.observes()
+                && let Some(&list) = self.lists.iter().find(|&&e| self.bound[e as usize].identity == id)
+                && let Some((_, keys)) = self.keys.get(&list)
+            {
+                let tree = &self.layout.tree;
+                let shown = tree.children(list).iter().map(|&row| tree.n(row).row as usize);
+                self.entrances.edited(id, edit.inserted(keys, shown, &learned.facts.keys));
+            }
             self.facts.insert(id, learned);
         }
         if self.facts.len() > fresh.len() + elements.len() {
@@ -1252,6 +1259,7 @@ impl PageLayout {
         } else {
             self.layout.tree.begin_unbounded_marks();
         }
+        let reused_in_fresh = news.is_some_and(|n| n.reused_in_fresh);
         let joined = match news {
             Some(news) => {
                 self.follow(session, news)?;
@@ -1287,7 +1295,7 @@ impl PageLayout {
         if joined {
             let fresh = std::mem::take(&mut self.scratch.joined_fresh);
             let lists = std::mem::take(&mut self.scratch.joined_lists);
-            let join_result = self.join(session, &fresh, &lists);
+            let join_result = self.join(session, &fresh, &lists, reused_in_fresh);
             let target_result = if join_result.is_ok() {
                 self.release();
                 self.follow_targets(session, &fresh)
@@ -1340,6 +1348,10 @@ impl PageLayout {
 
     pub(super) fn reserve_dirty(&mut self, additional: usize) {
         self.dirty.elements.reserve(additional);
+    }
+
+    pub(super) fn mark_dirty_instances(&mut self, indices: &[u32]) {
+        self.dirty.some.extend_from_slice(indices);
     }
 
     pub(super) fn create_at(&mut self, instance: &Instance, index: u32) -> u32 {

@@ -26,6 +26,49 @@ impl Edit {
         }
     }
 
+    pub(crate) fn inserted(
+        self,
+        old: &[u64],
+        shown: impl Iterator<Item = usize>,
+        new: &[u64],
+    ) -> std::ops::Range<usize> {
+        let mut shown: Vec<_> = shown.filter_map(|row| Some((row, *old.get(row)?))).collect();
+        shown.sort_unstable();
+        let (Some(&(first, _)), Some(&(last, _))) = (shown.first(), shown.last()) else {
+            return 0..0;
+        };
+        let keeps_key = |&(row, key): &(usize, u64)| {
+            self.place(row).is_none_or(|row| new.get(row) == Some(&key))
+        };
+        let edit = if shown.iter().all(keeps_key) {
+            self
+        } else {
+            Self {
+                start: 0,
+                old_end: old.len(),
+                new_end: new.len(),
+            }
+        };
+        let rows = &new[edit.start..edit.new_end];
+        let mut keys: Vec<_> = shown.into_iter().map(|(_, key)| key).collect();
+        keys.sort_unstable();
+        let stays = |key: &u64| keys.binary_search(key).is_ok();
+        let from = if first == 0 || first < edit.start {
+            Some(0)
+        } else {
+            rows.iter().position(stays)
+        };
+        let to = if last + 1 == old.len() || last >= edit.old_end {
+            Some(rows.len())
+        } else {
+            rows.iter().rposition(stays).map(|row| row + 1)
+        };
+        match (from, to) {
+            (Some(from), Some(to)) => edit.start + from..edit.start + to,
+            _ => 0..0,
+        }
+    }
+
     fn covering(self, count: usize, same: impl Fn(usize, usize) -> bool) -> Self {
         let compared = self.start.min(count - self.old_end);
         let mut before = compared..self.start;
@@ -87,6 +130,48 @@ impl Edit {
         }
         edit(start, m - back, n - back)
     }
+}
+
+pub(super) fn edit_from_touched(len: usize, touched: &[u32]) -> (Edit, Edit) {
+    let start = touched[0] as usize;
+    let end = *touched.last().unwrap() as usize + 1;
+    let covering = Edit {
+        start,
+        old_end: end,
+        new_end: end,
+    };
+    if end - start == 1 {
+        return (covering, covering);
+    }
+    let back = len - end;
+    let edit = if start <= back {
+        let mut k = 0usize;
+        while k < touched.len() && k < REALIGN_BUDGET && touched[k] as usize == start + k {
+            k += 1;
+        }
+        if k < REALIGN_BUDGET && start + k < end {
+            Edit {
+                start,
+                old_end: start + k,
+                new_end: start + k,
+            }
+        } else {
+            covering
+        }
+    } else {
+        let mut k = touched.len();
+        let mut s = end;
+        while k > 0 && touched[k - 1] as usize == s - 1 {
+            k -= 1;
+            s -= 1;
+        }
+        Edit {
+            start: s,
+            old_end: end,
+            new_end: end,
+        }
+    };
+    (edit, covering)
 }
 
 pub(super) fn equal_rows<'a>(
@@ -168,7 +253,13 @@ impl FrameState {
         constants: &Constants<'_>,
     ) -> Result<()> {
         for (id, list) in &mut self.lists {
-            let Some((seen, count)) = before.get(id).and_then(|old| old.seen) else {
+            let Some(old) = before.get(id) else {
+                continue;
+            };
+            if old.pending_edit.is_some() {
+                continue;
+            }
+            let Some((seen, count)) = old.seen else {
                 continue;
             };
             let Some(prior) = prior else {
@@ -202,7 +293,21 @@ impl Session<'_> {
 
     pub(crate) fn row_edits(&mut self, id: InstanceId) -> Result<Option<(Edit, Edit)>> {
         let list = self.frame.lists.get(&id).ok_or(Error::InvalidReference)?;
-        let (seen, patched, now, count) = (list.seen, list.patched.clone(), list.items, list.count);
+        let (seen, patched, pending, now, count) = (
+            list.seen,
+            list.patched.clone(),
+            list.pending_edit,
+            list.items,
+            list.count,
+        );
+        if let Some(edits) = pending {
+            if let Some(list) = self.frame.lists.get_mut(&id) {
+                list.pending_edit = None;
+                list.patched = None;
+                list.seen = Some((now, count));
+            }
+            return Ok(Some(edits));
+        }
         let values = self.values();
         let edits = seen.map(|(seen, before)| {
             let same = equal_rows(values, seen, values, now);

@@ -1384,6 +1384,10 @@ impl<'a> Session<'a> {
         self.hosts.bind_scene(scene)
     }
 
+    pub fn has_scene(&self) -> bool {
+        self.hosts.scene().ok().flatten().is_some()
+    }
+
     pub fn advance_scene(&mut self, now: f64) -> Result<()> {
         let Some(scene) = self.hosts.scene()? else { return Ok(()) };
         let handles = |name| self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name));
