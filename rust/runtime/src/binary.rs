@@ -46,6 +46,11 @@ pub struct Constants<'a> {
 }
 
 impl<'a> Constants<'a> {
+    #[cfg(test)]
+    pub(crate) fn of_texts(texts: &[&'a str]) -> Self {
+        Self { strings: texts.to_vec(), ..Self::default() }
+    }
+
     pub fn string(&self, id: StringId) -> Option<&str> {
         if let Some((text, ends)) = &self.owned_strings {
             let index = id.0 as usize;
