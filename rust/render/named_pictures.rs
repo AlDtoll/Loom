@@ -164,3 +164,46 @@ impl Drop for NamedPictures {
         self.release();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use loom_render::{Frame, list::BoxShape, text::Value};
+
+    #[test]
+    fn missing_images_leave_other_named_images_drawable() {
+        let _guard = super::super::tests::exclusive();
+        let mut images = NamedPictures::default();
+        images.session = loom_image_session();
+        let mut request = ImageRequest {
+            identity: Default::default(),
+            name: "not/a/known-picture".into(),
+            shape: BoxShape {
+                frame: Frame {
+                    x: 0.,
+                    y: 0.,
+                    width: 24.,
+                    height: 24.,
+                },
+                ..Default::default()
+            },
+            placement: Default::default(),
+            sampling: Default::default(),
+            mode: "".into(),
+            tint_rgba: None,
+            current_rgba: 0x000000ff,
+            accent_rgba: 0x224466ff,
+            tint: Value::Null,
+            symbol: Value::Null,
+            grayscale: false,
+            original_colors: false,
+        };
+        assert!(images.resolve(&request, 1.).unwrap().is_none());
+        assert!(images.resolve(&request, 1.).unwrap().is_none());
+        assert_eq!(images.missing.len(), 1);
+        request.name = "lock.fill".into();
+        let asset = images.resolve(&request, 2.).unwrap().unwrap();
+        assert_eq!(asset.tint, Some(0x224466ff));
+        assert!(asset.size.width > 0. && asset.size.height > 0.);
+    }
+}

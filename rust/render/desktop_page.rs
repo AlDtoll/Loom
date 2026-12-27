@@ -5,7 +5,6 @@ mod desktop_text;
 use super::{Error, Presenter, Revision, Scene, Surface, TableRange, resources};
 use loom_render::{
     bindings::{HostedRevisions, PageResources, PageScene, Prepared},
-    geometry::Affine,
     page_paint::PagePaint,
     page_text::TextRequest,
     runtime::{HostedPage, Snapshot, packed},
@@ -18,6 +17,7 @@ pub struct NativePage {
     paragraphs: resources::Paragraphs,
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
+    pictures: resources::NamedPictures,
 }
 
 fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
@@ -139,25 +139,11 @@ impl NativePage {
                 })
                 .map_err(|e| ("text rows".into(), e))?;
         }
-        let mut missing = None;
-        self.resources
-            .images
-            .prepare(snapshot, Affine::IDENTITY, |request| {
-                if request.name.is_empty() {
-                    Ok(None)
-                } else {
-                    if strict {
-                        missing = Some(format!("picture {}", request.name));
-                        return Err(Error::Resource);
-                    }
-                    if !self.reported.contains(request.name.as_ref()) {
-                        self.reported.insert(request.name.to_string());
-                        eprintln!("missing picture {}", request.name);
-                    }
-                    Ok(None)
-                }
-            })
-            .map_err(|e| (missing.unwrap_or_else(|| "picture placement".into()), e))?;
+        self.pictures.prepare(&mut self.resources.images, snapshot)
+            .map_err(|e| ("picture placement".into(), e))?;
+        if strict && let Some(name) = self.pictures.missing.first() {
+            return Err((format!("picture {name}"), Error::Resource));
+        }
         Ok(())
     }
 }
