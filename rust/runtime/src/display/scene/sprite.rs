@@ -11,7 +11,8 @@ pub(in crate::display) struct Sprite {
     atlas: Pixels,
     sheet: SpriteSheet,
     clip: i64,
-    flip: bool,
+    automatic: bool,
+    flip: Option<bool>,
     speed: f32,
 }
 
@@ -102,13 +103,16 @@ impl Sprite {
         );
         sheet.margin = integer(&fields, "margin")?;
         sheet.spacing = integer(&fields, "spacing")?;
-        let clip = f
-            .input("clip")
-            .ok()?
-            .text()
+        let clip_field = f.input("clip").ok()?;
+        let clip_name = clip_field.text();
+        let automatic = clip_name.is_none();
+        let clip = clip_name
             .and_then(|name| sheet.clip_index(name))
             .unwrap_or(0) as i64;
-        let flip = f.input("flip").ok()?.truthy();
+        let flip = match f.find("flip").ok()? {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(f.values.truth(v).ok()?),
+        };
         let playing = f
             .find("playing")
             .ok()?
@@ -128,6 +132,7 @@ impl Sprite {
             atlas: image(&fields)?,
             sheet,
             clip,
+            automatic,
             flip,
             speed,
         })
@@ -141,6 +146,11 @@ impl Sprite {
         now: Option<f64>,
         pen: &mut Pen<'_>,
     ) {
+        let motion = pen.into.simulations.sprite_motion(id);
+        let now = motion.map(|(time, _, _)| time).or(now);
+        let flip = self
+            .flip
+            .unwrap_or_else(|| motion.is_some_and(|(_, _, left)| left));
         let track = pen
             .into
             .sprites
@@ -177,6 +187,18 @@ impl Sprite {
         if let (Some(previous), Some(now)) = (track.time, now)
             && now > previous
         {
+            if self.automatic
+                && let Some((_, mode, _)) = motion
+                && loom_scene_2d::follow_body_clip(
+                    &mut track.animator,
+                    &self.sheet,
+                    self.sheet.clip_index(mode),
+                )
+            {
+                track
+                    .animator
+                    .start(&self.sheet, |i, name| notify(i, Some(name)));
+            }
             track.animator.advance(
                 (now - previous).min(0.25),
                 &self.sheet,
@@ -198,7 +220,7 @@ impl Sprite {
         }
         let source = self.sheet.source_rect(track.animator.frame(&self.sheet));
         place(frame, grid.backing, pen, |size| {
-            self.atlas.scaled(source, size, self.flip)
+            self.atlas.scaled(source, size, flip)
         });
     }
 }
@@ -249,7 +271,8 @@ mod tests {
             .unwrap(),
             sheet: SpriteSheet::new("art", [2, 1], 2, vec![clip]),
             clip: 0,
-            flip: true,
+            automatic: false,
+            flip: Some(true),
             speed: 1.,
         }
     }

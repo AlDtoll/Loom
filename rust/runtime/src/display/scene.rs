@@ -110,6 +110,7 @@ pub struct Scene {
     sprite_notes: Vec<sprite::Note>,
     sprites: Map<InstanceId,sprite::Track>,
     simulations: physics::Simulations,
+    game: game_art::GameQueries,
     turn_origins: Vec<(usize, [f64; 2])>,
     pub(super) scrubbers: Map<u32, super::linear_bar::Scrubber>,
     pub paths: Vec<Arc<str>>,
@@ -125,6 +126,7 @@ pub struct Scene {
     rings: Map<InstanceId, super::infinite::Motion>,
     pub(super) strips: Map<InstanceId, super::segments::Strip>,
     pub(super) pies: Map<InstanceId, super::pie::Motion>,
+    waves: Map<InstanceId, Box<super::glass_wave::Motion>>,
     voices: Map<InstanceId, Box<super::voice_blob::Motion>>,
     voice_serial: u64,
     timer_wall: Option<f64>,
@@ -151,6 +153,10 @@ pub struct Scene {
 }
 
 impl Scene {
+    pub fn wave(&self, instance: u32) -> Option<&super::glass_wave::Sample> {
+        self.waves.values().find(|wave| wave.drawn && wave.instance == instance).map(|wave| &wave.sample)
+    }
+
     pub fn checkmark_pose(&self, id: InstanceId) -> Option<[f64; 2]> {
         self.checkmarks.get(&id).filter(|p| p.drawn).map(|p| p.pose)
     }
@@ -208,6 +214,7 @@ impl Scene {
         self.timer_wall = None;
         self.swaps.clear();
         self.sprite_notes.clear();
+        self.game.clear();
         self.turn_origins.clear();
         self.commands.clear();
         self.scrubbers.clear();
@@ -523,6 +530,7 @@ impl PageLayout {
         into.rings.retain(|_, ring| std::mem::take(&mut ring.drawn));
         into.strips.retain(|_, p| std::mem::take(&mut p.drawn));
         into.pies.retain(|_, p| std::mem::take(&mut p.drawn));
+        into.waves.retain(|_, wave| std::mem::take(&mut wave.drawn));
         into.voices.retain(|_, voice| std::mem::take(&mut voice.drawn));
         into.bars.retain(|_, bar| std::mem::take(&mut bar.drawn));
         into.timers.retain(|_, timer| std::mem::take(&mut timer.drawn));
@@ -546,6 +554,9 @@ impl PageLayout {
         }
         if !into.sprite_notes.is_empty() && self.sprite_notes.is_empty() {
             std::mem::swap(&mut self.sprite_notes, &mut into.sprite_notes);
+        }
+        if let Some(queries) = &self.game_queries && let Ok(mut target) = queries.lock() {
+            target.clone_from(&into.game);
         }
         if into.simulations.finish() {
             into.wake = Some(into.wake.map_or(FRAME, |wake| wake.min(FRAME)));
@@ -956,13 +967,23 @@ impl Traversal<'_> {
             None if transparent => None,
             None => self.posed(e, frame),
         };
+        if let Some((world, _)) = scope.physics
+            && let Some(art) = effects.and_then(|fx| fx.game_art.as_ref())
+        {
+            pen.into.game.add(world, frame, self.turn(e).offset, art);
+        }
         let pose = if let Some((world, container)) = scope.physics
             && let Some(body) = effects.and_then(|fx| fx.body.as_deref()) {
             let turn = self.turn(e);
             let base = self.turned(e, Turn { scale: turn.scale, ..Turn::STILL }, frame);
             container.pose(frame, turn, base, |position,angle| {
                 let spring = effects.and_then(|fx| fx.spring.as_deref()).copied();
-                pen.into.simulations.place(world,self.identity(e),*body,spring,frame,position,angle)
+                let id = self.identity(e);
+                let pose = pen.into.simulations.place(world,id,*body,spring,frame,position,angle)?;
+                if self.game_queries.is_some() && let Some(record) = pen.into.simulations.controller(world, id) {
+                    pen.into.game.controller(world, self.layout.tree.n(e).name, record);
+                }
+                Some(pose)
             }).or(pose)
         } else {
             pose
@@ -1089,6 +1110,7 @@ impl Traversal<'_> {
                 physics: effects.and_then(|fx| fx.physics.as_deref()).map(|cfg| {
                     let id = self.identity(e);
                     if let Some(stage) = scope.stage {
+                        pen.into.game.begin(id, content);
                         pen.into.simulations.begin(id,content,*cfg,self.physics_trust,stage.time);
                     }
                     (id,body::Container::new(content,cfg.scale))
@@ -1540,6 +1562,15 @@ impl PageLayout {
         }
         if let Some(art) = self.effects.get(&e).and_then(|fx| fx.game_art.as_deref()) {
             return art.draw(frame,clip,grid,pen);
+        }
+        if kind == Kind::GlassWave && let Some(wave) = self.effects.get(&e).and_then(|fx| fx.wave.as_deref()) {
+            let ends = wave.colors.map(|ink| self.theme.color(ink.or(paint.foreground), "accent"));
+            let state = pen.into.waves.entry(self.identity(e)).or_default();
+            let moving = state.update(pen.instance, wave, ends, self.wave_seed, self.movers.time.unwrap_or_default(), self.movers.is_calm, frame);
+            let flat = state.sample.flat_bar(frame);
+            if moving { pen.again(FRAME); }
+            if let Some(bar) = flat { return bar.draw(pen); }
+            return pen.put(Step::Control { kind, frame });
         }
         if kind == Kind::VoiceBlob && let Some(voice) = self.effects.get(&e).and_then(|fx| fx.voice.as_deref()) {
             let model = pen.into.voices.entry(self.identity(e)).or_insert_with(|| {

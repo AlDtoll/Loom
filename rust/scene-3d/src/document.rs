@@ -1042,6 +1042,7 @@ impl DocumentScene {
                 self.release_mesh(key);
             }
             std::mem::swap(&mut self.scope, &mut self.next);
+            self.driver.picture.order.extend(self.scope.iter().filter(|e| e.node).map(|e| e.key));
         }
         self.resolve_body_targets();
         if full || config_changed {

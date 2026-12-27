@@ -1087,6 +1087,10 @@ impl<'a> Session<'a> {
         }.with_desktop_defaults()
     }
 
+    pub(crate) fn game_queries(&self) -> Option<crate::host::GameLink> {
+        self.hosts.game_queries.clone()
+    }
+
     pub fn bind_scene(&self, scene: std::sync::Weak<dyn crate::host::SceneHost>) -> Result<()> {
         self.hosts.bind_scene(scene)
     }

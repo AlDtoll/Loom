@@ -2,6 +2,22 @@ use crate::{Rect, unit_rect};
 use loom_game::{Frame, SpriteAnimator, SpriteSheet};
 use std::cell::RefCell;
 
+pub fn follow_body_clip(
+    animator: &mut SpriteAnimator,
+    sheet: &SpriteSheet,
+    mode: Option<usize>,
+) -> bool {
+    let Some(index) = mode.filter(|&i| i < sheet.clips.len()) else {
+        return false;
+    };
+    let current = animator.clip() as usize;
+    if index == current || (!animator.finished() && sheet.clips.get(current).is_some_and(|c| !c.repeats)) {
+        return false;
+    }
+    animator.play(index as i64, false);
+    true
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpritePicture {
     pub sheet: usize,
@@ -338,16 +354,7 @@ impl Sprites {
                 } else {
                     slot.body_mode
                 };
-                if slot.explicit.is_none()
-                    && let Some(k) = mode
-                    && k != slot.animator.clip() as usize
-                    && (sheet
-                        .clips
-                        .get(slot.animator.clip() as usize)
-                        .is_none_or(|c| c.repeats)
-                        || slot.animator.finished())
-                {
-                    slot.animator.play(k as i64, false);
+                if slot.explicit.is_none() && follow_body_clip(&mut slot.animator, sheet, mode) {
                     slot.animator.start(sheet, |c, n| note(public, c, Some(n)));
                 }
                 if slot.playing {

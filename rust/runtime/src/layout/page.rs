@@ -189,6 +189,7 @@ pub struct PageLayout {
     pub(crate) effects: EffectTable,
     pub(crate) chart_widths: [f64; 8],
     pub(crate) segment_widths: Map<u32, Vec<f64>>,
+    pub wave_seed: Option<i64>,
     pub(crate) movers: Movers,
     pub(crate) row_flights: Vec<crate::display::RowFlight>,
     pub(crate) matching: crate::display::Matches,
@@ -201,6 +202,7 @@ pub struct PageLayout {
     pub(crate) pinned: Vec<(u32, Vec<super::window::PinnedRow>)>,
     pub structural_animation: f64,
     pub(crate) sprite_notes: Vec<crate::display::SpriteNote>,
+    pub(crate) game_queries: Option<crate::host::GameLink>,
     pub(crate) physics_trust: crate::model::Trust,
     pub(crate) limits: MotionLimits,
     pub(crate) poses: Map<u32, Pose>,
@@ -255,6 +257,7 @@ impl Default for PageLayout {
             effects: EffectTable::default(),
             chart_widths: [0.; 8],
             segment_widths: Map::default(),
+            wave_seed: None,
             movers: Movers::default(),
             row_flights: Vec::new(),
             matching: Default::default(),
@@ -267,6 +270,7 @@ impl Default for PageLayout {
             pinned: Vec::new(),
             structural_animation: 0.0,
             sprite_notes: Vec::new(),
+            game_queries: None,
             physics_trust: crate::model::Trust::Untrusted,
             limits: MotionLimits::TRUSTED,
             turn: 0,
@@ -360,7 +364,7 @@ pub(super) fn describe(
     let mut pointer_color = None;
     let (mut name, mut target) = (NIL, EMPTY_REVEAL);
     let mut wave = Value::Null;
-    let mut has_effects = matches!(kind, Kind::PieChart | Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::FireTimer | Kind::VoiceBlob | Kind::Segments);
+    let mut has_effects = matches!(kind, Kind::PieChart | Kind::Slider | Kind::Progress | Kind::Toggle | Kind::InfiniteProgress | Kind::RadialProgress | Kind::FireTimer | Kind::VoiceBlob | Kind::GlassWave | Kind::Segments);
     let mut font = WordHasher::default();
     let (mut is_vertical, mut is_line, mut has_width) = (false, false, false);
     for prop in props.iter().filter(|p| p.action.is_none()) {
@@ -950,6 +954,7 @@ impl PageLayout {
     }
 
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
+        self.game_queries = session.game_queries();
         self.physics_trust = session.trust();
         self.limits = MotionLimits::of(session.trust());
         self.note(session);

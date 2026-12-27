@@ -1,3 +1,4 @@
+mod platformer;
 use super::{Frame, InstanceId, Map};
 use crate::display::effects::Fields;
 use crate::model::{Trust, Value};
@@ -109,6 +110,7 @@ impl Spring {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::display) struct Body {
     kind: BodyType,
+    platformer: Option<platformer::Spec>,
     circle: bool,
     radius: Option<f32>,
     velocity: V2,
@@ -143,6 +145,7 @@ impl Body {
         let shape = f.input("shape")?;
         Ok(Self {
             kind,
+            platformer: if name.text() == Some("platformer") { Some(platformer::Spec::read(f)?) } else { None },
             circle: shape.text().map_or(circle, |s| s == "circle"),
             radius: match shape.text() {
                 Some("box") => Some(0.),
@@ -188,6 +191,7 @@ struct Simulation {
     config: Config,
     size: [f64; 2],
     world: World,
+    controllers: loom_scene_2d::Controllers,
     clock: FixedClock,
     tick_every: i64,
     time: f64,
@@ -232,6 +236,7 @@ impl Simulations {
         if !config.paused && time > sim.time {
             let due = sim.clock.advance(time - sim.time);
             for _ in 0..due {
+                sim.step_controllers();
                 sim.world.step(sim.clock.dt() as f32, config.substeps);
             }
         }
@@ -273,7 +278,7 @@ impl Simulations {
         }
         let member = sim.members.get_mut(&id)?;
         member.drawn = true;
-        if body.kind != BodyType::Dynamic && sim.world.position(member.id) != position {
+        if body.kind != BodyType::Dynamic && body.platformer.is_none() && sim.world.position(member.id) != position {
             sim.world.set_transform(member.id, position, angle);
         }
         Some(
@@ -372,6 +377,7 @@ impl Simulation {
             config,
             size,
             world,
+            controllers: Default::default(),
             tick_every: FixedClock::ticks_every(
                 config.hz,
                 config.tick_hz.min(match trust {
@@ -392,6 +398,7 @@ impl Simulation {
 
     fn remove(&mut self, id: InstanceId) {
         if let Some(m) = self.members.remove(&id) {
+            self.controllers.remove(m.id);
             self.world.destroy_body(m.id);
             if m.joined {
                 self.joints = self.joints.saturating_sub(1);
@@ -476,6 +483,9 @@ impl Simulation {
             joined = self.world.create_joint(&joint) >= 0;
             self.joints += usize::from(joined);
         }
+        if let Some(spec) = body.platformer {
+            self.attach_controller(spec, id, [frame.width, frame.height], &shape);
+        }
         Some((id, joined))
     }
 }
@@ -510,6 +520,7 @@ mod tests {
     fn moving() -> Body {
         Body {
             kind: BodyType::Dynamic,
+            platformer: None,
             circle: false,
             radius: Some(2.),
             velocity: V2::new(28., 21.),

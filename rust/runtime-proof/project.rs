@@ -820,6 +820,7 @@ impl Report {
                 _ => return Err("invalid scenario strings".into()),
             };
             let mut page = PageLayout::default();
+            page.wave_seed = capture.is_some().then_some(1);
             page.layout.scale = if capture.is_some() { scale } else { 2.0 };
             page.layout.right_to_left = *rtl;
             page.row_keep = Some(4.0);

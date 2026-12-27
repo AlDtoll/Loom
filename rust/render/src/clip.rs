@@ -331,3 +331,20 @@ fn bare_circle_fills_its_matching_mask_once() {
     assert!(!can_fill_mask(Some(Kind::Rect), [20.; 4], [20.; 4]));
     assert!(can_fill_mask(Some(Kind::Rect), [0.; 4], [20.; 4]));
 }
+
+pub fn path_fits_fill(bounds: Frame, path: Frame) -> bool {
+    path.x >= -0.01
+        && path.y >= -0.01
+        && path.x + path.width <= bounds.width + 0.01
+        && path.y + path.height <= bounds.height + 0.01
+}
+
+#[test]
+fn paths_are_local_to_the_fill_and_must_fit_without_clipping() {
+    let bounds = Frame { x: 52., y: 393., width: 16., height: 16. };
+    let path = Frame { x: 0., y: 0., ..bounds };
+    assert!(path_fits_fill(bounds, path));
+    assert!(path_fits_fill(bounds, Frame { x: -0.001, ..path }));
+    assert!(!path_fits_fill(bounds, Frame { y: -0.5, ..path }));
+    assert!(!path_fits_fill(bounds, Frame { width: 17., ..path }));
+}

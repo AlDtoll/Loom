@@ -1516,3 +1516,48 @@ Scene3D(gravity: [0, 0, 0], tickHz: 60) {
         scenes.prepare_frame(&frame, 1., true).unwrap();
     }
 }
+
+#[test]
+fn changing_a_scaled_label_shapes_the_destination_text_before_the_move() {
+    use loom_render::page_text::PageText;
+    use loom_runtime::{
+        model::SlotId,
+        page::{Page, Surface},
+        session::{Event, Input},
+    };
+    let bytes = drawing_document(
+        r#"
+state filled = true
+ZStack(alignment: .topLeading) {
+    Text(filled ? "Host" : "Example address").lineLimit(1)
+        .anchor(x: 0, y: 0).scale(x: filled ? 0.9 : 1, y: filled ? 0.9 : 1)
+        .offset(y: filled ? -20 : 0).animation(duration: 0.15, curve: "easeOut")
+}.padding(top: 30).fillWidth()
+"#,
+    );
+    let surface = Surface {
+        viewport: Size {
+            width: 350.,
+            height: 100.,
+        },
+        ..Surface::default()
+    };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let snapshot = page
+        .step(
+            &[Event::Set(SlotId(0), Input::Bool(false))],
+            &[],
+            surface,
+            &mut Lines,
+        )
+        .unwrap();
+    let mut text = PageText::default();
+    let mut width = None;
+    text.prepare(&snapshot, |label, _| {
+        assert_eq!(label.text, "Example address");
+        width = Some(label.inner.width);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(width, Some(120.));
+}

@@ -102,3 +102,72 @@ fn unprojection_preserves_the_simd_depth_of_a_perspective_camera() {
     );
     assert_eq!(inverse([[0.; 4]; 4]), None);
 }
+
+fn dot4(a: V4, b: V4) -> f32 {
+    (a[0] * b[0] + a[2] * b[2]) + (a[1] * b[1] + a[3] * b[3])
+}
+
+fn sinc(x: f32) -> f32 {
+    if x == 0. { 1. } else { x.sin() / x }
+}
+
+pub(super) fn interpolate_rotation(start: V4, end: V4, alpha: f32) -> V4 {
+    let end = if dot4(start, end) < 0. {
+        end.map(|x| -x)
+    } else {
+        end
+    };
+    let delta = std::array::from_fn(|i| start[i] - end[i]);
+    let sum = std::array::from_fn(|i| start[i] + end[i]);
+    let angle = 2. * dot4(delta, delta).sqrt().atan2(dot4(sum, sum).sqrt());
+    let scale = reciprocal(sinc(angle));
+    let weight = |x| sinc(x * angle) * scale * x;
+    let (a, b) = (weight(1. - alpha), weight(alpha));
+    let q = std::array::from_fn(|i| a.mul_add(start[i], b * end[i]));
+    let r = reciprocal_root(dot4(q, q));
+    q.map(|x| x * r)
+}
+
+#[test]
+fn interpolated_rotation_keeps_simd_rounding_at_the_start_of_a_step() {
+    let q = interpolate_rotation(
+        [0., 0., 0., 1.],
+        [0.0021750734, -0.000000010339604, -0.0014852812, 0.99999654],
+        0.,
+    );
+    assert_eq!(q, [0., 0., 0., 0.99999994]);
+}
+
+pub(super) fn rotation_axes(q: V4) -> [[f32; 3]; 3] {
+    let [x, y, z, w] = q;
+    let xx = x.mul_add(x, -y * y);
+    let yy = y.mul_add(y, -z * z);
+    let zz = z.mul_add(z, w * w);
+    let diagonal = [
+        w.mul_add(w, (-z).mul_add(z, xx)),
+        (-x).mul_add(x, w.mul_add(w, yy)),
+        (-y).mul_add(y, (-x).mul_add(x, zz)),
+    ];
+    std::array::from_fn(|i| {
+        let j = (i + 1) % 3;
+        let k = (i + 2) % 3;
+        let mut column = [0.; 3];
+        column[i] = diagonal[i];
+        column[j] = 2. * q[i].mul_add(q[j], q[k] * w);
+        column[k] = 2. * q[i].mul_add(q[k], -q[j] * w);
+        column
+    })
+}
+
+#[test]
+fn moving_body_axes_match_the_interpolated_simd_matrix() {
+    let q = interpolate_rotation([0., 0., 0., 1.], [0.3, -0.4, 0., 0.8660254], 0.375);
+    assert_eq!(
+        rotation_axes(q).map(|column| column.map(f32::to_bits)),
+        [
+            [1064535880, 3172313264, 1050459973],
+            [3172313264, 1064893465, 1047207656],
+            [3197943621, 3194691304, 1064076127],
+        ]
+    );
+}
