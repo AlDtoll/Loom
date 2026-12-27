@@ -79,8 +79,12 @@ struct Node {
 }
 
 impl Node {
+    fn is_plain(&self) -> bool {
+        matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=33)
+    }
+
     fn keeps_its_look(&self) -> bool {
-        self.look != 0 || matches!(self.style.kind, 1..=8 | 14..=17 | 19..=28 | 30..=33)
+        self.look != 0 || self.is_plain()
     }
 }
 
@@ -1355,6 +1359,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         .iter()
         .map(|(id, n)| (*id, n))
         .collect();
+    let renewed = state.stamp.is_some_and(|old| old.0 != stamp.0);
     let mut changes = Vec::new();
     let mut orders = Vec::new();
     for (id, n) in &next.nodes {
@@ -1371,6 +1376,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     || o.resource != n.resource
                     || o.instance != n.instance && !n.keeps_its_look()
                     || o.look != n.look
+                    || renewed && !n.is_plain()
             })
         {
             changes.push((*id, n));
