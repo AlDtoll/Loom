@@ -594,6 +594,8 @@ impl DocumentScene {
                 }
                 let has_record = matches!(r.get("material"), Some(Value::Record(_)));
                 item.surface = Some(Surface {
+                    casts: r.boolean("castShadow", true),
+                    receives: r.boolean("receiveShadow", true),
                     mesh,
                     material: Material::resolve(kind, "", false, self.trust),
                     shader: None,

@@ -726,3 +726,31 @@ fn scene_picture_is_inside_the_authored_rounded_clip() {
         .unwrap();
     assert!(scene.commands[..at].iter().any(|c|matches!(c.step,Step::Group{effect:Effect::Clip(shell),end} if shell.radii==[12.;4]&&end as usize>at)));
 }
+
+#[test]
+fn mesh_shadow_flags_reach_the_raster_independently() {
+    let document = compile(
+        "Scene3D(shadows: true) {
+            Mesh(.box).castShadow(false)
+            Mesh(.box).receiveShadow(false)
+            Mesh(.box)
+        }.frame(width: 64, height: 64)",
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [64.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let flags: Vec<_> = frame
+        .picture
+        .instances
+        .iter()
+        .map(|v| (v.surface.casts, v.surface.receives))
+        .collect();
+    assert_eq!(flags, [(false, true), (true, false), (true, true)]);
+}
