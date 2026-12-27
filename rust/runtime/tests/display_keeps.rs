@@ -353,3 +353,33 @@ fn plain_text_metrics_do_not_imply_a_wrapping_field_editor() {
     assert!(Lines.text(prompt(), 60.).size.width > 60.);
     assert!(Lines.field_prompt(prompt(), 60., &shown.session, &[]).is_none());
 }
+
+#[test]
+fn plain_stacks_and_leaves_match_the_full_scene_during_scroll() {
+    use loom_runtime::display::Scene;
+
+    let bytes = page(PAGE);
+    let mut shown = Shown::open(&bytes);
+    let mut replay = Scene::default();
+    for backing in [1., 2.] {
+        shown.grid.backing = backing;
+        for action in [
+            Act::Wheel(0, 240.),
+            Act::Do("turn"),
+            Act::Do("lift"),
+            Act::Do("paint"),
+            Act::Grow(6),
+            Act::Wheel(0, -106.5),
+            Act::Do("drop"),
+            Act::Wear(true),
+        ] {
+            shown.act(action);
+            shown.show();
+            let mut scene = Scene::default();
+            shown.page.scene(shown.viewport, shown.grid, &mut scene);
+            assert!(scene.is_complete() && !scene.commands.is_empty());
+            assert!(shown.page.display_scene(&shown.display, &mut replay));
+            assert_eq!(scene.commands, replay.commands, "{action:?} at {backing}x");
+        }
+    }
+}

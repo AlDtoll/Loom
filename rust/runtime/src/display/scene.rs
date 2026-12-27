@@ -733,10 +733,48 @@ impl Traversal<'_> {
             into.overflow = true;
             return;
         }
-        let mut clip = scope.clip;
-        if !self.entrances.affects_reach(e) && !self.reaches_into(e, clip, scope.origin) {
+        if !self.entrances.affects_reach(e) && !self.reaches_into(e, scope.clip, scope.origin) {
             return;
         }
+        let paint = &self.paints[e as usize];
+        if matches!(self, Self::Layout(_))
+            && (kind.transparent() || matches!(kind, Kind::HStack | Kind::VStack | Kind::ZStack | Kind::Spacer)
+                || leaf && matches!(kind, Kind::Text | Kind::Image))
+            && !paint.clips && !paint.insets && paint.opacity == 1. && paint.border == 0.
+            && paint.background.is_none() && self.effects.get(&e).is_none()
+            && (leaf || !self.effects.has_cuts())
+            && !self.movers.covers(e) && !self.poses.contains_key(&e)
+            && self.entrances.pose(e).is_none() && self.matching.transform(e).is_none()
+            && self.row_flight(e).is_none()
+        {
+            let ink = paint.foreground.or(scope.ink);
+            let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
+            if leaf {
+                if matches!(kind, Kind::Text | Kind::Image) && !empty(frame)
+                    && (!empty(crossing(frame, scope.clip)) || scope.presenting && self.layout.tree.media_in_range(e, frame, scope.clip))
+                {
+                    let mut pen = Pen { element: e, instance: self.instance_of(e), into };
+                    self.put_content(e, kind, paint, frame, ink, grid, scope.clip, &mut pen);
+                }
+            } else if !empty(scope.clip) {
+                let mut inner = Scope { ink, ..scope };
+                if !kind.transparent() {
+                    inner.origin = [frame.x, frame.y];
+                    inner.chosen = None;
+                }
+                into.depth += 1;
+                self.show_children(e, inner, grid, into);
+                into.depth -= 1;
+            }
+            return;
+        }
+        self.compose_effects(e, scope, grid, into);
+    }
+
+    fn compose_effects(&mut self, e: u32, scope: Scope, grid: Grid, into: &mut Scene) {
+        let node = self.layout.tree.n(e);
+        let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
+        let mut clip = scope.clip;
         let transparent = kind.transparent();
         let mut paint = self.paints[e as usize];
         let mut effects = self.effects.get(&e).cloned();
