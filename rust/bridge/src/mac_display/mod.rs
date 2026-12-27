@@ -347,6 +347,19 @@ impl Presenter {
                         continue;
                     }
                     style.kind = 1;
+                    if shell.radii[0] > 0. && shell.radii.iter().all(|&r| r == shell.radii[0]) {
+                        let props = item.properties.slice(s.session.properties())?;
+                        let last = |key| {
+                            props.iter().rev().find(|p| p.action.is_none() && p.key == key)
+                                .map_or(Value::Null, |p| p.value)
+                        };
+                        let press = s.session.values().double(last(81));
+                        if s.session.values().truth(last(150)).ok()?
+                            || press.is_some_and(|v| v.is_finite() && v != 1.)
+                        {
+                            style.kind = 28;
+                        }
+                    }
                     style.shell(shell);
                     style.color = color;
                 }
