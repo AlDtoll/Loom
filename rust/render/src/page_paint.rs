@@ -4,7 +4,7 @@ use crate::{
     runtime::{DisplayLayer, PageLayout},
 };
 use loom_runtime::{
-    layout::tree::{Kind, bit},
+    layout::tree::{Kind, NIL, bit},
     model::Value,
     session::{EvaluatedProperty, Instance, Session},
     values::Values,
@@ -118,6 +118,15 @@ impl<'a> PagePaint<'a> {
         let mode = self.text(last(props, 126))?;
         let placement = crate::placement::Placement::parse(&mode).unwrap_or_default();
         let paint = layout.paint(layer.element);
+        let mut foreground = paint.foreground;
+        let mut element = layer.element;
+        while foreground.is_none() {
+            element = layout.layout.n(element).parent;
+            if element == NIL {
+                break;
+            }
+            foreground = layout.paint(element).foreground;
+        }
         let packed = |color| crate::runtime::packed(color, 1.);
         let clip = self
             .values
@@ -140,8 +149,8 @@ impl<'a> PagePaint<'a> {
             sampling,
             mode,
             tint_rgba: paint.tint.shown().map(|ink| packed(layout.theme.rgba(ink))),
-            accent_rgba: packed(layout.theme.color(paint.foreground, "accent")),
-            current_rgba: packed(layout.theme.color(paint.foreground, "text")),
+            accent_rgba: packed(layout.theme.color(foreground, "accent")),
+            current_rgba: packed(layout.theme.color(foreground, "text")),
             tint: last(props, 50),
             symbol: last(props, 270),
             grayscale: self

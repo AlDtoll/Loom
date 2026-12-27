@@ -1643,3 +1643,32 @@ Pager(selection: $page) {
         assert_eq!(moved.layout.layout.tree.offset(pager).x, at as f64 * 40.);
     }
 }
+
+#[test]
+fn image_uses_the_nearest_foreground_for_symbol_and_current_color() {
+    let bytes = drawing_document(r#"
+VStack {
+    HStack {
+        Image("star.fill").frame(width: 14, height: 14)
+        Image("star").frame(width: 14, height: 14).color(.black)
+    }
+}.color(.white)
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let size = Size { width: 100., height: 100. };
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut display = Display::default();
+    page.display(size, Grid::default(), &mut display);
+    let inputs = loom_render::page_paint::PagePaint::new(&session);
+    let mut colors = Vec::new();
+    for (index, layer) in display.layers.iter().enumerate() {
+        for &op in display.ops(index) {
+            if matches!(op, Op::Picture { .. }) {
+                let image = inputs.image(&page, layer, op).unwrap();
+                colors.push((image.accent_rgba, image.current_rgba));
+            }
+        }
+    }
+    assert_eq!(colors, [(0xffffffff, 0xffffffff), (0x000000ff, 0x000000ff)]);
+}
