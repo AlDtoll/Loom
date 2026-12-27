@@ -3,7 +3,7 @@ use crate::desktop::{glass, window};
 use loom_render::scene_lens::{Panel, group_program};
 
 impl Painter<'_> {
-    pub(super) fn group_glass(&mut self, batch: &Batch<'_>, canvas: Canvas, at: usize, end: usize) {
+    pub(super) fn group_glass(&mut self, batch: &mut Batch<'_>, canvas: Canvas, at: usize) {
         if self.scene.glass_groups.is_empty() || self.joined.last().is_some_and(|last| *last >= at)
         {
             return;
@@ -18,7 +18,7 @@ impl Painter<'_> {
         let (range, spacing) = self.scene.glass_groups[index];
         let Some(limit) = at
             .checked_add(range.count as usize)
-            .filter(|last| *last <= end)
+            .filter(|last| *last <= self.scene.commands.len())
         else {
             return;
         };
@@ -35,7 +35,7 @@ impl Painter<'_> {
             return;
         };
         let mut panels = Vec::new();
-        let mut indices = Vec::new();
+        let mut members = Vec::new();
         let mut transforms: Vec<(usize, Affine)> = Vec::new();
         let mut common: Option<GlassStyle> = None;
         let mut cursor = at;
@@ -112,7 +112,7 @@ impl Painter<'_> {
                 return;
             };
             panels.push(panel);
-            indices.push(cursor);
+            members.push((cursor..last, t));
             common.get_or_insert(style);
             cursor = last;
         }
@@ -140,7 +140,14 @@ impl Painter<'_> {
             return;
         };
         if glass::loom_glass(bytes.as_slice().into()) {
-            self.joined = indices;
+            if batch.hosted_depth == 0 && !self.scene.exits.sources.is_empty() {
+                for (range, t) in &members {
+                    if let Some((lens, _)) = self.single_lens(*t, canvas.alpha, t.a, range.clone(), style) {
+                        batch.joined.push((range.start, std::rc::Rc::new(lens)));
+                    }
+                }
+            }
+            self.joined = members.into_iter().map(|(range, _)| range.start).collect();
         }
     }
 }

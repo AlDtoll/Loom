@@ -448,7 +448,7 @@ impl Painter<'_> {
                 at = end;
                 continue;
             }
-            self.group_glass(batch, canvas, at, range_end);
+            self.group_glass(batch, canvas, at);
             if let Ok(found) = scene
                 .glass
                 .binary_search_by_key(&(at as u32), |(range, _)| range.start)
@@ -886,7 +886,7 @@ impl Painter<'_> {
         if first >= end {
             return Ok(());
         }
-        self.group_glass(batch, canvas, first, end);
+        self.group_glass(batch, canvas, first);
         let command = self.scene.commands[first];
         let Step::Group { effect, end: last } = command.step else {
             return self.walk(batch, first..end, canvas);

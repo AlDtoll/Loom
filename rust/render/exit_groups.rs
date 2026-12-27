@@ -52,6 +52,7 @@ impl Lens {
 
 pub(super) struct Source {
     lenses: Vec<(usize, Rc<Lens>)>,
+    joined: Vec<Rc<Lens>>,
     id: u64,
     items: Range<usize>,
     fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
@@ -106,7 +107,8 @@ pub(super) fn walk(
     let item = |cut: usize| cuts.binary_search(&cut).ok().and_then(|at| items.get(at)).copied().ok_or(Error::Group);
     for source in sources() {
         let (start, end) = (item(source.start)?, item(source.end)?);
-        if end <= start {
+        let joined: Vec<_> = batch.joined.iter().filter(|(at, _)| (source.start..source.end).contains(at)).map(|(_, lens)| lens.clone()).collect();
+        if end < start || end == start && joined.is_empty() {
             continue;
         }
         let mut fades = Vec::with_capacity(source.fades.len());
@@ -114,7 +116,7 @@ pub(super) fn walk(
             fades.push((item(range.start)?..item(range.end)?, track.clone()));
         }
         let lenses = batch.lenses[base..].iter().filter(|(at, _)| (start..end).contains(at)).cloned().collect();
-        batch.sources.push(Source { lenses, id: source.id, items: start..end, fades });
+        batch.sources.push(Source { lenses, joined, id: source.id, items: start..end, fades });
     }
     Ok(())
 }
@@ -222,6 +224,11 @@ impl Groups {
                         })
                 });
                 let replay = |opacity: f64| {
+                    let (scale, by) = if scales { (pose.scale, [x, y]) } else { (1., [0.; 2]) };
+                    for lens in &source.joined {
+                        let bytes = lens.program_at(opacity, scale, by).ok_or(Error::Effect)?;
+                        crate::desktop::glass::loom_glass(bytes.as_slice().into());
+                    }
                     stage(|s| {
                         let seen = s.visible_clip(None).filter(|_| scales);
                         if scales && seen.is_none() {
@@ -243,7 +250,6 @@ impl Groups {
                             if let Shape::Glass(ref mut glass) = shape {
                                 let factor = opacity * fade;
                                 if factor != 1. || scales {
-                                    let (scale, by) = if scales { (pose.scale, [x, y]) } else { (1., [0.; 2]) };
                                     let bytes = lens(index)
                                         .and_then(|lens| lens.program_at(factor, scale, by))
                                         .ok_or(Error::Effect)?;

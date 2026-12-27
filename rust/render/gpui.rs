@@ -266,6 +266,7 @@ struct Batch<'a> {
     previous: Option<&'a exit_groups::Groups>,
     sources: Vec<exit_groups::Source>,
     lenses: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
+    joined: Vec<(usize, std::rc::Rc<exit_groups::Lens>)>,
     former: Option<&'a swap_groups::Groups>,
     swapped: Vec<swap_groups::Drawn>,
     #[cfg(feature = "capture")]
@@ -290,6 +291,7 @@ impl<'a> Batch<'a> {
             previous: None,
             sources: Vec::new(),
             lenses: Vec::new(),
+            joined: Vec::new(),
             former: None,
             swapped: Vec::new(),
             #[cfg(feature = "capture")]
