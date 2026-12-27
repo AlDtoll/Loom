@@ -366,6 +366,10 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             return true;
     }
     CALayer *layer = display->_layers[key];
+    if (event == 8) {
+        layer.position = frame.origin;
+        return true;
+    }
     if (!layer) {
         layer = (s->kind == 1 || s->kind == 2 || s->kind == 20) ? CAShapeLayer.layer : CALayer.layer;
         if (s->kind >= 15 && s->kind <= 17) layer = CAGradientLayer.layer;

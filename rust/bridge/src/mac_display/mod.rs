@@ -18,10 +18,29 @@ pub(super) struct Style {
     args: [f64; 6],
 }
 
+enum Change {
+    Same,
+    Place,
+    Look,
+}
+
 impl Style {
     fn rect(&mut self, r: Frame) {
         self.frame = [r.x, r.y, r.width, r.height];
     }
+    fn change(&self, next: &Self) -> Change {
+        if self == next {
+            return Change::Same;
+        }
+        let mut moved = self.clone();
+        moved.frame[..2].copy_from_slice(&next.frame[..2]);
+        if moved == *next && matches!(self.kind, 1 | 2 | 9..=13 | 15..=17 | 28 | 30 | 31 | 40) {
+            Change::Place
+        } else {
+            Change::Look
+        }
+    }
+
     fn control(&mut self, frame: Frame, kind: u8) {
         self.kind = 13;
         self.rect(frame);
@@ -1714,25 +1733,28 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         .collect();
     let renewed = state.stamp.is_some_and(|old| old.0 != stamp.0);
     let mut changes = Vec::new();
+    let mut moves = Vec::new();
     let mut orders = Vec::new();
     for (id, n) in &next.nodes {
         let before = old.get(id);
-        if *id != 0
-            && before.is_none_or(|o| {
-                o.style != n.style
-                    || o.pixels != n.pixels
-                    || o.path != n.path
-                    || o.rgba != n.rgba
-                    || o.stops != n.stops
-                    || o.operands != n.operands
-                    || o.name != n.name
-                    || o.resource != n.resource
-                    || o.instance != n.instance && !n.keeps_its_look()
-                    || o.look != n.look
-                    || renewed && !n.is_plain()
-            })
-        {
-            changes.push((*id, n));
+        if *id != 0 {
+            match before {
+                Some(o) if o.pixels == n.pixels
+                    && o.path == n.path
+                    && o.rgba == n.rgba
+                    && o.stops == n.stops
+                    && o.operands == n.operands
+                    && o.name == n.name
+                    && o.resource == n.resource
+                    && (o.instance == n.instance || n.keeps_its_look())
+                    && o.look == n.look
+                    && (!renewed || n.is_plain()) => match o.style.change(&n.style) {
+                    Change::Same => {}
+                    Change::Place => moves.push((*id, n)),
+                    Change::Look => changes.push((*id, n)),
+                },
+                _ => changes.push((*id, n)),
+            }
         }
         if before.map_or(&[][..], |o| o.children.as_slice()) != n.children
             || n.style.kind == 19 && before.is_none_or(|o| o.style.args[0] != n.style.args[0])
@@ -1747,7 +1769,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         .filter(|(k, _)| !next.keys.contains_key(k))
         .map(|(_, id)| *id)
         .collect();
-    let changed = !(changes.is_empty() && orders.is_empty() && gone.is_empty());
+    let changed = !(changes.is_empty() && moves.is_empty() && orders.is_empty() && gone.is_empty());
     let empty = Node::default();
     if changed {
         for &(id, n) in &changes {
@@ -1759,6 +1781,9 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
         send(sink, ctx, 1, 0, &empty);
         for (id, n) in changes {
             send(sink, ctx, 2, id, n);
+        }
+        for (id, n) in moves {
+            send(sink, ctx, 8, id, n);
         }
         for (id, n) in orders {
             send(sink, ctx, 3, id, n);
@@ -1883,4 +1908,20 @@ fn uniform_radius_accepts_masked_corners_and_rejects_mixed_radii() {
     assert_eq!(uniform_radius([0., 4., 4., 0.]), Some(4.));
     assert_eq!(uniform_radius([10., 10., 0., 0.]), Some(10.));
     assert_eq!(uniform_radius([12., 12., 4., 12.]), None);
+}
+
+#[test]
+fn a_layer_that_only_moved_keeps_its_picture() {
+    let at = |kind, x, width| Style {
+        kind,
+        frame: [x, 5., width, 9.],
+        ..Style::default()
+    };
+    assert!(matches!(at(9, 1., 4.).change(&at(9, 1., 4.)), Change::Same));
+    assert!(matches!(at(9, 1., 4.).change(&at(9, 2., 4.)), Change::Place));
+    assert!(matches!(at(9, 1., 4.).change(&at(9, 1., 5.)), Change::Look));
+    assert!(matches!(at(9, 1., 4.).change(&at(28, 2., 4.)), Change::Look));
+    for group in [3, 4, 5, 6, 7, 8, 14, 18, 19, 21, 24, 25, 33] {
+        assert!(matches!(at(group, 1., 4.).change(&at(group, 2., 4.)), Change::Look));
+    }
 }
