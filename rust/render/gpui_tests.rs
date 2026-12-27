@@ -974,6 +974,38 @@ fn unchanged_revisions_preserve_the_same_frame_and_buffers() {
 }
 
 #[test]
+fn retained_scaled_text_is_sharp_on_its_first_frame() {
+    text::tests::install_bundled();
+    let mut fixture =
+        Fixture::read_at("text 1 14 12 .SystemUIFont Élan 88bbffff Rose ffffffff", 1.);
+    fixture.prepare_resources().unwrap();
+    let mut presenter = Presenter::default();
+    let surface = Surface {
+        width: 96.,
+        height: 72.,
+        scale: 1.,
+        effects: false,
+    };
+    for (display, scale) in [(1, 0.7), (2, 0.85)] {
+        fixture.text[0].scale = scale;
+        let revision = Revision {
+            session: 1,
+            display,
+            resources: 1,
+        };
+        presenter.update(surface, revision, fixture.list()).unwrap();
+        assert!(matches!(
+            presenter.scene.as_ref().unwrap().items()[0].shape,
+            Shape::Text(_, _, _, _, s, false, ..) if s == scale
+        ));
+        assert_eq!(
+            presenter.update(surface, revision, fixture.list()),
+            Ok(Damage::None)
+        );
+    }
+}
+
+#[test]
 fn blocks_wait_for_the_last_retained_window_to_release_them() {
     text::tests::install_bundled();
     let mut fixture =
