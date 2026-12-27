@@ -385,6 +385,7 @@ pub(crate) struct Movers {
     pub is_still: bool,
     pub lending: bool,
     pub time: Option<f64>,
+    pub is_calm: bool,
     pub updates: Updates,
 }
 

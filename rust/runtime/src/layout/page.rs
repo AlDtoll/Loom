@@ -9,7 +9,7 @@ use super::style::{Input, LayoutStyle, flag};
 use super::tree::{EMPTY_REVEAL, Kind, NIL, ParentChange, Tree, bit};
 use super::window::{Asked, Margins, Pin, PinnedRow};
 use crate::hashing::{Map, WordHasher};
-use crate::display::{EffectTable, Effects, MotionLimits, Movers, Paint, Pose, Theme};
+use crate::display::{EffectTable, Effects, HostWallpaper, MotionLimits, Movers, Paint, Pose, Theme};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Edit, EvaluatedProperty, Instance, RowFacts, RowInputs, Session};
@@ -130,6 +130,7 @@ pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
     pub theme: Theme,
+    pub(crate) wallpaper: (HostWallpaper, i64),
     worn: u64,
     pub(super) passes: u64,
     pub(super) rested: Option<Rest>,
@@ -177,6 +178,7 @@ impl Default for PageLayout {
             layout: Layout::default(),
             row_keep: None,
             theme: Theme::standard(false),
+            wallpaper: Default::default(),
             worn: 0,
             passes: 0,
             rested: None,
@@ -547,6 +549,13 @@ impl PageLayout {
 
     pub(crate) fn serial(&self) -> u64 {
         self.serial
+    }
+
+    pub fn set_wallpaper(&mut self, wallpaper: HostWallpaper, phase: i64) {
+        if self.wallpaper != (wallpaper.clone(), phase) {
+            self.wallpaper = (wallpaper, phase);
+            self.worn += 1;
+        }
     }
 
     pub(crate) fn stamp(&self) -> [u64; 5] {

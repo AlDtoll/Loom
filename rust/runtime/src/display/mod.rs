@@ -2,7 +2,9 @@ mod morphology;
 pub use morphology::{AlphaFilter, Morphology};
 mod ink;
 pub use ink::{InkPlan, InkStep};
-pub use effects::{BackdropFilter, Replicas};
+mod backdrop;
+pub use backdrop::{BackdropFilter, Fade};
+pub use effects::Replicas;
 mod chart;
 pub use chart::{ChartMark, ChartPlot, ChartSelection, ChartSeriesStyle, ChartSource, ChartStage};
 mod affine;
@@ -23,6 +25,7 @@ mod shimmer;
 mod theme;
 mod timing;
 mod update;
+mod wallpaper;
 
 pub use affine::Affine;
 pub use effects::{Shape, Shades, Cap, Join, MaskKind, Mixing};
@@ -37,3 +40,4 @@ pub use scene::{
 pub(crate) use scene::EffectTable;
 pub use theme::{Ink, Rgba, Theme};
 pub use timing::MotionLimits;
+pub use wallpaper::{HostWallpaper, Pattern, Pixels};

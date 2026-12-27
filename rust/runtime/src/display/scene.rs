@@ -6,6 +6,9 @@ use super::list::{Grid, MAX_DEPTH, MAX_LAYERS, Op, crossing, empty};
 use super::paint::Paint;
 use super::update::Scrolled;
 use super::theme::{Ink, Rgba};
+use super::wallpaper::{Pattern, Pixels, Turns};
+use crate::hashing::Map;
+use crate::identity::InstanceId;
 use crate::layout::box_model::Size;
 use crate::layout::page::PageLayout;
 use crate::layout::style::flag;
@@ -68,6 +71,8 @@ pub enum Step {
     Border { shell: Shell, stroke: Stroke },
     Path { path:u32, frame: Frame, fits: bool, fill: Option<Rgba>, even_odd: bool, stroke: Option<Stroke> },
     Backdrop { shell: Shell, filter: super::BackdropFilter },
+    Pixels { shell: Shell, picture: u32, frame: Frame },
+    Pattern { shell: Shell, pattern: u32, frame: Frame },
     Content(Op),
     Control { kind: Kind, frame: Frame },
     Group { effect: Effect, end: u32 },
@@ -92,6 +97,9 @@ pub struct Scene {
     pub glass:Vec<(TableRange,super::GlassStyle)>,
     pub gradients: Vec<SceneGradient>,
     pub stops: Vec<(f64, Rgba)>,
+    pub pixels: Vec<Arc<Pixels>>,
+    pub patterns: Vec<Pattern>,
+    pub(super) turns: Map<InstanceId, Turns>,
     pub dashes: Vec<f64>,
     pub missing: Vec<(u32, u16)>,
     pub guarded: bool,
@@ -149,6 +157,8 @@ impl Scene {
         self.matrices.clear();
         self.gradients.clear();
         self.stops.clear();
+        self.pixels.clear();
+        self.patterns.clear();
         self.dashes.clear();
         self.missing.clear();
         self.order.clear();
@@ -191,6 +201,26 @@ impl Pen<'_> {
         self.into.gradients.len() as u32 - 1
     }
 
+    pub(super) fn pixels(&mut self, picture: Arc<Pixels>) -> u32 {
+        self.into.pixels.push(picture);
+        self.into.pixels.len() as u32 - 1
+    }
+
+    pub(super) fn pattern(&mut self, pattern: Pattern) -> u32 {
+        self.into.patterns.push(pattern);
+        self.into.patterns.len() as u32 - 1
+    }
+
+    pub(super) fn screen(&self) -> [f64; 2] {
+        self.into.shown.map_or([0.0; 2], |shown| [shown.1.width, shown.1.height])
+    }
+
+    pub(super) fn turns(&mut self, id: InstanceId) -> &mut Turns {
+        let turns = self.into.turns.entry(id).or_default();
+        turns.drawn = true;
+        turns
+    }
+
     pub(super) fn put(&mut self, step: Step) {
         let (element, instance) = (self.element, self.instance);
         self.into.commands.push(Command { element, instance, step });
@@ -225,7 +255,7 @@ fn faded(mut color: Rgba, by: f64) -> Rgba {
     color
 }
 
-fn stretched(from: [f64; 2], to: [f64; 2], size: [f64; 2]) -> [f64; 2] {
+pub(super) fn stretched(from: [f64; 2], to: [f64; 2], size: [f64; 2]) -> [f64; 2] {
     let [w, h] = size;
     if !(w > 0.0 && h > 0.0) {
         return to;
@@ -357,11 +387,13 @@ impl PageLayout {
         }
         into.clear();
         self.movers.time = stage.map(|stage| stage.time);
+        self.movers.is_calm = stage.is_some_and(|stage| stage.reduces_motion);
         self.begin_entrances(stage, viewport, grid, &mut into.wake);
         if stage.is_some() {
             self.begin_motion([viewport.width, viewport.height]);
         }
         into.shown = shown;
+        into.begin_wallpapers();
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), [0.0; 4]);
@@ -902,10 +934,19 @@ impl PageLayout {
             let count = pen.into.commands.len() as u32 - start;
             pen.into.glass.push((TableRange { start, count }, glass));
         } else if let Some(filter) = effects.and_then(|effects| effects.backdrop) {
-            pen.put(Step::Backdrop { shell, filter });
+            if pen.into.reduced_transparency {
+                let color = filter.plate.unwrap_or_else(|| theme.color_or(Ink::NONE, "elevatedBackground", "card"));
+                pen.put(Step::Fill { shell, color });
+            } else {
+                pen.put(Step::Backdrop { shell, filter });
+            }
         }
         if let Some(shimmer) = effects.and_then(|effects| effects.shimmer) {
             return shimmer.draw(theme, shell, self.movers.time, pen);
+        }
+        if let Some(wallpaper) = effects.and_then(|effects| effects.wallpaper.as_ref()) {
+            let id = self.identity(pen.element);
+            return wallpaper.draw(theme, &self.wallpaper, id, shell, self.movers.time.filter(|_| !self.movers.is_calm), pen);
         }
         if let Some(shades) = effects.and_then(|effects| effects.gradient.as_ref()) {
             let gradient = pen.into.gradients.len() as u32;

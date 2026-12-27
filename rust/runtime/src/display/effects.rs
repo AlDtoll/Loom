@@ -1,9 +1,11 @@
+use super::backdrop::BackdropFilter;
 use super::keyframes::Keyframes;
 use super::motion::{Motions, Shown};
 use super::mask::MaskOperand;
 use super::shimmer::Shimmer;
 use super::theme::{Ink, Theme};
 use super::timing::{self, MotionLimits};
+use super::wallpaper::Wallpaper;
 use crate::layout::page::input;
 use crate::layout::style::{Input, or};
 use crate::layout::tree::Kind;
@@ -146,13 +148,6 @@ pub struct Line {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BackdropFilter {
-    pub blur: f64,
-    pub saturation: f64,
-    pub brightness: f64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Replicas {
     pub count: u16,
     pub offset: [f64; 2],
@@ -172,6 +167,7 @@ impl Replicas {
 pub struct Effects {
     pub shadow: Option<Shadow>,
     pub gradient: Option<Shades>,
+    pub wallpaper: Option<Wallpaper>,
     pub shimmer: Option<super::shimmer::Shimmer>,
     pub corners: Option<Corners>,
     pub blur: f64,
@@ -239,6 +235,10 @@ impl<'a> Fields<'a> {
 
     pub fn length(&self, name: &str) -> Result<Option<f64>> {
         Ok(coordinate(self.input(name)?))
+    }
+
+    pub fn coordinate(&self, value: Value) -> Result<f64> {
+        Ok(coordinate(input(self.values, value)?).unwrap_or(0.0))
     }
 
     pub fn list(&self, name: &str) -> Result<Option<&'a [Value]>> {
@@ -761,9 +761,12 @@ impl Effects {
                         }
                         continue;
                     }
-                    let special = kind.text() == Some("wallpaper");
+                    if kind.text() == Some("wallpaper") {
+                        found.wallpaper = Wallpaper::read(&fields, theme, limits.duration)?;
+                        continue;
+                    }
                     let spaced = fields.input("space")?.text().is_some_and(|space| !space.is_empty());
-                    if special || spaced {
+                    if spaced {
                         found.missing = key::GRADIENT;
                     } else {
                         found.gradient = gradient(&fields, theme)?;
@@ -780,23 +783,16 @@ impl Effects {
                 key::PATH_DATA => found.path = value.text().filter(|s| !s.is_empty()).map(Into::into),
                 key::BLEND => found.mixing = mixing(value.text().unwrap_or("")),
                 key::BACKDROP => {
-                    let material = fields.find("material")?;
                     found.glass = None;
                     found.backdrop = None;
                     if fields.input("material")?.text() == Some("glass") || value.text() == Some("glass")
                         || (material.is_none() && fields.find("tint")?.is_some()) {
                         found.glass = Some(glass(&fields, theme)?);
-                    } else if material.is_some() {
-                        found.missing = key::BACKDROP;
                     } else if prop.value != Value::Null {
-                        let finite = |v| values.double(v).filter(|v| v.is_finite());
-                        let number = |key| -> Result<_> { Ok(fields.find(key)?.and_then(finite)) };
-                        let blur = number("blur")?.or(number("value")?).or_else(|| finite(prop.value)).unwrap_or(20.);
-                        found.backdrop = Some(BackdropFilter {
-                            blur: blur.clamp(0., limits.blur),
-                            saturation: number("saturation")?.unwrap_or(1.),
-                            brightness: number("brightness")?.unwrap_or(0.),
-                        });
+                        found.backdrop = BackdropFilter::read(&fields, prop.value, theme, limits.blur)?;
+                        if found.backdrop.is_none() {
+                            found.missing = key::BACKDROP;
+                        }
                     }
                 }
                 key::REPLICATE if prop.value != Value::Null => {

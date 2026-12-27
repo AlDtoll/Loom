@@ -84,7 +84,22 @@ final class Page {
     }
 }
 
+func printWallpaper() {
+    let colors: [[Float]] = [[0.5, 0.6, 0.5], [1, 0.96, 0.77], [0.2, 0.43, 0.33], [0.98, 0.89, 0.49]]
+    let motion = LoomWallpaperMotion()
+    let moments: [(Int, Int, Double, Double, Double)] = [(4, 0, 0, 240, 120), (4, 1, 1, 240, 120), (4, 1, 1.1, 240, 120), (4, 1, 1.17, 100, 300), (4, 3, 1.3, 100, 300), (4, 3, 1.33, 100, 300), (4, 3, 2, 100, 300), (3, -2, 2.1, 9.5, 12), (3, 11, 2.2, 9.5, 12), (3, 11, 2.36, 9.5, 12)]
+    for (count, phase, time, width, height) in moments {
+        guard let (picture, moving) = motion.picture(colors: Array(colors.prefix(count)), phase: phase, duration: 0.5, in: CGSize(width: width, height: height), at: time) else { continue }
+        let bytes = picture.bgra.map { String(format: "%02x", $0) }.joined()
+        print(count, phase, time, width, height, picture.width, picture.height, moving, bytes)
+    }
+}
+
 let arguments = CommandLine.arguments
+if arguments.count == 2, arguments[1] == "wallpaper" {
+    printWallpaper()
+    exit(0)
+}
 let folder = URL(fileURLWithPath: arguments[1])
 let handlers = arguments[2].split(separator: ",").map(String.init)
 let runs = Int(arguments[4])!, steps = Int(arguments[5])!

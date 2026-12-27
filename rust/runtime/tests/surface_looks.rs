@@ -1,0 +1,161 @@
+#![forbid(unsafe_code)]
+use loom_runtime::binary::DecodeProfile;
+use loom_runtime::display::{Fade, GradientShape, Grid, HostWallpaper, Scene, Stage, Step};
+use loom_runtime::document::decode;
+use loom_runtime::layout::box_model::Size;
+use loom_runtime::layout::engine::TextAnswer;
+use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
+use loom_runtime::model::{Frame, SlotId, Trust};
+use loom_runtime::session::{Event, Input, Session};
+
+const VIEWPORT: Size = Size { width: 200.0, height: 400.0 };
+
+struct Cells;
+
+impl loom_runtime::access::AccessHost for Cells {}
+
+impl TextHost for Cells {
+    fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+        TextAnswer {
+            size: Size { width: item.text.len() as f64 * 8.0, height: 16.0 },
+            reusable: true,
+        }
+    }
+
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+}
+
+struct Page<'a> {
+    session: Session<'a>,
+    layout: PageLayout,
+    scene: Scene,
+}
+
+impl<'a> Page<'a> {
+    fn open(bytes: &'a [u8]) -> Self {
+        let document = decode(bytes, DecodeProfile::Bundled).unwrap();
+        let session = Session::open(document, Trust::App).unwrap();
+        Self { session, layout: PageLayout::default(), scene: Scene::default() }
+    }
+
+    fn at(&mut self, time: f64) -> bool {
+        self.layout.show(&mut self.session, &mut Cells, VIEWPORT).unwrap();
+        self.layout.scene_at(Stage::at(time), VIEWPORT, Grid::default(), &mut self.scene)
+    }
+
+    fn set(&mut self, slot: u32, value: Input<'_>) {
+        self.session.step(&[Event::Set(SlotId(slot), value)]).unwrap();
+    }
+}
+
+fn bytes() -> Vec<u8> {
+    let text = include_str!("fixtures/surface-looks.txt").trim();
+    (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap()).collect()
+}
+
+fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
+    Frame { x, y, width, height }
+}
+
+#[test]
+fn a_wallpaper_turns_its_picture_and_keeps_its_pattern() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    page.at(0.0);
+    let steps = |page: &Page| -> Vec<Step> { page.scene.commands.iter().map(|c| c.step).collect() };
+    let first = steps(&page);
+    let Step::Pixels { shell, picture: 0, frame: area } = first[0] else { panic!("{:?}", first[0]) };
+    assert_eq!((shell.frame, shell.radii), (frame(50.0, 59.0, 100.0, 50.0), [8.0; 4]));
+    assert_eq!(area, frame(43.75, 52.75, 112.5, 62.5));
+    let resting = page.scene.pixels[0].clone();
+    assert_eq!((resting.width, resting.height, resting.bgra.len()), (18, 10, 720));
+    let Step::Pattern { pattern: 0, frame: whole, .. } = first[1] else { panic!("{:?}", first[1]) };
+    assert_eq!(whole, shell.frame);
+    let pattern = &page.scene.patterns[0];
+    assert_eq!((pattern.name.as_deref(), pattern.size), (Some("leaves"), Some([40.0, 80.0])));
+    assert_eq!((pattern.blends, pattern.tiled, pattern.from_bottom, pattern.opacity as f32), (true, true, true, 0.4));
+    page.set(0, Input::Int(1));
+    assert!(page.at(1.0));
+    assert!(page.scene.pixels[0] == resting);
+    assert!(page.at(1.1));
+    let turning = page.scene.pixels[0].clone();
+    assert!(turning != resting && page.scene.wake.is_some_and(|wake| wake < 0.02));
+    assert!(page.at(1.6));
+    assert!(page.scene.pixels[0] != turning);
+}
+
+#[test]
+fn two_colors_run_across_the_canvas_and_the_host_gives_the_rest() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    page.at(0.0);
+    let Step::Shade { shell, gradient } = page.scene.commands[2].step else { panic!() };
+    assert_eq!((shell.frame.width, shell.frame.height), (80.0, 20.0));
+    let gradient = page.scene.gradients[gradient as usize];
+    let stops = gradient.stops.slice(&page.scene.stops).unwrap();
+    assert!(matches!(gradient.shape, GradientShape::Linear { .. }));
+    assert_eq!([stops[0].1, stops[1].1], [[0.0, 0.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0]]);
+    let Step::Fill { color, .. } = page.scene.commands[3].step else { panic!() };
+    assert_eq!(color, page.layout.theme.token("background"));
+    let colors = vec![[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+    let host = HostWallpaper::Pattern { size: [30.0, 60.0], colors, intensity: -50.0, rotation: 0.0 };
+    page.layout.set_wallpaper(host.clone(), 3);
+    assert!(page.at(0.0));
+    assert_eq!(page.scene.pixels.len(), 2);
+    let pattern = &page.scene.patterns[1];
+    assert_eq!((&pattern.name, pattern.size, pattern.opacity), (&None, Some([30.0, 60.0]), 0.5));
+    page.at(9.0);
+    page.layout.set_wallpaper(host, 3);
+    page.at(9.0);
+    assert!(!page.at(9.0));
+}
+
+#[test]
+fn a_material_blurs_tints_and_has_a_solid_plate() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    page.at(0.0);
+    let filter = |page: &Page| page.scene.commands.iter().find_map(|c| match c.step {
+        Step::Backdrop { filter, .. } => Some(filter),
+        _ => None,
+    });
+    let red = [1.0, 0.0, 0.0, 128.0 / 255.0];
+    let window = filter(&page).unwrap();
+    assert_eq!((window.blur, window.saturation, window.tone, window.tint), (30.0, 2.2, [0.0; 4], red));
+    page.set(1, Input::Text("ultraDark"));
+    page.at(1.0);
+    let dark = filter(&page).unwrap();
+    let ink = 13.0 / 255.0;
+    assert_eq!((dark.saturation, dark.tone), (2.4, [ink, ink, ink, 0.7]));
+    let plate = [ink + (1.0 - ink) * red[3], ink - ink * red[3], ink - ink * red[3], 1.0];
+    assert_eq!(dark.plate, Some(plate));
+    page.set(1, Input::Text("variableBlur"));
+    page.at(2.0);
+    let fading = filter(&page).unwrap();
+    assert_eq!((fading.blur, fading.fade, fading.plate), (5.0, Some(Fade { edge: 12.0, rises: true }), None));
+    page.set(1, Input::Text("menu"));
+    page.scene.set_reduced_transparency(true);
+    page.at(3.0);
+    assert!(filter(&page).is_none());
+}
+
+#[test]
+fn a_shimmer_sweeps_its_band_and_waits_when_nothing_moves() {
+    let bytes = bytes();
+    let mut page = Page::open(&bytes);
+    page.layout.show(&mut page.session, &mut Cells, VIEWPORT).unwrap();
+    page.layout.scene(VIEWPORT, Grid::default(), &mut page.scene);
+    let shades = |page: &Page| page.scene.commands.iter().filter(|c| matches!(c.step, Step::Shade { .. })).count();
+    assert_eq!((shades(&page), page.scene.wake), (1, None));
+    let mut peaks = Vec::new();
+    for time in [1.1, 1.3, 1.6] {
+        page.at(time);
+        assert_eq!(shades(&page), 2);
+        let last = page.scene.gradients.last().unwrap();
+        peaks.push(last.stops.slice(&page.scene.stops).unwrap()[1].0);
+    }
+    assert!(peaks.is_sorted() && peaks[0] < peaks[2]);
+    assert!(page.scene.wake.is_some_and(|wake| wake < 0.02));
+}
