@@ -921,7 +921,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         } else {
             inspectorTabs.selectTabViewItem(withIdentifier: id)
         }
-        tree.setVisible(id == "tree")
+        tree.visible = id == "tree"
         switch id {
         case "state":
             stateEmpty.isHidden = !slots.isEmpty
@@ -2067,7 +2067,7 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
     }
 
     public func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
-        tree.setVisible((tabViewItem?.identifier as? String) == "tree")
+        tree.visible = tabViewItem?.identifier as? String == "tree"
         if tabViewItem?.identifier as? String == "state" { reloadStateIfChanged(force: true) }
         if tabViewItem?.identifier as? String == "journal" { renderJournal() }
     }

@@ -11,7 +11,7 @@ final class EditorTree {
     }
     var onSelect: ((Element?) -> Void)?
     private var state = EditorTreeState()
-    private var visible = false
+    var visible = false { didSet { reload() } }
     private var pending = false
     var selected: Element? { state.selected }
     var rows: [String] { state.labels }
@@ -20,11 +20,6 @@ final class EditorTree {
         host.loomView.routesKeys = true
         host.onEmit = { [weak self] name, args in self?.receive(name, args) }
         host.onType = { [weak self] text in self?.receive("type", [.string(text)]) }
-    }
-
-    func setVisible(_ isVisible: Bool) {
-        visible = isVisible
-        reload()
     }
 
     func setNeedsReload() {
@@ -48,8 +43,8 @@ final class EditorTree {
         show(scrolling: true)
     }
 
-    private func show(scrolling: Bool) {
-        let values = state.values(frame: { preview?.renderedFrame($0) ?? $0.frame }, layers: EditorTree.layerCount)
+    private func show(scrolling: Bool, onlySelection: Bool = false) {
+        let values = onlySelection ? [("selected", state.selectedRow)] : state.values(frame: { preview?.renderedFrame($0) ?? $0.frame }, layers: EditorTree.layerCount)
         for (name, value) in values { host.set(name, value) }
         host.flush()
         if scrolling {
@@ -62,7 +57,8 @@ final class EditorTree {
         guard name != "pass" else { return host.loomView.passEvent() }
         let before = state.selected
         state.handle(name, args)
-        show(scrolling: name == "key" || name == "type")
+        let moves = ["select", "type"].contains(name) || args == ["up"] || args == ["down"]
+        show(scrolling: name == "key" || name == "type", onlySelection: moves)
         if state.selected !== before { onSelect?(state.selected) }
     }
 

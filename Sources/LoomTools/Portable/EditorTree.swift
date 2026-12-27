@@ -74,6 +74,8 @@ struct EditorTreeState {
     private var typed = (text: "", at: Date.distantPast)
     private var seen = (first: 0, height: 900.0)
 
+    var selectedRow: Value { .int(selected.flatMap(row) ?? -1) }
+
     var labels: [String] { rows.map { String(repeating: "  ", count: $0.depth) + EditorTreeModel.label($0.element) } }
 
     func isOpen(_ element: Element) -> Bool { opened[ObjectIdentifier(element)]?.element === element }
@@ -155,6 +157,6 @@ struct EditorTreeState {
                     "name": .string(EditorTreeModel.label(element)), "frame": .string(shown ? String(format: "%.0f, %.0f  %.0f×%.0f", box.minX, box.minY, box.width, box.height) : ""),
                     "layers": .string(shown ? "\(layers(element))" : ""), "flags": .string(EditorTreeModel.flags(element)), "dim": .bool(element.style.hidden || !element.rendered)]
         }
-        return [("rows", .list(list)), ("selected", .int(selected.flatMap(row) ?? -1)), ("block", .int(seen.first / 20)), ("tall", .double(seen.height))]
+        return [("rows", .list(list)), ("selected", selectedRow), ("block", .int(seen.first / 20)), ("tall", .double(seen.height))]
     }
 }
