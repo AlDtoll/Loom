@@ -24,6 +24,8 @@ pub(crate) enum Form {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Spec {
     pub suspension: Option<Suspension>,
+    pub mass: Option<f32>,
+    pub inertia: Option<V3>,
     pub body: BodyDef,
     pub shape: ShapeDef,
     pub form: Form,
@@ -122,6 +124,56 @@ pub struct BodyState {
 }
 
 impl Snapshot<'_> {
+    pub(crate) fn fixed_time(&self) -> f64 {
+        self.data.bodies.clock.as_ref().map_or(0., FixedClock::time)
+    }
+    pub(crate) fn shape_cast(
+        &self,
+        radius: f32,
+        start: V3,
+        end: V3,
+        mask: u32,
+    ) -> Option<(Id, f32, V3)> {
+        use loom_physics::world_types::QueryShape;
+        let bodies = &self.data.bodies;
+        let d = end - start;
+        if d.len() <= 0. || d.len() >= 10_000. {
+            return None;
+        }
+        let shape = QueryShape::Sphere {
+            radius: radius.clamp(0.001, 100.),
+        };
+        let hit = bodies.world.as_ref()?.shape_cast(
+            shape,
+            Transform::new(start, Quat::IDENTITY),
+            d,
+            mask,
+        )?;
+        let owner = bodies.live.iter().find(|item| item.handle == hit.body)?;
+        Some((owner.id, hit.fraction, hit.normal))
+    }
+    pub(crate) fn contacts(&self, id: Id, mut push: impl FnMut(Option<Id>, V, V, f32)) {
+        let bodies = &self.data.bodies;
+        let Some(world) = bodies.world.as_ref() else {
+            return;
+        };
+        let Some(&handle) = self.key(id).and_then(|key| bodies.handles.get(&key)) else {
+            return;
+        };
+        let mut count = 0;
+        world.visit_touching(handle, |other, normal, point, impulse| {
+            if count < 16 {
+                let target = bodies
+                    .live
+                    .iter()
+                    .find(|item| item.handle == other)
+                    .map(|item| item.id);
+                push(target, normal.to_array(), point.to_array(), impulse);
+                count += 1;
+            }
+        })
+    }
+
     pub(crate) fn raycast(&self, start: V3, end: V3, mask: u32) -> Option<(Id, f32, V3)> {
         let bodies = &self.data.bodies;
         let hit = bodies.world.as_ref()?.ray_cast_closest(start, end, mask)?;
@@ -189,7 +241,7 @@ impl Bodies {
         }
     }
 
-    pub(crate) fn command(&mut self, key: u64, name: &str, v: V) -> bool {
+    pub(crate) fn command(&mut self, key: u64, name: &str, v: V, point: Option<V>) -> bool {
         let Some(world) = self.world.as_mut() else {
             return false;
         };
@@ -206,6 +258,11 @@ impl Bodies {
         }
         let v = V3::from_array(v);
         match name {
+            "g3d.force" => world.apply_force(handle, v, point.map(V3::from_array)),
+            "g3d.applyImpulse" => world.apply_linear_impulse(handle, v, point.map(V3::from_array)),
+            "g3d.torque" => world.apply_torque(handle, v),
+            "g3d.angularImpulse" => world.apply_angular_impulse(handle, v),
+            "g3d.setSpin" => world.set_angular_velocity(handle, v),
             "g3d.push" => world.set_linear_velocity(handle, world.linear_velocity(handle) + v),
             "g3d.impulse" => world.apply_linear_impulse(handle, v, None),
             "g3d.setVelocity" => world.set_linear_velocity(handle, v),
@@ -275,6 +332,9 @@ impl Bodies {
         if world.add_shape(handle, &geometry, shape) < 0 {
             world.destroy_body(handle);
             return None;
+        }
+        if spec.mass.is_some() || spec.inertia.is_some() {
+            world.set_mass(handle, spec.mass, spec.inertia);
         }
         Some(handle)
     }

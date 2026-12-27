@@ -75,6 +75,16 @@ impl Layers {
 }
 
 impl Record<'_> {
+    fn capped_vector(self, name: &str, limit: f32) -> Option<V3> {
+        let v = self.list(name).filter(|v| v.len() == 3)?;
+        let n = |i: usize| {
+            self.values
+                .double(v[i])
+                .filter(|n| n.is_finite())
+                .map(|n| (n as f32).clamp(-limit, limit))
+        };
+        Some(V3::new(n(0)?, n(1)?, n(2)?))
+    }
     pub(super) fn wheel(self) -> Option<WheelSpec> {
         let r = Record::new(self.values, self.get("body")?);
         if r.text("type") != Some("wheel") {
@@ -148,6 +158,12 @@ impl Record<'_> {
         });
         Some(Spec {
             suspension,
+            mass: r
+                .get("mass")
+                .and_then(|v| r.values.double(v))
+                .filter(|n| n.is_finite())
+                .map(|n| n.clamp(0.001, 1e6) as f32),
+            inertia: r.capped_vector("inertia", 1e6),
             body,
             shape,
             form,
@@ -180,23 +196,15 @@ impl Record<'_> {
                 };
                 let ext = trust.body_limits().max_extent;
                 let mut d = JointDef::new(ty, -1, -1);
-                let vector = |name, limit: f32| {
-                    let a = r.list(name)?;
-                    let n = |i: usize| {
-                        self.values
-                            .double(*a.get(i)?)
-                            .filter(|v| v.is_finite())
-                            .map(|v| (v as f32).clamp(-limit, limit))
-                    };
-                    Some(V3::new(n(0)?, n(1)?, n(2)?))
-                };
-                d.local_anchor_a = vector("at", ext).unwrap_or_default();
-                d.world_anchor_b = vector("anchor", ext);
-                let axis = vector("axis", 1e6).unwrap_or(if ty == JointType::Slider {
-                    V3::new(1., 0., 0.)
-                } else {
-                    V3::new(0., 1., 0.)
-                });
+                d.local_anchor_a = r.capped_vector("at", ext).unwrap_or_default();
+                d.world_anchor_b = r.capped_vector("anchor", ext);
+                let axis = r
+                    .capped_vector("axis", 1e6)
+                    .unwrap_or(if ty == JointType::Slider {
+                        V3::new(1., 0., 0.)
+                    } else {
+                        V3::new(0., 1., 0.)
+                    });
                 if axis.len_sq() > 1e-12 {
                     d.world_axis = Some(axis.normalize())
                 }
