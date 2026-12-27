@@ -901,9 +901,35 @@ impl Presenter {
                         }
                     }
                 }
-                Step::Pattern { .. } => {
-                    self.reason = format!("Unsupported wallpaper pattern at element {}", cmd.element);
-                    return None;
+                Step::Pattern { shell, pattern, frame } => {
+                    let pattern = scene.patterns.get(pattern as usize)?;
+                    let Some(size) = pattern.size else {
+                        self.reason = format!("Missing wallpaper image size at element {}", cmd.element);
+                        return None;
+                    };
+                    let tiles = pattern.tiles(size, frame);
+                    if tiles.is_empty() {
+                        self.reason = format!("Invalid wallpaper size at element {}", cmd.element);
+                        return None;
+                    }
+                    style.kind = 42;
+                    style.shell(shell);
+                    style.args[0] = pattern.opacity;
+                    style.args[1] = f64::from(pattern.blends);
+                    style.args[2] = f64::from(cmd.element);
+                    style.args[5] = scale;
+                    node.resource = s.resources;
+                    if let Some(name) = &pattern.name {
+                        node.name = name.to_string();
+                    }
+                    for tile in tiles {
+                        node.operands.extend([
+                            tile.x - shell.frame.x,
+                            tile.y - shell.frame.y,
+                            tile.width,
+                            tile.height,
+                        ]);
+                    }
                 }
             }
             if !style

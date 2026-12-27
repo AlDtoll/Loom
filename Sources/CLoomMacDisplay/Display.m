@@ -79,6 +79,7 @@ static void clipSurface(CALayer *layer, CGRect bounds, const LayerStyle *s) {
 }
 
 static const uint32_t shaderGroup = 41;
+static const uint32_t wallpaperPattern = 42;
 static NSUInteger frameDepth;
 static BOOL beganFrame;
 
@@ -146,6 +147,24 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     CGRect frame = CGRectMake(s->frame[0],s->frame[1],s->frame[2],s->frame[3]);
     switch (event) {
         case 0: {
+            if (s->kind == wallpaperPattern) {
+                NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+                if (name && display.wallpaperImage && loom_ca_bitmap_info) {
+                    uint64_t page = display->_presentingPage;
+                    uint32_t element = (uint32_t)s->args[2];
+                    display.wallpaperImage(name, ^(CGImageRef image) {
+                        BitmapInfo info = loom_ca_bitmap_info(0,page,element,CGImageGetWidth(image),CGImageGetHeight(image));
+                        if (info.width && info.height) {
+                            CALayer *tile = CALayer.layer;
+                            tile.contents = (__bridge id)image;
+                            display->_prepared[key] = tile;
+                        }
+                    });
+                }
+                if (display->_prepared[key]) return true;
+                display->_fallbackReason = [NSString stringWithFormat:@"Missing wallpaper image for instance %u",instance];
+                return false;
+            }
             BOOL mask = s->kind == 18;
             if (!mask && s->kind != shaderGroup && s->kind != LoomMacResourceShader && s->kind != LoomMacResourceGlass && (s->kind < LoomMacResourceText || s->kind > LoomMacResourceControl)) return true;
             NSString *name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
@@ -429,6 +448,25 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 [surfaces addObject:surface];
             }
             layer.sublayers = surfaces;
+            break;
+        }
+        case wallpaperPattern: {
+            clipSurface(layer,bounds,s);
+            layer.masksToBounds = YES;
+            CALayer *image = display->_prepared[key];
+            NSUInteger count = length / (4 * sizeof(double));
+            NSMutableArray<CALayer *> *tiles = [NSMutableArray arrayWithCapacity:count];
+            for (NSUInteger i = 0; i < count; i++) {
+                double rect[4];
+                memcpy(rect,bytes + i * sizeof(rect),sizeof(rect));
+                CALayer *tile = i == 0 ? image : CALayer.layer;
+                tile.frame = CGRectMake(rect[0],rect[1],rect[2],rect[3]);
+                tile.contents = image.contents;
+                tile.opacity = (float)s->args[0];
+                tile.compositingFilter = s->args[1] ? @"softLightBlendMode" : nil;
+                [tiles addObject:tile];
+            }
+            layer.sublayers = tiles;
             break;
         }
         case 22: {
