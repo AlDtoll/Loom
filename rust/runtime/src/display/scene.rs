@@ -26,6 +26,24 @@ use crate::model::{Frame, TableRange};
 use std::sync::Arc;
 
 const UNSEEN: f64 = 0.001;
+const CULL_MARGIN: f64 = 60.0;
+
+fn widened_clip(frame: Frame, margin: f64) -> Frame {
+    Frame {
+        x: frame.x - margin,
+        y: frame.y - margin,
+        width: frame.width + 2.0 * margin,
+        height: frame.height + 2.0 * margin,
+    }
+}
+
+fn touches_margin(a: Frame, b: Frame, margin: f64) -> bool {
+    !empty(b)
+        && a.x - margin <= b.x + b.width
+        && a.x + a.width + margin >= b.x
+        && a.y - margin <= b.y + b.height
+        && a.y + a.height + margin >= b.y
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shell {
@@ -1069,6 +1087,11 @@ impl Traversal<'_> {
         if (!scope.transforms || !self.entrances.affects_reach(e)) && !self.reaches_into(e, reach_clip, scope.origin)
             && !(empty(own) && self.watched.contains_key(&e))
         {
+            if scope.stage.is_some()
+                && self.reaches_into(e, widened_clip(reach_clip, CULL_MARGIN), scope.origin)
+            {
+                self.move_culled(e, scope, &mut into.wake, into.depth);
+            }
             return;
         }
         let paint = &self.paints[e as usize];
@@ -1122,6 +1145,88 @@ impl Traversal<'_> {
                 inner.origin = [frame.x, frame.y];
             }
             self.move_inside(child, &inner, wake);
+        }
+    }
+
+    fn move_culled(&mut self, e: u32, scope: Scope, wake: &mut Option<f64>, depth: usize) {
+        if depth >= MAX_DEPTH || self.layout.tree.style(e).has(flag::HIDDEN) {
+            return;
+        }
+        let node = self.layout.tree.n(e);
+        let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
+        if kind.transparent() {
+            for at in 0..self.layout.tree.children(e).len() {
+                let child = self.layout.tree.children(e)[at];
+                if !self.paints[child as usize].masks
+                    && scope.chosen.is_none_or(|chosen| self.holds(child, chosen))
+                {
+                    self.move_culled(child, scope, wake, depth + 1);
+                }
+            }
+            return;
+        }
+        let layer = self.layer(e, own);
+        let mut ignored = None;
+        let target_wake = if leaf { &mut ignored } else { &mut *wake };
+        let shown = self.moved(e, kind, layer, &scope, target_wake);
+        let opacity = shown.map_or(self.paints[e as usize].opacity, |s| s.opacity)
+            * self.entrances.pose(e).map_or(1.0, |p| p.opacity);
+        if opacity <= UNSEEN || self.effects.get(&e).is_some_and(|fx| fx.one_sided) {
+            return;
+        }
+        if leaf || kind == Kind::Scene3D {
+            return;
+        }
+        let [x, y] = scope.origin;
+        let around = |f: Frame| Frame { x: f.x + x, y: f.y + y, ..f };
+        let arrival = self.matching.arriving_frame(e);
+        let content = arrival.unwrap_or_else(|| around(match shown {
+            Some(Shown { frame, .. }) => Frame {
+                x: own.x + frame.x - layer.x,
+                y: own.y + frame.y - layer.y,
+                width: own.width + frame.width - layer.width,
+                height: own.height + frame.height - layer.height,
+            },
+            None => own,
+        }));
+        let frame = arrival.map_or_else(
+            || around(shown.map_or(layer, |shown| shown.frame)),
+            |f| Frame {
+                x: f.x + (layer.x - own.x),
+                y: f.y + (layer.y - own.y),
+                width: (f.width + (layer.width - own.width)).max(0.),
+                height: (f.height + (layer.height - own.height)).max(0.),
+            },
+        );
+        let clips = self.clips_children(e, kind);
+        if clips && !touches_margin(frame, scope.clip, CULL_MARGIN) {
+            return;
+        }
+        let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
+        let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
+        let outer = self.scrolled();
+        let slide = if scrolls { self.enter(e, scope.stage, wake) } else { [0.0; 2] };
+        let inner = Scope {
+            clip: if clips { Frame::default() } else { scope.clip },
+            chosen: match kind {
+                Kind::Fits => Some(self.layout.tree.chosen(e)),
+                _ => None,
+            },
+            origin: [content.x - offset.x - slide[0], content.y - offset.y - slide[1]],
+            ..scope
+        };
+        let wide = (!empty(inner.clip)).then(|| widened_clip(inner.clip, CULL_MARGIN));
+        for at in 0..self.layout.tree.children(e).len() {
+            let child = self.layout.tree.children(e)[at];
+            if !self.paints[child as usize].masks
+                && inner.chosen.is_none_or(|chosen| self.holds(child, chosen))
+                && wide.is_none_or(|clip| self.reaches_into(child, clip, inner.origin))
+            {
+                self.move_culled(child, inner, wake, depth + 1);
+            }
+        }
+        if scrolls {
+            self.leave(outer);
         }
     }
 
@@ -1414,6 +1519,35 @@ impl Traversal<'_> {
         }
         let mut next = if clips { crossing(clip, frame) } else { clip };
         let mut mask_scope = scope;
+        if kind != Kind::Scene3D && !leaf && empty(next)
+            && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN)
+        {
+            let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
+            let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
+            let outer = self.scrolled();
+            let slide = if scrolls { self.enter(e, scope.stage, &mut pen.into.wake) } else { [0.0; 2] };
+            let inner = Scope {
+                clip: Frame::default(),
+                chosen: match kind {
+                    Kind::Fits => Some(self.layout.tree.chosen(e)),
+                    _ if transparent => scope.chosen,
+                    _ => None,
+                },
+                origin: if transparent { scope.origin } else { [content.x - offset.x - slide[0], content.y - offset.y - slide[1]] },
+                ..scope
+            };
+            for at in 0..self.layout.tree.children(e).len() {
+                let child = self.layout.tree.children(e)[at];
+                if !self.paints[child as usize].masks
+                    && inner.chosen.is_none_or(|chosen| self.holds(child, chosen))
+                {
+                    self.move_culled(child, inner, &mut pen.into.wake, pen.into.depth + 1);
+                }
+            }
+            if scrolls {
+                self.leave(outer);
+            }
+        }
         if kind != Kind::Scene3D && !leaf && !empty(next) {
             if let Some(copies) = effects.and_then(|e| e.replicas).filter(|r| r.count > 1) {
                 pen.open(Effect::Replicate { copies, frame });
