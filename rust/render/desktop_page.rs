@@ -3,6 +3,8 @@ mod desktop_highlights;
 #[path = "desktop_measure.rs"]
 mod desktop_measure;
 pub use desktop_measure::DesktopMeasurer;
+#[path = "desktop_quotes.rs"]
+mod desktop_quotes;
 #[path = "desktop_rows.rs"]
 mod desktop_rows;
 #[path = "desktop_text.rs"]
@@ -238,6 +240,7 @@ impl NativePage {
                     let search = loom_render::search_field::SearchField::read(snapshot, layer, &request)?;
                     match desktop_rows::shape(
                         &mut self.paragraphs,
+                        &mut self.blocks,
                         &request,
                         output,
                         &mut palette,

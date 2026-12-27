@@ -274,6 +274,7 @@ pub(super) struct Laid<'a> {
     marks: Vec<loom_render::inline::Mark>,
     highlights: Vec<super::desktop_highlights::Highlight>,
     spoilers: Vec<TableRange>,
+    quote: Option<super::desktop_quotes::Quote<'a>>,
     height: f64,
     descent: f64,
 }
@@ -312,6 +313,7 @@ pub(super) fn lay<'a>(
     let mut inline = Vec::new();
     let mut highlights = Vec::new();
     let mut spoilers = Vec::new();
+    let mut quote = None;
     let mut spans = desktop_text::spans(
         request,
         font,
@@ -320,6 +322,7 @@ pub(super) fn lay<'a>(
         &mut inline,
         &mut highlights,
         &mut spoilers,
+        &mut quote,
         missing,
     )?;
     let mut marks = Vec::new();
@@ -409,7 +412,7 @@ pub(super) fn lay<'a>(
         &request.text,
         &spans,
         font,
-        request.inner.width,
+        (request.inner.width - quote.as_ref().map_or(0., |q| q.inset())).max(0.),
         limit,
         cut,
     )?;
@@ -443,6 +446,7 @@ pub(super) fn lay<'a>(
         marks,
         highlights,
         spoilers,
+        quote,
         height,
         descent,
     })
@@ -450,6 +454,7 @@ pub(super) fn lay<'a>(
 
 pub(super) fn shape(
     cache: &mut Paragraphs,
+    headers: &mut Vec<resources::ShapedText>,
     request: &loom_render::page_text::TextRequest<'_>,
     output: &mut loom_render::page_text::TextOutput<'_>,
     theme: &mut loom_render::runtime::Theme,
@@ -470,18 +475,34 @@ pub(super) fn shape(
         marks,
         highlights,
         spoilers,
+        quote,
         height,
         descent,
         ..
     } = &laid;
+    let mut bands = if let Some(quote) = quote {
+        let line_height = fixed.unwrap_or(*height);
+        quote.place(
+            request,
+            block,
+            super::face(request)?,
+            line_height,
+            laid.grid.advance() - line_height,
+            output,
+            headers,
+        )?
+    } else {
+        Vec::new()
+    };
     if !marks.is_empty() || !highlights.is_empty() || !spoilers.is_empty() {
-        let mut bands = Vec::new();
-        measured.bands(
-            measured.origin(request),
-            request.alignment,
-            request.natural,
-            &mut bands,
-        )?;
+        if quote.is_none() {
+            measured.bands(
+                measured.origin(request),
+                request.alignment,
+                request.natural,
+                &mut bands,
+            )?;
+        }
         super::desktop_highlights::paint(
             highlights,
             block.handle(),
@@ -516,7 +537,7 @@ pub(super) fn shape(
         let mut origin = measured.origin(request);
         origin[1] = field.top(request.inner, measured.answer(true).size.height, *descent);
         measured.paint_at(origin, request.alignment, request.natural, output)?;
-    } else {
+    } else if quote.is_none() {
         measured.paint(request, output)?;
     }
     Ok(laid.block)

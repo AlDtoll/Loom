@@ -49,6 +49,7 @@ pub(super) fn spans<'a>(
     inline: &mut Vec<Inline>,
     highlights: &mut Vec<super::desktop_highlights::Highlight>,
     spoilers: &mut Vec<TableRange>,
+    quote: &mut Option<super::desktop_quotes::Quote<'a>>,
     mut missing: impl FnMut(&str, &str) -> Result<(), Error>,
 ) -> Result<Vec<resources::Span<'a>>, Error> {
     let values = request.span_values;
@@ -67,6 +68,7 @@ pub(super) fn spans<'a>(
         .filter(|x| x.is_finite())
         .unwrap_or(0.)
         .clamp(-100., 100.) as f32;
+    let mut quoted = 0u32;
     let mut append = |range: TableRange, attrs| {
         let mut face = base;
         let mut kern = base_kern;
@@ -124,6 +126,20 @@ pub(super) fn spans<'a>(
                         "badge" => badge = values.truth(value).map_err(|_| Error::Index)?,
                         "block" => block = values.truth(value).map_err(|_| Error::Index)?,
                         "link" => link = !named(value, values)?.is_empty(),
+                        "quote" => {
+                            if let Some(style) = super::desktop_quotes::Quote::read(
+                                values,
+                                value,
+                                theme,
+                                &mut missing,
+                            )? {
+                                if quote.as_ref().is_some_and(|old| old != &style) {
+                                    missing("quote", "multiple styles")?;
+                                }
+                                *quote = Some(style);
+                                quoted = quoted.checked_add(range.count).ok_or(Error::Limit)?;
+                            }
+                        }
                         "spoiler" => {
                             concealed = values.truth(value).map_err(|_| Error::Index)?;
                         }
@@ -323,6 +339,10 @@ pub(super) fn spans<'a>(
             }
         }
         _ => return Err(Error::Resource),
+    }
+    if quote.is_some() && quoted != whole.count {
+        missing("quote", "partial paragraph")?;
+        *quote = None;
     }
     Ok(result)
 }

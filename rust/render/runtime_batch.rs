@@ -229,6 +229,32 @@ pub(super) fn draw(
                 color,
                 align,
             } => {
+                if let Some(quote) = resources.text_quote(layer)? {
+                    batch.spend(3)?;
+                    let backdrop = |batch: &mut Batch<'_>, frame, radii, ink| {
+                        quad(batch, Quad {
+                            shape: BoxShape { frame, radii, smooth: false },
+                            color: super::faded(ink, opacity),
+                            ..Default::default()
+                        })
+                    };
+                    let frame = quote.frame;
+                    backdrop(batch, frame, [3.; 4], quote.fill)?;
+                    if let Some(ink) = quote.header {
+                        let header = super::Frame { height: 22., ..frame };
+                        backdrop(batch, header, [3., 3., 0., 0.], ink)?;
+                    }
+                    let bar = super::Frame { width: 3., ..frame };
+                    if exact.is_some_and(|t| !t.straight()) {
+                        backdrop(batch, bar, [3., 0., 0., 3.], quote.color)?;
+                    } else {
+                        let [x, y, w, h] = placement(exact.map_or(bar, |t| t.bounds(bar)));
+                        host::loom_clip_push(x, y, w, h);
+                        let result = backdrop(batch, frame, [3.; 4], quote.color);
+                        host::loom_clip_pop();
+                        result?;
+                    }
+                }
                 let backgrounds = resources.text_backgrounds(layer)?;
                 batch.spend(backgrounds.len())?;
                 for &background in backgrounds {

@@ -98,7 +98,16 @@ impl TextBackground {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct QuoteBox {
+    pub frame: Frame,
+    pub fill: u32,
+    pub color: u32,
+    pub header: Option<u32>,
+}
+
 pub struct TextOutput<'a> {
+    quote: &'a mut Option<QuoteBox>,
     backgrounds: &'a mut Vec<TextBackground>,
     spoilers: &'a mut Vec<Frame>,
     lines: &'a mut Vec<TextLine>,
@@ -106,6 +115,14 @@ pub struct TextOutput<'a> {
 }
 
 impl TextOutput<'_> {
+    pub fn quote(&mut self, quote: QuoteBox) -> Result<(), Error> {
+        if !crate::list::frame_ok(quote.frame) {
+            return Err(Error::Geometry);
+        }
+        *self.quote = Some(quote);
+        Ok(())
+    }
+
     pub fn spoiler(&mut self, frame: Frame) -> Result<(), Error> {
         if !crate::list::frame_ok(frame) {
             return Err(Error::Geometry);
@@ -153,6 +170,7 @@ struct Entry {
     pictures: TableRange,
     backgrounds: TableRange,
     spoilers: TableRange,
+    quote: Option<QuoteBox>,
 }
 
 #[derive(Default)]
@@ -228,7 +246,7 @@ impl PageText {
             .map_err(|_| Error::Resource)?
             {
                 let empty = TableRange { start: 0, count: 0 };
-                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty });
+                self.entries.push(Entry { instance: layer.instance, lines: empty, pictures: empty, backgrounds: empty, spoilers: empty, quote: None });
                 return Ok(());
             }
             let field =
@@ -262,6 +280,7 @@ impl PageText {
             let pictures = self.pictures.len();
             let backgrounds = self.backgrounds.len();
             let spoilers = self.spoilers.len();
+            let mut quote = None;
             let place = TextPlace {
                 inner,
                 color,
@@ -274,6 +293,7 @@ impl PageText {
                     &mut TextOutput {
                         backgrounds: &mut self.backgrounds,
                         spoilers: &mut self.spoilers,
+                        quote: &mut quote,
                         lines: &mut self.lines,
                         pictures: &mut self.pictures,
                     },
@@ -285,6 +305,7 @@ impl PageText {
                 pictures: appended(pictures, self.pictures.len())?,
                 backgrounds: appended(backgrounds, self.backgrounds.len())?,
                 spoilers: appended(spoilers, self.spoilers.len())?,
+                quote,
             });
             Ok(())
         })?;
@@ -310,6 +331,9 @@ impl PageText {
     }
     pub fn backgrounds(&self, layer: &DisplayLayer) -> Result<&[TextBackground], Error> {
         self.entry(layer)?.backgrounds.slice(&self.backgrounds).ok_or(Error::Index)
+    }
+    pub fn quote(&self, layer: &DisplayLayer) -> Result<Option<QuoteBox>, Error> {
+        Ok(self.entry(layer)?.quote)
     }
     pub fn spoilers(&self, layer: &DisplayLayer) -> Result<&[Frame], Error> {
         self.entry(layer)?.spoilers.slice(&self.spoilers).ok_or(Error::Index)
