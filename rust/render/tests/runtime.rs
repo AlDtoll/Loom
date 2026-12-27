@@ -2115,3 +2115,53 @@ ZStack(alignment: .topLeading) {
     assert_eq!(scene.exits.samples[0].before, Some(0));
     assert_eq!(scene.exits.samples[0].scope, Some(0));
 }
+
+#[test]
+fn instanced_metal_view_renders_with_glyph_atlas() {
+    use loom_render::scene_pictures::{AtlasCell, GlyphAtlas, ScenePictures, ShaderGlyphAtlas};
+    use loom_runtime::page::{Page, Surface};
+    use std::{collections::HashMap, sync::Arc};
+    let source = r##"
+ZStack {
+    let atlas = ["glyphs": "A", "size": 14, "weight": "medium", "outline": true]
+    let items = [["glyph": "A", "x": 16, "y": 16, "width": 16, "height": 16, "opacity": 1, "args": [16, 16, 1, 0]]]
+    MetalView("glyphFill", [1], instances: items, textures: [atlas]).frame(width: 32, height: 32)
+}.frame(width: 32, height: 32)
+
+shader glyphFill """
+LOOM_INSTANCE(glyphFill) {
+    float alpha = float(inputs.sample0(instance.cellRect.xy + instance.uv * instance.cellRect.zw).a) * instance.opacity;
+    return half4(half(alpha * u.args[0].x), 0, 0, half(alpha));
+}
+"""
+"##;
+    fn build_atlas(spec: &ShaderGlyphAtlas, _: f64) -> Option<GlyphAtlas> {
+        let cell = AtlasCell {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            size: [8.0, 8.0],
+            offset: [0.0, 0.0],
+        };
+        let mut by_glyph = HashMap::new();
+        for g in spec.glyphs.iter() {
+            by_glyph.insert(g.clone(), cell.clone());
+        }
+        Some(GlyphAtlas {
+            width: 2,
+            height: 2,
+            alpha: Arc::from([255_u8, 255, 255, 255]),
+            by_glyph,
+            ordered: vec![cell],
+        })
+    }
+    let bytes = compiled(source);
+    let surface = Surface { viewport: Size { width: 32., height: 32. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let snap = page.snapshot().unwrap();
+    let mut pictures = ScenePictures::default();
+    pictures.glyph_atlas = Some(build_atlas);
+    pictures.prepare_frame(&snap, 1., true).unwrap();
+    let image = pictures.images().first().expect("instanced shader image");
+    let center = (image.height / 2 * image.width + image.width / 2) * 4;
+    assert_eq!(&image.pixels[center..center + 4], &[255, 0, 0, 255]);
+    assert_eq!(&image.pixels[0..4], &[0, 0, 0, 0]);
+}
