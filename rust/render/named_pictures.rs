@@ -45,7 +45,7 @@ pub fn loom_host_page_media_source(source: Option<Resolve>) {
     MEDIA.set(source);
 }
 
-pub fn slot_picture(
+fn slot_picture(
     name: &str,
     mode: &str,
     width: f64,
@@ -98,13 +98,27 @@ impl NamedPictures {
         }
     }
 
-    pub fn retain_host_image(&mut self, image: HostPicture) {
+    pub fn slot(
+        &mut self,
+        name: &str,
+        mode: &str,
+        width: f64,
+        height: f64,
+        scale: f64,
+        seconds: f64,
+        current: u32,
+    ) -> HostPicture {
+        let image = slot_picture(name, mode, width, height, scale, seconds, current);
+        if image.id == 0 && let Some(dark) = self.proof_appearance {
+            return self.proof_sized(name, dark, width, height);
+        }
         if image.ticket != 0 {
             self.slot_images.push(still::DerivedImage {
                 id: image.id,
                 ticket: image.ticket,
             });
         }
+        image
     }
 
     fn release(&mut self) {
@@ -223,16 +237,20 @@ impl NamedPictures {
         })
     }
 
-    fn proof_frame(&mut self, name: &str, dark: bool, width: f64, height: f64) -> HostPicture {
-        if name.is_empty() || name.starts_with('\x1f') || name.len() > 120 {
+    fn proof_sized(&mut self, name: &str, dark: bool, width: f64, height: f64) -> HostPicture {
+        if name.is_empty() || name.starts_with('\x1f') || name.len() > 120
+            || !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0.
+        {
             return HostPicture::default();
         }
-        if width.is_finite() && height.is_finite() && width > 0. && height > 0. {
-            let (w, h) = (width.to_bits(), height.to_bits());
-            let sized = self.proof(&format!("\x1f{w:x}x{h:x}\x1f{name}"), dark);
-            if sized.id != 0 {
-                return sized;
-            }
+        let (w, h) = (width.to_bits(), height.to_bits());
+        self.proof(&format!("\x1f{w:x}x{h:x}\x1f{name}"), dark)
+    }
+
+    fn proof_frame(&mut self, name: &str, dark: bool, width: f64, height: f64) -> HostPicture {
+        let sized = self.proof_sized(name, dark, width, height);
+        if sized.id != 0 || name.is_empty() || name.starts_with('\x1f') || name.len() > 120 {
+            return sized;
         }
         self.proof(name, dark)
     }
@@ -333,6 +351,23 @@ impl Drop for NamedPictures {
 mod tests {
     use super::*;
     use loom_render::{Frame, list::BoxShape, text::Value};
+
+    #[test]
+    fn hosted_slots_only_take_matching_sized_variants_and_borrow_the_catalog_ticket() {
+        let mut pictures = NamedPictures::default();
+        let key = "\x1f4069000000000000x4046800000000000\x1fpreview";
+        for (dark, name, id) in [(false, "preview", 1), (false, key, 2), (true, key, 3)] {
+            pictures.catalog.insert((dark, name.into()), HostPicture { id, ticket: 4, ..Default::default() });
+        }
+        assert_eq!(pictures.slot("preview", "fill", 200., 45., 1., 0., 0).id, 0);
+        pictures.proof_appearance = Some(false);
+        assert_eq!(pictures.slot("preview", "fill", 200., 45., 1., 0., 0).id, 2);
+        assert_eq!(pictures.slot("preview", "fill", 200., 60., 1., 0., 0).id, 0);
+        assert_eq!(pictures.slot(key, "fill", 200., 45., 1., 0., 0).id, 0);
+        pictures.proof_appearance = Some(true);
+        assert_eq!(pictures.slot("preview", "fill", 200., 45., 2., 0., 0).id, 3);
+        assert!(pictures.slot_images.is_empty());
+    }
 
     #[test]
     fn requested_point_size_selects_a_recorded_host_variant() {

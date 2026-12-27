@@ -143,7 +143,7 @@ impl NativePage {
                 }
                 Ok::<_, String>(())
             };
-            let image = super::media::named_pictures::slot_picture(
+            let image = pictures.slot(
                 &slot.source,
                 mode,
                 frame.width,
@@ -157,7 +157,6 @@ impl NativePage {
                 missing(&slot.source)?;
                 continue;
             }
-            pictures.retain_host_image(image);
             let placement = Placement::parse(mode).unwrap_or(Placement::Fit);
             let mut picture = None;
             let mut count = 0;
@@ -204,13 +203,12 @@ impl NativePage {
             }
         }
         exits.sample(|saved, picture| {
-            let image = super::media::named_pictures::slot_picture(
+            let image = pictures.slot(
                 &saved.source, &saved.mode, saved.width, saved.height, scale, snapshot.seconds, saved.current,
             );
             if image.id == 0 {
                 return missing(&saved.source);
             }
-            pictures.retain_host_image(image);
             let mut picture = picture.ok_or_else(|| format!("hosted exit {}", saved.source))?;
             picture.handle = image.id;
             leaving.push((saved.sinks, picture));
