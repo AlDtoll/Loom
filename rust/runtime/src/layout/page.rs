@@ -1021,29 +1021,36 @@ impl PageLayout {
                 Entry::Occupied(known) => session.newest(known.get())?,
                 Entry::Vacant(place) => session.newest(place.insert(session.row_inputs(id)?))?,
             };
-            let known = self.facts.get_mut(&id);
-            if known.as_ref().is_some_and(|known| known.revision == revision) {
+            if self.facts.get(&id).is_some_and(|known| known.revision == revision) {
                 continue;
             }
+            let mut known = self.facts.remove(&id);
             let edit = session.row_edit(id)?;
-            let facts = session.row_facts(id)?;
             if let Some(edit) = edit
                 && known.as_ref().is_some_and(|old| !old.facts.keys.is_empty() || session.animation_ms() > 0)
                 && self.entrances.observes()
             {
                 self.entrances.edited(id, edit.start..edit.new_end);
             }
-            if let Some(known) = known
-                && known.facts == facts
-                && edit.is_none_or(Edit::is_nothing)
-            {
+            if let Some(known) = &mut known {
+                let steady = session.environment_revision() <= known.revision;
+                let changed = session.follow_facts(id, &mut known.facts, edit.filter(|_| steady))?;
                 known.revision = revision;
-                continue;
+                if changed || !edit.is_none_or(Edit::is_nothing) {
+                    self.versions += 1;
+                    self.relearned = true;
+                    (known.edit, known.version) = (edit, self.versions);
+                }
             }
-            self.versions += 1;
-            self.relearned = true;
-            let version = self.versions;
-            self.facts.insert(id, Learned { facts, edit, revision, version });
+            let learned = match known {
+                Some(known) => known,
+                None => {
+                    self.versions += 1;
+                    self.relearned = true;
+                    Learned { facts: session.row_facts(id)?, edit, revision, version: self.versions }
+                }
+            };
+            self.facts.insert(id, learned);
         }
         if self.facts.len() > fresh.len() + elements.len() {
             self.facts.retain(|id, _| lists.clone().any(|known| known == *id));
@@ -1827,5 +1834,47 @@ mod tests {
         assert!(page.dirty.all);
         assert_eq!(page.facts.len(), 1);
         assert!(page.facts.contains_key(&outer));
+    }
+
+    #[test]
+    fn facts_of_an_edited_list_are_the_facts_of_all_its_rows() {
+        use crate::session::Input;
+        let hex = include_str!("../../tests/fixtures/row-facts.txt").trim();
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let mut dice = 7u64;
+        let mut below = |limit: usize| {
+            dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (dice >> 33) as usize % limit.max(1)
+        };
+        for _ in 0..6 {
+            let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+            let mut page = PageLayout::default();
+            page.learn(&mut session).unwrap();
+            page.sync(&session).unwrap();
+            let mut fresh_id = 100;
+            for step in 0..300 {
+                let count = page.facts.values().map(|l| l.facts.keys.len()).max().unwrap();
+                let at = below(count);
+                fresh_id += 1;
+                let (name, args) = match below(if count > 8 { 9 } else { 5 }) {
+                    0 | 1 => ("insert", [at, fresh_id]),
+                    2 => ("day", [at, below(5)]),
+                    3 => ("kind", [at, below(4)]),
+                    4 => ("show", [below(40), 0]),
+                    5 | 6 => ("move", [at, below(count)]),
+                    _ => ("remove", [at, 1 + below(3)]),
+                };
+                session.step(&[Event::Handler(name, &args.map(|n| Input::Int(n as i64)))]).unwrap();
+                page.learn(&mut session).unwrap();
+                assert_eq!(page.facts.len(), 5);
+                for (&id, learned) in &page.facts {
+                    assert_eq!(learned.facts, session.row_facts(id).unwrap(), "step {step} {name} {args:?}");
+                }
+                page.sync(&session).unwrap();
+            }
+        }
     }
 }

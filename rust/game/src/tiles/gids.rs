@@ -1,6 +1,6 @@
 use super::bits::{WORD, planes};
 use crate::MAX_CELLS;
-use loom_wire_bytes::decode_base64;
+use loom_wire_bytes::{decode_base64, decode_base64_into};
 
 static PAIRS: [[u8; 2]; 4096] = pairs();
 
@@ -41,12 +41,46 @@ pub fn encode_gids(gids: &[u32]) -> String {
     base64(&bytes)
 }
 
+const STACK_GROUPS: usize = 64;
+
+fn with_decoded<T>(text: &[u8], f: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+    let (groups, []) = text.as_chunks::<4>() else {
+        return None;
+    };
+    if groups.len() <= STACK_GROUPS {
+        let mut stack = [0u8; STACK_GROUPS * 3];
+        let size = decode_base64_into(groups, &mut stack[..groups.len() * 3])?;
+        f(&stack[..size])
+    } else {
+        let bytes = decode_base64(text)?;
+        f(&bytes)
+    }
+}
+
+#[inline(always)]
+fn read_run(rest: &mut &[u8]) -> Option<(usize, u32)> {
+    let (run, gid) = match **rest {
+        [run, gid, ref after @ ..] if (run | gid) < 0x80 => {
+            *rest = after;
+            (run.into(), gid.into())
+        }
+        _ => (varint(rest)?, varint(rest)?),
+    };
+    Some((run as usize, gid))
+}
+
 pub fn decode_gids(text: &str, count: usize) -> Option<Vec<u32>> {
     if count > MAX_CELLS {
         return None;
     }
-    let mut gids = vec![0; count];
-    decode_gids_into(text.as_bytes(), &mut gids).then_some(gids)
+    if count == 0 {
+        return text.is_empty().then_some(Vec::new());
+    }
+    let text = text.as_bytes();
+    if text.len() > (count * LARGEST).div_ceil(3) * 4 + 4 {
+        return None;
+    }
+    with_decoded(text, |bytes| build_runs(bytes, count))
 }
 
 pub fn decode_gids_into(text: &[u8], gids: &mut [u32]) -> bool {
@@ -57,24 +91,33 @@ pub fn decode_gids_into(text: &[u8], gids: &mut [u32]) -> bool {
     if count > MAX_CELLS || text.len() > (count * LARGEST).div_ceil(3) * 4 + 4 {
         return false;
     }
-    decode_base64(text).is_some_and(|bytes| fill_runs(&bytes, gids).is_some())
+    with_decoded(text, |bytes| fill_runs::<false>(bytes, gids)).is_some()
 }
 
-fn fill_runs(mut rest: &[u8], mut gids: &mut [u32]) -> Option<()> {
+fn build_runs(mut rest: &[u8], count: usize) -> Option<Vec<u32>> {
+    let (run, gid) = read_run(&mut rest)?;
+    if run == 0 || run > count {
+        return None;
+    }
+    if run == count {
+        return rest.is_empty().then(|| vec![gid; count]);
+    }
+    let mut gids = vec![0; count];
+    if gid != 0 {
+        gids[..run].fill(gid);
+    }
+    fill_runs::<true>(rest, &mut gids[run..]).map(|()| gids)
+}
+
+fn fill_runs<const ZEROED: bool>(mut rest: &[u8], mut gids: &mut [u32]) -> Option<()> {
     while !gids.is_empty() {
-        let (run, gid) = match *rest {
-            [run, gid, ref after @ ..] if (run | gid) < 0x80 => {
-                rest = after;
-                (run.into(), gid.into())
-            }
-            _ => (varint(&mut rest)?, varint(&mut rest)?),
-        };
-        let run = run as usize;
+        let (run, gid) = read_run(&mut rest)?;
         if run == 0 || run > gids.len() {
             return None;
         }
         match gids.first_chunk_mut::<SHORT>() {
-            Some(cells) if run <= SHORT => *cells = [gid; SHORT],
+            Some(cells) if run <= SHORT => *cells = [gid, gid, gid, gid, gid, gid, gid, gid],
+            Some(cells) if ZEROED && gid == 0 => *cells = [0; SHORT],
             _ => gids[..run].fill(gid),
         }
         gids = &mut gids[run..];

@@ -1101,7 +1101,7 @@ impl Traversal<'_> {
                 && !empty(reach_clip)
                 && self.reaches_into(e, widened_clip(reach_clip, CULL_MARGIN), scope.origin)
             {
-                self.move_culled(e, scope, &mut into.wake, into.depth);
+                self.move_culled(e, scope, into.depth);
             }
             return;
         }
@@ -1163,7 +1163,7 @@ impl Traversal<'_> {
         }
     }
 
-    fn move_culled(&mut self, e: u32, scope: Scope, wake: &mut Option<f64>, depth: usize) {
+    fn move_culled(&mut self, e: u32, scope: Scope, depth: usize) {
         if depth >= MAX_DEPTH || self.layout.tree.style(e).has(flag::HIDDEN) {
             return;
         }
@@ -1175,15 +1175,14 @@ impl Traversal<'_> {
                 if !self.paints[child as usize].masks
                     && scope.chosen.is_none_or(|chosen| self.holds(child, chosen))
                 {
-                    self.move_culled(child, scope, wake, depth + 1);
+                    self.move_culled(child, scope, depth + 1);
                 }
             }
             return;
         }
         let layer = self.layer(e, own);
         let mut ignored = None;
-        let target_wake = if leaf || empty(scope.clip) { &mut ignored } else { &mut *wake };
-        let shown = self.moved(e, kind, layer, &scope, target_wake);
+        let shown = self.moved(e, kind, layer, &scope, &mut ignored);
         let opacity = shown.map_or(self.paints[e as usize].opacity, |s| s.opacity)
             * self.entrances.pose(e).map_or(1.0, |p| p.opacity);
         if opacity <= UNSEEN || self.effects.get(&e).is_some_and(|fx| fx.one_sided) {
@@ -1220,7 +1219,7 @@ impl Traversal<'_> {
         let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
         let offset = if scrolls { self.layout.tree.offset(e) } else { Default::default() };
         let outer = self.scrolled();
-        let slide = if scrolls { self.enter(e, scope.stage, wake) } else { [0.0; 2] };
+        let slide = if scrolls { self.enter(e, scope.stage, &mut ignored) } else { [0.0; 2] };
         let inner = Scope {
             clip: if clips { Frame::default() } else { scope.clip },
             chosen: match kind {
@@ -1237,9 +1236,7 @@ impl Traversal<'_> {
                 && inner.chosen.is_none_or(|chosen| self.holds(child, chosen))
                 && wide.is_none_or(|clip| self.reaches_into(child, clip, inner.origin))
             {
-                let mut quiet = None;
-                let child_wake = if clips || empty(inner.clip) { &mut quiet } else { &mut *wake };
-                self.move_culled(child, inner, child_wake, depth + 1);
+                self.move_culled(child, inner, depth + 1);
             }
         }
         if scrolls {
@@ -1592,8 +1589,7 @@ impl Traversal<'_> {
                 if !self.paints[child as usize].masks
                     && inner.chosen.is_none_or(|chosen| self.holds(child, chosen))
                 {
-                    let mut quiet = None;
-                    self.move_culled(child, inner, &mut quiet, pen.into.depth + 1);
+                    self.move_culled(child, inner, pen.into.depth + 1);
                 }
             }
             if scrolls {
