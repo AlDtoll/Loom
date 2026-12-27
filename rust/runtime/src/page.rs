@@ -213,6 +213,10 @@ impl<'doc> Page<'doc> {
         Ok(page)
     }
 
+    pub fn set_wallpaper(&mut self, wallpaper: crate::display::HostWallpaper, phase: i64) {
+        self.layout.set_wallpaper(wallpaper, phase);
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot<'_, 'doc>> {
         if self.failed {
             return Err(Error::PageFault);

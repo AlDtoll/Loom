@@ -69,6 +69,7 @@ struct Node {
     resource: u64,
     identity: u64,
     instance: u32,
+    look: u64,
     children: Vec<u64>,
     rgba: Option<std::sync::Arc<[u8]>>,
     stops: Vec<[f64; 5]>,
@@ -308,10 +309,27 @@ impl Presenter {
         let mut clip_fill = None;
         let mut toggle_shadow = None;
         let page = PagePaint::new(s.session);
+        let glass: HashMap<usize, usize> = scene
+            .glass
+            .iter()
+            .map(|(range, _)| (range.start as usize, (range.start + range.count) as usize))
+            .collect();
+        let mut painted = 0;
         for (i, cmd) in scene.commands.iter().enumerate() {
             *command = Some((i, cmd.element, cmd.instance));
             while groups.last().is_some_and(|p| p.0 == i) {
                 groups.pop();
+            }
+            if i < painted {
+                continue;
+            }
+            let mut panel = None;
+            if let Some(&end) = glass.get(&i) {
+                painted = end;
+                panel = scene.commands[i..end].iter().find_map(|c| match c.step {
+                    Step::Fill { shell, .. } => Some(shell),
+                    _ => None,
+                });
             }
             let parent = groups.last()?.1;
             let item = s.session.instances().get(cmd.instance as usize)?;
@@ -334,6 +352,10 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
+                _ if panel.is_some() => {
+                    style.kind = 40;
+                    style.rect(panel?.frame);
+                }
                 Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
                     style.control(shell.frame, item.kind);
                     node.resource = s.resources;
@@ -887,6 +909,12 @@ impl Presenter {
             if matches!(style.kind, 9..=13) {
                 style.args[5] = scale;
             }
+            if matches!(style.kind, 9..=13 | 40) {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut hasher = DefaultHasher::new();
+                crate::page::host::element(s.session, cmd.instance).hash(&mut hasher);
+                node.look = hasher.finish();
+            }
             let ordinal = occurrences.entry((node.identity, style.kind)).or_insert(0);
             let key = (node.identity, style.kind, *ordinal);
             *ordinal += 1;
@@ -961,6 +989,7 @@ fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink) -> Option
                     || o.name != n.name
                     || o.resource != n.resource
                     || o.instance != n.instance
+                    || o.look != n.look
             })
         {
             changes.push((*id, n));

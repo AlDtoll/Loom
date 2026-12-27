@@ -47,7 +47,22 @@ pub struct LibraryCall<'a, 'doc> {
     answer: Option<Value>,
 }
 
-impl LibraryCall<'_, '_> {
+impl<'a, 'doc> LibraryCall<'a, 'doc> {
+    pub(crate) fn new(
+        constants: &'a crate::binary::Constants<'doc>,
+        arena: &'a mut Arena,
+    ) -> Self {
+        Self {
+            constants,
+            arena,
+            answer: None,
+        }
+    }
+
+    pub(crate) fn taken(self) -> Option<Value> {
+        self.answer
+    }
+
     pub fn values(&self) -> Values<'_> {
         Values {
             constants: self.constants,
@@ -86,6 +101,9 @@ pub trait SceneHost: LibraryHost {
 
 pub trait LibraryHost: Send + Sync {
     fn resolve(&self, name: &str, args: &[Value], call: &mut LibraryCall<'_, '_>) -> Result<()>;
+    fn builtin(&self, _: u8, _: &[Value], _: &mut LibraryCall<'_, '_>) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]

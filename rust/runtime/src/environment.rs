@@ -337,6 +337,24 @@ impl<'a> Environment<'a> {
             || self.supplied(op)
     }
 
+    fn hosted(
+        &self,
+        c: &Constants<'_>,
+        a: &mut Arena,
+        req: Request<'_>,
+    ) -> Result<Option<Value>> {
+        let Some(host) = self
+            .library_host
+            .as_ref()
+            .filter(|_| self.supplied(req.opcode))
+        else {
+            return Ok(None);
+        };
+        let mut call = crate::host::LibraryCall::new(c, a);
+        host.builtin(req.opcode, req.arguments, &mut call)?;
+        Ok(call.taken())
+    }
+
     fn localize(&self, c: &Constants<'_>, a: &mut Arena, req: Request<'_>) -> Result<Value> {
         let v = Values {
             constants: c,
@@ -529,6 +547,7 @@ impl Host for &Environment<'_> {
             }
             out.push(match matched {
                 Some(facts) => checked_answer(c, a, req.opcode, facts, &mut remaining)?,
+                None if let Some(value) = self.hosted(c, a, req)? => Reply::Value(value),
                 None if self.supplied(req.opcode) => {
                     missing.push(Query {
                         opcode: req.opcode,
