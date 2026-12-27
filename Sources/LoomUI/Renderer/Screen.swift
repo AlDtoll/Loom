@@ -24,7 +24,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public static var rustPage: ((Screen, CGSize, Double, Double) throws -> DisplayPage)?
     private static let rustDrawing = ProcessInfo.processInfo.environment["TG_RUST_UI"] == "1" &&
         !(ProcessInfo.processInfo.environment["TG_ISOLATED_PROFILE"] ?? "").isEmpty
-    private var staticPage: (CGSize, Double, UInt64, LoomBridgeObject)?
+    private var staticPage: (CGSize, Double, UInt64, LoomBridgeObject?)?
+    public private(set) var drawsRustPage = false
     private var fallbackReason: String?
 
     private func fallback(_ reason: String) -> Bool {
@@ -33,6 +34,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func drawRustPage(_ size: CGSize, scale: Double, time: Double, canvas: Canvas) -> Bool {
+        drawsRustPage = false
         guard Self.rustDrawing else { return false }
         guard !isSecret, !isShielded, !isHeldFromCapture(), !painter.leavesOutProtected,
               !document.uses(.secretField, .secretText, .secretFormat, .preventsCapture) else { return fallback("protected surface") }
@@ -61,11 +63,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 number(3, 0)
                 for _ in 0..<3 { packet += [6, 0, 0, 0, 0] }
                 let opened = loom_page_open(documentBytes, documentBytes.count, UInt32(trust.rawValue), packet, packet.count)
-                guard let owner = try? LoomBridgeObject(opened) else { return fallback("runtime requires host measurements or refused document") }
-                staticPage = (size, scale, flags, owner)
+                staticPage = (size, scale, flags, try? LoomBridgeObject(opened))
             }
-            guard let staticPage else { return false }
-            page = (staticPage.3.id, [])
+            guard let owner = staticPage?.3 else { return fallback("runtime requires host measurements or refused document") }
+            page = (owner.id, [])
         }
         loom_host_page_begin()
         for (slot, handle) in page.children {
@@ -75,6 +76,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return fallback("display or native resource unavailable")
         }
         fallbackReason = nil
+        drawsRustPage = true
         return true
     }
     #endif

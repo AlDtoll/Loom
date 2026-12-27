@@ -1,3 +1,5 @@
+#[path = "desktop_text.rs"]
+mod desktop_text;
 use super::{Error, Presenter, Revision, Scene, Surface, TableRange, resources};
 use loom_render::{
     bindings::{HostedRevisions, PageResources, PageScene, Prepared},
@@ -19,6 +21,8 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
     let mut weight = 400.;
     let mut family = ".SystemUIFont";
     let mut flags = 0;
+    let mut explicit_size = None;
+    let mut explicit_weight = None;
     for property in request.properties.iter().filter(|p| p.action.is_none()) {
         let value = property.value;
         let text = if let Value::String(id) = value {
@@ -39,20 +43,12 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
                     _ => (13., 400.),
                 };
             }
-            24 | 25 => size = request.values.double(value).unwrap_or(size),
+            24 => size = request.values.double(value).unwrap_or(size),
+            25 => explicit_size = request.values.double(value),
             26 if !text.is_empty() => {
-                weight = match text {
-                    "ultraLight" => 100.,
-                    "thin" => 200.,
-                    "light" => 300.,
-                    "medium" => 500.,
-                    "semibold" => 600.,
-                    "bold" => 700.,
-                    "heavy" => 800.,
-                    "black" => 900.,
-                    _ => 400.,
-                }
+                explicit_weight = Some(desktop_text::weight(text).ok_or(Error::Resource)?)
             }
+            53 if text == "digits" => flags |= 8,
             53 if value == Value::Bool(true) => family = ".AppleSystemUIFontMonospaced",
             54 if value == Value::Bool(true) => flags |= 4,
             55 if value == Value::Bool(true) => flags |= 2,
@@ -61,8 +57,8 @@ fn face<'a>(request: &TextRequest<'a>) -> Result<resources::Face<'a>, Error> {
     }
     Ok(resources::Face {
         family,
-        size: size.clamp(1., 200.) as f32,
-        weight,
+        size: explicit_size.unwrap_or(size).clamp(1., 200.) as f32,
+        weight: explicit_weight.unwrap_or(weight),
         flags,
         color: packed(request.color, 1.),
     })
@@ -100,20 +96,17 @@ impl NativePage {
                     start: 0,
                     count: request.text.len().try_into().map_err(|_| Error::Limit)?,
                 };
-                let span = resources::Span {
-                    bytes,
-                    face: font,
-                    gap: 0.,
-                    kern: 0.,
-                    attachment: None,
-                };
+                if request.text.contains(['\r', '\n']) {
+                    return Err(Error::Resource);
+                }
+                let spans = desktop_text::spans(&request, font, bytes)?;
                 let metrics = font.metrics()?;
                 let height = (f64::from(metrics.ascent) + f64::from(metrics.descent)).floor();
                 let grid = LineGrid::new(height, (height * 0.12).floor(), 0.);
                 let block = resources::ShapedText::prepare(
                     &request.text,
                     font,
-                    &[span],
+                    &spans,
                     &[resources::Row { bytes, cut: None }],
                 )?;
                 let mut widths = Vec::new();
@@ -126,6 +119,9 @@ impl NativePage {
                         false,
                     )?
                     .paint(&request, output)?;
+                if widths.iter().any(|line| line.width > request.inner.width) {
+                    return Err(Error::Resource);
+                }
                 self.blocks.push(block);
                 Ok(())
             })?;
