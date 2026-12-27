@@ -3,7 +3,7 @@ use loom_render::{
     Frame,
     list::TextLine,
     page_font::LineHeight,
-    page_text::{QuoteBox, TextBackground, TextLayerKey, TextOutput},
+    page_text::{QuoteBox, TextBackground, TextFastKey, TextLayerKey, TextOutput},
     text::{Value, Values},
 };
 use std::collections::HashMap;
@@ -45,8 +45,43 @@ impl CachedLines {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FastSignature {
+    session_revision: u64,
+    instance: u32,
+    kind: u8,
+    alignment: u8,
+    natural: bool,
+    dims: [u64; 10],
+}
+
+impl FastSignature {
+    fn of(key: &TextFastKey) -> Self {
+        Self {
+            session_revision: key.session_revision,
+            instance: key.instance,
+            kind: key.kind,
+            alignment: key.alignment as u8,
+            natural: key.natural,
+            dims: [
+                key.frame.width.to_bits(),
+                key.frame.height.to_bits(),
+                (key.inner.x - key.frame.x).to_bits(),
+                (key.inner.y - key.frame.y).to_bits(),
+                key.inner.width.to_bits(),
+                key.inner.height.to_bits(),
+                key.color[0].to_bits(),
+                key.color[1].to_bits(),
+                key.color[2].to_bits(),
+                key.color[3].to_bits(),
+            ],
+        }
+    }
+}
+
 struct CachedEntry {
     stamp: u64,
+    fast: FastSignature,
     key: Box<[u8]>,
     origin: [f64; 2],
     _block: ShapedText,
@@ -143,12 +178,28 @@ impl PreparedTextCache {
         self.scratch_valid = false;
     }
 
+    pub(super) fn reuse_fast(
+        &mut self,
+        key: &TextFastKey,
+        output: &mut TextOutput<'_>,
+    ) -> Result<bool, Error> {
+        let Some(entry) = self.entries.get_mut(&key.identity.0) else {
+            return Ok(false);
+        };
+        if entry.stamp == self.frame || entry.fast != FastSignature::of(key) {
+            return Ok(false);
+        }
+        entry.stamp = self.frame;
+        entry.emit(key.frame, output)?;
+        Ok(true)
+    }
+
     pub(super) fn reuse(
         &mut self,
         key: &TextLayerKey<'_>,
         output: &mut TextOutput<'_>,
     ) -> Result<bool, Error> {
-        let id = key.identity.0;
+        let id = key.fast.identity.0;
         self.scratch_id = id;
         self.scratch_valid = encode_key(&mut self.scratch, key);
         if !self.scratch_valid {
@@ -161,7 +212,8 @@ impl PreparedTextCache {
             return Ok(false);
         }
         entry.stamp = self.frame;
-        entry.emit(key.frame, output)?;
+        entry.fast = FastSignature::of(&key.fast);
+        entry.emit(key.fast.frame, output)?;
         Ok(true)
     }
 
@@ -172,7 +224,7 @@ impl PreparedTextCache {
         block: ShapedText,
         quote_header: Option<ShapedText>,
     ) -> Option<(ShapedText, Option<ShapedText>)> {
-        let id = key.identity.0;
+        let id = key.fast.identity.0;
         if !self.scratch_valid || self.scratch_id != id {
             return Some((block, quote_header));
         }
@@ -188,8 +240,9 @@ impl PreparedTextCache {
             id,
             CachedEntry {
                 stamp: self.frame,
+                fast: FastSignature::of(&key.fast),
                 key: self.scratch.as_slice().into(),
-                origin: [key.frame.x, key.frame.y],
+                origin: [key.fast.frame.x, key.fast.frame.y],
                 _block: block,
                 _quote_header: quote_header,
                 lines: CachedLines::from_slice(output.written_lines()),
@@ -305,18 +358,19 @@ fn encode_key(buf: &mut Vec<u8>, key: &TextLayerKey<'_>) -> bool {
         return false;
     }
     let mut encode = || -> Option<()> {
-        push(buf, &[key.kind, key.alignment as u8, u8::from(key.natural)])?;
+        let fast = &key.fast;
+        push(buf, &[fast.kind, fast.alignment as u8, u8::from(fast.natural)])?;
         let dims = [
-            key.frame.width,
-            key.frame.height,
-            key.inner.x - key.frame.x,
-            key.inner.y - key.frame.y,
-            key.inner.width,
-            key.inner.height,
-            key.color[0],
-            key.color[1],
-            key.color[2],
-            key.color[3],
+            fast.frame.width,
+            fast.frame.height,
+            fast.inner.x - fast.frame.x,
+            fast.inner.y - fast.frame.y,
+            fast.inner.width,
+            fast.inner.height,
+            fast.color[0],
+            fast.color[1],
+            fast.color[2],
+            fast.color[3],
         ];
         for value in dims {
             push(buf, &value.to_bits().to_le_bytes())?;

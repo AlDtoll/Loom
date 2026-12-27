@@ -3,6 +3,7 @@ mod view_size;
 mod changes;
 mod edits;
 mod kept_rows;
+pub(crate) use kept_rows::Kept;
 mod list_ops;
 mod locals;
 mod row_edit;
@@ -1371,6 +1372,11 @@ impl<'a> Session<'a> {
 
     pub(crate) fn altered(&self) -> Option<&[u32]> {
         self.frame.altered.as_deref()
+    }
+
+    pub(crate) fn kept(&self) -> &[kept_rows::Kept] {
+        let known = self.frame.changed.is_some() || self.frame.altered.is_some();
+        if known { &self.frame.kept } else { &[] }
     }
 
     pub fn rearranged(&self) -> Option<&Rearranged> {
