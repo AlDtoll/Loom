@@ -354,6 +354,24 @@ impl AnchoredPaths {
     }
 }
 
+pub fn path_offset(kind: Option<crate::Kind>, fits: bool, frame: &mut Frame) -> [f64; 2] {
+    use crate::Kind;
+    if !fits && matches!(kind, Some(Kind::Spinner | Kind::InfiniteProgress | Kind::RadialProgress)) {
+        [std::mem::take(&mut frame.x), std::mem::take(&mut frame.y)]
+    } else {
+        [0.; 2]
+    }
+}
+
+#[test]
+fn authored_contours_are_trimmed_before_their_layer_translation() {
+    let mut frame = Frame { x: 18., y: 18., width: 264., height: 264. };
+    assert_eq!(path_offset(Some(crate::Kind::Rect), false, &mut frame), [0.; 2]);
+    assert_eq!([frame.x, frame.y], [18.; 2]);
+    assert_eq!(path_offset(Some(crate::Kind::InfiniteProgress), false, &mut frame), [18.; 2]);
+    assert_eq!([frame.x, frame.y], [0.; 2]);
+}
+
 pub fn placed_points(points: &[[f64; 2]], [dx, dy]: [f64; 2]) -> Vec<f32> {
     points
         .iter()

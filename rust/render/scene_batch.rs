@@ -1179,8 +1179,10 @@ impl Painter<'_> {
                 stroke,
             } => {
                 let data = scene.paths.get(path as usize).ok_or(Error::Index)?;
-                let frame = self.anchors.frame(at, frame);
-                let offset = if fits { [0.; 2] } else { [frame.x, frame.y] };
+                let mut frame = self.anchors.frame(at, frame);
+                let kind = self.layout.and_then(|layout| layout.layout.tree.nodes.get(command.element as usize))
+                    .map(|node| node.kind);
+                let offset = loom_render::scene_strokes::path_offset(kind, fits, &mut frame);
                 let Some(trace) = parsed(data, offset) else {
                     return Ok(());
                 };
@@ -1467,7 +1469,7 @@ impl Painter<'_> {
         let place = if fits {
             fitted(trace.bounds, frame)
         } else {
-            Affine::IDENTITY
+            moved(frame.x, frame.y)
         };
         let mut paint = |verbs: &[u8], points: &[f32], dashes: &[f32], style, color| {
             let path = Path {
