@@ -8,6 +8,7 @@ use std::{ops::Range, rc::Rc};
 pub(super) struct Source {
     id: u64,
     items: Range<usize>,
+    fades: Vec<(Range<usize>, drawing::ExitOpacity)>,
 }
 
 #[derive(Default)]
@@ -31,12 +32,26 @@ pub(super) fn walk(
             }
             draw(batch, cursor..source.start)?;
             let start = stage(|s| s.frame.items.len());
-            draw(batch, source.start..source.end)?;
+            let mut fades = Vec::new();
+            let mut at = source.start;
+            for (range, track) in &source.fades {
+                if range.start < at || range.end > source.end || range.is_empty() {
+                    return Err(Error::Group);
+                }
+                draw(batch, at..range.start)?;
+                let first = stage(|s| s.frame.items.len());
+                draw(batch, range.clone())?;
+                let last = stage(|s| s.frame.items.len());
+                fades.push((first..last, track.clone()));
+                at = range.end;
+            }
+            draw(batch, at..source.end)?;
             let end = stage(|s| s.frame.items.len());
             if end > start {
                 batch.sources.push(Source {
                     id: source.id,
                     items: start..end,
+                    fades,
                 });
             }
             cursor = source.end;
@@ -102,8 +117,17 @@ impl Groups {
                 }
                 let replay = || {
                     stage(|s| {
-                        for item in items {
-                            let shape = copy_shape(&item.shape, record, &mut s.frame, 0)?;
+                        let mut fades = source.fades.iter().peekable();
+                        for (index, item) in source.items.clone().zip(items) {
+                            let mut shape = copy_shape(&item.shape, record, &mut s.frame, 0)?;
+                            while fades.peek().is_some_and(|(span, _)| span.end <= index) {
+                                fades.next();
+                            }
+                            if let Some((span, track)) = fades.peek()
+                                && span.contains(&index)
+                            {
+                                adjust_opacity(&mut shape, track.factor(sample.time));
+                            }
                             s.frame.items.push(Item {
                                 clip: item.clip,
                                 shape,
@@ -147,6 +171,19 @@ impl Groups {
             }
         }
         Ok(())
+    }
+}
+
+fn adjust_opacity(shape: &mut Shape, factor: f32) {
+    use super::super::Fill;
+    let adjust = |a: &mut f32| *a = (*a * factor).clamp(0., 1.);
+    match shape {
+        Shape::Quad(_, _, Fill::Solid(color), _, _) | Shape::Path(_, Fill::Solid(color)) => {
+            adjust(&mut color.a)
+        }
+        Shape::Text(_, _, _, _, _, _, opacity, _) => adjust(opacity),
+        Shape::Image(draw) => adjust(&mut draw.opacity),
+        _ => {}
     }
 }
 

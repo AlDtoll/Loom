@@ -356,3 +356,53 @@ impl Settling {
         (elapsed < self.duration).then(|| (elapsed / self.duration).max(0.0))
     }
 }
+
+#[derive(Clone)]
+pub struct ExitOpacity {
+    track: Playing,
+    initial: f64,
+}
+
+impl ExitOpacity {
+    pub(super) fn capture(track: Playing, time: f64) -> Option<Self> {
+        let initial = Self::value(&track, time)?;
+        (initial > 0.001).then_some(Self { track, initial })
+    }
+
+    fn value(track: &Playing, time: f64) -> Option<f64> {
+        Some(
+            track
+                .value(Channel::Opacity, track.progress(time)?)?
+                .clamp(0., 1.),
+        )
+    }
+
+    pub fn factor(&self, time: f64) -> f32 {
+        (Self::value(&self.track, time).unwrap_or(self.initial) / self.initial) as f32
+    }
+}
+
+#[test]
+fn departing_opacity_continues_from_the_captured_phase() {
+    let options = KeyframeOptions { duration: 2., repeat_count: 3., ..Default::default() };
+    let track = Arc::new(Keyframes {
+        numbers: vec![Numbers {
+            channel: Channel::Opacity,
+            values: vec![1., 0.],
+            segments: Segments::new(2, &options, None),
+        }],
+        options,
+        colors: Vec::new(),
+        path: None,
+        rect_mask: None,
+        restart: 0,
+        settle: 0.,
+        is_partial: false,
+        only_numbers: true,
+    });
+    let playing = Playing::new(&track, 10., 0.);
+    let fade = ExitOpacity::capture(playing, 11.).unwrap();
+    assert_eq!(fade.factor(11.), 1.);
+    assert_eq!(fade.factor(11.5), 0.5);
+    assert_eq!(fade.factor(12.5), 1.5);
+}

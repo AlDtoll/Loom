@@ -1,14 +1,17 @@
 use super::{Departure, FRAME, Grid, InstanceId, Kind, NIL, PageLayout, Size, Stage};
+use crate::display::ExitOpacity;
 use crate::{
     display::{Command, Step},
     model::Frame,
     page::hosted::HostedExit,
 };
 use loom_motion::element_transition::Pose;
+use std::ops::Range;
 
 const LIMIT: usize = 512;
 
 pub struct Source {
+    pub fades: Vec<(Range<usize>, ExitOpacity)>,
     pub id: u64,
     pub start: usize,
     pub end: usize,
@@ -19,6 +22,7 @@ pub struct Source {
 
 #[derive(Clone, Copy)]
 pub struct Sample {
+    pub time: f64,
     pub id: u64,
     pub frame: Frame,
     pub pose: Pose,
@@ -37,6 +41,27 @@ pub struct ExitGroups {
 impl PageLayout {
     pub(crate) fn has_exit_styles(&self) -> bool {
         !self.entrances.styles.is_empty()
+    }
+
+    fn exit_fade(&self, commands: &[Command], time: f64) -> Option<ExitOpacity> {
+        let leaf = commands.last()?;
+        if !matches!(leaf.step, Step::Fill { .. } | Step::Content(_))
+            || commands
+                .iter()
+                .take(commands.len() - 1)
+                .any(|c| !matches!(c.step, Step::Group { .. }))
+            || self
+                .effects
+                .get(&leaf.element)?
+                .motions
+                .as_ref()?
+                .scrub
+                .is_some()
+        {
+            return None;
+        }
+        let track = self.movers.opacity_track(leaf.element)?;
+        ExitOpacity::capture(track, time)
     }
 
     fn exit_owner(&self, mut e: u32) -> Option<u32> {
@@ -107,6 +132,7 @@ impl ExitGroups {
                 gone = !page.present(element, id);
                 if gone && pose.opacity > 0. && pose.scale > 0. {
                     self.samples.push(Sample {
+                        time: now,
                         id,
                         frame,
                         pose,
@@ -131,11 +157,16 @@ impl ExitGroups {
             let Some(element) = page.exit_owner(command.element) else {
                 continue;
             };
+            let fade = commands
+                .get(start..at)
+                .and_then(|steps| page.exit_fade(steps, now))
+                .map(|fade| (start..at, fade));
             if let Some(last) = self.sources.last_mut()
                 && last.element == element
                 && last.end == start
             {
                 last.end = at;
+                last.fades.extend(fade);
                 continue;
             }
             if self.sources.len() >= LIMIT {
@@ -150,6 +181,7 @@ impl ExitGroups {
             };
             if let Some(departure) = page.departure(i, i, 0.) {
                 self.sources.push(Source {
+                    fades: fade.into_iter().collect(),
                     id: departure.element.0,
                     start,
                     end: at,

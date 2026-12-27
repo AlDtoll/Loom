@@ -28,6 +28,7 @@ mod effects;
 mod element_transition;
 pub(crate) use element_transition::Entrances;
 pub use element_transition::{Departure, ExitGroups};
+pub use keyframes::ExitOpacity;
 mod keyframes;
 mod rect_mask;
 mod list;
