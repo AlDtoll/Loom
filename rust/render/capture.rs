@@ -80,15 +80,17 @@ impl Capture {
                 |window, app| {
                     text::install(window.text_system().clone());
                     effects = window.supports_backdrop_effects() && super::glass::is_allowed();
-                    let initial = Surface {
-                        effects,
-                        scale: window.scale_factor(),
-                        ..surface
-                    };
-                    result = presenter
-                        .borrow_mut()
-                        .update(initial, revision, input)
-                        .map(|_| ());
+                    if !cfg!(target_os = "macos") {
+                        let initial = Surface {
+                            effects,
+                            scale: window.scale_factor(),
+                            ..surface
+                        };
+                        result = presenter
+                            .borrow_mut()
+                            .update(initial, revision, input)
+                            .map(|_| ());
+                    }
                     app.new(|_| Page(presenter, background))
                 },
             )

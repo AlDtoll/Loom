@@ -1189,3 +1189,18 @@ fn retained_text_pieces_reassemble_the_original_line() {
         assert!(capture.expose().unwrap() == whole);
     }
 }
+
+#[test]
+fn radial_gradient_keeps_the_first_pixels_when_exposed_at_double_scale() {
+    let _guard = media::tests::exclusive();
+    let fixture = Fixture::read_at(
+        "radial 0 0 400 700 0 0.5 0.5 0.5 0.5 0 0 ffffffff 0.72 ffffffff 1 ffffff00",
+        2.,
+    );
+    let mut capture = Capture::open(400., 700., 2.).unwrap();
+    let revision = Revision { session: 1, display: 1, resources: 1 };
+    let first = capture.render(revision, fixture.list()).unwrap().unwrap();
+    assert_ne!(first.get_pixel(400, 700), first.get_pixel(0, 0));
+    assert!(capture.render(revision, fixture.list()).unwrap().is_none());
+    assert!(capture.expose().unwrap() == first);
+}
