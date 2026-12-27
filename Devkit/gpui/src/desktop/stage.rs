@@ -112,7 +112,7 @@ enum Step {
 enum Shape {
     Masked(Box<Shape>, std::sync::Arc<[Bounds<Pixels>]>),
     Quad(Bounds<Pixels>, Corners<Pixels>, Fill, Edges<Pixels>, Hsla),
-    Specks(Box<[LoomSpeck]>),
+    Specks(Vec<LoomSpeck>),
     Shadow(Bounds<Pixels>, Corners<Pixels>, BoxShadow),
     Path(Outline, Fill),
     Text(u32, u32, f32, f32, f32, bool, f32, Option<Hsla>),
@@ -290,6 +290,7 @@ pub struct Stage {
     scale: f32,
     frame: Frame,
     spares: Vec<Frame>,
+    speck_pool: Vec<Vec<LoomSpeck>>,
     oversized_cap: usize,
     low_frames: u8,
     clips: Vec<Bounds<Pixels>>,
@@ -340,13 +341,15 @@ impl PartialEq for Scene {
 impl Drop for Scene {
     fn drop(&mut self) {
         let Some(rc) = self.frame.take() else { return };
-        let Ok(mut frame) = Rc::try_unwrap(rc) else { return };
+        let Ok(frame) = Rc::try_unwrap(rc) else { return };
         if frame.items.capacity() == 0 && frame.stops.capacity() == 0 {
             return;
         }
-        frame.clear();
+        let mut frame = Some(frame);
         let _ = STAGE.try_with(|stage| {
-            if let Ok(mut s) = stage.try_borrow_mut() {
+            if let Ok(mut s) = stage.try_borrow_mut()
+                && let Some(frame) = frame.take()
+            {
                 s.recycle(frame);
             }
         });
@@ -389,6 +392,9 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.is_painting = true;
         s.scale = scale;
         s.layers.begin();
+        let mut items = take(&mut s.frame.items);
+        s.drain_specks(&mut items);
+        s.frame.items = items;
         s.frame.clear();
         if s.frame.items.capacity() == 0
             && let Some(best) = s
@@ -456,6 +462,7 @@ pub fn end() -> Scene {
                     {
                         s.oversized_cap = 0;
                         s.low_frames = 0;
+                        s.speck_pool.clear();
                     }
                 }
             } else {
@@ -465,8 +472,7 @@ pub fn end() -> Scene {
         s.frame.measure(s.frame.viewport, s.scale);
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
         s.layers.forget(0);
-        if let Some(mut old) = s.replay.keep(frame.clone()).and_then(|old| Rc::try_unwrap(old).ok()) {
-            old.clear();
+        if let Some(old) = s.replay.keep(frame.clone()).and_then(|old| Rc::try_unwrap(old).ok()) {
             s.recycle(old);
         }
         (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts }, s.layers.asks_again(), next)
@@ -600,7 +606,32 @@ impl Stage {
         std::mem::swap(&mut self.long_paths, &mut self.earlier_long_paths);
     }
 
+    fn drain_specks(&mut self, items: &mut Vec<Item>) {
+        for item in items.drain(..) {
+            if let Shape::Specks(mut buf) = item.shape
+                && self.speck_pool.len() < 128
+                && buf.capacity() <= 8192
+            {
+                buf.clear();
+                self.speck_pool.push(buf);
+            }
+        }
+    }
+
+    fn take_specks(&mut self) -> Vec<LoomSpeck> {
+        self.speck_pool.pop().unwrap_or_default()
+    }
+
+    fn return_specks(&mut self, mut buf: Vec<LoomSpeck>) {
+        if self.speck_pool.len() < 128 && buf.capacity() > 0 && buf.capacity() <= 8192 {
+            buf.clear();
+            self.speck_pool.push(buf);
+        }
+    }
+
     fn recycle(&mut self, mut frame: Frame) {
+        self.drain_specks(&mut frame.items);
+        frame.clear();
         if self.low_frames >= SHRINK_LOW_FRAMES {
             if oversized_items(frame.items.capacity()) {
                 frame.items.shrink_to(MIN_SHRUNK_ITEMS);
@@ -1265,7 +1296,8 @@ pub fn loom_specks(specks: c_slice::Ref<'_, LoomSpeck>) {
     stage(|s| {
         let Some(clip) = s.visible_clip(None) else { return };
         let remaining = MAX_ITEMS.saturating_sub(s.frame.specks);
-        let drawn: Box<[_]> = specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(remaining).copied().collect();
+        let mut drawn = s.take_specks();
+        drawn.extend(specks.iter().filter(|speck| speck.bounds().intersects(&clip)).take(remaining).copied());
         if drawn.len() < specks.len() {
             s.replay.cull(Some(&clip));
         }
@@ -1276,6 +1308,8 @@ pub fn loom_specks(specks: c_slice::Ref<'_, LoomSpeck>) {
             if s.frame.items.len() > before {
                 s.frame.specks += added;
             }
+        } else {
+            s.return_specks(drawn);
         }
     });
 }

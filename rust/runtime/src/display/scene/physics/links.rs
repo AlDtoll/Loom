@@ -309,7 +309,7 @@ impl Simulation {
     }
 
     pub(in crate::display::scene) fn chains(&self) -> impl Iterator<Item = Chain> + '_ {
-        let alpha = self.clock.alpha();
+        let alpha = self.shown_alpha;
         let scale = f64::from(self.config.scale);
         let ground = self.ground;
         self.ties.iter().filter(|tie| !tie.links.is_empty()).map(move |tie| {
