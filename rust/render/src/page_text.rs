@@ -1,3 +1,4 @@
+pub use loom_runtime::controls::field_label::FieldLines;
 use crate::{
     Frame, TableRange,
     list::{Error, MAX_COMMANDS, Picture, Revision, TextLine},
@@ -127,13 +128,13 @@ impl PageText {
         s: &Snapshot<'_, '_>,
         mut shape: impl FnMut(TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
     ) -> Result<bool, Error> {
-        self.prepare_layers(s, |_, request, output| shape(request, output))
+        self.prepare_layers(s, |_, _, request, output| shape(request, output))
     }
 
     pub fn prepare_layers(
         &mut self,
         s: &Snapshot<'_, '_>,
-        mut shape: impl FnMut(&DisplayLayer, TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
+        mut shape: impl FnMut(&DisplayLayer, Option<FieldLines>, TextRequest<'_>, &mut TextOutput<'_>) -> Result<(), Error>,
     ) -> Result<bool, Error> {
         let stamp = Revision::from(s);
         if self.revision == Some(stamp) {
@@ -180,6 +181,7 @@ impl PageText {
             let field =
                 loom_runtime::controls::field_label::FieldLabel::read(s.layout, s.session, layer)
                     .map_err(|_| Error::Resource)?;
+            let field_lines = field.as_ref().and_then(|label| label.lines);
             let (text, spans, inner) = if let Some(field) = field {
                 (field.text, Value::Null, frame)
             } else if s.layout.layout.tree.n(layer.element).kind
@@ -226,7 +228,7 @@ impl PageText {
                     natural: s.layout.paint(layer.element).natural,
                 };
                 shape(
-                    layer, request,
+                    layer, field_lines, request,
                     &mut TextOutput {
                         backgrounds: &mut self.backgrounds,
                         spoilers: &mut self.spoilers,

@@ -4,6 +4,7 @@ use crate::layout::{
     box_model::Size,
     page::PageLayout,
     style::{Align, flag},
+    text::LineGrid,
     tree::{Kind, NIL, bit},
 };
 use crate::model::{Frame, Value};
@@ -28,7 +29,47 @@ fn affix(text: &str, multiple_lines: bool) -> std::borrow::Cow<'_, str> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct FieldLines {
+    multiline: bool,
+    placeholder_limit: Option<i64>,
+}
+
+impl FieldLines {
+    pub fn wraps(self) -> bool {
+        self.multiline || self.placeholder_limit.is_some()
+    }
+
+    pub fn limit(self) -> usize {
+        match self.placeholder_limit {
+            Some(n) if n > 0 => n as usize,
+            _ if self.wraps() => usize::MAX,
+            _ => 1,
+        }
+    }
+
+    pub fn grid(ascent: f64, descent: f64) -> LineGrid {
+        let baseline = ascent.round();
+        LineGrid::field_line(baseline + descent.round(), baseline)
+    }
+
+    pub fn top(self, frame: Frame, block_height: f64, descent: f64) -> f64 {
+        let rounding = descent.ceil() - descent.round();
+        let local = Frame { y: 0., ..frame };
+        frame.y
+            + super::field_geometry::field_top(
+                local,
+                block_height,
+                rounding,
+                self.multiline,
+                5.,
+                0.,
+            )
+    }
+}
+
 pub struct FieldLabel {
+    pub lines: Option<FieldLines>,
     pub text: String,
     pub frame: Frame,
     pub color: Rgba,
@@ -171,6 +212,16 @@ impl FieldLabel {
             color[3] *= 0.5;
         }
         Ok(Some(Self {
+            lines: (!search).then_some(FieldLines {
+                multiline: limit > 1,
+                placeholder_limit: if hint && style.placeholder_lines != 1 {
+                    Some(style.placeholder_lines)
+                } else if hint && limit > 1 {
+                    Some(limit)
+                } else {
+                    None
+                },
+            }),
             text: label,
             color,
             frame: Frame {
@@ -243,5 +294,33 @@ impl Display {
             end = start;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_lines_round_baseline_and_descent_individually() {
+        let grid = FieldLines::grid(14.502, 3.164);
+        assert_eq!(grid.baseline(0), 15.);
+        assert_eq!(grid.advance(), 18.);
+        let frame = Frame {
+            y: 30.,
+            height: 28.,
+            ..Default::default()
+        };
+        let mut lines = FieldLines {
+            multiline: false,
+            placeholder_limit: None,
+        };
+        assert_eq!(lines.top(frame, grid.advance(), 3.164), 34.5);
+        assert_eq!(lines.limit(), 1);
+        lines.multiline = true;
+        assert_eq!(lines.top(frame, grid.advance() * 2., 3.164), 35.);
+        assert_eq!(lines.limit(), usize::MAX);
+        lines.placeholder_limit = Some(2);
+        assert_eq!(lines.limit(), 2);
     }
 }

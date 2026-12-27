@@ -270,6 +270,7 @@ pub(super) fn shape(
     request: &loom_render::page_text::TextRequest<'_>,
     output: &mut loom_render::page_text::TextOutput<'_>,
     theme: &mut loom_render::runtime::Theme,
+    field_lines: Option<loom_render::page_text::FieldLines>,
     search: Option<&loom_render::search_field::SearchField>,
     scale: f64,
     mut resolve: impl FnMut(&mut loom_render::page_images::PageImages) -> Result<(), Error>,
@@ -373,6 +374,10 @@ pub(super) fn shape(
             usize::MAX
         };
     }
+    if let Some(field) = field_lines {
+        limit = field.limit();
+        cut = if field.wraps() { Cut::End } else { Cut::Clip };
+    }
     let (rows, token_color) = rows(
         cache,
         &request.text,
@@ -386,10 +391,14 @@ pub(super) fn shape(
     let ascent = f64::from(metrics.ascent);
     let descent = f64::from(metrics.descent);
     let height = (ascent + descent).floor();
-    let grid = fixed.map_or_else(
-        || LineGrid::new(height, (height * 0.12).floor(), 0.),
-        |h| LineGrid::fixed_height(ascent, descent, h),
-    );
+    let grid = if field_lines.is_some() {
+        loom_render::page_text::FieldLines::grid(ascent, descent)
+    } else {
+        fixed.map_or_else(
+            || LineGrid::new(height, (height * 0.12).floor(), 0.),
+            |h| LineGrid::fixed_height(ascent, descent, h),
+        )
+    };
     let block = resources::ShapedText::prepare(
         &request.text,
         Face {
@@ -445,6 +454,10 @@ pub(super) fn shape(
         let size = measured.answer(true).size;
         let origin = search.paint([size.width, size.height], scale, &assets, output)?;
         measured.paint_at(origin, loom_render::runtime::Align::Start, false, output)?;
+    } else if let Some(field) = field_lines {
+        let mut origin = measured.origin(request);
+        origin[1] = field.top(request.inner, measured.answer(true).size.height, descent);
+        measured.paint_at(origin, request.alignment, request.natural, output)?;
     } else {
         measured.paint(request, output)?;
     }
