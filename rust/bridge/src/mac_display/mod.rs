@@ -229,7 +229,9 @@ impl Presenter {
             self.reason = "Scene requires capture protection".into();
             return None;
         }
+        let mut outside_shimmers = std::collections::HashSet::new();
         if !scene.missing.is_empty() {
+            const GRADIENT: u16 = 75;
             const MASK: u16 = 79;
             const PARTICLES: u16 = 82;
             const SHADER: u16 = 135;
@@ -237,6 +239,11 @@ impl Presenter {
                 .commands
                 .iter()
                 .filter_map(|cmd| match cmd.step {
+                    Step::Fill { .. }
+                        if s.session.instances().get(cmd.instance as usize)?.kind == Kind::Rect as u8 =>
+                    {
+                        Some((cmd.element, GRADIENT))
+                    }
                     Step::Control { kind: Kind::Particles, .. } => Some((cmd.element, PARTICLES)),
                     Step::Shader { .. } => Some((cmd.element, SHADER)),
                     Step::Group {
@@ -250,6 +257,9 @@ impl Presenter {
                 if !native.contains(&(element, key)) {
                     self.reason = format!("Missing display operands {key:#x} at element {element}");
                     return None;
+                }
+                if key == GRADIENT {
+                    outside_shimmers.insert(element);
                 }
             }
         }
@@ -299,6 +309,13 @@ impl Presenter {
             style.rect(canvas);
             let mut end = None;
             match cmd.step {
+                Step::Fill { shell, .. } if outside_shimmers.contains(&cmd.element) => {
+                    style.kind = 13;
+                    style.rect(shell.frame);
+                    style.flags = Kind::Rect as u32;
+                    node.resource = s.resources;
+                }
+                Step::Shade { .. } if outside_shimmers.contains(&cmd.element) => continue,
                 Step::Backdrop { shell, filter } => {
                     style.kind = 23;
                     style.shell(shell);
