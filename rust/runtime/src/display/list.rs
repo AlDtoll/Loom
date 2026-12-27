@@ -228,7 +228,7 @@ impl Display {
     }
 }
 
-pub(super) fn crossing(a: Frame, b: Frame) -> Frame {
+pub(crate) fn crossing(a: Frame, b: Frame) -> Frame {
     let (x, width) = crossing_axis(a.x, a.width, b.x, b.width);
     let (y, height) = crossing_axis(a.y, a.height, b.y, b.height);
     Frame { x, y, width, height }
@@ -825,7 +825,7 @@ impl PageLayout {
             into.clips += 1;
             into.breaks += usize::from(scrolls || transparent);
         }
-        let next = if clips { crossing(clip, frame) } else { clip };
+        let next = if clips { self.seen_through(e, clip, frame) } else { clip };
         if empty(next) {
             return;
         }

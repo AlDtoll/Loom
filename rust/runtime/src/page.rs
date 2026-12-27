@@ -104,6 +104,7 @@ pub struct Page<'doc> {
     revision: u64,
     failed: bool,
     inset: bool,
+    looks_ahead: bool,
 }
 
 impl<'doc> Page<'doc> {
@@ -214,6 +215,7 @@ impl<'doc> Page<'doc> {
             revision: 0,
             failed: false,
             inset: false,
+            looks_ahead: false,
         };
         catch_unwind(AssertUnwindSafe(|| page.present(surface, host, false)))
             .unwrap_or(Err(Error::PageFault))?;
@@ -230,6 +232,10 @@ impl<'doc> Page<'doc> {
         }
         self.inset = self.layout.set_host_insets(insets) || self.inset;
         Ok(())
+    }
+
+    pub fn set_looks_ahead(&mut self, on: bool) {
+        self.looks_ahead = on;
     }
 
     pub fn set_wallpaper(&mut self, wallpaper: crate::display::HostWallpaper, phase: i64) {
@@ -534,6 +540,9 @@ impl<'doc> Page<'doc> {
                 .ok_or(Error::InvalidReference)?;
             self.layout.cancel_scroll(e);
             changed |= self.layout.follow_scroll(e, scroll.distance);
+            if self.looks_ahead {
+                self.layout.look_ahead(e, scroll.distance);
+            }
         }
         if changed {
             self.present(surface, host, false)?;

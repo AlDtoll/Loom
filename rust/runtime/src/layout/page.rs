@@ -187,6 +187,7 @@ pub struct ImageItem<'a> {
 pub struct PageLayout {
     pub layout: Layout,
     pub row_keep: Option<f64>,
+    pub(super) overscan: Option<super::overscan::Overscan>,
     pub builds_rows_later: bool,
     pub(super) openings: Vec<super::opening::Opening>,
     pub theme: Theme,
@@ -270,6 +271,7 @@ impl Default for PageLayout {
         Self {
             layout: Layout::default(),
             row_keep: None,
+            overscan: None,
             builds_rows_later: false,
             openings: Vec::new(),
             theme: Theme::standard(false),

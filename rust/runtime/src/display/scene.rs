@@ -1637,7 +1637,7 @@ impl Traversal<'_> {
         if shows && !clips_itself(kind) {
             self.put_content(e, kind, &paint, content, ink, grid, clip, &mut pen);
         }
-        let mut next = if clips { crossing(clip, frame) } else { clip };
+        let mut next = if clips { self.seen_through(e, clip, frame) } else { clip };
         let mut mask_scope = None;
         if kind != Kind::Scene3D && !leaf && empty(next)
             && scope.stage.is_some() && touches_margin(frame, clip, CULL_MARGIN)
