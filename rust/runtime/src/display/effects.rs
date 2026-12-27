@@ -1004,12 +1004,14 @@ impl Effects {
                     found.camera = super::scene::camera_view::View::read(&fields)?.map(Box::new);
                 }
                 key::BODY if matches!(prop.value, Value::Record(_)) => {
-                    let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
-                        .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
-                    found.soft = physics::soft::Spec::read(&fields, id.text().unwrap_or(""))?.map(Arc::new);
-                    if found.soft.is_none() {
-                        found.body = Some(Box::new(physics::Body::read(&fields)?));
-                        found.body_id = id.text().filter(|s| !s.is_empty()).map(Arc::from);
+                    if !fields.input("letters")?.truthy() {
+                        let id = props.iter().rev().find(|p| p.key == 48 && p.action.is_none())
+                            .map(|p| input(values, p.value)).transpose()?.unwrap_or(Input::Null);
+                        found.soft = physics::soft::Spec::read(&fields, id.text().unwrap_or(""))?.map(Arc::new);
+                        if found.soft.is_none() {
+                            found.body = Some(Box::new(physics::Body::read(&fields)?));
+                            found.body_id = id.text().filter(|s| !s.is_empty()).map(Arc::from);
+                        }
                     }
                 }
                 key::JOINT => found.links = physics::links::Link::read_all(&fields, theme)?.map(Arc::new),
@@ -1122,5 +1124,43 @@ mod tests {
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Null, Input::Null));
         assert!(!Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(true), Input::Bool(true)));
         assert!(Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(false), Input::Bool(false)));
+    }
+
+    #[test]
+    fn letters_body_does_not_create_a_rigid_body() {
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let letters_record = crate::session::Input::Record(&[("letters", crate::session::Input::Bool(true))])
+            .value(&constants, &mut arena)
+            .unwrap();
+        let dynamic_record = crate::session::Input::Record(&[("type", crate::session::Input::Text("dynamic"))])
+            .value(&constants, &mut arena)
+            .unwrap();
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
+        };
+        let mut theme = Theme::standard(false);
+        let letters_props = [EvaluatedProperty {
+            key: key::BODY,
+            value: letters_record,
+            action: None,
+            binding: None,
+        }];
+        let dynamic_props = [EvaluatedProperty {
+            key: key::BODY,
+            value: dynamic_record,
+            action: None,
+            binding: None,
+        }];
+        assert!(
+            Effects::read(values, &mut theme, Kind::Text, &letters_props, &MotionLimits::TRUSTED)
+                .unwrap()
+                .is_none()
+        );
+        let rigid = Effects::read(values, &mut theme, Kind::Text, &dynamic_props, &MotionLimits::TRUSTED)
+            .unwrap()
+            .unwrap();
+        assert!(rigid.body.is_some());
     }
 }

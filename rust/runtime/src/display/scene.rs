@@ -2031,6 +2031,9 @@ impl PageLayout {
             let mut panel = glass.shell(shell);
             let start = pen.into.commands.len() as u32;
             let baked = glass.baked && !pen.into.reduced_transparency;
+            if baked && empty(panel.frame) {
+                return;
+            }
             let fill = if baked {
                 let limit = panel.frame.width.min(panel.frame.height) / 2.;
                 let radius = panel.radii[0].round().min(limit).max(0.);
