@@ -24,6 +24,8 @@ use loom_render::{
 
 #[path = "desktop_scenes.rs"]
 mod desktop_scenes;
+#[path = "desktop_tokens.rs"]
+mod desktop_tokens;
 #[path = "desktop_steps.rs"]
 mod desktop_steps;
 
@@ -296,7 +298,10 @@ impl NativePage {
 
             self.resources
                 .text
-                .prepare_layers(snapshot, |layer, field_lines, request, output| {
+                .prepare_layers(snapshot, |layer, field_lines, mut request, output| {
+                    if snapshot.layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
+                        desktop_tokens::prepare(snapshot, layer, &mut request, output, &mut self.blocks, &mut self.paragraphs, |batch| self.pictures.prepare(batch, snapshot))?;
+                    }
                     let search = loom_render::search_field::SearchField::read(snapshot, layer, &request)?;
                     match desktop_rows::shape(
                         &mut self.paragraphs,

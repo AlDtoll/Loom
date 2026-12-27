@@ -41,6 +41,11 @@ pub(super) fn paint(
     rows: &[TextLine],
 ) -> Option<Vec<Op>> {
     let active = layout.active_field(layer.instance)?;
+    let rows = if layout.layout.tree.n(layer.element).kind == loom_render::Kind::TokenField {
+        &rows[rows.partition_point(|row| row.tint.is_some())..]
+    } else {
+        rows
+    };
     let first = rows.first()?;
     let Op::Text { color, align, .. } = glyphs else {
         return None;

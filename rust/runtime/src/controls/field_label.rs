@@ -277,9 +277,7 @@ impl FieldLabel {
                 .find(|p| p.key == key && p.action.is_none())
                 .map_or(Value::Null, |p| p.value)
         };
-        if token && super::tokens::read(values, get(STEPS))?.len() != 0 {
-            return Ok(None);
-        }
+        let populated = token && super::tokens::read(values, get(STEPS))?.len() != 0;
         let host_field = match get(SECRET_FIELD) {
             Value::String(id) => !values.string(id)?.is_empty(),
             Value::Null | Value::Bool(false) => false,
@@ -317,7 +315,7 @@ impl FieldLabel {
         let limit = values.integer(get(LINE_LIMIT)).unwrap_or(1);
         let affixes = plain && !host_field && !secure;
         let prefix = affix(if affixes { text(PREFIX)? } else { "" }, limit > 1);
-        let hint = prefix.is_empty() && bound.is_empty();
+        let hint = !populated && prefix.is_empty() && bound.is_empty();
         let mut label = if hint {
             text(PLACEHOLDER)?.to_owned()
         } else {
@@ -329,7 +327,7 @@ impl FieldLabel {
             label
         };
         if label.is_empty() {
-            if !search && active.is_none() {
+            if !search && !populated && active.is_none() {
                 return Ok(None);
             }
             label.push('\u{200b}');
@@ -362,7 +360,13 @@ impl FieldLabel {
         } else {
             Align::Start
         };
-        if token {
+        if populated {
+            area = Frame {
+                width: layer.frame.width,
+                height: layer.frame.height,
+                ..Default::default()
+            };
+        } else if token {
             area = super::tokens::empty_input(
                 layer.frame.width,
                 padding.leading,

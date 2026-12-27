@@ -91,8 +91,14 @@ impl SearchField {
         }
     }
 
-    pub fn requests(&self, request: &TextRequest<'_>) -> Vec<ImageRequest<'static>> {
-        let make = |name: &'static str, side, tint| ImageRequest {
+    pub fn icon(
+        request: &TextRequest<'_>,
+        name: &'static str,
+        side: f64,
+        tint: Option<u32>,
+        gray: u32,
+    ) -> ImageRequest<'static> {
+        ImageRequest {
             identity: request.identity,
             name: name.into(),
             shape: BoxShape {
@@ -107,13 +113,17 @@ impl SearchField {
             sampling: Default::default(),
             mode: "fit".into(),
             tint_rgba: tint,
-            accent_rgba: self.gray,
-            current_rgba: self.gray,
+            accent_rgba: gray,
+            current_rgba: gray,
             tint: Value::Null,
             symbol: Value::Null,
             grayscale: false,
             original_colors: true,
-        };
+        }
+    }
+
+    pub fn requests(&self, request: &TextRequest<'_>) -> Vec<ImageRequest<'static>> {
+        let make = |name, side, tint| Self::icon(request, name, side, tint, self.gray);
         let mut requests = vec![make("icon.searchField", 20., self.tint)];
         if self.model.clear() {
             requests.push(make("icon.searchClear", 16., None));

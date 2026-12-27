@@ -4,13 +4,11 @@ use super::{
 };
 use loom_render::step_fills::{Label, StepFills};
 
-pub(super) fn prepare(
-    steps: &mut Vec<(u32, StepFills)>,
-    blocks: &mut Vec<ShapedText>,
-    paragraphs: &mut Paragraphs,
-    snapshot: &Snapshot<'_, '_>,
-) -> Result<(), Error> {
-    let mut line = |text: &str, size, weight, width: Option<f64>| -> Result<Label, Error> {
+pub(super) fn lines<'a>(
+    blocks: &'a mut Vec<ShapedText>,
+    paragraphs: &'a mut Paragraphs,
+) -> impl FnMut(&str, f32, f32, Option<f64>) -> Result<Label, Error> + 'a {
+    move |text: &str, size, weight, width: Option<f64>| -> Result<Label, Error> {
         let face = Face {
             family: ".SystemUIFont",
             size,
@@ -63,7 +61,16 @@ pub(super) fn prepare(
         };
         blocks.push(block);
         Ok(label)
-    };
+    }
+}
+
+pub(super) fn prepare(
+    steps: &mut Vec<(u32, StepFills)>,
+    blocks: &mut Vec<ShapedText>,
+    paragraphs: &mut Paragraphs,
+    snapshot: &Snapshot<'_, '_>,
+) -> Result<(), Error> {
+    let mut line = lines(blocks, paragraphs);
     StepFills::prepare(steps, snapshot, |text, size, weight| {
         line(text, size, weight, None)
     })?;
