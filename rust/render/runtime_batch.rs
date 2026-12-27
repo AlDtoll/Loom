@@ -146,7 +146,7 @@ fn plain_layers(
                 return draw(batch, frame, layer, ops, opacity, None);
             }
             let t = transform(layer.frame, pose)?;
-            if t.straight() && t.a == 1. && t.d == 1. {
+            if direct_transform(t, ops) {
                 return draw(batch, frame, layer, ops, opacity, Some(t));
             }
             if !host::soft::loom_turn_begin() {
@@ -179,6 +179,37 @@ fn plain_layers(
         cursor += 1;
     }
     Ok(())
+}
+
+fn direct_transform(t: Affine, ops: &[Op]) -> bool {
+    t.straight() && t.a == t.d && (t.a == 1. || matches!(ops, [Op::Text { .. }]))
+}
+
+#[test]
+fn scaled_labels_use_the_font_rasterizer_only_for_uniform_zoom() {
+    let frame = super::Frame {
+        x: 8.,
+        y: 4.,
+        width: 54.,
+        height: 18.,
+    };
+    let label = Op::Text {
+        frame,
+        color: [1.; 4],
+        align: loom_render::runtime::Align::Start,
+    };
+    let image = Op::Picture { frame, radius: 0. };
+    let zoom = Affine {
+        a: 0.7,
+        d: 0.7,
+        ..Affine::IDENTITY
+    };
+    assert!(direct_transform(zoom, &[label]));
+    assert!(!direct_transform(Affine { d: 1., ..zoom }, &[label]));
+    assert!(!direct_transform(Affine { b: 0.2, ..zoom }, &[label]));
+    assert!(!direct_transform(zoom, &[image]));
+    assert!(!direct_transform(zoom, &[label, image]));
+    assert!(direct_transform(Affine::IDENTITY, &[label, image]));
 }
 
 pub(super) fn draw(
