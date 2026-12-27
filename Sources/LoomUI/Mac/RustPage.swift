@@ -594,8 +594,8 @@ final class LoomRustPage {
         case 0:
             guard let width = request.double(), request.integer(8) != nil, let rows = request.rows(),
                   let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
-            let size = withExtendedLifetime(made.ancestors) { view.textSystem.measureText(made.element, maxWidth: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude) }
-            return LoomRustPacket.size(size)
+            let (size, broke) = withExtendedLifetime(made.ancestors) { (view.textSystem.measureText(made.element, maxWidth: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude), view.textSystem.textBrokeLines(made.element)) }
+            var out = LoomRustPacket.size(size); out[5] = 3; out.append(broke == true ? 2 : broke == false ? 1 : 0); return out
         case 1:
             guard let rows = request.rows(), let made = Element.detached(rows, vectors: view.runtime.document.vectors, contentOnly: true) else { return nil }
             let size = withExtendedLifetime(made.ancestors) { view.textSystem.imageSize(made.element) }

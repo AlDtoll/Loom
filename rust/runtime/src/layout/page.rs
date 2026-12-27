@@ -177,6 +177,12 @@ pub trait TextHost {
     fn text_size_only(&self) -> bool {
         false
     }
+    fn page_text_uses_session(&self) -> bool {
+        false
+    }
+    fn page_image_uses_session(&self) -> bool {
+        false
+    }
     fn text_broke(&mut self, _: InstanceId) -> Option<bool> {
         None
     }
@@ -1998,6 +2004,19 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
         let (instance, props) = self.properties(e);
         let values = self.session.values();
         let line_limit = last(props, &[LINE_LIMIT]).and_then(|v| values.integer(v));
+        if self.host.page_text_uses_session() {
+            return Ok(self.host.page_text(
+                TextItem {
+                    text: "",
+                    line_limit: line_limit.unwrap_or(0),
+                    instance,
+                },
+                max_width,
+                self.session,
+                props,
+                Value::Null,
+            ));
+        }
         let kind = Kind::from_code(self.session.instances()[instance as usize].kind);
         let (text, spans) = content(values, kind.unwrap_or(Kind::Group), props)?;
         Ok(self.host.page_text(
@@ -2084,9 +2103,20 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
 
     fn image(&mut self, tree: &Tree, e: u32) -> Size {
         let (instance, props) = self.properties(e);
-        let name = last(props, &[IMAGE]).map(|v| self.session.values().text(v));
         let style = tree.style(e);
         let given = |side: f64| side.is_finite().then_some(side);
+        if self.host.page_image_uses_session() {
+            return self.host.page_image(
+                ImageItem {
+                    name: "",
+                    width: given(style.width),
+                    height: given(style.height),
+                    instance,
+                },
+                self.session,
+            );
+        }
+        let name = last(props, &[IMAGE]).map(|v| self.session.values().text(v));
         match name.transpose() {
             Ok(name) => self.host.page_image(
                 ImageItem {
