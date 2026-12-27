@@ -213,6 +213,7 @@ impl Default for PageLayout {
 }
 
 struct Described {
+    transition: Option<crate::model::StringId>,
     effects: Option<Effects>,
     style: LayoutStyle,
     content: u64,
@@ -255,6 +256,7 @@ fn describe(
     let mut pose = Pose::default();
     let mut style = LayoutStyle::default();
     let mut hasher = WordHasher::default();
+    let mut transition = None;
     let mut value = 0.0;
     let mut elastic = false;
     let mut edges = [0.0; 2];
@@ -273,6 +275,7 @@ fn describe(
             paint.apply(theme, prop.key, v);
         }
         match prop.key {
+            51 => transition = if let Value::String(id) = prop.value { Some(id) } else { None },
             VALUE => value = v.double().unwrap_or(0.0),
             BINDING => {
                 value = v.double().unwrap_or(0.0);
@@ -331,6 +334,7 @@ fn describe(
         None
     };
     Ok(Described {
+        transition,
         effects,
         style: style.derived(),
         content: hasher.finish(),
@@ -700,6 +704,9 @@ impl PageLayout {
             }
             let edit = session.row_edit(id)?;
             let facts = session.row_facts(id)?;
+            if let Some(edit) = edit && known.is_some() && self.entrances.observes() {
+                self.entrances.edited(id, edit.start..edit.new_end);
+            }
             if let Some(known) = known
                 && known.facts == facts
                 && edit.is_none_or(Edit::is_nothing)
@@ -866,13 +873,16 @@ impl PageLayout {
         let tree = &mut self.layout.tree;
         let kind = tree.n(e).kind;
         let next = describe(session, &mut self.theme, kind, props, &self.limits)?;
-        if self.bound[e as usize].new_for_drawing {
-            self.bound[e as usize].new_for_drawing = false;
-            if let Some(prop) = props.iter().find(|p| p.key == 51)
-                && let Value::String(id) = prop.value
+        let transition = next.transition.map(|id| session.values().string(id)).transpose()?.unwrap_or("");
+        self.entrances.style(e, transition);
+        if std::mem::take(&mut self.bound[e as usize].new_for_drawing) {
+            if let (Some(index), Some(parent)) = (instance.row_index, instance.parent)
+                && let Some(list) = session.instances().get(parent as usize)
+                && session.lazy_rows(list.identity).is_some()
             {
-                self.entrances.inserted(e, session.values().string(id)?);
+                self.entrances.row(e, list.identity, index as usize);
             }
+            self.entrances.inserted(e, transition);
         }
         let clipped = std::mem::replace(&mut self.paints[e as usize], next.paint).clips;
         let still = next.pose.is_still();

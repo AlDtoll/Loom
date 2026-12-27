@@ -167,7 +167,7 @@ impl<const N: usize> Span<N> {
         !over(time - self.start, self.curve)
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Moving {
     opacity: Option<Span<1>>,
     scale: Option<Span<1>>,
