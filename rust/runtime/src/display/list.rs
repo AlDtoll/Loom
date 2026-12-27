@@ -388,6 +388,7 @@ pub(crate) struct Reach {
     seen: u32,
     layered: bool,
     ordered: bool,
+    stirs: Option<bool>,
 }
 
 impl Reach {
@@ -398,6 +399,7 @@ impl Reach {
         seen: NIL,
         layered: false,
         ordered: false,
+        stirs: None,
     };
 
     pub(crate) fn forget_seen(&mut self) {
@@ -896,7 +898,12 @@ impl PageLayout {
                 self.layout.tree.children(e)[at]
             };
             if !inner.pinned.contains(&child) && inner.chosen.is_none_or(|chosen| self.holds(child, chosen)) {
-                self.show_element(child, &inner, grid, into);
+                let ink = if layered { self.inherited_ink(child, e, inner.ink) } else { inner.ink };
+                if ink == inner.ink {
+                    self.show_element(child, &inner, grid, into);
+                } else {
+                    self.show_element(child, &Scope { ink, ..inner }, grid, into);
+                }
             }
         }
         into.order.truncate(first);
@@ -982,10 +989,25 @@ impl PageLayout {
         }
     }
 
+    pub(super) fn inherited_ink(&self, child: u32, under: u32, fallback: Ink) -> Ink {
+        let tree = &self.layout.tree;
+        let mut at = tree.n(child).parent;
+        while at != NIL && at != under {
+            let foreground = self.paints[at as usize].foreground;
+            if !foreground.is_none() {
+                return foreground;
+            }
+            at = tree.n(at).parent;
+        }
+        fallback
+    }
+
     pub(super) fn stack_children(&self, e: u32, pages: Option<&[u32]>, order: &mut Vec<u32>) {
         let first = order.len();
         if let Some(pages) = pages {
             order.extend_from_slice(pages);
+        } else if self.layout.tree.is_pager(e) {
+            order.extend_from_slice(self.layout.tree.children(e));
         } else {
             self.gather_children(e, 0, order);
         }
@@ -1003,6 +1025,38 @@ impl PageLayout {
             }
             at = self.layout.tree.n(at).parent;
         }
+    }
+
+    #[inline(always)]
+    pub(super) fn may_stir(&self, e: u32) -> bool {
+        !self.movers.is_settled || self.reaches[e as usize].stirs != Some(false)
+    }
+
+    pub(super) fn stirs(&mut self, e: u32) -> bool {
+        if !self.movers.is_settled {
+            return true;
+        }
+        self.reached(e, 0);
+        self.holds_motion(e, 0)
+    }
+
+    fn holds_motion(&mut self, e: u32, depth: usize) -> bool {
+        let node = self.layout.tree.n(e);
+        let (kind, is_known) = (node.kind, node.has(bit::REACHED));
+        if is_known && let Some(stirs) = self.reaches[e as usize].stirs {
+            return stirs;
+        }
+        let stirs = depth >= MAX_DEPTH
+            || matches!(kind, Kind::Scroll | Kind::HScroll)
+            || self.effects.get(&e).is_some_and(|effects| effects.motions.is_some())
+            || (0..self.layout.tree.children(e).len()).any(|at| {
+                let child = self.layout.tree.children(e)[at];
+                self.holds_motion(child, depth + 1)
+            });
+        if is_known {
+            self.reaches[e as usize].stirs = Some(stirs);
+        }
+        stirs
     }
 
     #[inline(always)]
@@ -1083,7 +1137,7 @@ impl PageLayout {
         self.layout.tree.has_reached = true;
         let node = self.layout.tree.m(e);
         node.bits = node.bits & !bit::ROAMS | bit::REACHED | if roams { bit::ROAMS } else { 0 };
-        self.reaches[e as usize] = Reach { sides, still, layered, ordered, seen: NIL, nap: NIL };
+        self.reaches[e as usize] = Reach { sides, still, layered, ordered, stirs: None, seen: NIL, nap: NIL };
     }
 
     pub(crate) fn holds(&self, e: u32, chosen: u32) -> bool {

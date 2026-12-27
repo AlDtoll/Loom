@@ -128,6 +128,7 @@ pub(super) mod side {
     pub(super) const IMAGE_FADE: u16 = 1 << 7;
     pub(super) const STEP_SCALE: u16 = 1 << 8;
     pub(super) const LEGEND: u16 = 1 << 9;
+    pub(super) const REFRESHED: u16 = 1 << 10;
 }
 
 #[derive(Clone, Copy)]
@@ -151,6 +152,7 @@ pub struct TextItem<'a> {
 }
 
 pub trait TextHost {
+    fn media_time(&mut self) -> Option<f64> { None }
     fn segment_width(&mut self, _label: &str, _size: f32) -> Option<f64> { None }
     fn text(&mut self, item: TextItem<'_>, max_width: f64) -> TextAnswer;
     fn styled_text(&mut self, item: TextItem<'_>, width: f64, _: Values<'_>, _: &[EvaluatedProperty]) -> TextAnswer {
@@ -162,6 +164,12 @@ pub trait TextHost {
     }
     fn page_image(&mut self, item: ImageItem<'_>, _: &Session<'_>) -> Size {
         self.image(item.name)
+    }
+    fn page_media(&mut self, _instance: u32, _offered: Size, _: &Session<'_>) -> Option<Size> {
+        None
+    }
+    fn page_control(&mut self, _instance: u32, _width: f64, _: &Session<'_>) -> Option<Size> {
+        None
     }
     fn text_broke(&mut self, _: InstanceId) -> Option<bool> {
         None
@@ -1120,6 +1128,14 @@ impl PageLayout {
     }
 
     pub fn sync(&mut self, session: &Session<'_>) -> Result<()> {
+        self.sync_with_bounds(session, true)
+    }
+
+    pub(super) fn sync_rows(&mut self, session: &Session<'_>) -> Result<()> {
+        self.sync_with_bounds(session, false)
+    }
+
+    fn sync_with_bounds(&mut self, session: &Session<'_>, bounds: bool) -> Result<()> {
         self.game_queries = session.game_queries();
         self.physics_trust = session.trust();
         self.physics_heard = session.heard();
@@ -1164,7 +1180,11 @@ impl PageLayout {
         if moved && news.is_none() && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
-        self.layout.tree.begin_marks();
+        if bounds {
+            self.layout.tree.begin_marks();
+        } else {
+            self.layout.tree.begin_unbounded_marks();
+        }
         let joined = match news {
             Some(news) => {
                 self.follow(session, news)?;
@@ -1592,7 +1612,21 @@ impl PageLayout {
         self.raised += usize::from(next.paint.depth != 0.0);
         self.raised -= usize::from(paint.depth != 0.0);
         *paint = next.paint;
-        let old = if next.pose_still {
+        let mut next_pose = next.pose;
+        let mut pose_still = next.pose_still;
+        if side & side::REFRESHED != 0 {
+            let prior = if side & side::POSE != 0 {
+                self.poses.get(&e).copied().unwrap_or_default()
+            } else {
+                Pose::default()
+            };
+            if next_pose.keep_equal_signs(prior) {
+                pose_still = next_pose.is_still();
+            }
+        } else {
+            side |= side::REFRESHED;
+        }
+        let old = if pose_still {
             if side & side::POSE != 0 {
                 side &= !side::POSE;
                 self.poses.remove(&e)
@@ -1601,10 +1635,10 @@ impl PageLayout {
             }
         } else {
             side |= side::POSE;
-            self.poses.insert(e, next.pose)
+            self.poses.insert(e, next_pose)
         };
         self.bound[e as usize].side = side;
-        let mut spreads = old != (!next.pose_still).then_some(next.pose);
+        let mut spreads = old != (!pose_still).then_some(next_pose);
         spreads |= match next.effects {
             Some(effects)
                 if self
@@ -1797,7 +1831,7 @@ impl PageLayout {
     }
 
     pub fn scroll_by(&mut self, e: u32, distance: f64) -> bool {
-        let moved = self.follow_scroll(e, distance);
+        let moved = self.scroll_offset(e, distance, false);
         if moved && self.layout.tree.is_pager(e) {
             self.layout.tree.invalidate(e);
             self.laid = None;
@@ -1806,6 +1840,10 @@ impl PageLayout {
     }
 
     pub fn follow_scroll(&mut self, e: u32, distance: f64) -> bool {
+        self.scroll_offset(e, distance, true)
+    }
+
+    fn scroll_offset(&mut self, e: u32, distance: f64, follow_pager: bool) -> bool {
         let tree = &mut self.layout.tree;
         let node = tree.n(e);
         let (kind, width) = (node.kind, node.frame.width);
@@ -1817,6 +1855,10 @@ impl PageLayout {
             let furthest = (tree.content(e).width - width).max(0.0);
             let x = (offset.x + distance).max(0.0).min(furthest);
             tree.own_scroll(e).offset.x = x;
+            if follow_pager && tree.is_pager(e) && tree.follow_pager(e, offset.x) {
+                tree.invalidate(e);
+                self.laid = None;
+            }
             return x != offset.x;
         }
         let furthest = tree.max_offset(e);
@@ -1908,6 +1950,11 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
 
 impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
     fn control(&mut self, tree: &Tree, e: u32, max_width: f64) -> Option<Size> {
+        if matches!(tree.n(e).kind, Kind::TextField | Kind::TokenField)
+            && let Some(size) = self.host.page_control(self.bound[e as usize].instance, max_width, self.session)
+        {
+            return Some(size);
+        }
         if tree.n(e).kind == Kind::TokenField {
             let (instance, props) = self.properties(e);
             return crate::controls::tokens::measure(self.session, instance, props, max_width, self.host);
@@ -1929,6 +1976,10 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         }
         let mut measured = widths.iter().copied();
         titles.measure(tree.style(e), max_width, |_, _| measured.next())
+    }
+
+    fn media(&mut self, _: &Tree, e: u32, offered: Size) -> Option<Size> {
+        self.host.page_media(self.bound[e as usize].instance, offered, self.session)
     }
 
     fn text(&mut self, _: &Tree, e: u32, max_width: f64) -> TextAnswer {

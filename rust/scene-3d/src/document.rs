@@ -543,6 +543,11 @@ impl DocumentScene {
         } else {
             wheels.remove(&element.key);
         }
+        if let Some(form) = r.mesh_form() {
+            self.driver.scene.bodies().forms.insert(element.key, form);
+        } else {
+            self.driver.scene.bodies().forms.remove(&element.key);
+        }
         if let Some(spec) = r.rigid(item.node, self.trust, filters) {
             self.driver.scene.bodies().specs.insert(element.key, spec);
         } else {
@@ -1031,7 +1036,8 @@ impl DocumentScene {
             let bodies = self.driver.scene.bodies();
             bodies.constraints.specs.retain(|k, _| next.contains_key(k));
             bodies.wheels.retain(|k, _| next.contains_key(k));
-            self.driver.scene.bodies().specs.retain(|k, _| next.contains_key(k));
+            bodies.forms.retain(|k, _| next.contains_key(k));
+            bodies.specs.retain(|k, _| next.contains_key(k));
             self.driver.deformables.retain(&next);
             self.driver.ascii_nodes.retain(|k, _| next.contains_key(k));
             self.driver.materials.retain(|k, _| next.contains_key(k));

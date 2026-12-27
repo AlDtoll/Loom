@@ -59,6 +59,20 @@ protocol LoomKeyFieldLayer: LoomLayer, LoomKeyFieldTarget {
     var view: LoomView? { get set }
 }
 
+protocol LoomInkedField: LoomLayer {
+    var inkPlace: CALayer? { get set }
+    var inkLayers: [CALayer] { get }
+}
+
+extension LoomInkedField {
+    var ink: CALayer { inkPlace ?? self }
+
+    func gatherInk() {
+        guard let last = inkLayers.last, ink.sublayers?.last !== last else { return }
+        for layer in inkLayers { ink.addSublayer(layer) }
+    }
+}
+
 extension LoomKeyFieldResponder {
     var field: LoomKeyFieldLayer? {
         get { target as? LoomKeyFieldLayer }
@@ -129,12 +143,14 @@ extension LoomCodeFieldAccessibility {
     var field: CodeFieldLayer? { target as? CodeFieldLayer }
 }
 
-final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget, LoomFieldPartTarget {
+final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomInkedField, LoomFieldGroupTarget, LoomFieldPartTarget {
     typealias Style = LoomTimePickerPalette<CGColor>
 
     static let font = LoomFont.systemFont(ofSize: 13)
 
     weak var view: LoomView?
+    weak var inkPlace: CALayer? { didSet { gatherInk() } }
+    var inkLayers: [CALayer] { separators + fieldLayers }
     private var input: LoomKeyFieldResponder?
     var responder: LoomKeyFieldResponder {
         if let input { return input }
@@ -215,7 +231,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
             l.radius = 4
             l.inset = CGSize(width: 6, height: 4)
             l.centered = true
-            addSublayer(l)
+            ink.addSublayer(l)
             fieldLayers.append(l)
         }
         while fieldElements.count > count { fieldElements.removeLast().target = nil }
@@ -248,9 +264,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
 
     override func layoutSublayers() {
         super.layoutSublayers()
-        if let last = fieldLayers.last, sublayers?.last !== last {
-            for l in separators + fieldLayers { addSublayer(l) }
-        }
+        gatherInk()
         if fieldLayers.first?.contentsScale != max(1, contentsScale) {
             redraw()
             return

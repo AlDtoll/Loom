@@ -2,111 +2,249 @@ use super::changes::identical;
 use super::*;
 use crate::document::Instruction;
 use std::cell::RefCell;
-use std::sync::Arc;
 
 const ALWAYS: u8 = 1;
 const ORDINAL: u8 = 2;
-
-type Checks = Vec<(u32, u8)>;
+const SLOTS: u8 = 4;
+const HOST: u8 = 8;
+const KNOWN: u8 = 16;
+const UNSET: u32 = u32::MAX;
+const EAGER_LIMIT: usize = 512;
 
 pub(super) struct RowPlan {
     ordinal: usize,
     keeps: bool,
     shifts: bool,
-    checks: HashMap<NodeId, Checks>,
+    checks: ChecksTable,
 }
 
-pub(super) type RowPlans = RefCell<HashMap<NodeId, Arc<RowPlan>>>;
+enum ChecksTable {
+    Empty,
+    Ready {
+        ranges: Vec<TableRange>,
+        items: Vec<(u32, u8)>,
+    },
+    Lazy(LazyChecks),
+}
+
+struct LazyChecks {
+    uses: Uses,
+    ranges: Vec<TableRange>,
+    items: Vec<(u32, u8)>,
+}
+
+#[derive(Default)]
+pub(super) struct Plans {
+    rows: RefCell<HashMap<NodeId, RowPlan>>,
+    pub elements: RefCell<kept_elements::Elements>,
+    compared: RefCell<Vec<(Value, Value, bool)>>,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Before<'a> {
     pub frame: &'a FrameState,
-    pub plans: &'a RowPlans,
+    pub plans: &'a Plans,
 }
 
-#[derive(Default)]
+impl Plans {
+    pub(super) fn before<'a>(&'a self, doc: &Document<'_>, frame: &'a FrameState, written: &[SlotId]) -> Before<'a> {
+        self.compared.borrow_mut().clear();
+        let mut elements = self.elements.borrow_mut();
+        if elements.look(doc, frame, written).is_none() {
+            elements.needs.clear();
+        }
+        Before { frame, plans: self }
+    }
+}
+
 struct Uses {
-    slots: bool,
-    host: bool,
-    ordinal: bool,
+    ordinal: usize,
+    known: Vec<u8>,
+    seen: Vec<u32>,
+    walks: u32,
+    left: Vec<ExprId>,
 }
 
 impl Uses {
-    fn of(doc: &Document<'_>, value: PropertyValue, ordinal: usize) -> Result<Self> {
-        let mut uses = Self::default();
-        let mut left = Vec::new();
-        match value {
-            PropertyValue::Expression(expression) => left.push(expression),
-            PropertyValue::Binding(_) => uses.slots = true,
-            _ => (),
+    fn new(ordinal: usize) -> Self {
+        Self {
+            ordinal,
+            known: Vec::new(),
+            seen: Vec::new(),
+            walks: 0,
+            left: Vec::new(),
         }
-        let mut seen = std::collections::HashSet::new();
-        while let Some(expression) = left.pop() {
-            if !seen.insert(expression) {
-                continue;
-            }
-            let code = doc
-                .program
-                .expressions
-                .get(expression.0 as usize)
-                .and_then(|range| range.slice(&doc.program.instructions))
-                .ok_or(Error::InvalidReference)?;
-            for op in code {
-                match *op {
-                    Instruction::Slot(_) => uses.slots = true,
-                    Instruction::Local(at) => uses.ordinal |= at as usize == ordinal,
-                    Instruction::Host(..) => uses.host = true,
-                    Instruction::Call(call, _) => uses.host |= call == crate::vm::IMAGE_SIZE,
-                    Instruction::Apply(next, _) | Instruction::Each(_, next, _) => left.push(next),
-                    _ => (),
-                }
+    }
+
+    fn code<'a>(doc: &'a Document<'_>, expression: ExprId) -> Result<&'a [Instruction]> {
+        let program = &doc.program;
+        let range = program.expressions.get(expression.0 as usize);
+        range.and_then(|range| range.slice(&program.instructions)).ok_or(Error::InvalidReference)
+    }
+
+    fn step(&self, op: &Instruction) -> (u8, Option<ExprId>) {
+        match *op {
+            Instruction::Slot(_) => (SLOTS, None),
+            Instruction::Local(at) if at as usize == self.ordinal => (ORDINAL, None),
+            Instruction::Host(..) => (HOST, None),
+            Instruction::Call(call, _) if call == crate::vm::IMAGE_SIZE => (HOST, None),
+            Instruction::Apply(next, _) | Instruction::Each(_, next, _) => (0, Some(next)),
+            _ => (0, None),
+        }
+    }
+
+    fn of(&mut self, doc: &Document<'_>, value: PropertyValue) -> Result<u8> {
+        let expression = match value {
+            PropertyValue::Expression(expression) => expression,
+            PropertyValue::Binding(_) => return Ok(SLOTS),
+            _ => return Ok(0),
+        };
+        let mut uses = 0;
+        for op in Self::code(doc, expression)? {
+            let (bits, next) = self.step(op);
+            uses |= bits;
+            if let Some(next) = next {
+                uses |= self.function(doc, next)?;
             }
         }
         Ok(uses)
     }
+
+    fn function(&mut self, doc: &Document<'_>, function: ExprId) -> Result<u8> {
+        let at = function.0 as usize;
+        if self.known.is_empty() {
+            let count = doc.program.expressions.len();
+            self.known.resize(count, 0);
+            self.seen.resize(count, 0);
+        }
+        let known = *self.known.get(at).ok_or(Error::InvalidReference)?;
+        if known != 0 {
+            return Ok(known & !KNOWN);
+        }
+        self.walks += 1;
+        self.left.push(function);
+        let mut uses = 0;
+        while let Some(expression) = self.left.pop() {
+            let code = Self::code(doc, expression)?;
+            let at = expression.0 as usize;
+            if self.known[at] != 0 {
+                uses |= self.known[at] & !KNOWN;
+            } else if std::mem::replace(&mut self.seen[at], self.walks) != self.walks {
+                for op in code {
+                    let (bits, next) = self.step(op);
+                    uses |= bits;
+                    self.left.extend(next);
+                }
+            }
+        }
+        self.known[at] = uses | KNOWN;
+        Ok(uses)
+    }
+}
+
+impl LazyChecks {
+    fn of(&mut self, doc: &Document<'_>, id: NodeId) -> Result<&[(u32, u8)]> {
+        let index = id.0 as usize;
+        let range = *self.ranges.get(index).ok_or(Error::InvalidReference)?;
+        let range = if range.start == UNSET {
+            let range = collect_checks(doc, id, &mut self.uses, &mut self.items)?;
+            self.ranges[index] = range;
+            range
+        } else {
+            range
+        };
+        Ok(range.slice(&self.items).unwrap_or(&[]))
+    }
+}
+
+fn collect_checks(
+    doc: &Document<'_>,
+    id: NodeId,
+    uses: &mut Uses,
+    items: &mut Vec<(u32, u8)>,
+) -> Result<TableRange> {
+    let node = doc.tree.node(id).ok_or(Error::InvalidReference)?;
+    let properties = node.properties.slice(&doc.tree.properties).ok_or(Error::InvalidReference)?;
+    let start = items.len() as u32;
+    for (at, property) in properties.iter().enumerate() {
+        if node.kind == 16 && property.key == 40 {
+            continue;
+        }
+        let bits = uses.of(doc, property.value)?;
+        let strict = is_strict(node.kind, property.key);
+        let always = bits & HOST != 0 || strict && bits & SLOTS != 0;
+        let mask = if always { ALWAYS } else { 0 } | bits & ORDINAL;
+        if mask != 0 {
+            items.push((at as u32, mask));
+        }
+    }
+    Ok(TableRange {
+        start,
+        count: items.len() as u32 - start,
+    })
 }
 
 impl RowPlan {
     fn new(doc: &Document<'_>, list: &Node) -> Result<Self> {
         let ordinal = list.locals as usize + 1;
-        let mut plan = Self {
-            ordinal,
-            keeps: true,
-            shifts: true,
-            checks: HashMap::new(),
-        };
+        let mut keeps = true;
+        let mut shifts = true;
         let mut left = list.children.slice(&doc.tree.children).ok_or(Error::InvalidReference)?.to_vec();
-        let mut seen = std::collections::HashSet::new();
+        let node_count = doc.tree.nodes.len();
+        let eager = node_count <= EAGER_LIMIT;
+        let mut seen = vec![false; node_count];
+        let mut reads = Uses::new(ordinal);
+        let mut ranges = if eager {
+            vec![TableRange::default(); node_count]
+        } else {
+            Vec::new()
+        };
+        let mut items = Vec::new();
         while let Some(id) = left.pop() {
-            if !seen.insert(id) {
+            let Some(visited) = seen.get_mut(id.0 as usize) else {
+                return Err(Error::InvalidReference);
+            };
+            if std::mem::replace(visited, true) {
                 continue;
             }
             let node = doc.tree.node(id).ok_or(Error::InvalidReference)?;
             left.extend(node.children.slice(&doc.tree.children).ok_or(Error::InvalidReference)?);
             if matches!(node.kind, 16 | 28) && node.locals as usize <= ordinal {
-                plan.shifts = false;
+                shifts = false;
             }
-            let properties = node.properties.slice(&doc.tree.properties).ok_or(Error::InvalidReference)?;
-            let mut checks = Checks::new();
-            for (at, property) in properties.iter().enumerate() {
-                let uses = Uses::of(doc, property.value, ordinal)?;
-                if node.kind == 16 && property.key == 40 {
-                    plan.keeps &= !uses.slots && !uses.host;
-                    plan.shifts &= !uses.ordinal;
-                    continue;
-                }
-                let strict = is_strict(node.kind, property.key);
-                let always = uses.host || strict && uses.slots;
-                let bits = if always { ALWAYS } else { 0 } | if uses.ordinal { ORDINAL } else { 0 };
-                if bits != 0 {
-                    checks.push((at as u32, bits));
+            if node.kind == 16 {
+                let properties = node.properties.slice(&doc.tree.properties).ok_or(Error::InvalidReference)?;
+                for property in properties {
+                    if property.key == 40 {
+                        let uses = reads.of(doc, property.value)?;
+                        keeps &= uses & (SLOTS | HOST) == 0;
+                        shifts &= uses & ORDINAL == 0;
+                    }
                 }
             }
-            if !checks.is_empty() {
-                plan.checks.insert(id, checks);
+            if eager {
+                ranges[id.0 as usize] = collect_checks(doc, id, &mut reads, &mut items)?;
             }
         }
-        Ok(plan)
+        let checks = if eager {
+            if items.is_empty() {
+                ChecksTable::Empty
+            } else {
+                ChecksTable::Ready { ranges, items }
+            }
+        } else {
+            ChecksTable::Lazy(LazyChecks {
+                uses: reads,
+                ranges: vec![TableRange { start: UNSET, count: 0 }; node_count],
+                items,
+            })
+        };
+        Ok(Self {
+            ordinal,
+            keeps,
+            shifts,
+            checks,
+        })
     }
 }
 
@@ -121,7 +259,7 @@ pub(crate) struct Kept {
     pub(crate) lists: bool,
 }
 
-struct Checked {
+pub(super) struct Checked {
     instance: u32,
     source: PropertyValue,
     property: usize,
@@ -137,22 +275,24 @@ fn span(items: &[Instance], of: fn(&Instance) -> TableRange) -> Range<usize> {
 }
 
 impl<'a> Turn<'a, '_> {
-    fn row_plan(&self, before: Before<'_>, id: NodeId) -> Result<Arc<RowPlan>> {
-        if let Some(plan) = before.plans.borrow().get(&id) {
-            return Ok(plan.clone());
+    fn row_plan_flags(&self, before: Before<'_>, id: NodeId) -> Result<(usize, bool, bool)> {
+        if let Some(plan) = before.plans.rows.borrow().get(&id) {
+            return Ok((plan.ordinal, plan.keeps, plan.shifts));
         }
         let node = self.doc.tree.node(id).ok_or(Error::InvalidReference)?;
-        let plan = Arc::new(RowPlan::new(self.doc, node)?);
-        before.plans.borrow_mut().insert(id, plan.clone());
-        Ok(plan)
+        let plan = RowPlan::new(self.doc, node)?;
+        let flags = (plan.ordinal, plan.keeps, plan.shifts);
+        before.plans.rows.borrow_mut().insert(id, plan);
+        Ok(flags)
     }
 
     pub(super) fn keep_row(&mut self, row: u32, scope: &[Value]) -> Result<bool> {
         let (Some(before), Some(from)) = (self.before, self.ids.found()) else {
             return Ok(false);
         };
-        let plan = self.row_plan(before, self.state.instances[row as usize].node)?;
-        if !plan.keeps {
+        let list_node = self.state.instances[row as usize].node;
+        let (ordinal, keeps, shifts) = self.row_plan_flags(before, list_node)?;
+        if !keeps {
             return Ok(false);
         }
         let old = before.frame;
@@ -168,43 +308,84 @@ impl<'a> Turn<'a, '_> {
         {
             return Ok(false);
         }
-        let mut remaining = crate::values::STRING_BYTES;
         let mut moved = None;
         for (at, (&a, &b)) in known.iter().zip(scope).enumerate() {
-            if identical(self.values(), a, b, &mut remaining) == Some(true) {
+            if self.same_local(before, at, a, b) {
                 continue;
             }
-            if at != plan.ordinal || !plan.shifts {
+            if at != ordinal || !shifts {
                 return Ok(false);
             }
             moved = Some((at, b));
         }
         let mark = self.state.arena.mark();
-        let Some(checked) = self.check_row(old, &plan, from..to, moved)? else {
+        let Some(checked) = self.check_row(before, list_node, from..to, moved)? else {
             self.state.arena.rewind(mark);
             return Ok(false);
         };
-        self.copy_row(old, from..to, row, moved, checked)?;
+        self.copy_row(old, from..to, row, moved.as_slice(), checked)?;
         self.ids.skip(from, to);
         Ok(true)
     }
 
+    pub(super) fn same_local(&self, before: Before<'_>, at: usize, old: Value, new: Value) -> bool {
+        let mut compared = before.plans.compared.borrow_mut();
+        if let Some(&(a, b, same)) = compared.get(at)
+            && (a, b) == (old, new)
+        {
+            return same;
+        }
+        let mut remaining = crate::values::STRING_BYTES;
+        let same = identical(self.values(), old, new, &mut remaining) == Some(true);
+        if matches!(new, Value::List(_) | Value::Record(_)) {
+            if compared.len() <= at {
+                compared.resize(at + 1, (Value::Null, Value::Null, true));
+            }
+            compared[at] = (old, new, same);
+        }
+        same
+    }
+
     fn check_row(
         &mut self,
-        old: &FrameState,
-        plan: &RowPlan,
+        before: Before<'_>,
+        list_node: NodeId,
         rows: Range<usize>,
         moved: Option<(usize, Value)>,
     ) -> Result<Option<Vec<Checked>>> {
+        let old = before.frame;
         let wanted = ALWAYS | if moved.is_some() { ORDINAL } else { 0 };
         let mut asked: Vec<(usize, u32)> = Vec::new();
-        if !plan.checks.is_empty() {
-            for (at, instance) in old.instances[rows.clone()].iter().enumerate() {
-                let Some(checks) = plan.checks.get(&instance.node).filter(|_| instance.properties.count > 0) else {
-                    continue;
-                };
-                let due = checks.iter().filter(|check| check.1 & wanted != 0);
-                asked.extend(due.map(|check| ((instance.properties.start + check.0) as usize, (rows.start + at) as u32)));
+        {
+            let mut plans = before.plans.rows.borrow_mut();
+            let plan = plans.get_mut(&list_node).ok_or(Error::InvalidReference)?;
+            match &mut plan.checks {
+                ChecksTable::Empty => {}
+                ChecksTable::Ready { ranges, items } => {
+                    for (at, instance) in old.instances[rows.clone()].iter().enumerate() {
+                        if instance.properties.count == 0 {
+                            continue;
+                        }
+                        let Some(checks) = ranges
+                            .get(instance.node.0 as usize)
+                            .and_then(|range| range.slice(items))
+                        else {
+                            continue;
+                        };
+                        let due = checks.iter().filter(|check| check.1 & wanted != 0);
+                        asked.extend(due.map(|check| ((instance.properties.start + check.0) as usize, (rows.start + at) as u32)));
+                    }
+                }
+                ChecksTable::Lazy(cache) => {
+                    for (at, instance) in old.instances[rows.clone()].iter().enumerate() {
+                        if instance.properties.count == 0 {
+                            continue;
+                        }
+                        let checks = cache.of(self.doc, instance.node)?;
+                        let due = checks.iter().filter(|check| check.1 & wanted != 0);
+                        asked.extend(due.map(|check| ((instance.properties.start + check.0) as usize, (rows.start + at) as u32)));
+                    }
+                }
             }
         }
         let properties = span(&old.instances[rows.clone()], |i| i.properties);
@@ -278,12 +459,12 @@ impl<'a> Turn<'a, '_> {
         Ok(Some(checked))
     }
 
-    fn copy_row(
+    pub(super) fn copy_row(
         &mut self,
         old: &FrameState,
         rows: Range<usize>,
         row: u32,
-        moved: Option<(usize, Value)>,
+        moved: &[(usize, Value)],
         checked: Vec<Checked>,
     ) -> Result<()> {
         let inner = &old.instances[rows.start + 1..rows.end];
@@ -291,7 +472,8 @@ impl<'a> Turn<'a, '_> {
         if self.state.instances.len() + inner.len() > 100_000 + self.state.leaving {
             return Err(Error::Limit("element count"));
         }
-        let (properties, locals) = (span(inner, |i| i.properties), span(inner, |i| i.locals));
+        let properties = span(&old.instances[rows.clone()], |i| i.properties);
+        let locals = span(inner, |i| i.locals);
         let property_shift = self.state.properties.len() as i64 - properties.start as i64;
         let local_shift = self.state.locals.len() as i64 - locals.start as i64;
         let instance_shift = i64::from(row) - rows.start as i64;
@@ -301,12 +483,13 @@ impl<'a> Turn<'a, '_> {
         };
         self.state.properties.extend_from_slice(&old.properties[properties.clone()]);
         self.state.locals.extend_from_slice(&old.locals[locals]);
+        self.state.instances[row as usize].properties = shifted(old.instances[rows.start].properties, property_shift);
         for instance in inner {
             let locals = shifted(instance.locals, local_shift);
-            if let Some((at, value)) = moved
-                && at < locals.count as usize
-            {
-                self.state.locals[locals.start as usize + at] = value;
+            for &(at, value) in moved {
+                if at < locals.count as usize {
+                    self.state.locals[locals.start as usize + at] = value;
+                }
             }
             self.state.instances.push(Instance {
                 parent: instance.parent.map(|parent| (i64::from(parent) + instance_shift) as u32),

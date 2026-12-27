@@ -223,6 +223,23 @@ impl Pose {
         !self.flips && bits(self) == bits(&still)
     }
 
+    pub(crate) fn keep_equal_signs(&mut self, prior: Self) -> bool {
+        let mut kept = false;
+        let mut keep = |value: &mut f64, old: f64| {
+            if *value == old && value.to_bits() != old.to_bits() {
+                *value = old;
+                kept = true;
+            }
+        };
+        keep(&mut self.offset[0], prior.offset[0]);
+        keep(&mut self.offset[1], prior.offset[1]);
+        keep(&mut self.scale[0], prior.scale[0]);
+        keep(&mut self.scale[1], prior.scale[1]);
+        keep(&mut self.scale[2], prior.scale[2]);
+        keep(&mut self.rotation, prior.rotation);
+        kept
+    }
+
     pub(crate) fn is_distorted(&self, mirrored: bool) -> bool {
         self.rotation != 0.0 || self.scale != [1.0; 3] || self.flips && mirrored
     }

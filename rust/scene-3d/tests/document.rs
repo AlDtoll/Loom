@@ -1144,3 +1144,34 @@ Scene3D(gravity: [0, 0, 0], camera: .follow("ball", offset: [0, 5, 7], smoothing
     let next = scene.frame_session(&session, 1, root, dt, [128.; 2], &mut NoPhysics, &mut Rest).unwrap();
     assert_eq!(next.picture.view.eye, [expected.position()[0], 5., 7.]);
 }
+
+#[test]
+fn group_body_builds_shapes_from_descendant_meshes_and_answers_queries() {
+    use loom_scene_3d::GameAnswer;
+    let document = compile(
+        r#"state name = "cube"
+        Scene3D(gravity: [0, 0, 0]) {
+            Group {
+                Mesh(.box).size(0.64)
+            }.position([0, 0.5, 0]).body3d(.dynamic, gravityScale: 0, angularDamping: 0).id("cube")
+        }.frame(width: 96, height: 96)"#,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let _ = scene
+        .frame_session(&session, 1, root, 0., [96.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    let Some(GameAnswer::Body(body)) =
+        scene.world_query(session.values(), "g3d.body", &session.state()[..1])
+    else {
+        panic!("missing group body");
+    };
+    assert_eq!(body.position, [0., 0.5, 0.]);
+    assert_eq!(body.rotation, [0., 0., 0., 1.]);
+    assert!(body.mass > 0.);
+}

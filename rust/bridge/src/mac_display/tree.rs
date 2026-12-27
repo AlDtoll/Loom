@@ -13,8 +13,9 @@ pub(super) struct Tree {
 }
 
 impl Tree {
-    pub(super) fn root(&self) -> Place {
-        ((u64::MAX, u32::MAX, u32::MAX), (!self.nodes.is_empty()).then_some(0))
+    pub(super) fn root(&self, index: usize) -> Place {
+        let key = (u64::MAX, u32::MAX, index as u32);
+        (key, self.places.get(index).is_some_and(|place| place.0 == key).then_some(index))
     }
 
     pub(super) fn add(&mut self, id: u64, node: Node, place: Place) {
@@ -102,9 +103,10 @@ mod tests {
 
     #[test]
     fn the_root_has_a_past_only_after_the_first_frame() {
-        assert_eq!(Tree::default().root().1, None);
-        assert_eq!(tree(&[(1, 9, 0)]).root().1, Some(0));
-        assert_eq!(tree(&[(1, 9, 0)]).emptied().root().1, None);
+        let known = tree(&[(u64::MAX, u32::MAX, 0), (u64::MAX, u32::MAX, 1), (1, 9, 0)]);
+        assert_eq!(Tree::default().root(0).1, None);
+        assert_eq!([0, 1, 2].map(|index| known.root(index).1), [Some(0), Some(1), None]);
+        assert_eq!(known.emptied().root(0).1, None);
     }
 
     #[test]
@@ -118,7 +120,7 @@ mod tests {
             let next = crate::with_page_snapshot(id, |s| presenter.collect(s, 2., &mut None)).flatten();
             let next = next.unwrap_or_else(|| panic!("{}", presenter.reason));
             let kinds: Vec<u32> = next.nodes.iter().map(|(_, node)| node.style.kind).collect();
-            assert_eq!(kinds, [0, 1, 4, 15, 15, 4, 4, 15]);
+            assert_eq!(kinds, [0, 0, 0, 1, 4, 15, 15, 4, 4, 15]);
             for ((id, _), place) in next.nodes.iter().zip(&next.places) {
                 let before = presenter.previous.nodes.iter().position(|old| old.0 == *id);
                 assert_eq!((place.1, before.is_some()), (before, frame > 0));

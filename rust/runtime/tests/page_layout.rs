@@ -5,8 +5,8 @@ use loom_runtime::layout::box_model::Size;
 use loom_runtime::layout::engine::TextAnswer;
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::layout::tree::Kind;
-use loom_runtime::model::{Trust, Value};
-use loom_runtime::session::{Event, Session};
+use loom_runtime::model::{SlotId, Trust, Value};
+use loom_runtime::session::{Event, Input, Session};
 use loom_runtime::values::Values;
 
 const PAGE: &[u8] = include_bytes!("../../../Tests/Fixtures/format/format.v6.loomb");
@@ -445,5 +445,37 @@ fn a_chat_opens_with_the_rows_in_sight_and_builds_the_rest_in_the_next_frame() {
             let (a, b) = (scroll_of(&page, &later), scroll_of(&whole, &now));
             assert_eq!(page.layout.offset(a), whole.layout.offset(b));
         }
+    }
+}
+
+#[test]
+fn settling_lazy_rows_invalidates_without_layout_boundaries_like_swift() {
+    let raw = bytes("4c4f4f4d04000400056974656d733d3031323334353637383930313233343536373839303132333435363738393031323334353637383930313233343536373839303132333435363738392006626f74746f6d000101062803000302030403060308030a030c030e03100312031403160318031a031c031e03200322032403260328032a032c032e03300332033403360338033a033c033e03400342034403460348034a034c034e00030101000102000300050202000a0200061100020a00038c030b000370000300010001020010000227010028010101010d00010100030001020c000255000503100003020103000003010003000a0003000b0003f80a0200040500000700");
+    let document = decode(&raw, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    page.show(&mut session, &mut Cells::default(), Size { width: 400.0, height: 700.0 }).unwrap();
+    let scroll = scroll_of(&page, &session);
+    assert_eq!(page.layout.content(scroll), Size { width: 400.0, height: 10064.0 });
+    assert_eq!(page.layout.offset(scroll).y, 9420.0);
+}
+
+#[test]
+fn pose_update_keeps_prior_zero_sign_like_swift() {
+    for hex in [
+        "4c4f4f4d0400030004666c69700178000201010203000002060100080400030207050003000a010a0100080700040000000000e05840010106020501070a00040000000000e058400101060200020300030001002c01012d000300000200020a0003c8010b0003c80101000100000700",
+        "4c4f4f4d0400030004666c69700178000201010203000003060100080400030207050003000a010a0100080700040000000000e05840010106020501070a00040000000000e058400101060201010000050300030001002c01012d000300001100020a0003020b0003020013000001010f000126010201020200020a0003c8010b0003c8010200030400000700",
+    ] {
+        let raw = bytes(hex);
+        let document = decode(&raw, DecodeProfile::Bundled).unwrap();
+        let mut session = Session::open(document, Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let viewport = Size { width: 200.0, height: 200.0 };
+        page.show(&mut session, &mut Cells::default(), viewport).unwrap();
+        let text = page.element(1).unwrap();
+        assert_eq!(page.pose(text).offset[0].to_bits(), 0.0_f64.to_bits());
+        session.step(&[Event::Set(SlotId(0), Input::Bool(true))]).unwrap();
+        page.show(&mut session, &mut Cells::default(), viewport).unwrap();
+        assert_eq!(page.pose(text).offset[0].to_bits(), 0.0_f64.to_bits());
     }
 }
