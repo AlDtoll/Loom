@@ -1262,3 +1262,40 @@ Scene3D(gravity: [0,-10,0]) {
         }
     }
 }
+
+#[test]
+fn nested_pager_returns_to_the_selection_after_a_raw_scroll() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_runtime::layout::tree::Kind;
+    for (container, expected) in [("Pager(selection: $page)", 0.), ("ScrollView(.horizontal)", 240.)] {
+        let source = format!(r#"
+state page = 0
+VStack {{
+    {container} {{
+        Text("A").frame(width: 320, height: 80)
+        Text("B").frame(width: 320, height: 80)
+    }}.frame(width: 320, height: 80)
+}}
+"#);
+        let bytes = loom_compiler::compile(
+            &source,
+            &Options {
+                trust: loom_compiler::Trust::App,
+                prelude: None,
+                libraries: &Libraries::standard(),
+                resolver: None,
+                source_id: None,
+                lints: false,
+                pixels: false,
+            },
+        ).unwrap().document.encoded().unwrap();
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let mut page = PageLayout::default();
+        let size = Size { width: 320., height: 160. };
+        page.show(&mut session, &mut Lines, size).unwrap();
+        let element = page.layout.tree.nodes.iter().position(|n| n.kind == Kind::HScroll).unwrap() as u32;
+        assert!(page.scroll_by(element, 240.));
+        page.show(&mut session, &mut Lines, size).unwrap();
+        assert_eq!(page.layout.offset(element).x, expected, "{container}");
+    }
+}

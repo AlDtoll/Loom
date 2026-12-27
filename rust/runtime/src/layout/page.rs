@@ -1381,6 +1381,10 @@ impl PageLayout {
             let furthest = (tree.content(e).width - width).max(0.0);
             let x = (offset.x + distance).max(0.0).min(furthest);
             tree.own_scroll(e).offset.x = x;
+            if x != offset.x && tree.is_pager(e) {
+                tree.invalidate(e);
+                self.laid = None;
+            }
             return x != offset.x;
         }
         let furthest = tree.max_offset(e);
