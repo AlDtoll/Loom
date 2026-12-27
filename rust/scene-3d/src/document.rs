@@ -73,6 +73,12 @@ impl<'a> Record<'a> {
         self.get(name)
             .map_or(fallback, |v| self.vector_value(v, fallback))
     }
+    fn camera_vector(self, value: Value) -> Option<V> {
+        let Value::List(range) = value else { return None };
+        let [x, y, z] = self.values.list(range).ok()? else { return None };
+        let point = [x, y, z].map(|&v| self.number(Some(v), f32::NAN));
+        point.iter().all(|v| v.is_finite()).then_some(point)
+    }
     fn vector_value(self, value: Value, fallback: V) -> V {
         if let Some(n) = self.values.double(value).filter(|v| v.is_finite()) {
             return [scalar(n, 0.); 3];
@@ -249,6 +255,7 @@ struct CachedVoxel {
 
 pub struct DocumentScene {
     grid_sources: navigation::GridSources,
+    layers: rigid::Layers,
     voxel_cache: std::collections::VecDeque<CachedVoxel>,
     mesh_slots: HashMap<u64, u32>,
     free_meshes: Vec<u32>,
@@ -317,6 +324,7 @@ impl DocumentScene {
     pub fn new(trust: Trust) -> Self {
         Self {
             grid_sources: Default::default(),
+            layers: Default::default(),
             voxel_cache: Default::default(),
             mesh_slots: Default::default(),
             free_meshes: Vec::new(),
@@ -515,7 +523,8 @@ impl DocumentScene {
         if !custom && !matches!(r.text("kind"), Some("voxels" | "terrain")) {
             self.release_mesh(element.key);
         }
-        self.driver.deformables.track(element.key, r, props, item.node.size);
+        let filters = self.layers.filters(r);
+        self.driver.deformables.track(element.key, r, props, item.node.size, filters);
         let links = r.constraints(self.trust);
         let specs = &mut self.driver.scene.bodies().constraints.specs;
         if links.is_empty() {
@@ -529,7 +538,7 @@ impl DocumentScene {
         } else {
             wheels.remove(&element.key);
         }
-        if let Some(spec) = r.rigid(item.node, self.trust) {
+        if let Some(spec) = r.rigid(item.node, self.trust, filters) {
             self.driver.scene.bodies().specs.insert(element.key, spec);
         } else {
             self.driver.scene.bodies().specs.remove(&element.key);
@@ -721,17 +730,25 @@ impl DocumentScene {
             d.camera.follow = None;
         }
         let rig = &mut d.camera.rig;
-        rig.dead_zone = camera.vector("deadZone", [0.; 3]).map(f32::abs);
-        rig.look_ahead = if camera.list("lookAhead").is_some() {
-            camera.vector("lookAhead", [0.; 3])
-        } else {
-            [camera.float("lookAhead", 0.).clamp(0., 10.); 3]
-        };
+        let vector = |name| camera.get(name).and_then(|v| camera.camera_vector(v));
+        let dead_zone = vector("deadZone");
+        let look_ahead = vector("lookAhead").or_else(|| {
+            let n = camera.values.double(camera.get("lookAhead")?)?;
+            n.is_finite().then(|| [n.clamp(0., 10.) as f32; 3])
+        });
+        let bounds = camera.list("bounds").and_then(|pair| {
+            let [a, b] = pair else { return None };
+            let a = camera.camera_vector(*a)?;
+            let b = camera.camera_vector(*b)?;
+            Some(([0, 1, 2].map(|i| a[i].min(b[i])), [0, 1, 2].map(|i| a[i].max(b[i]))))
+        });
+        (rig.bounds_min, rig.bounds_max) = bounds.unzip();
+        rig.dead_zone = dead_zone.unwrap_or_default().map(f32::abs);
+        rig.look_ahead = look_ahead.unwrap_or_default();
         rig.look_ahead_smoothing = camera.float("lookAheadSmoothing", 0.3).clamp(0., 5.);
         rig.shake_amplitude = [camera.float("shake", 0.25).clamp(0., 100.); 3];
         rig.shake_decay = camera.float("shakeDecay", 1.6).clamp(0.01, 20.);
-        d.camera.rigged =
-            follow && (camera.get("deadZone").is_some() || camera.get("lookAhead").is_some());
+        d.camera.rigged = follow && (dead_zone.is_some() || look_ahead.is_some() || bounds.is_some());
         d.ascii = r.ascii_style();
         let cfg = &mut d.config;
         cfg.ascii = d.ascii.is_some();
@@ -753,6 +770,10 @@ impl DocumentScene {
             .get("idleFps")
             .and_then(|v| r.values.double(v))
             .unwrap_or(0.);
+        d.scene.fixed_timing(
+            r.get("timeScale").and_then(|v| r.values.double(v)).unwrap_or(1.),
+            r.get("tickHz").and_then(|v| r.values.double(v)).unwrap_or(60.),
+        );
         cfg.tick_fps = r
             .get("tickFps")
             .and_then(|v| r.values.double(v))
@@ -876,6 +897,7 @@ impl DocumentScene {
         if self.stamp.is_none_or(|s| s.0 != session_id) {
             self.programs.begin(values, session.document().meta);
             self.glyphs.clear();
+            self.layers = Default::default();
         }
         let dirty = session.changed().filter(|_| {
             self.stamp.is_some_and(|(s, k, r)| {
@@ -883,6 +905,7 @@ impl DocumentScene {
             })
         });
         let record = Record::new(values, fields);
+        self.layers.configure(record);
         self.driver.scene.bodies().gravity = self.driver.deformables.configure(record);
         let camera = Record::new(values, record.get("camera").unwrap_or(Value::Null));
         let follow = camera.text("case") == Some("follow");

@@ -230,13 +230,51 @@ def page(row, swift, rust, timeout, corpus, store=None):
         env["LOOM_PROOF_BENCH_PICTURES"] = "1"
     env.pop("LOOM_PROOF_WHITE_HOST", None)
     source = directory / "steps.gz"
+    projection_hosts = directory / "hosts"
+    try:
+        desktop_ink = projection_hosts.is_file() and b"text.ink\x05\x04\0\0\0pure" in projection_hosts.read_bytes()
+    except OSError as exc:
+        return dict(result, error=str(exc))
+
+    def drawing_replies(scale, environment, hosts, mode):
+        command = [swift, mode, bundle, str(scale), hosts] if mode == "pixels" else [swift, mode, bundle, hosts]
+
+        def record(output):
+            hosts.touch()
+            with capture(command, timeout, environment) as stream:
+                while stream.read(256 * 1024):
+                    pass
+            if not hosts.stat().st_size:
+                raise ValueError("empty drawing host recording")
+            if output:
+                with hosts.open("rb") as source:
+                    shutil.copyfileobj(source, output)
+
+        if store:
+            key = cache_path(store, [swift, "pixels", bundle, str(scale)], environment)
+            cached = key.with_suffix(f".{mode}.gz")
+            populate(cached, record)
+            if not hosts.exists():
+                with gzip.open(cached, "rb") as source, hosts.open("wb") as output:
+                    shutil.copyfileobj(source, output)
+        else:
+            record(None)
 
     def replay(scale, sizes, environment):
         if catalog := environment.get("LOOM_PROOF_PICTURE_CATALOG"):
             folder = catalog_for(Path(catalog), bundle, scale)
             environment = dict(environment, LOOM_PROOF_PICTURE_CATALOG=str(folder))
         start = len(sizes)
-        original = compare_hosts(scale, sizes, environment, directory / "hosts", source)
+        if desktop_ink:
+            try:
+                with tempfile.TemporaryDirectory() as folder:
+                    hosts = Path(folder) / "hosts"
+                    drawing_replies(scale, environment, hosts, "drawing-hosts")
+                    original = compare_hosts(scale, sizes, environment, hosts, source)
+            except (OSError, EOFError, ValueError) as exc:
+                return dict(status="unavailable", error=f"drawing-hosts: {exc}")
+        else:
+            original = compare_hosts(scale, sizes, environment, projection_hosts, source)
         if original["status"] != "unavailable":
             return original
         stale_move = "unsupported event move with coordinates" in original["error"]
@@ -248,19 +286,15 @@ def page(row, swift, rust, timeout, corpus, store=None):
         try:
             with tempfile.TemporaryDirectory() as folder:
                 hosts = Path(folder) / "hosts"
-                hosts.touch()
                 events = source
-                command = [swift, mode, bundle, str(scale), hosts] if drawing else [swift, mode, bundle, hosts]
-                with capture(command, timeout, environment) as stream:
-                    if stale_move:
-                        events = Path(folder) / "steps.gz"
+                if stale_move:
+                    hosts.touch()
+                    events = Path(folder) / "steps.gz"
+                    with capture([swift, mode, bundle, hosts], timeout, environment) as stream:
                         with gzip.open(events, "wb", compresslevel=1) as output:
                             shutil.copyfileobj(stream, output)
-                    else:
-                        while stream.read(256 * 1024):
-                            pass
-                if not stale_move and not hosts.stat().st_size:
-                    raise ValueError("empty drawing host recording")
+                else:
+                    drawing_replies(scale, environment, hosts, mode)
                 result = compare_hosts(scale, sizes, environment, hosts, events)
                 return dict(result, projectionError=original["error"])
         except (OSError, EOFError, ValueError) as exc:

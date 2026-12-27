@@ -38,6 +38,25 @@ fn dimensions(world: Matrix, size: V, trust: Trust) -> V {
 }
 
 impl Deformables {
+    pub(super) fn raycast(
+        &self,
+        start: V3,
+        end: V3,
+        mask: u32,
+        limit: f32,
+    ) -> Option<(Id, f32, V3)> {
+        self.bodies
+            .values()
+            .filter_map(|item| {
+                if item.body.category & mask == 0 {
+                    return None;
+                }
+                let (fraction, normal) = item.body.raycast(start, end)?;
+                (fraction < limit).then_some((item.id, fraction, normal))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.index.cmp(&b.0.index)))
+    }
+
     pub(super) fn wake(&mut self) {
         for live in self.bodies.values_mut() {
             live.body.wake();
@@ -71,10 +90,17 @@ impl Deformables {
         self.gravity
     }
 
-    pub(super) fn track(&mut self, key: u64, r: Record<'_>, props: &[EvaluatedProperty], size: V) {
+    pub(super) fn track(
+        &mut self,
+        key: u64,
+        r: Record<'_>,
+        props: &[EvaluatedProperty],
+        size: V,
+        filters: (u32, u32),
+    ) {
         let body = Record::new(r.values, r.get("body").unwrap_or(Value::Null));
         let kind = body.text("type").unwrap_or("");
-        let (category, mask) = body.collision_bits();
+        let (category, mask) = filters;
         let mesh = r.text("kind") == Some("mesh");
         let Some(kind) = ParticleKind::from_raw(kind)
             .filter(|k| mesh && !matches!(k, ParticleKind::Fluid | ParticleKind::Particles))

@@ -659,3 +659,59 @@ fn cutouts_are_isolated_with_their_siblings() {
             Step::Group { effect: Effect::Mix(mode), .. } if mode == expected)));
     }
 }
+
+#[test]
+fn step_chart_preserves_the_plot_origin_and_local_series_paths() {
+    use loom_runtime::model::Frame;
+    let bytes = hex_bytes(include_str!("fixtures/chart-series.txt"));
+    let page = Page::open(&bytes);
+    let mut source =
+        page.scene.commands.iter().find_map(|c| c.chart(&page.session, &page.layout).unwrap()).unwrap();
+    let bounds = Frame { x: 12., y: 10., width: 300., height: 200. };
+    assert!(source.step_chart(bounds, 2., false).unwrap().is_none());
+    source.kind = loom_charts::ChartKind::Step;
+    let chart = source.step_chart(bounds, 2., false).unwrap().unwrap();
+    assert_eq!(chart.plot, Frame { x: 28., y: 50., width: 268., height: 125. });
+    assert!(!chart.strokes.is_empty());
+    assert!(!chart.vertical.is_empty());
+    assert!(chart.title.is_empty());
+    for (index, stroke) in chart.strokes {
+        assert_eq!(index, 0);
+        assert!(stroke.len() > 1);
+        assert!(stroke.windows(2).all(|p| p[0].x == p[1].x || p[0].y == p[1].y));
+    }
+}
+
+#[test]
+fn step_preview_uses_the_full_axis_and_preserves_the_selection() {
+    use loom_runtime::model::Frame;
+    let bytes = hex_bytes(include_str!("fixtures/chart-series.txt"));
+    let page = Page::open(&bytes);
+    let mut source =
+        page.scene.commands.iter().find_map(|c| c.chart(&page.session, &page.layout).unwrap()).unwrap();
+    let area = Frame { x: 28., y: 11., width: 268., height: 46. };
+    assert!(source.step_preview(area, 2., false).unwrap().is_none());
+    source.kind = loom_charts::ChartKind::Step;
+    let preview = source.step_preview(area, 2., false).unwrap().unwrap();
+    let data = source.data(1024).unwrap();
+    let selection = source.selection(&data).unwrap();
+    assert_eq!((preview.lower, preview.upper), (selection.range.lower, selection.range.upper));
+    assert!(!preview.strokes.is_empty());
+    let path = &preview.strokes[0].1;
+    assert_eq!(path.first().unwrap().x, 0.);
+    assert_eq!(path.last().unwrap().x, area.width);
+}
+
+#[test]
+fn zoomed_step_chart_resolves_its_header_from_the_layered_options() {
+    use loom_runtime::model::Frame;
+    let bytes = hex_bytes(include_str!("fixtures/chart-zoom.txt"));
+    let page = Page::open(&bytes);
+    let source =
+        page.scene.commands.iter().find_map(|c| c.chart(&page.session, &page.layout).unwrap()).unwrap();
+    let bounds = Frame { x: 0., y: 0., width: 412., height: 250. };
+    let chart = source.step_chart(bounds, 2., false).unwrap().unwrap();
+    assert_eq!(chart.zoom, Some(("‹ Go back".into(), true)));
+    assert!(!chart.title.is_empty());
+    assert!(chart.dual_axis);
+}

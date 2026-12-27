@@ -99,6 +99,10 @@ impl Matches {
         self.shown.get(&e).copied()
     }
 
+    pub(super) fn has_transforms(&self) -> bool {
+        !self.sampled.is_empty()
+    }
+
     pub fn transform(&self, e: u32) -> Option<Affine> {
         self.sampled.get(&e).copied()
     }

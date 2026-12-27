@@ -5,6 +5,8 @@ mod desktop_measure;
 pub use desktop_measure::DesktopMeasurer;
 #[path = "desktop_quotes.rs"]
 mod desktop_quotes;
+#[path = "desktop_counter.rs"]
+mod desktop_counter;
 #[path = "desktop_morph.rs"]
 mod desktop_morph;
 #[path = "desktop_rows.rs"]
@@ -39,6 +41,7 @@ pub struct NativePage {
     resources: PageResources,
     blocks: Vec<resources::ShapedText>,
     labels: desktop_morph::Labels,
+    counters: desktop_counter::Counters,
     pictures: resources::NamedPictures,
     slots: Vec<(u32, super::Picture)>,
     exits: loom_render::hosted_exit::Exits,
@@ -293,6 +296,7 @@ impl NativePage {
                 .map_err(|e| ("picture placement".into(), e))?;
             self.blocks.clear();
             self.labels.begin(snapshot.session_id);
+            self.counters.begin(snapshot.session_id);
             desktop_steps::prepare(&mut self.resources.steps, &mut self.blocks, &mut self.paragraphs, snapshot).map_err(|e| ("step labels".into(), e))?;
             let mut palette = snapshot.layout.theme.clone();
             let mut resource = None;
@@ -343,6 +347,17 @@ impl NativePage {
                                 output,
                             )?;
                         }
+                        Ok(block) if field_lines.is_none() && desktop_counter::Counters::tracked(&request)? => {
+                            self.counters.prepare(
+                                &mut self.paragraphs,
+                                &request,
+                                layer.frame,
+                                snapshot.layout.layout.tree.nodes.get(layer.element as usize).ok_or(Error::Index)?.frame,
+                                snapshot.layout.counter_time(),
+                                block,
+                                output,
+                            )?;
+                        }
                         Ok(block) => self.blocks.push(block),
                         Err(Error::Resource) if !strict => {
                             if self.reported.insert("text rows".into()) {
@@ -355,6 +370,7 @@ impl NativePage {
                 })
                 .map_err(|e| (resource.unwrap_or_else(|| "text rows".into()), e))?;
             self.labels.finish();
+            self.counters.finish();
         }
         let mut panel_resource = None;
         self.scenes

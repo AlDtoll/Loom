@@ -197,7 +197,8 @@ pub(super) fn draw(
     swap: &Swap,
     origin: [f64; 2],
     turn: impl Fn([f64; 2]) -> [f64; 2],
-    mut body: impl FnMut(&mut Batch<'_>, [f64; 2], f64) -> Result<(), Error>,
+    card: Option<super::BoxShape>,
+    mut body: impl FnMut(&mut Batch<'_>, [f64; 2], f64, f64) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let old = swap
         .motion
@@ -213,7 +214,7 @@ pub(super) fn draw(
         })
     };
     let (Some(motion), Some(old)) = (swap.motion, old) else {
-        body(batch, [0.; 2], 1.)?;
+        body(batch, [0.; 2], 1., 1.)?;
         let items = start.min(count())..count();
         if !stage(|s| s.is_layered()) {
             keep(Side::Items(items), None, batch);
@@ -223,7 +224,7 @@ pub(super) fn draw(
         return Ok(());
     };
     let inner = batch.swapped.len();
-    body(batch, [0.; 2], 1.)?;
+    body(batch, [0.; 2], 1., 1.)?;
     let Some(now) = copied(start.min(count())..count()) else {
         return Ok(());
     };
@@ -233,11 +234,45 @@ pub(super) fn draw(
         if progress <= 0. {
             return old.replay(batch, origin, [0.; 2], 1.);
         }
+        if let Some(card) = card {
+            let frame = card.frame;
+            let shift = [-frame.x, -frame.y];
+            let snapshot = if progress < 0.5 {
+                let picture = super::resources::DecodedPicture::create();
+                let id = picture.handle()?;
+                soft::loom_snapshot_begin();
+                let captured = old.replay(batch, origin, shift, 1.);
+                let done =
+                    soft::loom_snapshot_children(id, frame.width as f32, frame.height as f32);
+                captured?;
+                if !done {
+                    return Err(Error::Effect);
+                }
+                Some(picture)
+            } else {
+                None
+            };
+            return flip(batch, card, progress, |batch, size| {
+                if let Some(image) = &snapshot {
+                    super::media::loom_snapshot_paint(
+                        image.handle()?,
+                        0.,
+                        0.,
+                        (size * frame.width) as f32,
+                        (size * frame.height) as f32,
+                        1.,
+                    );
+                    Ok(())
+                } else {
+                    body(batch, shift, 1., size)
+                }
+            });
+        }
         let poses = motion.movement.poses(progress, swap.size);
         if motion.movement == SwapMove::Fade && layer::loom_fade_begin() {
             old.replay(batch, origin, [0.; 2], 1.)?;
             if layer::loom_fade_begin() {
-                body(batch, [0.; 2], 1.)?;
+                body(batch, [0.; 2], 1., 1.)?;
                 if layer::loom_cross_end(progress as f32) {
                     return Ok(());
                 }
@@ -250,7 +285,7 @@ pub(super) fn draw(
         for side in if new_first { [1, 0] } else { [0, 1] } {
             faded(batch, poses[side], |batch, offset, alpha| {
                 if side == 1 {
-                    body(batch, offset, alpha)
+                    body(batch, offset, alpha, 1.)
                 } else {
                     old.replay(batch, origin, turn(offset), alpha)
                 }
@@ -260,9 +295,73 @@ pub(super) fn draw(
     })();
     if result.is_err() {
         rewind(start);
-        body(batch, [0.; 2], 1.)?;
+        body(batch, [0.; 2], 1., 1.)?;
     }
     batch.swapped.truncate(inner);
     keep(Side::Copied(now), result.is_ok().then_some(old), batch);
     Ok(())
+}
+
+fn flip(
+    batch: &mut Batch<'_>,
+    shape: super::BoxShape,
+    progress: f64,
+    face: impl FnOnce(&mut Batch<'_>, f64) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let bounds = shape.frame;
+    let x = bounds.x + bounds.width * 0.5;
+    let y = bounds.y + bounds.height * 0.5;
+    let wave = (progress * std::f64::consts::PI).sin();
+    let angle = (progress - if progress < 0.5 { 0. } else { 1. }) * std::f64::consts::PI;
+    let scale = 1. - wave * 0.1;
+    let width = angle.cos() * scale;
+    let p = angle.sin() / 650.;
+    let hw = bounds.width * 0.5;
+    let hh = bounds.height * 0.5;
+    let r = 1. - p * hw;
+    let near = (1. - p.abs() * hw).max(1e-6);
+    let stretch = (width.hypot(hh * scale * p) / near).max(scale) / near;
+    let device = stage(|s| f64::from(s.scale));
+    let max_size = (8e6 / (bounds.width * bounds.height))
+        .sqrt()
+        .min(4000. / bounds.width.max(bounds.height))
+        / device;
+    let size = ((stretch * 4.).ceil() / 4.).max(0.25).min(max_size);
+    if !size.is_finite() || size <= 0. || !soft::loom_turn_begin() {
+        return Err(Error::Effect);
+    }
+    let mut local = shape;
+    local.frame = super::Frame {
+        x: 0.,
+        y: 0.,
+        width: size * bounds.width,
+        height: size * bounds.height,
+    };
+    local.radii = shape.radii.map(|v| v * size as f32);
+    let drawn = face(batch, size).and_then(|()| {
+        let color = 0x003a8000 | (wave * 0.55 * 255.).round() as u32;
+        stage(|s| {
+            batch.quad(
+                s,
+                super::Quad {
+                    shape: local,
+                    color,
+                    ..Default::default()
+                },
+                1.,
+            )
+        })
+    });
+    soft::loom_turn_depth((p / size) as f32, 0., r as f32);
+    let done = soft::loom_turn_end(
+        ((width + x * p) / size) as f32,
+        (y * p / size) as f32,
+        0.,
+        (scale / size) as f32,
+        (x * r - hw * width) as f32,
+        (y * r - hh * scale) as f32,
+        if drawn.is_ok() { 1. } else { f32::NAN },
+    );
+    drawn?;
+    done.then_some(()).ok_or(Error::Effect)
 }

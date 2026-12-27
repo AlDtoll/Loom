@@ -1393,3 +1393,126 @@ fn ascii_cells_use_the_desktop_masks_and_the_physical_pixel_grid() {
         assert!(MASKS.load(Ordering::Relaxed) > before);
     }
 }
+
+#[test]
+fn expired_timer_keeps_its_final_disc_in_the_display() {
+    use loom_runtime::display::{Scene, Step};
+    let bytes = drawing_document(r##"
+FireTimer(deadline: 1, timeout: 1, colors: ["#00FF00", "#FF0000"], disc: 36).frame(width: 50, height: 50)
+"##);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 50., height: 50. };
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut scene = Scene::default();
+    page.scene(size, Grid::default(), &mut scene);
+    let discs = scene.commands.iter().filter_map(|command| match command.step {
+        Step::Fill { shell, color } => Some((shell.frame, shell.radii, color)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert_eq!(discs, [(Frame { x: 7., y: 7., width: 36., height: 36. }, [18.; 4], [1., 0., 0., 1.])]);
+}
+
+#[test]
+fn game_camera_zooms_children_but_keeps_the_clipped_background_fixed() {
+    use loom_runtime::display::{Effect, Scene, Step};
+    let bytes = drawing_document(r##"
+Physics(bounds: false, world: [1008, 192], camera: .follow("hero", zoom: 1.25)) {
+    Rect().background("#FF0000").frame(width: 16, height: 16).offset(x: 80, y: 90).id("hero")
+}.frame(width: 368, height: 240).background("#00FF00").clip()
+"##);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    let size = Size { width: 368., height: 240. };
+    page.show(&mut session, &mut Lines, size).unwrap();
+    let mut scene = Scene::default();
+    page.scene(size, Grid::default(), &mut scene);
+    let commands = &scene.commands;
+    let (start, end, zoom) = commands.iter().enumerate().find_map(|(i, cmd)| match cmd.step {
+        Step::Group { effect: Effect::Transform(t), end } if t.a == 1.25 => Some((i, end as usize, t)),
+        _ => None,
+    }).unwrap();
+    assert_eq!(zoom.d, 1.25);
+    assert!(commands[..start].iter().any(|cmd| matches!(cmd.step, Step::Fill { color: [0., 1., 0., 1.], .. })));
+    assert!(commands[start..end].iter().any(|cmd| matches!(cmd.step, Step::Fill { color: [1., 0., 0., 1.], .. })));
+}
+
+#[test]
+fn a_depth_that_comes_and_goes_changes_the_stacking_order_both_times() {
+    use loom_runtime::{display::Scene, layout::tree::Kind, session::Event, session::Input as Value, model::SlotId};
+    let bytes = drawing_document(r#"
+state depth = 0
+ZStack {
+    for i in [1] key i {
+        if i > 0 {
+            Rect().background(.white).frame(width: 30, height: 20).zIndex(depth)
+        }
+    }
+    Rect().background(.white).frame(width: 20, height: 20)
+}
+"#);
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let size = Size { width: 100., height: 100. };
+    let mut page = PageLayout::default();
+    let mut display = Display::default();
+    let mut scene = Scene::default();
+    for (depth, widths) in [(0, [30., 20.]), (1, [20., 30.]), (0, [30., 20.]), (-1, [30., 20.]), (2, [20., 30.])] {
+        session.step(&[Event::Set(SlotId(0), Value::Int(depth))]).unwrap();
+        page.show(&mut session, &mut Lines, size).unwrap();
+        page.display(size, Grid::default(), &mut display);
+        let drawn = display.layers.iter()
+            .filter(|layer| page.layout.n(layer.element).kind == Kind::Rect)
+            .map(|layer| layer.frame.width).collect::<Vec<_>>();
+        assert_eq!(drawn, widths, "depth {depth}");
+        page.scene(size, Grid::default(), &mut scene);
+    }
+}
+
+#[test]
+fn fixed_ticks_apply_forces_before_each_substep_and_the_camera_tick() {
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+
+    let bytes = drawing_document(r#"
+import g3d
+state ticks = 0
+state before = 0
+state after = 0
+state stamp = 0
+on fixedTick(dt) {
+    ticks += 1
+    before = g3d.body("ball").velocity[0]
+    stamp = g3d.fixedTime()
+    g3d.force("ball", [60, 0, 0])
+}
+on tick(dt) { after = g3d.body("ball").velocity[0] }
+Scene3D(gravity: [0, 0, 0], tickHz: 60) {
+    Mesh(.sphere).body3d(.custom, mass: 1, linearDamping: 0).id("ball")
+}.frame(width: 64, height: 64)
+"#);
+    let surface = Surface {
+        viewport: Size { width: 64., height: 64. },
+        ..Surface::default()
+    };
+    let bindings = [loom_runtime::host::NamedBinding {
+        name: "g3d.force",
+        kind: loom_runtime::host::Kind::Action,
+        access: Trust::App,
+        min_arguments: 2,
+        max_arguments: 3,
+        replies: &[],
+    }];
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &bindings, surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes.prepare_frame(&page.snapshot().unwrap(), 1., true).unwrap();
+    for (now, ticks, stamp) in [(1. / 30., 2., 0.0333), (1. / 20., 3., 0.05)] {
+        let frame = page.step(&[], &[], Surface { now, ..surface }, &mut Lines).unwrap();
+        let state = frame.session.state();
+        let values = frame.session.values();
+        assert_eq!(values.double(state[0]), Some(ticks));
+        assert_eq!(values.double(state[1]), Some(ticks - 1.));
+        assert_eq!(values.double(state[2]), Some(ticks));
+        assert_eq!(values.double(state[3]), Some(stamp));
+        scenes.prepare_frame(&frame, 1., true).unwrap();
+    }
+}

@@ -28,11 +28,38 @@ impl SceneHost for World {
         }
     }
 
-    fn advance(&self, now: f64) -> Result<Option<f64>> {
+    fn advance(
+        &self,
+        now: f64,
+        fixed_tick: Option<&mut dyn FnMut(f64) -> Result<()>>,
+    ) -> Result<Option<f64>> {
         let mut world = self.0.lock().map_err(|_| Error::PageFault)?;
         let dt = world.clock.tick(now);
         if dt <= 0. || world.document.driver.paused {
             return Ok(None);
+        }
+        if let Some(tick) = fixed_tick {
+            let steps = world.document.driver.scene.fixed_steps(dt.min(0.1));
+            for step in steps {
+                if let Some((time, interval)) = step
+                    && !world.document.driver.budget.frozen
+                {
+                    world.document.driver.scene.set_tick_time(Some(time));
+                    drop(world);
+                    let start = std::time::Instant::now();
+                    let result = tick(interval);
+                    let elapsed = start.elapsed();
+                    world = self.0.lock().map_err(|_| Error::PageFault)?;
+                    world.document.driver.scene.set_tick_time(None);
+                    result?;
+                    world
+                        .document
+                        .driver
+                        .budget
+                        .record(elapsed.as_secs_f64() * 1000.);
+                }
+                world.document.driver.scene.step_physics();
+            }
         }
         let size = world.size;
         let frame = world
@@ -54,6 +81,10 @@ impl LibraryHost for World {
                 | "g3d.position"
                 | "g3d.body"
                 | "g3d.vehicle"
+                | "g3d.raycast"
+                | "g3d.shapeCast"
+                | "g3d.fixedTime"
+                | "g3d.contacts"
                 | "g3d.velocity"
                 | "g3d.hit"
                 | "g3d.pick"
@@ -103,6 +134,47 @@ impl LibraryHost for World {
             Some(GameAnswer::Names(names)) => call.answer(Input::List(
                 &names.iter().map(|v| Input::Text(v)).collect::<Vec<_>>(),
             )),
+            Some(GameAnswer::Contacts(contacts)) => {
+                let n = |v: f32| Input::Double(f64::from(v));
+                let vectors: Vec<_> = contacts
+                    .iter()
+                    .map(|(_, normal, point, _)| (normal.map(n), point.map(n)))
+                    .collect();
+                let rows: Vec<_> = contacts
+                    .iter()
+                    .zip(&vectors)
+                    .map(|((id, _, _, impulse), (normal, point))| {
+                        [
+                            ("id", Input::Text(id)),
+                            ("normal", Input::List(normal)),
+                            ("point", Input::List(point)),
+                            ("impulse", n(*impulse)),
+                        ]
+                    })
+                    .collect();
+                let records: Vec<_> = rows.iter().map(|r| Input::Record(r)).collect();
+                call.answer(Input::List(&records))
+            }
+            Some(GameAnswer::Ray {
+                id,
+                point: [x, y, z],
+                normal: [nx, ny, nz],
+                fraction,
+            }) => {
+                let entries = [
+                    ("id", Input::Text(&id)),
+                    ("x", Input::Double(x)),
+                    ("y", Input::Double(y)),
+                    ("z", Input::Double(z)),
+                    ("nx", Input::Double(nx)),
+                    ("ny", Input::Double(ny)),
+                    ("nz", Input::Double(nz)),
+                    ("fraction", Input::Double(fraction.unwrap_or_default())),
+                ];
+                call.answer(Input::Record(
+                    &entries[..7 + usize::from(fraction.is_some())],
+                ))
+            }
             Some(GameAnswer::Pick {
                 id,
                 point: [x, y, z],

@@ -353,23 +353,29 @@ pub(super) fn spans<'a>(
         }
         Value::List(range) => {
             let mut offset = 0usize;
-            for &part in values.list(range).map_err(|_| Error::Index)? {
-                let id = match part {
-                    Value::String(id) => id,
-                    Value::Record(id) => {
-                        let (keys, fields) = values.record(id).map_err(|_| Error::Index)?;
-                        let Some(Value::String(id)) =
-                            keys.iter().zip(fields).find_map(|(&k, v)| {
-                                (values.string(k).ok() == Some("text")).then_some(*v)
-                            })
-                        else {
-                            return Err(Error::Resource);
-                        };
-                        id
+            let items = values.list(range).map_err(|_| Error::Index)?;
+            for &part in items.iter().take(512) {
+                let (text, attrs) = if let Value::Record(id) = part {
+                    let (keys, fields) = values.record(id).map_err(|_| Error::Index)?;
+                    let mut text = Value::Null;
+                    for (&key, &value) in keys.iter().zip(fields) {
+                        if values.string(key).map_err(|_| Error::Index)? == "text" {
+                            text = value;
+                        }
                     }
-                    _ => return Err(Error::Resource),
+                    (text, part)
+                } else {
+                    (part, Value::Null)
                 };
-                let piece = values.string(id).map_err(|_| Error::Index)?;
+                let formatted;
+                let piece = match text {
+                    Value::Null => continue,
+                    Value::String(id) => values.string(id).map_err(|_| Error::Index)?,
+                    _ => {
+                        formatted = values.text(text).map_err(|_| Error::Index)?;
+                        formatted.as_str()
+                    }
+                };
                 if !request
                     .text
                     .get(offset..)
@@ -382,7 +388,7 @@ pub(super) fn spans<'a>(
                         start: offset as u32,
                         count: piece.len() as u32,
                     },
-                    part,
+                    attrs,
                 )?;
                 offset += piece.len();
             }

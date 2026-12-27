@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+use super::apple_math::inverse;
 use loom_raster_3d::ShadowProjection;
 
 pub fn look_at(eye: V, target: V, up: V) -> Matrix {

@@ -5,7 +5,7 @@ use crate::{
     layout::{page::PageLayout, tree::bit},
     model::TableRange,
 };
-use loom_motion::Curve;
+use loom_motion::{Curve, digit, is_format};
 use std::sync::Arc;
 
 const LIMIT: usize = 4096;
@@ -21,6 +21,7 @@ pub enum Edge {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwapMove {
     Fade,
+    Flip,
     Push(Edge),
     MoveIn(Edge),
 }
@@ -62,6 +63,8 @@ impl SwapMove {
         };
         match self {
             Self::Fade => [still(left), still(progress)],
+            Self::Flip if progress < 0.5 => [still(1.), still(0.)],
+            Self::Flip => [still(0.), still(1.)],
             Self::Push(edge) | Self::MoveIn(edge) => {
                 let way = edge.across(size);
                 let gone = (way * progress).round();
@@ -136,48 +139,6 @@ impl Transition {
     }
 }
 
-const DIGITS: &[u32] = &[
-    0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
-    0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
-    0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
-    0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650,
-    0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16a60, 0x16ac0,
-    0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
-    0x1fbf0,
-];
-
-fn digit(c: char) -> Option<u32> {
-    let code = u32::from(c);
-    let zero = DIGITS[..DIGITS.partition_point(|&zero| zero <= code)].last()?;
-    Some(code - zero).filter(|&value| value < 10)
-}
-
-fn is_format(c: char) -> bool {
-    matches!(
-        u32::from(c),
-        0xad | 0x600..=0x605
-            | 0x61c
-            | 0x6dd
-            | 0x70f
-            | 0x890..=0x891
-            | 0x8e2
-            | 0x180e
-            | 0x200b..=0x200f
-            | 0x202a..=0x202e
-            | 0x2060..=0x2064
-            | 0x2066..=0x206f
-            | 0xfeff
-            | 0xfff9..=0xfffb
-            | 0x110bd
-            | 0x110cd
-            | 0x13430..=0x1343f
-            | 0x1bca0..=0x1bca3
-            | 0x1d173..=0x1d17a
-            | 0xe0001
-            | 0xe0020..=0xe007f
-    )
-}
-
 fn number(text: &str) -> Option<f64> {
     let text = text.trim();
     let digits = || text.chars().filter_map(digit);
@@ -242,11 +203,17 @@ impl Track {
                     self.active = None;
                 }
                 let leaves = self.children.iter().any(|old| !children.contains(old));
+                let interrupts_flip = self.active.is_some_and(|(t, _)| t.movement == SwapMove::Flip);
                 if leaves {
                     self.active = None;
                 }
-                (leaves && !reduced && !style.is_empty() && !style.starts_with("flip"))
-                    .then(|| Transition::container(style, *animation, mirrored))
+                (leaves && !reduced && !style.is_empty()).then(|| {
+                    if style.as_ref() == "flip" || (style.as_ref() == "flipOrFade" && !interrupts_flip) {
+                        Transition::new(SwapMove::Flip, 0.4)
+                    } else {
+                        Transition::container(style, *animation, mirrored)
+                    }
+                })
             }
             _ => {
                 self.active = None;
@@ -451,5 +418,25 @@ mod tests {
         };
         shown.update(&style, children(&[3]), false, calm);
         assert!(shown.active.is_none());
+    }
+    #[test]
+    fn interrupted_optional_flip_fades_while_a_forced_flip_restarts() {
+        for (name, second) in [("flip", SwapMove::Flip), ("flipOrFade", SwapMove::Fade)] {
+            let style = Watched::Children {
+                style: name.into(),
+                animation: 0.,
+            };
+            let mut swap = Track {
+                children: vec![InstanceId(1)],
+                ..track(style.clone())
+            };
+            swap.update(&style, vec![InstanceId(2)], false, Stage::at(0.));
+            let (first, _) = swap.active.unwrap();
+            assert_eq!((first.movement, first.duration), (SwapMove::Flip, 0.4));
+            swap.update(&style, vec![InstanceId(3)], false, Stage::at(0.1));
+            assert_eq!(swap.active.unwrap().0.movement, second);
+            swap.update(&style, vec![InstanceId(3)], false, Stage::at(0.6));
+            assert!(swap.active.is_none());
+        }
     }
 }

@@ -66,6 +66,14 @@ fn types(l: &[Value<'_>]) -> Result<Vec<Type>> {
 impl Program {
     pub const VERSION: i64 = 1;
     pub fn from_value(v: &Value<'_>) -> Result<Self> {
+        Self::read_value(v, false, false)
+    }
+
+    pub fn from_typed_value(v: &Value<'_>, emitting: bool) -> Result<Self> {
+        Self::read_value(v, true, emitting)
+    }
+
+    fn read_value(v: &Value<'_>, typed: bool, emitting: bool) -> Result<Self> {
         let bad = "not a Loom shader program";
         let (Some(Self::VERSION), Some(Value::String(name)), Some(List(g)), Some(List(gv)), Some(List(fs))) =
             (v.field("v").and_then(Value::as_int), v.field("kind"), v.field("g"), v.field("gv"), v.field("f"))
@@ -73,7 +81,7 @@ impl Program {
             return Err(bad.into());
         };
         let kind = Kind::ALL.into_iter().find(|k| k.name() == *name).ok_or(bad)?;
-        let mut decoder = Decoder { nodes: 0 };
+        let mut decoder = Decoder { nodes: 0, typed };
         let globals = types(g)?;
         let mut global_values = Vec::new();
         for item in gv {
@@ -105,7 +113,7 @@ impl Program {
             })
         }
         let p = Self { kind, globals, global_values, functions };
-        p.validate()?;
+        p.check(emitting)?;
         Ok(p)
     }
 
@@ -200,6 +208,7 @@ fn block(body: &[Stmt]) -> Value<'static> {
 }
 
 struct Decoder {
+    typed: bool,
     nodes: usize,
 }
 impl Decoder {
@@ -269,6 +278,7 @@ impl Decoder {
         let l = v.list().filter(|_| depth <= limits::DEPTH * 4).ok_or(bad)?;
         let d = depth + 1;
         Ok(match l {
+            [Int(0), Double(x)] if self.typed && !x.is_finite() => Expr::Float(*x as f32),
             [Int(0), v] => Expr::Float(v.float()?),
             [Int(1), v] => Expr::Int(v.int32()?),
             [Int(2), v] => Expr::Uint(u32::try_from(v.int()?).map_err(|_| "bad shader integer")?),
@@ -338,4 +348,18 @@ fn double(s: &str) -> Option<f64> {
     let mantissa = (bits | sticky as u64) as f64;
     let x = if bits == 0 { 0. } else { mantissa * 2f64.powi(power.clamp(-512, 512) as i32) };
     Some(if s.starts_with('-') { -x } else { x })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integer_conversion_stops_at_both_endpoints() {
+        let limit: f64 = 9.2e18;
+        for sign in [-1., 1.] {
+            assert_eq!(Double(sign * limit).as_int(), None);
+            assert_eq!(Double(sign * limit.next_down()).as_int(), Some((sign * limit.next_down()) as i64));
+        }
+    }
 }

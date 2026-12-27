@@ -208,17 +208,18 @@ impl Display {
     }
 
     fn turn_over(&mut self, keeps: bool) {
-        std::mem::swap(&mut self.layers, &mut self.last.layers);
-        std::mem::swap(&mut self.ops, &mut self.last.ops);
-        std::mem::swap(&mut self.places, &mut self.last.places);
-        std::mem::swap(&mut self.seen, &mut self.last.seen);
+        if keeps {
+            std::mem::swap(&mut self.layers, &mut self.last.layers);
+            std::mem::swap(&mut self.ops, &mut self.last.ops);
+            std::mem::swap(&mut self.places, &mut self.last.places);
+            std::mem::swap(&mut self.seen, &mut self.last.seen);
+        } else {
+            self.last.seen.clear();
+        }
         self.layers.clear();
         self.ops.clear();
         self.places.clear();
         self.seen.clear();
-        if !keeps {
-            self.last.seen.clear();
-        }
         self.above.clear();
         self.order.clear();
         self.kept = 0;
@@ -472,7 +473,8 @@ impl PageLayout {
         if flights {
             into.shown = None;
         }
-        let flat = self.write_display(viewport, grid, into, true) | self.text_morphs.tick(stage) | self.image_fades.tick(stage);
+        let flat = self.write_display(viewport, grid, into, true) | self.text_morphs.tick(stage) | self.counters.tick(stage) | self.image_fades.tick(stage)
+            | self.step_scales.tick(&self.layout.tree, stage);
         self.matching.end();
         let transformed_container = self.poses.keys().any(|&e| {
             let node = self.layout.tree.n(e);
@@ -482,6 +484,7 @@ impl PageLayout {
             let node = self.layout.tree.n(layer.element);
             let paint = &self.paints[layer.element as usize];
             matches!(node.kind, Kind::CodeField | Kind::StepSlider | Kind::TimePicker | Kind::Spinner | Kind::Scene3D | Kind::Chart | Kind::ChartPreview | Kind::ChartLegend)
+                || (node.kind == Kind::Text && self.layout.tree.style(layer.element).has(flag::FRACTIONAL))
                 || (node.kids.count != 0 && (paint.opacity != 1.
                     || (paint.radius > 0. && self.clips_children(layer.element, node.kind))))
         }) {
@@ -560,6 +563,9 @@ impl PageLayout {
                 into.rests = REST;
             }
             debug_assert!(self.shows_everything(scope, grid, into));
+        }
+        if into.last.layers.capacity() / 4 > into.layers.len().max(256) {
+            into.last = Written::default();
         }
         true
     }
@@ -944,7 +950,7 @@ impl PageLayout {
     }
 
     pub(super) fn is_layered(&self, e: u32) -> bool {
-        self.has_raised_child(e, 0)
+        self.raised != 0 && self.has_raised_child(e, 0)
     }
 
     fn has_raised_child(&self, e: u32, level: usize) -> bool {
@@ -1181,3 +1187,19 @@ impl PageLayout {
 #[cfg(test)]
 #[path = "list_moves.rs"]
 mod moves_tests;
+
+#[test]
+fn rebuilding_the_display_reuses_its_storage_without_a_second_list() {
+    let mut display = Display::default();
+    display.layers.reserve(2048);
+    display.ops.reserve(1024);
+    let capacity = (display.layers.capacity(), display.ops.capacity());
+    display.turn_over(false);
+    assert_eq!((display.layers.capacity(), display.ops.capacity()), capacity);
+    assert_eq!(display.last.layers.capacity(), 0);
+    display.turn_over(true);
+    assert_eq!((display.last.layers.capacity(), display.last.ops.capacity()), capacity);
+    PageLayout::default().display(Size::default(), Grid::default(), &mut display);
+    assert_eq!(display.last.layers.capacity(), 0);
+    assert_eq!(display.last.ops.capacity(), 0);
+}

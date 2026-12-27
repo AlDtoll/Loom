@@ -311,8 +311,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         if let hosts {
             let size = screen.test.size(for: document)
             var positions: [String: Int] = [:]
-            let calls = screen.test.recorded(since: 0, event: 0).calls.map { name, args, answer -> Value in
-                let kind = registry.functions(named: name).first?.kind.name ?? ""
+            let calls = screen.test.recordedCalls.map { name, args, answer, kind -> Value in
                 var reply = answer
                 if scenario.libraries[name] != nil, case let .record(fields) = answer,
                    !Set(fields.keys).isDisjoint(with: ["value", "publish", "reply", "replies"]) {
@@ -362,9 +361,10 @@ do {
     LoomStandardLibrary.reduceMotionOverride = false
     LoomView.makeSurface = { ProofSurface($0) }
     #if LOOM_PIXEL_PROOF
-    let borrowedFonts = args[0] == "pixels" && loom_ink_begin()
+    let borrowedFonts = (args[0] == "pixels" || args[0] == "drawing-hosts") && loom_ink_begin()
     defer { if borrowedFonts { loom_ink_end() } }
     if args[0] == "pixels" { try PixelCapture.install(args.dropFirst(2).first) }
+    if args[0] == "drawing-hosts" { try PixelCapture.installTextQueries() }
     #endif
     switch (args[0], args.count) {
     case ("strings",2):

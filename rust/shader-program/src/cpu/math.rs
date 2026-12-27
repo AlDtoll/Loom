@@ -262,10 +262,7 @@ pub(super) fn geometry<const N: usize>(r: &mut [Lanes<N>], dst: usize, k: I, [a,
         for j in 0..3 {
             let x = (j + 1) % 3;
             let y = (j + 2) % 3;
-            r[dst + j] = std::array::from_fn(|i| {
-                first_nan(r[a + x][i], r[a + x][i] * r[b + y][i])
-                    - first_nan(if j == 1 { r[b + x][i] } else { r[a + y][i] }, r[a + y][i] * r[b + x][i])
-            });
+            r[dst + j] = std::array::from_fn(|i| r[a + x][i] * r[b + y][i] - r[a + y][i] * r[b + x][i]);
         }
         return;
     }
@@ -284,9 +281,9 @@ pub(super) fn geometry<const N: usize>(r: &mut [Lanes<N>], dst: usize, k: I, [a,
                 let d = x[i] - y[i];
                 d * d
             } else {
-                first_nan(y[i], x[i] * y[i])
+                x[i] * y[i]
             };
-            dot[i] = first_nan(dot[i], dot[i] + product);
+            dot[i] += product;
         }
     }
     match k {

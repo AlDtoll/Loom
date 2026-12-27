@@ -1,3 +1,5 @@
+#[path = "chart_steps.rs"]
+mod chart_steps;
 #[path = "pie_labels.rs"]
 mod pie_labels;
 #[path = "time_fills.rs"]
@@ -19,6 +21,11 @@ pub struct StepFills {
     commands: Vec<Command>,
     quads: Vec<Quad>,
     text: Vec<TextLine>,
+    layers: Vec<crate::list::Layer>,
+    paths: Vec<crate::list::Path>,
+    shadows: Vec<crate::list::Shadow>,
+    verbs: Vec<u8>,
+    coordinates: Vec<f32>,
 }
 
 pub struct Label {
@@ -34,6 +41,11 @@ impl StepFills {
             commands: &self.commands,
             quads: &self.quads,
             text: &self.text,
+            layers: &self.layers,
+            paths: &self.paths,
+            shadows: &self.shadows,
+            verbs: &self.verbs,
+            coordinates: &self.coordinates,
             ..Default::default()
         }
     }

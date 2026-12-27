@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod linear_tests;
 mod body;
+pub(super) mod camera_view;
 pub(super) mod game_art;
 pub(crate) mod sprite;
 pub(super) mod physics;
@@ -126,6 +127,8 @@ pub struct Scene {
     pub(super) pies: Map<InstanceId, super::pie::Motion>,
     voices: Map<InstanceId, Box<super::voice_blob::Motion>>,
     voice_serial: u64,
+    timer_wall: Option<f64>,
+    timers: Map<InstanceId, super::fire_timer::Motion>,
     meters: Map<InstanceId, super::radial::Motion>,
     bars: Map<InstanceId, super::linear_bar::Motion>,
     checkmarks: Map<InstanceId, super::checkmark::Checkmark>,
@@ -202,6 +205,7 @@ impl Scene {
     }
 
     fn clear(&mut self) {
+        self.timer_wall = None;
         self.swaps.clear();
         self.sprite_notes.clear();
         self.turn_origins.clear();
@@ -239,6 +243,7 @@ struct Scope<'a> {
     origin: [f64; 2],
     stage: Option<Stage>,
     presenting: bool,
+    transforms: bool,
 }
 
 pub(super) struct Pen<'a> {
@@ -520,6 +525,7 @@ impl PageLayout {
         into.pies.retain(|_, p| std::mem::take(&mut p.drawn));
         into.voices.retain(|_, voice| std::mem::take(&mut voice.drawn));
         into.bars.retain(|_, bar| std::mem::take(&mut bar.drawn));
+        into.timers.retain(|_, timer| std::mem::take(&mut timer.drawn));
         into.meters.retain(|_, p| std::mem::take(&mut p.drawn));
         into.checkmarks.retain(|_, p| std::mem::take(&mut p.drawn));
         into.toggle_positions.retain(|_, p| std::mem::take(&mut p.drawn));
@@ -528,7 +534,9 @@ impl PageLayout {
         let clip = Frame { x: 0.0, y: 0.0, width: viewport.width, height: viewport.height };
         if self.root() != NIL {
             self.reaches.resize(self.paints.len(), Reach::UNKNOWN);
-            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage, presenting: stage.is_some() };
+            let transforms = !self.poses.is_empty() || !self.watched.is_empty()
+                || self.entrances.moves() || self.matching.has_transforms() || !self.row_flights.is_empty();
+            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.0; 2], stage, presenting: stage.is_some(), transforms };
             let root = self.root();
             Traversal::Layout(self).compose(root, scope, grid, into);
             self.draw_outline(into);
@@ -728,6 +736,7 @@ impl PageLayout {
             origin: [-frame.x, -frame.y],
             stage: None,
             presenting: false,
+            transforms: true,
         };
         Traversal::Displayed(self).compose(root, scope, grid, &mut drawing);
         drawing.is_complete().then_some((size, drawing))
@@ -740,7 +749,7 @@ impl PageLayout {
         into.shown = None;
         if self.root() != NIL {
             let clip = Frame { x: 0., y: 0., width: size.width, height: size.height };
-            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None, presenting: display.presenting };
+            let scope = Scope { pinned: &[], physics: None, clip, ink: Ink::NONE, chosen: None, origin: [0.; 2], stage: None, presenting: display.presenting, transforms: true };
             Traversal::Displayed(self).compose(self.root(), scope, grid, into);
         }
         into.is_complete() && display.is_complete()
@@ -838,7 +847,7 @@ impl Traversal<'_> {
             into.overflow = true;
             return;
         }
-        if !self.entrances.affects_reach(e) && !self.reaches_into(e, scope.clip, scope.origin)
+        if (!scope.transforms || !self.entrances.affects_reach(e)) && !self.reaches_into(e, scope.clip, scope.origin)
             && !(empty(own) && self.watched.contains_key(&e))
         {
             return;
@@ -850,10 +859,11 @@ impl Traversal<'_> {
             && !paint.clips && !paint.insets && paint.opacity == 1. && paint.border == 0.
             && paint.background.is_none() && self.effects.get(&e).is_none()
             && (leaf || !self.effects.has_cuts())
-            && !self.movers.covers(e) && !self.poses.contains_key(&e)
-            && !self.watched.contains_key(&e)
-            && self.entrances.pose(e).is_none() && self.matching.transform(e).is_none()
-            && self.row_flight(e).is_none()
+            && !self.movers.covers(e)
+            && (!scope.transforms || !self.poses.contains_key(&e)
+                && !self.watched.contains_key(&e)
+                && self.entrances.pose(e).is_none() && self.matching.transform(e).is_none()
+                && self.row_flight(e).is_none())
         {
             let ink = paint.foreground.or(scope.ink);
             let frame = Frame { x: own.x + scope.origin[0], y: own.y + scope.origin[1], ..own };
@@ -1085,6 +1095,7 @@ impl Traversal<'_> {
                 }).or(scope.physics),
                 stage: scope.stage,
                 presenting: scope.presenting,
+                transforms: scope.transforms,
             };
             pen.into.depth += 1;
             let group = effects.and_then(|fx| fx.glass_group).map(|spacing| {
@@ -1093,7 +1104,17 @@ impl Traversal<'_> {
                 pen.into.glass_groups.push((TableRange { start, count: 0 }, spacing));
                 index
             });
-            self.show_children(e, inner, grid, pen.into);
+            let above = pen.level();
+            let mut children = inner;
+            if let Some(camera) = effects.and_then(|fx| fx.camera.as_deref())
+                && let Some(t) = camera.transform(self, e, content, grid)
+                && let Some(inverse) = t.inverse()
+            {
+                children.clip = inverse.bounds(inner.clip);
+                pen.open(Effect::Transform(t));
+            }
+            self.show_children(e, children, grid, pen.into);
+            pen.close(above);
             if let Some(index) = group && let Some((range, _)) = pen.into.glass_groups.get_mut(index) {
                 range.count = (pen.into.commands.len() as u32).saturating_sub(range.start);
             }
@@ -1527,6 +1548,12 @@ impl PageLayout {
             });
             let sample = model.sample(*voice, frame, self.movers.time.unwrap_or_default(), self.movers.is_calm);
             return sample.draw(frame, self.theme.color(paint.foreground.or(paint.tint), "accent"), pen);
+        }
+        if kind == Kind::FireTimer && let Some(timer) = self.effects.get(&e).and_then(|fx| fx.timer.as_deref()) {
+            let wall = *pen.into.timer_wall.get_or_insert_with(super::fire_timer::wall);
+            let state = pen.into.timers.entry(self.identity(e)).or_default().sample(timer, wall);
+            let fallback = self.theme.color(paint.foreground.or(paint.tint), "accent");
+            return timer.draw(state, frame, wall, grid, fallback, pen);
         }
         if kind == Kind::RadialProgress && let Some(meter) = self.effects.get(&e).and_then(|fx| fx.radial) {
             let now = self.movers.loops();

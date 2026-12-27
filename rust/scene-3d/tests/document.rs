@@ -970,3 +970,130 @@ fn joint_waits_for_its_named_body_and_releases_it_on_removal() {
     }
     assert!(height(&session) < 0.9);
 }
+
+#[test]
+fn scene_camera_and_ray_queries_use_live_shapes_and_declared_layers() {
+    use loom_scene_3d::GameAnswer;
+    let document = compile(
+        r#"state x = 0
+        state y = 0
+        state startZ = 5
+        state x2 = 0
+        state y2 = 0
+        state endZ = -5
+        state include = ["far"]
+        state eye = [2, 1, 6]
+        state target = [1, 0, 0]
+        Scene3D(layers: ["far", "near"]) {
+            Mesh(.box).size(2).position([0, 0, 2]).body3d(.static, layer: "near").id("front")
+            Mesh(.box).size(2).position([0, 0, -2]).body3d(.static, layer: "far").id("back")
+        }.frame(width: 96, height: 96)"#,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    scene.frame_session(&session, 1, root, 0., [96.; 2], &mut NoPhysics, &mut Rest).unwrap();
+    let args = session.state();
+    for (end, id, z) in [(6, "front", 3.), (7, "back", -1.)] {
+        assert_eq!(
+            scene.world_query(session.values(), "g3d.raycast", &args[..end]),
+            Some(GameAnswer::Ray {
+                id: id.to_owned(),
+                fraction: None,
+                point: [0., 0., z],
+                normal: [0., 0., 1.],
+            })
+        );
+    }
+    assert_eq!(scene.world_query(session.values(), "g3d.raycast", &args[..5]), None);
+    assert!(scene.world_action(session.values(), "g3d.setCamera", &args[7..]));
+    let next = scene.frame_session(&session, 1, root, 1. / 60., [96.; 2], &mut NoPhysics, &mut Rest).unwrap();
+    assert_eq!(next.picture.view.eye, [2., 1., 6.]);
+    assert!(scene.world_action(session.values(), "g3d.setCamera", &[]));
+    assert!(scene.driver.camera.override_view.is_none());
+}
+
+#[test]
+fn scene_motion_queries_return_swept_hits_contacts_and_fixed_time() {
+    use loom_scene_3d::GameAnswer;
+    let document = compile(
+        r#"state radius = 0.5
+        state x = 0
+        state y = 5
+        state z = 0
+        state x2 = 0
+        state y2 = -5
+        state z2 = 0
+        state layers = ["floor"]
+        state ball = "ball"
+        state turn = [0, 2, 0]
+        state kick = [1, 0, 0]
+        Scene3D(layers: ["floor", "ball"]) {
+            Mesh(.box).size([8, 1, 8]).position([0, -0.5, 0]).body3d(.static, layer: "floor").id("floor")
+            Mesh(.sphere).size(1).position([0, 0.5, 0]).body3d(.custom, mass: 0.4, layer: "ball").id("ball")
+        }.frame(width: 96, height: 96)"#,
+    );
+    let session = Session::open(
+        decode(&document, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let step = |scene: &mut DocumentScene, dt| {
+        scene.frame_session(&session, 1, root, dt, [96.; 2], &mut NoPhysics, &mut Rest).unwrap();
+    };
+    step(&mut scene, 0.);
+    let args = session.state();
+    let values = session.values();
+    assert_eq!(
+        scene.world_query(values, "g3d.shapeCast", &args[..8]),
+        Some(GameAnswer::Ray {
+            id: "floor".into(),
+            point: [0., 0.503, 0.],
+            normal: [0., 1., 0.],
+            fraction: Some(0.45),
+        })
+    );
+    let ball = &args[8..9];
+    assert!(scene.world_action(values, "g3d.setSpin", &args[8..10]));
+    assert!(matches!(scene.world_query(values, "g3d.body", ball),
+        Some(GameAnswer::Body(b)) if b.spin == [0., 2., 0.] && b.mass == 0.4));
+    step(&mut scene, 1. / 30.);
+    assert_eq!(scene.world_query(values, "g3d.fixedTime", &[]), Some(GameAnswer::Time(0.0333)));
+    let Some(GameAnswer::Contacts(contacts)) = scene.world_query(values, "g3d.contacts", ball) else {
+        panic!()
+    };
+    assert_eq!(contacts.len(), 1);
+    assert_eq!(contacts[0].0, "floor");
+    assert!(contacts[0].3 > 0.);
+    assert!(scene.world_action(values, "g3d.applyImpulse", &[args[8], args[10]]));
+    assert!(matches!(scene.world_query(values, "g3d.body", ball),
+        Some(GameAnswer::Body(b)) if b.velocity[0] > 1.));
+}
+
+#[test]
+fn compiled_follow_camera_constrains_its_target_to_reversed_bounds() {
+    let bytes = compile(r#"
+Scene3D(camera: .follow("ball", offset: [0, 5, 7], bounds: [[8, 0, 8], [-8, 0, -8]])) {
+    Mesh(.sphere).size(0.8).position([0, 1, 0]).id("ball")
+}.frame(width: 128, height: 128)
+"#);
+    let session = Session::open(
+        decode(&bytes, DecodeProfile::Bundled).unwrap(),
+        loom_runtime::model::Trust::App,
+    )
+    .unwrap();
+    let root = session.instances().iter().position(|e| e.kind == 24).unwrap();
+    let mut scene = DocumentScene::new(Trust::App);
+    let frame = scene
+        .frame_session(&session, 1, root, 0., [128.; 2], &mut NoPhysics, &mut Rest)
+        .unwrap();
+    assert_eq!(frame.picture.view.eye, [0., 5., 7.]);
+    assert_eq!(scene.driver.camera.rig.bounds_min, Some([-8., 0., -8.]));
+    assert_eq!(scene.driver.camera.rig.bounds_max, Some([8., 0., 8.]));
+}

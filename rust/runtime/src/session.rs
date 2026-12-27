@@ -10,6 +10,8 @@ mod row_facts;
 mod row_inputs;
 mod row_search;
 mod row_windows;
+mod window_table;
+use window_table::WindowTable;
 pub use row_edit::Edit;
 pub use row_facts::RowFacts;
 pub use row_inputs::RowInputs;
@@ -225,9 +227,9 @@ struct FrameState {
     dependencies: crate::dependencies::Dependencies,
     arena: Arena,
     slots: Vec<Value>,
-    instances: Vec<Instance>,
-    properties: Vec<EvaluatedProperty>,
-    locals: Vec<Value>,
+    instances: WindowTable<Instance>,
+    properties: WindowTable<EvaluatedProperty>,
+    locals: WindowTable<Value>,
     reads: Vec<SlotId>,
     stack: Vec<Value>,
 }
@@ -1090,13 +1092,18 @@ impl<'a> Session<'a> {
     }
 
     pub fn advance_scene(&mut self, now: f64) -> Result<()> {
-        if let Some(scene) = self.hosts.scene()?
-            && let Some(elapsed) = scene.advance(now)?
-            && self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some("tick"))
-        {
-            self.step(&[Event::Handler("tick", &[Input::Double(elapsed)])])?;
-        }
-        Ok(())
+        let Some(scene) = self.hosts.scene()? else { return Ok(()) };
+        let handles = |name| self.document.handlers.iter().any(|h| self.document.constants.string(h.name) == Some(name));
+        let fixed = handles("fixedTick");
+        let ticking = handles("tick");
+        self.project(|session| {
+            let mut run = |dt| session.step(&[Event::Handler("fixedTick", &[Input::Double(dt)])]);
+            let callback: Option<&mut dyn FnMut(f64) -> Result<()>> = if fixed { Some(&mut run) } else { None };
+            if let Some(elapsed) = scene.advance(now, callback)? && ticking {
+                session.step(&[Event::Handler("tick", &[Input::Double(elapsed)])])?;
+            }
+            Ok(())
+        })
     }
 
     pub fn trust(&self) -> Trust {

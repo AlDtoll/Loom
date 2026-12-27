@@ -4,7 +4,19 @@ use loom_game::{NavShape, Point};
 #[derive(Debug, PartialEq)]
 pub enum GameAnswer {
     Body(BodyState),
-    Vehicle { speed: f64, wheels: usize, contacts: usize, steer: f64 },
+    Ray {
+        id: String,
+        point: [f64; 3],
+        normal: [f64; 3],
+        fraction: Option<f64>,
+    },
+    Contacts(Vec<(String, V, V, f32)>),
+    Vehicle {
+        speed: f64,
+        wheels: usize,
+        contacts: usize,
+        steer: f64,
+    },
     Path(Vec<[f64; 3]>),
     Point([f64; 3]),
     Grid(GridAnswer),
@@ -266,11 +278,23 @@ impl DocumentScene {
     }
 
     pub(super) fn resolve_body_targets(&mut self) {
-        for c in self.driver.scene.bodies().constraints.specs.values_mut().flatten() {
+        for c in self
+            .driver
+            .scene
+            .bodies()
+            .constraints
+            .specs
+            .values_mut()
+            .flatten()
+        {
             c.key = self.grid_sources.names.first(&c.target).map(|(_, key)| key);
         }
         for spec in self.driver.scene.bodies().wheels.values_mut() {
-            spec.chassis = self.grid_sources.names.first(&spec.name).map(|(_, key)| key);
+            spec.chassis = self
+                .grid_sources
+                .names
+                .first(&spec.name)
+                .map(|(_, key)| key);
         }
     }
     pub fn world_action(&mut self, values: Values<'_>, name: &str, args: &[Value]) -> bool {
@@ -279,8 +303,18 @@ impl DocumentScene {
             Some([n(0)?, n(1)?, n(2)?])
         };
         match name {
+            "g3d.setCamera" | "g3d.cameraShake" => {
+                match GameCommand::read(name, args, values, |_| None) {
+                    Some(GameCommand::SetCamera(view)) => self.driver.camera.override_view = view,
+                    Some(GameCommand::Shake(amount)) => self.driver.camera.shake(amount),
+                    _ => return false,
+                }
+                true
+            }
             "g3d.gravity" => {
-                let Some(gravity) = vector(0) else { return false };
+                let Some(gravity) = vector(0) else {
+                    return false;
+                };
                 self.driver.deformables.set_gravity(gravity);
                 self.driver.scene.bodies().gravity = gravity;
                 true
@@ -296,10 +330,39 @@ impl DocumentScene {
                 true
             }
             _ => {
-                let Some(Value::String(id)) = args.first() else { return false };
-                let Ok(id) = values.string(*id) else { return false };
-                let Some((_,key)) = self.grid_sources.names.first(id) else { return false };
-                let v = if name == "g3d.drive" {
+                let Some(Value::String(id)) = args.first() else {
+                    return false;
+                };
+                let Ok(id) = values.string(*id) else {
+                    return false;
+                };
+                let Some((_, key)) = self.grid_sources.names.first(id) else {
+                    return false;
+                };
+                let components = |i: usize| {
+                    let Value::List(list) = *args.get(i)? else {
+                        return None;
+                    };
+                    let items = values.list(list).ok()?;
+                    let n = |j: usize| {
+                        values
+                            .double(*items.get(j)?)
+                            .filter(|n| n.is_finite())
+                            .map(|n| n.clamp(-1e7, 1e7) as f32)
+                    };
+                    Some([n(0)?, n(1)?, n(2)?])
+                };
+                let v = if matches!(
+                    name,
+                    "g3d.force"
+                        | "g3d.applyImpulse"
+                        | "g3d.torque"
+                        | "g3d.angularImpulse"
+                        | "g3d.setSpin"
+                ) {
+                    let Some(v) = components(1) else { return false };
+                    v
+                } else if name == "g3d.drive" {
                     let arg = |i: usize| args.get(i).and_then(|v| number(values, *v));
                     let Some(throttle) = arg(1) else { return false };
                     [throttle, arg(2).unwrap_or(0.), arg(3).unwrap_or(0.)]
@@ -307,7 +370,10 @@ impl DocumentScene {
                     let Some(v) = vector(1) else { return false };
                     v
                 };
-                self.driver.scene.bodies().command(key, name, v)
+                self.driver
+                    .scene
+                    .bodies()
+                    .command(key, name, v, components(2))
             }
         }
     }
@@ -384,11 +450,60 @@ impl DocumentScene {
             "g3d.time" => Some(GameAnswer::Time(
                 (self.driver.time * 10000.).round() / 10000.,
             )),
-            "g3d.velocity" => Some(GameAnswer::Point(rounded(snapshot.body(named(0)?)?.velocity))),
+            "g3d.fixedTime" => Some(GameAnswer::Time(
+                (snapshot.fixed_time() * 10000.).round() / 10000.,
+            )),
+            "g3d.contacts" => {
+                let mut contacts = Vec::new();
+                if let Some(id) = named(0) {
+                    snapshot.contacts(id, |other, normal, point, impulse| {
+                        let name = other
+                            .map(|id| self.name_of(&snapshot, id))
+                            .unwrap_or_default();
+                        contacts.push((name.to_owned(), normal, point, impulse));
+                    });
+                }
+                Some(GameAnswer::Contacts(contacts))
+            }
+            "g3d.raycast" | "g3d.shapeCast" => {
+                use loom_physics::math::V3;
+                let shape = name == "g3d.shapeCast";
+                let offset = usize::from(shape);
+                let start = V3::from_array(pos(offset)?);
+                let end = V3::from_array(pos(offset + 3)?);
+                let mask = args
+                    .get(offset + 6)
+                    .and_then(|&v| self.layers.bits(values, v))
+                    .unwrap_or(u32::MAX);
+                let (id, fraction, normal) = if shape {
+                    snapshot.shape_cast(float(0)?, start, end, mask)?
+                } else {
+                    let rigid = snapshot.raycast(start, end, mask);
+                    let limit = rigid.map_or(1., |(_, fraction, _)| fraction);
+                    self.driver
+                        .deformables
+                        .raycast(start, end, mask, limit)
+                        .or(rigid)?
+                };
+                Some(GameAnswer::Ray {
+                    id: self.name_of(&snapshot, id).to_owned(),
+                    point: rounded((start + (end - start) * fraction).to_array()),
+                    normal: rounded(normal.to_array()),
+                    fraction: shape.then(|| (f64::from(fraction) * 1000.).round() / 1000.),
+                })
+            }
+            "g3d.velocity" => Some(GameAnswer::Point(rounded(
+                snapshot.body(named(0)?)?.velocity,
+            ))),
             "g3d.vehicle" => {
                 let (speed, wheels, contacts, steer) = snapshot.vehicle(named(0)?)?;
                 let [speed, steer, _] = rounded([speed, steer, 0.]);
-                Some(GameAnswer::Vehicle { speed, wheels, contacts, steer })
+                Some(GameAnswer::Vehicle {
+                    speed,
+                    wheels,
+                    contacts,
+                    steer,
+                })
             }
             "g3d.body" => snapshot.body(named(0)?).map(GameAnswer::Body),
             "g3d.position" => Some(GameAnswer::Point(rounded(xyz(snapshot

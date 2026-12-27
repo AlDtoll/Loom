@@ -24,6 +24,8 @@ pub(crate) enum Form {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Spec {
     pub suspension: Option<Suspension>,
+    pub mass: Option<f32>,
+    pub inertia: Option<V3>,
     pub body: BodyDef,
     pub shape: ShapeDef,
     pub form: Form,
@@ -52,6 +54,9 @@ pub(crate) struct Bodies {
     live: Vec<Live>,
     handles: HashMap<u64, i32>,
     clock: Option<FixedClock>,
+    tick_every: i64,
+    tick_time: Option<f64>,
+    stepped: bool,
 }
 
 pub(crate) fn rotation(world: Matrix) -> Quat {
@@ -122,6 +127,66 @@ pub struct BodyState {
 }
 
 impl Snapshot<'_> {
+    pub(crate) fn fixed_time(&self) -> f64 {
+        let bodies = &self.data.bodies;
+        bodies
+            .tick_time
+            .unwrap_or_else(|| bodies.clock.as_ref().map_or(0., FixedClock::time))
+    }
+    pub(crate) fn shape_cast(
+        &self,
+        radius: f32,
+        start: V3,
+        end: V3,
+        mask: u32,
+    ) -> Option<(Id, f32, V3)> {
+        use loom_physics::world_types::QueryShape;
+        let bodies = &self.data.bodies;
+        let d = end - start;
+        if d.len() <= 0. || d.len() >= 10_000. {
+            return None;
+        }
+        let shape = QueryShape::Sphere {
+            radius: radius.clamp(0.001, 100.),
+        };
+        let hit = bodies.world.as_ref()?.shape_cast(
+            shape,
+            Transform::new(start, Quat::IDENTITY),
+            d,
+            mask,
+        )?;
+        let owner = bodies.live.iter().find(|item| item.handle == hit.body)?;
+        Some((owner.id, hit.fraction, hit.normal))
+    }
+    pub(crate) fn contacts(&self, id: Id, mut push: impl FnMut(Option<Id>, V, V, f32)) {
+        let bodies = &self.data.bodies;
+        let Some(world) = bodies.world.as_ref() else {
+            return;
+        };
+        let Some(&handle) = self.key(id).and_then(|key| bodies.handles.get(&key)) else {
+            return;
+        };
+        let mut count = 0;
+        world.visit_touching(handle, |other, normal, point, impulse| {
+            if count < 16 {
+                let target = bodies
+                    .live
+                    .iter()
+                    .find(|item| item.handle == other)
+                    .map(|item| item.id);
+                push(target, normal.to_array(), point.to_array(), impulse);
+                count += 1;
+            }
+        })
+    }
+
+    pub(crate) fn raycast(&self, start: V3, end: V3, mask: u32) -> Option<(Id, f32, V3)> {
+        let bodies = &self.data.bodies;
+        let hit = bodies.world.as_ref()?.ray_cast_closest(start, end, mask)?;
+        let owner = bodies.live.iter().find(|item| item.handle == hit.body)?;
+        (hit.fraction < 1.).then_some((owner.id, hit.fraction, hit.normal))
+    }
+
     pub(crate) fn body(&self, id: Id) -> Option<BodyState> {
         let bodies = &self.data.bodies;
         let world = bodies.world.as_ref()?;
@@ -147,6 +212,50 @@ impl Snapshot<'_> {
 }
 
 impl Scene {
+    pub(crate) fn fixed_timing(&mut self, scale: f64, rate: f64) {
+        let scale = if self.trust == Trust::Untrusted {
+            scale.min(1.)
+        } else {
+            scale
+        };
+        let cap = self.limits.ticks;
+        let rate = if cap > 0 { rate.min(cap as f64) } else { rate };
+        let bodies = &mut self.data.bodies;
+        let clock = bodies.clock.get_or_insert_with(|| FixedClock::new(60, 4));
+        clock.set_time_scale(scale);
+        clock.set_max_steps((4 * clock.time_scale().ceil() as i64).clamp(4, 16));
+        bodies.tick_every = FixedClock::ticks_every(clock.hz(), rate);
+    }
+
+    pub fn fixed_steps(
+        &mut self,
+        elapsed: f64,
+    ) -> impl Iterator<Item = Option<(f64, f64)>> + use<> {
+        let bodies = &mut self.data.bodies;
+        let clock = bodies.clock.get_or_insert_with(|| FixedClock::new(60, 4));
+        let count = clock.advance(elapsed);
+        bodies.stepped = true;
+        let every = bodies.tick_every.max(1);
+        let interval = every.min(clock.hz()) as f64 / clock.hz() as f64;
+        let end = clock.steps();
+        let time = clock.time();
+        let dt = clock.dt();
+        (end - count..end).map(move |index| {
+            (index % every == 0).then_some((time - (end - index - 1) as f64 * dt, interval))
+        })
+    }
+
+    pub fn set_tick_time(&mut self, time: Option<f64>) {
+        self.data.bodies.tick_time = time;
+    }
+
+    pub fn step_physics(&mut self) {
+        let bodies = &mut self.data.bodies;
+        if let (Some(world), Some(clock)) = (&mut bodies.world, &bodies.clock) {
+            Bodies::step(world, &mut bodies.vehicles, clock.dt() as f32);
+        }
+    }
+
     pub(crate) fn reset_bodies(&mut self) {
         let d = &mut self.data;
         for item in std::mem::take(&mut d.bodies.live) {
@@ -169,7 +278,9 @@ impl Scene {
         d.bodies.constraints.reset();
         d.bodies.handles.clear();
         d.bodies.world = None;
-        d.bodies.clock = None;
+        if let Some(clock) = &mut d.bodies.clock {
+            clock.reset();
+        }
     }
 }
 
@@ -182,7 +293,7 @@ impl Bodies {
         }
     }
 
-    pub(crate) fn command(&mut self, key: u64, name: &str, v: V) -> bool {
+    pub(crate) fn command(&mut self, key: u64, name: &str, v: V, point: Option<V>) -> bool {
         let Some(world) = self.world.as_mut() else {
             return false;
         };
@@ -199,6 +310,11 @@ impl Bodies {
         }
         let v = V3::from_array(v);
         match name {
+            "g3d.force" => world.apply_force(handle, v, point.map(V3::from_array)),
+            "g3d.applyImpulse" => world.apply_linear_impulse(handle, v, point.map(V3::from_array)),
+            "g3d.torque" => world.apply_torque(handle, v),
+            "g3d.angularImpulse" => world.apply_angular_impulse(handle, v),
+            "g3d.setSpin" => world.set_angular_velocity(handle, v),
             "g3d.push" => world.set_linear_velocity(handle, world.linear_velocity(handle) + v),
             "g3d.impulse" => world.apply_linear_impulse(handle, v, None),
             "g3d.setVelocity" => world.set_linear_velocity(handle, v),
@@ -269,10 +385,21 @@ impl Bodies {
             world.destroy_body(handle);
             return None;
         }
+        if spec.mass.is_some() || spec.inertia.is_some() {
+            world.set_mass(handle, spec.mass, spec.inertia);
+        }
         Some(handle)
     }
 
+    fn step(world: &mut World, vehicles: &mut std::collections::BTreeMap<i32, Vehicle>, dt: f32) {
+        for vehicle in vehicles.values_mut() {
+            vehicle.step(world, dt)
+        }
+        world.step(dt, 4);
+    }
+
     pub(super) fn advance(&mut self, t: &mut Tables, trust: Trust, dt: f32, time: f32) {
+        let stepped = std::mem::take(&mut self.stepped);
         if self.specs.is_empty() && self.live.is_empty() {
             return;
         }
@@ -372,12 +499,10 @@ impl Bodies {
             }
         }
         let clock = self.clock.get_or_insert_with(|| FixedClock::new(60, 4));
-        let due = clock.advance(f64::from(dt));
-        for _ in 0..due {
-            for vehicle in self.vehicles.values_mut() {
-                vehicle.step(world, clock.dt() as f32)
+        if !stepped {
+            for _ in 0..clock.advance(f64::from(dt)) {
+                Self::step(world, &mut self.vehicles, clock.dt() as f32);
             }
-            world.step(clock.dt() as f32, 4);
         }
         t.physics_awake = false;
         for item in &self.live {

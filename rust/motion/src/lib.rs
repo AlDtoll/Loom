@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod counter_roll;
+mod counter_text;
 mod curve;
 mod fire_timer;
 mod geometry;
@@ -18,6 +20,8 @@ mod spring;
 mod swipe;
 mod swipe_layout;
 
+pub use counter_roll::{COUNTER_ROLL, ContentPose, CounterGlyph, CounterLine, CounterRoll};
+pub use counter_text::{CounterMatch, CounterSegment, digit, is_format, is_nondecreasing, numeric_value, segments};
 pub use curve::{Curve, CurveKind, Preset, SpringCurve, Timing, TimingCurve, bezier};
 pub use fire_timer::{
     Countdown, FireTimer, FireTimerBlend, FireTimerEvents, FireTimerGeometry, FireTimerWake, PaceInput, Spark,
