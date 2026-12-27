@@ -720,6 +720,7 @@ impl<'a> Batch<'a> {
                 super::loom_clip_pop();
                 Ok(())
             }
+            Layer::Transform(t) if self.direct_translation(t, children, opacity) => self.exact(t, children, opacity),
             Layer::Transform(t) => {
                 let translation = t.a == 1. && t.d == 1. && t.b == 0. && t.c == 0.;
                 if self.scene_content && translation
